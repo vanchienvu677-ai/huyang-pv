@@ -1,0 +1,622 @@
+//! 右侧模型数据与属性面板（1:1 复刻 GHPV V2.1 Property/Value 双列 + GHPV View 四联 + 湖阳内衬报价）
+
+use crate::HuyangPvApp;
+use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke, Ui};
+use pv_engine::EngineCommand;
+use pv_model::{LiningKind, MfgStage, PartVisual, WorkMode};
+use pv_ui_kit::{prop_row, theme};
+
+/// 右侧属性面板四联页签（融合 GHPV View 与湖阳特色）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    /// 1:1 GHPV 属性表（Property / Value）与工程总参数
+    #[default]
+    Properties,
+    /// 湖阳 8 大特种防腐内衬配方与 14 列快速报价联动
+    LiningQuote,
+    /// GHPV View 智能车间制造报工与进度统计
+    WorkshopMfg,
+    /// SolidCraft 3D 审图批注与命名检查点（Checkpoint）
+    NotesCheckpoints,
+}
+
+impl InspectorTab {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Properties, "工程属性"),
+        (Self::LiningQuote, "内衬/报价"),
+        (Self::WorkshopMfg, "制造报工"),
+        (Self::NotesCheckpoints, "批注/快照"),
+    ];
+}
+
+/// 渲染右侧模型数据面板
+pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
+    // 顶部标题栏
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("模型数据 / 属性")
+                        .size(12.5)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+            });
+        });
+
+    // 1. 当前选择构件头区（颜色拾取 + Alpha 透明度滑杆 + 外观刷，对齐 GHPV View & V2.1）
+    show_selection_header(app, ui);
+
+    // 2. 四联页签切换条
+    Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .inner_margin(Margin::symmetric(6, 4))
+        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                for (tab, label) in InspectorTab::ALL {
+                    let active = app.inspector_tab == tab;
+                    if ui
+                        .selectable_label(
+                            active,
+                            RichText::new(label).size(11.5).color(if active {
+                                theme::ACCENT_DARK
+                            } else {
+                                theme::TEXT_SECONDARY
+                            }),
+                        )
+                        .clicked()
+                    {
+                        app.inspector_tab = tab;
+                    }
+                }
+            });
+        });
+
+    // 3. 页签主体滚动内容
+    ScrollArea::vertical()
+        .id_salt("ghpv_inspector_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            Frame::new()
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| match app.inspector_tab {
+                    InspectorTab::Properties => render_properties_tab(app, ui),
+                    InspectorTab::LiningQuote => render_lining_quote_tab(app, ui),
+                    InspectorTab::WorkshopMfg => render_workshop_tab(app, ui),
+                    InspectorTab::NotesCheckpoints => render_notes_checkpoints_tab(app, ui),
+                });
+        });
+}
+
+fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let mut visual_update: Option<(u64, PartVisual)> = None;
+    let mut copy_req: Option<PartVisual> = None;
+    let mut paste_req: Option<u64> = None;
+    let mut open_edit = false;
+    let has_copied = app.engine.copied_visual.is_some();
+
+    Frame::new()
+        .fill(theme::SURFACE_WHITE)
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            let Some(tab) = app.engine.current() else {
+                return;
+            };
+            let Some(sel_id) = tab.selected_node else {
+                ui.label(
+                    RichText::new("当前选择：整机文档（点击元件树或 3D 模型拾取单体）")
+                        .size(11.5)
+                        .color(theme::TEXT_MUTED),
+                );
+                return;
+            };
+
+            let (name, spec, is_main, mut vis) = if let Some(mc) = tab.doc.find_main(sel_id) {
+                (mc.name.clone(), mc.kind.spec_description(), true, mc.visual)
+            } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                (
+                    att.name.clone(),
+                    att.kind.spec_description(),
+                    false,
+                    att.visual,
+                )
+            } else {
+                return;
+            };
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&name)
+                        .size(13.0)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if is_main && ui.small_button("详细参数设置").clicked() {
+                        open_edit = true;
+                    }
+                    if has_copied && ui.small_button("贴色").clicked() {
+                        paste_req = Some(sel_id);
+                    }
+                    if ui.small_button("吸色").clicked() {
+                        copy_req = Some(vis);
+                    }
+                });
+            });
+            ui.label(RichText::new(spec).size(11.0).color(theme::TEXT_MUTED));
+            ui.add_space(4.0);
+
+            let orig = vis;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("颜色:").size(11.5).color(theme::TEXT_SECONDARY));
+                let mut rgb = [vis.r, vis.g, vis.b];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    vis.r = rgb[0];
+                    vis.g = rgb[1];
+                    vis.b = rgb[2];
+                }
+                ui.label(RichText::new("不透明度:").size(11.5).color(theme::TEXT_SECONDARY));
+                let mut alpha = vis.alpha;
+                if ui
+                    .add(egui::Slider::new(&mut alpha, 35..=255).show_value(true))
+                    .changed()
+                {
+                    vis.alpha = alpha;
+                }
+            });
+            if vis != orig {
+                visual_update = Some((sel_id, vis));
+            }
+        });
+
+    if let Some(vis) = copy_req {
+        app.engine.copied_visual = Some(vis);
+        app.engine.status_message = "已复制选中构件外观颜色与不透明度".to_string();
+    }
+    if let Some(id) = paste_req
+        && let Some(vis) = app.engine.copied_visual
+    {
+        app.engine.dispatch(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: vis,
+        });
+    }
+    if let Some((id, vis)) = visual_update {
+        app.engine.dispatch(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: vis,
+        });
+    }
+    if open_edit {
+        app.open_edit_dialog_for_selected();
+    }
+}
+
+/// 1:1 复刻高惠手册第 7 页 Property/Value 双列表 + GHPV View 整机工程参数
+fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let mut open_edit = false;
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+
+    if let Some(sel_id) = tab.selected_node {
+        let props = tab.scene.props_by_id.get(&sel_id).copied().unwrap_or_default();
+        ui.label(
+            RichText::new("选中构件属性（属性即结果，改数即算）")
+                .size(11.5)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        );
+        ui.add_space(4.0);
+
+        Grid::new("ghpv_prop_grid")
+            .num_columns(2)
+            .striped(true)
+            .spacing([12.0, 4.0])
+            .min_col_width(110.0)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Property").size(11.5).strong());
+                ui.label(RichText::new("Value").size(11.5).strong());
+                ui.end_row();
+
+                if let Some(mc) = tab.doc.find_main(sel_id) {
+                    prop_row(ui, "元件名", &mc.name);
+                    prop_row(
+                        ui,
+                        "模型颜色",
+                        &format!("[{}, {}, {}] ({})", mc.visual.r, mc.visual.g, mc.visual.b, mc.visual.alpha),
+                    );
+                    ui.label(RichText::new("详细参数").size(12.0).color(theme::TEXT_SECONDARY));
+                    if ui.small_button("设置").clicked() {
+                        open_edit = true;
+                    }
+                    ui.end_row();
+                    prop_row(ui, "元件类型", mc.kind.type_label());
+                    prop_row(ui, "材料", &mc.material);
+                    prop_row(ui, "材料密度", &format!("{:.2} g/cm³", mc.density_kg_m3 / 1000.0));
+                    prop_row(ui, "单重(kg)", &format!("{:.2}", props.weight_kg));
+                    prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
+                    prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
+                    prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
+                    prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
+                    prop_row(ui, "质心(距起始点)", &format!("{:.1} mm", props.cg_offset_mm));
+                    prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
+                    prop_row(ui, "规格描述", &mc.kind.spec_description());
+                } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                    prop_row(ui, "元件名", &att.name);
+                    prop_row(ui, "元件类型", att.kind.type_label());
+                    prop_row(ui, "材料", &att.material);
+                    prop_row(ui, "单重(kg)", &format!("{:.2}", props.weight_kg));
+                    prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
+                    prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
+                    prop_row(ui, "规格描述", &att.kind.spec_description());
+                }
+            });
+    }
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("整机工程参数（对齐 GHPV View）")
+            .size(11.5)
+            .strong()
+            .color(theme::TEXT_PRIMARY),
+    );
+    ui.add_space(4.0);
+
+    let m = &tab.doc.meta;
+    let s = &tab.scene.summary;
+    Grid::new("ghpv_doc_meta_grid")
+        .num_columns(2)
+        .striped(true)
+        .spacing([12.0, 4.0])
+        .min_col_width(110.0)
+        .show(ui, |ui| {
+            prop_row(ui, "设备位号", &m.equipment_tag);
+            prop_row(ui, "设备名称", &m.equipment_name);
+            prop_row(ui, "建设单位", &m.client);
+            prop_row(ui, "设计规范", &m.design_code);
+            prop_row(ui, "设计寿命", &format!("{} 年", m.design_life_years));
+            prop_row(
+                ui,
+                "壳/管设计压力",
+                &format!("{:.2} / {:.2} MPa", m.design_pressure_a_mpa, m.design_pressure_b_mpa),
+            );
+            prop_row(
+                ui,
+                "壳/管设计温度",
+                &format!("{:.0} / {:.0} ℃", m.design_temp_a_c, m.design_temp_b_c),
+            );
+            prop_row(
+                ui,
+                "腐蚀裕量",
+                &format!("{:.1} / {:.1} mm", m.corr_allow_a_mm, m.corr_allow_b_mm),
+            );
+            prop_row(ui, "工作介质", &m.medium);
+            prop_row(ui, "金属总净重", &format!("{:.1} kg", s.dry_weight_kg));
+            prop_row(ui, "操作总重", &format!("{:.1} kg", s.operating_weight_kg));
+            prop_row(ui, "充水试压重", &format!("{:.1} kg", s.hydro_test_weight_kg));
+            prop_row(ui, "总内容积", &format!("{:.3} m³", s.total_internal_vol_m3));
+            prop_row(
+                ui,
+                "整机重心 XYZ",
+                &format!(
+                    "({:.0}, {:.0}, {:.0}) mm",
+                    s.cg_world_mm[0], s.cg_world_mm[1], s.cg_world_mm[2]
+                ),
+            );
+        });
+
+    if open_edit {
+        app.open_edit_dialog_for_selected();
+    }
+}
+
+/// 湖阳工业 8 大特种防腐内衬配方 + 14 列实时联动报价
+fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+    let mut lining = tab.doc.lining.clone();
+    let orig = lining.clone();
+    let s = tab.scene.summary.clone();
+
+    ui.label(
+        RichText::new("湖阳工业 · 8 大特种防腐内衬配置")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.add_space(4.0);
+
+    Grid::new("lining_form_grid")
+        .num_columns(2)
+        .spacing([10.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("防腐内衬工艺:");
+            egui::ComboBox::from_id_salt("lining_kind_combo")
+                .width(145.0)
+                .selected_text(lining.kind.label())
+                .show_ui(ui, |ui| {
+                    for k in LiningKind::ALL {
+                        if ui.selectable_value(&mut lining.kind, k, k.label()).clicked() {
+                            if k == LiningKind::None {
+                                lining.thickness_mm = 0.0;
+                                lining.vent_hole = false;
+                                lining.extend_bolts = false;
+                            } else if lining.thickness_mm < 1.0 {
+                                lining.thickness_mm = 4.0;
+                                lining.spark_test_kv = 15.0;
+                                lining.vent_hole = k != LiningKind::GlassFlake;
+                                lining.extend_bolts = true;
+                            }
+                        }
+                    }
+                });
+            ui.end_row();
+
+            ui.label("内衬厚度 (mm):");
+            ui.add(egui::DragValue::new(&mut lining.thickness_mm).range(0.0..=20.0).speed(0.5));
+            ui.end_row();
+
+            ui.label("电火花电压 (kV):");
+            ui.add(egui::DragValue::new(&mut lining.spark_test_kv).range(0.0..=30.0).speed(0.5));
+            ui.end_row();
+
+            ui.label("通气检漏孔:");
+            if lining.kind == LiningKind::GlassFlake {
+                lining.vent_hole = false;
+                ui.label(
+                    RichText::new("红线禁开孔（玻璃鳞片免负压）")
+                        .size(11.0)
+                        .color(Color32::from_rgb(198, 52, 52)),
+                );
+            } else {
+                ui.checkbox(&mut lining.vent_hole, "开设 Φ6 检漏孔");
+            }
+            ui.end_row();
+
+            ui.label("法兰螺栓联动:");
+            ui.checkbox(&mut lining.extend_bolts, "翻边自动加长螺栓");
+            ui.end_row();
+        });
+
+    if lining != orig {
+        app.engine.dispatch(EngineCommand::UpdateLining { lining });
+    }
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("湖阳 14 列快速联动报价（随三维模型实时重算）")
+            .size(12.0)
+            .strong()
+            .color(theme::TEXT_PRIMARY),
+    );
+    ui.add_space(4.0);
+
+    let steel_cost = (s.dry_weight_kg / 0.85) * 6.8;
+    let lining_cost = s.total_inner_area_m2 * orig.kind.default_price_cny_m2();
+    let paint_cost = s.total_outer_area_m2 * 50.0;
+    Grid::new("quote_summary_grid")
+        .num_columns(2)
+        .striped(true)
+        .spacing([10.0, 4.0])
+        .min_col_width(115.0)
+        .show(ui, |ui| {
+            prop_row(ui, "金属净重 / 下料重", &format!("{:.1} / {:.1} kg", s.dry_weight_kg, s.dry_weight_kg / 0.85));
+            prop_row(ui, "内衬总面积", &format!("{:.2} m²", s.total_inner_area_m2));
+            prop_row(ui, "内衬估算重", &format!("{:.1} kg", s.lining_weight_kg));
+            prop_row(ui, "外壁涂装面积", &format!("{:.2} m²", s.total_outer_area_m2));
+            prop_row(ui, "M列 主材费估算", &format!("¥{steel_cost:.0}"));
+            prop_row(ui, "O列 特种防腐费", &format!("¥{lining_cost:.0}"));
+            prop_row(ui, "P列 外壁油漆费", &format!("¥{paint_cost:.0}"));
+            prop_row(
+                ui,
+                "W列 含税出厂估价",
+                &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
+            );
+        });
+}
+
+/// GHPV View 智能车间制造报工面板
+fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let mut stage_cmd: Option<(u64, MfgStage)> = None;
+    let mut toggle_mode = false;
+
+    if let Some(tab) = app.engine.current() {
+        let (done, total) = tab.doc.workshop_progress();
+        let ratio = if total > 0 {
+            done as f32 / total as f32
+        } else {
+            0.0
+        };
+
+        Frame::new()
+            .fill(Color32::from_rgb(238, 250, 242))
+            .stroke(Stroke::new(1.0, theme::WORKSHOP_GREEN))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::same(8))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("整机完工进度：{done} / {total} 件 ({:.1}%)", ratio * 100.0))
+                        .size(12.5)
+                        .strong()
+                        .color(Color32::from_rgb(16, 122, 54)),
+                );
+                ui.add(egui::ProgressBar::new(ratio).fill(theme::WORKSHOP_GREEN));
+                if tab.doc.work_mode != WorkMode::Workshop
+                    && ui.button("切换 3D 视口至车间变绿看板模式").clicked()
+                {
+                    toggle_mode = true;
+                }
+            });
+
+        ui.add_space(8.0);
+        if let Some(sel_id) = tab.selected_node {
+            let cur = tab
+                .doc
+                .find_main(sel_id)
+                .map(|m| (m.name.clone(), m.mfg.clone()))
+                .or_else(|| tab.doc.find_attachment(sel_id).map(|a| (a.name.clone(), a.mfg.clone())));
+
+            if let Some((name, mfg)) = cur {
+                ui.label(
+                    RichText::new(format!("当前报工构件：{name}"))
+                        .size(12.0)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                ui.add_space(4.0);
+                let mut stage = mfg.stage;
+                for st in MfgStage::ALL {
+                    if ui.radio_value(&mut stage, st, st.label()).clicked() {
+                        stage_cmd = Some((sel_id, st));
+                    }
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 28.0],
+                        egui::Button::new(
+                            RichText::new("✓ 确认本构件完工（3D 变翠绿）")
+                                .size(12.0)
+                                .color(Color32::WHITE),
+                        )
+                        .fill(theme::WORKSHOP_GREEN),
+                    )
+                    .clicked()
+                {
+                    stage_cmd = Some((sel_id, MfgStage::Completed));
+                }
+                ui.add_space(6.0);
+                Grid::new("mfg_meta_grid").num_columns(2).striped(true).show(ui, |ui| {
+                    prop_row(ui, "负责班组", if mfg.operator.is_empty() { "待派工" } else { &mfg.operator });
+                    prop_row(ui, "炉批号追溯", if mfg.heat_no.is_empty() { "待录入" } else { &mfg.heat_no });
+                    prop_row(ui, "检验备注", if mfg.remark.is_empty() { "无" } else { &mfg.remark });
+                });
+            }
+        } else {
+            ui.label(
+                RichText::new("请在左侧元件树或 3D 视口单击任意零部件进行扫码/报工登记")
+                    .size(11.5)
+                    .color(theme::TEXT_MUTED),
+            );
+        }
+    }
+
+    if toggle_mode {
+        app.engine.dispatch(EngineCommand::SetWorkMode {
+            mode: WorkMode::Workshop,
+        });
+    }
+    if let Some((id, stage)) = stage_cmd {
+        app.engine.dispatch(EngineCommand::SetMfgStage { node_id: id, stage });
+    }
+}
+
+/// 3D 审图批注 + SolidCraft 命名检查点快照
+fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let mut cmds = Vec::new();
+    ui.label(
+        RichText::new("命名检查点快照（SolidCraft Checkpoint）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut app.checkpoint_draft)
+                .desired_width(ui.available_width() - 78.0),
+        );
+        if ui.button("存快照").clicked() && !app.checkpoint_draft.trim().is_empty() {
+            cmds.push(EngineCommand::SaveCheckpoint {
+                label: app.checkpoint_draft.trim().to_string(),
+            });
+        }
+    });
+    if let Some(tab) = app.engine.current() {
+        for (idx, cp) in tab.doc.checkpoints.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("★ {}", cp.label)).size(11.5));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("恢复").clicked() {
+                        cmds.push(EngineCommand::RestoreCheckpoint { index: idx });
+                    }
+                });
+            });
+        }
+        if tab.doc.checkpoints.is_empty() {
+            ui.label(
+                RichText::new("暂无快照，改方案前可随时一键留档对比")
+                    .size(11.0)
+                    .color(theme::TEXT_MUTED),
+            );
+        }
+    }
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("三维审图批注便签（对齐 GHPV View / SolidCraft Note）")
+            .size(12.0)
+            .strong()
+            .color(theme::TEXT_PRIMARY),
+    );
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut app.note_draft)
+                .hint_text("输入校核意见或工艺要求...")
+                .desired_width(ui.available_width() - 56.0),
+        );
+        if ui.button("添加").clicked() && !app.note_draft.trim().is_empty() {
+            let target = app.engine.current().and_then(|t| t.selected_node);
+            cmds.push(EngineCommand::AddReviewNote {
+                target_node: target,
+                author: "设计师".to_string(),
+                content: app.note_draft.trim().to_string(),
+            });
+            app.note_draft.clear();
+        }
+    });
+    ui.add_space(4.0);
+    if let Some(tab) = app.engine.current() {
+        for note in &tab.doc.notes {
+            Frame::new()
+                .fill(if note.resolved {
+                    Color32::from_rgb(242, 249, 244)
+                } else {
+                    Color32::from_rgb(255, 251, 240)
+                })
+                .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&note.author).size(11.0).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button(if note.resolved { "已销项" } else { "待处理" })
+                                .clicked()
+                            {
+                                cmds.push(EngineCommand::ToggleNoteResolved { note_id: note.id });
+                            }
+                        });
+                    });
+                    ui.label(RichText::new(&note.content).size(11.5).color(theme::TEXT_SECONDARY));
+                });
+            ui.add_space(3.0);
+        }
+    }
+
+    for c in cmds {
+        app.engine.dispatch(c);
+    }
+}

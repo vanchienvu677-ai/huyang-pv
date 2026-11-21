@@ -1,0 +1,18 @@
+[package]
+name = "pv-engine"
+description = "L4 中央引擎与统一命令注册表（借鉴 SolidCraft Everything is a Command，支撑多文档/Undo-Redo/检查点/未来MCP）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-geom = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }

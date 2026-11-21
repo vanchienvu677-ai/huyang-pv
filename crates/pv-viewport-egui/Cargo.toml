@@ -1,0 +1,20 @@
+[package]
+name = "pv-viewport-egui"
+description = "L5 egui 3D 视口画布桥接：高惠原版鼠标手势、可点击 3D 中文 ViewCube、管口浮标与两点测量标注"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-geom = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+pv-viewport-gpu = { workspace = true }
+pv-ui-kit = { workspace = true }
+glam = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "pv-ui-kit"
+description = "L5 共享 UI Kit：严格 1:1 GHPV V2.1 亮色浅蓝视觉系统、矢量工业图标与三段式工程示意图（零业务依赖）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+egui = { workspace = true }

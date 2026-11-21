@@ -1,0 +1,168 @@
+//! HuyangPV 工作区工程守卫工具（借鉴 SolidCraft `cargo xtask layers` 模式）
+//!
+//! 用法：
+//! - `cargo run -p xtask -- layers`：校验 L0 → L5 严格单向依赖与无头服务端纯净性
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// 定义严格分层级别（数值越小越底层）
+fn crate_layer(name: &str) -> Option<u8> {
+    match name {
+        "pv-geom" | "pv-standards" => Some(0),
+        "pv-model" | "pv-lining" => Some(1),
+        "pv-kernel" | "pv-calc" => Some(2),
+        "pv-viewport" | "pv-storage" | "pv-fab-quote" | "pv-export" => Some(3),
+        "pv-engine" => Some(4),
+        "pv-ui-kit" | "pv-viewport-gpu" | "pv-viewport-egui" | "pv-desktop" | "pv-server"
+        | "pv-cli" => Some(5),
+        _ => None,
+    }
+}
+
+/// 禁止 L0~L4 核心引擎与无头服务端依赖的桌面 GUI/GPU 外部库
+const FORBIDDEN_HEADLESS_DEPS: &[&str] = &["egui", "eframe", "egui-wgpu", "wgpu", "winit", "rfd"];
+
+/// 解析某个 Cargo.toml 的 `[dependencies]` 键名
+fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), String> {
+    let text = fs::read_to_string(manifest_path)
+        .map_err(|e| format!("无法读取 {}: {e}", manifest_path.display()))?;
+    let mut pkg_name = String::new();
+    let mut deps = Vec::new();
+    let mut section = String::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line.trim_matches(&['[', ']'][..]).trim().to_string();
+            continue;
+        }
+        if section == "package"
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "name"
+        {
+            pkg_name = v.trim().trim_matches('"').to_string();
+        }
+        if section == "dependencies"
+            && let Some((k, _)) = line.split_once('=')
+        {
+            deps.push(k.trim().to_string());
+        }
+    }
+
+    if pkg_name.is_empty() {
+        return Err(format!("清单缺少 package.name: {}", manifest_path.display()));
+    }
+    Ok((pkg_name, deps))
+}
+
+/// 收集工作区所有 crate 清单
+fn collect_manifests(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut result = Vec::new();
+    for dir in ["crates", "apps"] {
+        let base = root.join(dir);
+        if !base.exists() {
+            continue;
+        }
+        let entries = fs::read_dir(&base)
+            .map_err(|e| format!("无法读取目录 {}: {e}", base.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("遍历目录失败: {e}"))?;
+            let cargo_toml = entry.path().join("Cargo.toml");
+            if cargo_toml.is_file() {
+                result.push(cargo_toml);
+            }
+        }
+    }
+    result.sort();
+    Ok(result)
+}
+
+/// 执行 L0 → L5 架构分层与无头纯净性检查
+fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
+    let manifests = collect_manifests(root).map_err(|e| vec![e])?;
+    let mut violations = Vec::new();
+    let mut graph: BTreeMap<String, (u8, Vec<String>)> = BTreeMap::new();
+
+    for path in manifests {
+        let (name, deps) = match parse_dependencies(&path) {
+            Ok(v) => v,
+            Err(e) => {
+                violations.push(e);
+                continue;
+            }
+        };
+        let Some(layer) = crate_layer(&name) else {
+            violations.push(format!("未注册分层的 crate: {name} ({})", path.display()));
+            continue;
+        };
+
+        for dep in &deps {
+            // 规则 1：L0~L4 核心引擎严禁引入桌面 GUI / GPU 依赖，保障 Linux 服务器无头编译
+            if layer <= 4 && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
+                violations.push(format!(
+                    "[无头纯净违反] L{layer} crate `{name}` 禁止依赖桌面/GPU 库 `{dep}`"
+                ));
+            }
+            // 规则 2：pv-ui-kit 必须保持零业务引擎依赖（SolidCraft Shared UI Kit 原则）
+            if name == "pv-ui-kit" && dep.starts_with("pv-") && dep != "pv-geom" {
+                violations.push(format!(
+                    "[共享UI隔离违反] `pv-ui-kit` 禁止依赖业务 crate `{dep}`"
+                ));
+            }
+            // 规则 3：严格单向分层（L0→L5 逐层依赖，仅 L5 允许非共享 UI 的桌面/GPU crate 同层协作）
+            if let Some(dep_layer) = crate_layer(dep) {
+                let allowed_same_layer = layer == 5 && name != "pv-ui-kit";
+                if dep_layer > layer || (dep_layer == layer && !allowed_same_layer) {
+                    violations.push(format!(
+                        "[跨层依赖违反] L{layer} `{name}` 不允许依赖 L{dep_layer} `{dep}`"
+                    ));
+                }
+            }
+        }
+        graph.insert(name, (layer, deps));
+    }
+
+    if violations.is_empty() {
+        println!("✅ HuyangPV L0→L5 分层依赖门禁全部通过（共检查 {} 个 crate）：", graph.len());
+        for (name, (layer, deps)) in &graph {
+            let internal: Vec<&String> = deps.iter().filter(|d| d.starts_with("pv-")).collect();
+            println!("   - L{layer} {name:<18} -> {:?}", internal);
+        }
+        Ok(())
+    } else {
+        Err(violations)
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+
+    match cmd {
+        "layers" => match run_layers_check(root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(errs) => {
+                eprintln!("❌ 发现 {} 处架构分层违规：", errs.len());
+                for err in errs {
+                    eprintln!("   • {err}");
+                }
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            println!("HuyangPV 工作区工具用法:");
+            println!("  cargo run -p xtask -- layers   校验 L0→L5 架构分层与服务器端无头边界");
+            ExitCode::SUCCESS
+        }
+    }
+}

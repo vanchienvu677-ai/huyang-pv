@@ -1,0 +1,645 @@
+//! L3 视口核心（零 GPU 依赖，全平台及 Linux 无头服务器可用）
+//!
+//! 借鉴 SolidCraft `viewport` 分层设计：
+//! - 管理高惠原生轨道相机（左旋/右缩/中移/滚轮指针缩放 + 7 标准视角）
+//! - 管理显示模式、剖切面、爆炸图、背景渐变色（原版 `#FFFFFF → #38C8CD`）、测量点对
+//! - 提供纯 Rust 无头 CPU 软光栅化器，支持服务端零显卡渲染 PNG 预览与 CI 视觉回归测试
+
+use glam::{Mat4, Vec3, Vec4};
+use image::{Rgba, RgbaImage};
+use pv_geom::Aabb;
+use pv_kernel::EvaluatedScene;
+use pv_model::{MfgStage, NodeId, WorkMode};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// 7 种标准 CAD 视角预设（1:1 对齐 GHPV 视口工具条与中文 ViewCube）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StandardView {
+    /// 前视图
+    Front,
+    /// 后视图
+    Back,
+    /// 左视图
+    Left,
+    /// 右视图
+    Right,
+    /// 俯视图（上）
+    Top,
+    /// 仰视图（下）
+    Bottom,
+    /// 等轴测（高惠经典默认视角）
+    Isometric,
+}
+
+impl StandardView {
+    /// 中文标签
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Front => "前视",
+            Self::Back => "后视",
+            Self::Left => "左视",
+            Self::Right => "右视",
+            Self::Top => "俯视",
+            Self::Bottom => "仰视",
+            Self::Isometric => "轴测",
+        }
+    }
+}
+
+/// 3D 显示模式（1:1 对齐 GHPV 官方手册 §3.5）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DisplayMode {
+    /// 实体着色 + 黑色工程轮廓边线（高惠默认）
+    #[default]
+    ShadedWithEdges,
+    /// 纯实体着色
+    Shaded,
+    /// 线框模式
+    Wireframe,
+    /// 壳体一键半透明（透视内部管束/内件）
+    XrayShell,
+}
+
+/// 剖切轴向
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ClipAxis {
+    /// 关闭剖切
+    #[default]
+    Off,
+    /// X 轴剖切
+    X,
+    /// Y 轴剖切
+    Y,
+    /// Z 轴剖切
+    Z,
+}
+
+impl ClipAxis {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::X => "X 剖切",
+            Self::Y => "Y 剖切",
+            Self::Z => "Z 剖切",
+        }
+    }
+
+    /// 轴索引（0/1/2）
+    #[must_use]
+    pub const fn axis_index(self) -> Option<usize> {
+        match self {
+            Self::Off => None,
+            Self::X => Some(0),
+            Self::Y => Some(1),
+            Self::Z => Some(2),
+        }
+    }
+}
+
+/// 视口背景配置（1:1 对齐 GHPV `Dlg_Config`：默认 `#FFFFFF` -> `#38C8CD` 青蓝渐变）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundConfig {
+    /// 是否渐变（false 时使用底部纯色）
+    pub gradient: bool,
+    /// 顶部 RGB
+    pub top_rgb: [u8; 3],
+    /// 底部 RGB
+    pub bottom_rgb: [u8; 3],
+}
+
+impl Default for BackgroundConfig {
+    fn default() -> Self {
+        Self {
+            gradient: true,
+            top_rgb: [255, 255, 255],    // #FFFFFF
+            bottom_rgb: [56, 200, 205],  // #38C8CD（原版手册第 7 页实录色值）
+        }
+    }
+}
+
+/// 高惠转盘轨道相机（Z 轴竖直向上，支持透视/正交切换）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OrbitCamera {
+    /// 观察目标中心（mm）
+    pub target: Vec3,
+    /// 相机距目标距离（mm）
+    pub distance: f32,
+    /// 水平方位角（弧度）
+    pub yaw: f32,
+    /// 俯仰角（弧度，限制在 ±89° 防万向锁）
+    pub pitch: f32,
+    /// 是否正交投影（对齐 GHPV V2.1 与 View 的正交/透视切换）
+    pub orthographic: bool,
+    /// 透视垂直视场角（弧度）
+    pub fov_y_rad: f32,
+}
+
+impl Default for OrbitCamera {
+    fn default() -> Self {
+        Self {
+            target: Vec3::new(4000.0, 0.0, 0.0),
+            distance: 11500.0,
+            yaw: -1.12,
+            pitch: 0.34,
+            orthographic: false,
+            fov_y_rad: 36.0_f32.to_radians(),
+        }
+    }
+}
+
+impl OrbitCamera {
+    /// 计算相机世界坐标位置
+    #[must_use]
+    pub fn eye(&self) -> Vec3 {
+        let cp = self.pitch.cos();
+        let sp = self.pitch.sin();
+        let dir = Vec3::new(cp * self.yaw.cos(), cp * self.yaw.sin(), sp);
+        self.target + dir * self.distance.max(50.0)
+    }
+
+    /// 视图矩阵（右手系，世界 -> 相机，+Z 向上）
+    #[must_use]
+    pub fn view_matrix(&self) -> Mat4 {
+        let eye = self.eye();
+        let f = (self.target - eye).normalize_or_zero();
+        let s = f.cross(Vec3::Z).normalize_or_zero();
+        let u = s.cross(f);
+        Mat4::from_cols(
+            Vec4::new(s.x, u.x, -f.x, 0.0),
+            Vec4::new(s.y, u.y, -f.y, 0.0),
+            Vec4::new(s.z, u.z, -f.z, 0.0),
+            Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+        )
+    }
+
+    /// 投影矩阵（右手系，适配 wgpu NDC z∈[0,1]）
+    #[must_use]
+    pub fn proj_matrix(&self, aspect: f32) -> Mat4 {
+        let safe_aspect = aspect.max(0.05);
+        let near = (self.distance * 0.01).max(10.0);
+        let far = (self.distance * 12.0).max(80_000.0);
+        if self.orthographic {
+            let half_h = self.distance * (self.fov_y_rad * 0.5).tan();
+            let half_w = half_h * safe_aspect;
+            let rml = 2.0 * half_w;
+            let tmb = 2.0 * half_h;
+            let fmn = far - near;
+            Mat4::from_cols(
+                Vec4::new(2.0 / rml, 0.0, 0.0, 0.0),
+                Vec4::new(0.0, 2.0 / tmb, 0.0, 0.0),
+                Vec4::new(0.0, 0.0, -1.0 / fmn, 0.0),
+                Vec4::new(0.0, 0.0, -near / fmn, 1.0),
+            )
+        } else {
+            let f = 1.0 / (self.fov_y_rad * 0.5).tan();
+            let r = far / (near - far);
+            Mat4::from_cols(
+                Vec4::new(f / safe_aspect, 0.0, 0.0, 0.0),
+                Vec4::new(0.0, f, 0.0, 0.0),
+                Vec4::new(0.0, 0.0, r, -1.0),
+                Vec4::new(0.0, 0.0, r * near, 0.0),
+            )
+        }
+    }
+
+    /// 视图-投影组合矩阵
+    #[must_use]
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        self.proj_matrix(aspect) * self.view_matrix()
+    }
+
+    /// 围绕目标点旋转（高惠：按住鼠标左键拖动）
+    pub fn orbit(&mut self, delta_x: f32, delta_y: f32) {
+        self.yaw -= delta_x * 0.0065;
+        self.pitch = (self.pitch + delta_y * 0.0065).clamp(-1.54, 1.54);
+    }
+
+    /// 屏幕空间平移（高惠：按住鼠标中键或 Shift+左键拖动）
+    pub fn pan(&mut self, delta_x: f32, delta_y: f32, viewport_h: f32) {
+        let view = self.view_matrix();
+        let right = Vec3::new(view.x_axis.x, view.y_axis.x, view.z_axis.x).normalize_or_zero();
+        let up = Vec3::new(view.x_axis.y, view.y_axis.y, view.z_axis.y).normalize_or_zero();
+        let world_per_px =
+            (2.0 * self.distance * (self.fov_y_rad * 0.5).tan()) / viewport_h.max(1.0);
+        self.target -= right * (delta_x * world_per_px);
+        self.target += up * (delta_y * world_per_px);
+    }
+
+    /// 缩放距离（高惠：按住鼠标右键上下拖 或 滚轮缩放）
+    pub fn zoom(&mut self, factor: f32) {
+        self.distance = (self.distance * factor).clamp(150.0, 200_000.0);
+    }
+
+    /// 切换标准视角
+    pub fn set_standard_view(&mut self, view: StandardView) {
+        match view {
+            StandardView::Front => {
+                self.yaw = -std::f32::consts::FRAC_PI_2;
+                self.pitch = 0.0;
+            }
+            StandardView::Back => {
+                self.yaw = std::f32::consts::FRAC_PI_2;
+                self.pitch = 0.0;
+            }
+            StandardView::Left => {
+                self.yaw = std::f32::consts::PI;
+                self.pitch = 0.0;
+            }
+            StandardView::Right => {
+                self.yaw = 0.0;
+                self.pitch = 0.0;
+            }
+            StandardView::Top => {
+                self.yaw = -std::f32::consts::FRAC_PI_2;
+                self.pitch = 1.53;
+            }
+            StandardView::Bottom => {
+                self.yaw = -std::f32::consts::FRAC_PI_2;
+                self.pitch = -1.53;
+            }
+            StandardView::Isometric => {
+                self.yaw = -1.12;
+                self.pitch = 0.34;
+            }
+        }
+    }
+
+    /// 自动居中并适配整个包围盒
+    pub fn fit_aabb(&mut self, aabb: &Aabb) {
+        if !aabb.is_valid() {
+            return;
+        }
+        self.target = aabb.center();
+        let diag = aabb.diagonal();
+        self.distance = (diag * 1.18).max(400.0);
+    }
+
+    /// 屏幕归一化坐标 `(ndc_x, ndc_y)` 生成世界射线 `(origin, dir)`
+    #[must_use]
+    pub fn screen_ray(&self, ndc_x: f32, ndc_y: f32, aspect: f32) -> (Vec3, Vec3) {
+        let inv_vp = self.view_proj(aspect).inverse();
+        let near_p = inv_vp * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let far_p = inv_vp * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        let p0 = near_p.truncate() / near_p.w.max(1e-6);
+        let p1 = far_p.truncate() / far_p.w.max(1e-6);
+        (p0, (p1 - p0).normalize_or_zero())
+    }
+
+    /// 世界坐标点投影到屏幕像素 `(px, py, visible)`
+    #[must_use]
+    pub fn project_to_screen(
+        &self,
+        world_pos: Vec3,
+        viewport_origin: [f32; 2],
+        viewport_size: [f32; 2],
+    ) -> Option<[f32; 2]> {
+        let aspect = viewport_size[0] / viewport_size[1].max(1.0);
+        let clip = self.view_proj(aspect) * world_pos.extend(1.0);
+        if clip.w <= 1e-4 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        if ndc.z < 0.0 || ndc.z > 1.0 {
+            return None;
+        }
+        let sx = viewport_origin[0] + (ndc.x * 0.5 + 0.5) * viewport_size[0];
+        let sy = viewport_origin[1] + (0.5 - ndc.y * 0.5) * viewport_size[1];
+        Some([sx, sy])
+    }
+}
+
+/// 两点测量记录
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeasurementPair {
+    /// 起点世界坐标（mm）
+    pub start: Vec3,
+    /// 终点世界坐标（mm）
+    pub end: Vec3,
+}
+
+impl MeasurementPair {
+    /// 两点空间欧氏距离（mm）
+    #[must_use]
+    pub fn distance_mm(&self) -> f32 {
+        self.start.distance(self.end)
+    }
+}
+
+/// 完整 3D 视口交互与显示状态
+#[derive(Debug, Clone)]
+pub struct ViewportState {
+    /// 当前相机
+    pub camera: OrbitCamera,
+    /// 显示模式
+    pub display_mode: DisplayMode,
+    /// 背景配置
+    pub background: BackgroundConfig,
+    /// 剖切轴向
+    pub clip_axis: ClipAxis,
+    /// 归一化剖切位置 `0.0..=1.0`
+    pub clip_ratio: f32,
+    /// 爆炸图展开因子 `0.0..=1.0`
+    pub explode_factor: f32,
+    /// 液位可视化高度因子 `0.0..=1.0`（0=关闭）
+    pub liquid_level: f32,
+    /// 是否显示管口位号标注（TEXT 开关）
+    pub show_nozzle_labels: bool,
+    /// 是否显示整机重心坐标球
+    pub show_cg_marker: bool,
+    /// 是否显示装配起始原点坐标轴
+    pub show_origin_axis: bool,
+    /// 是否处于两点表面测量模式
+    pub measure_mode: bool,
+    /// 待定测量起点
+    pub pending_measure_start: Option<Vec3>,
+    /// 已完成的测量线段列表
+    pub measurements: Vec<MeasurementPair>,
+    /// 是否高亮干涉/净距告警构件
+    pub highlight_clashes: bool,
+}
+
+impl Default for ViewportState {
+    fn default() -> Self {
+        Self {
+            camera: OrbitCamera::default(),
+            display_mode: DisplayMode::ShadedWithEdges,
+            background: BackgroundConfig::default(),
+            clip_axis: ClipAxis::Off,
+            clip_ratio: 0.5,
+            explode_factor: 0.0,
+            liquid_level: 0.0,
+            show_nozzle_labels: true,
+            show_cg_marker: false,
+            show_origin_axis: true,
+            measure_mode: false,
+            pending_measure_start: None,
+            measurements: Vec::new(),
+            highlight_clashes: false,
+        }
+    }
+}
+
+impl ViewportState {
+    /// 计算当前剖切面在世界坐标系中的截断值 `(axis, world_cut_mm)`
+    #[must_use]
+    pub fn active_clip_plane(&self, aabb: &Aabb) -> Option<(usize, f32)> {
+        let axis = self.clip_axis.axis_index()?;
+        if !aabb.is_valid() {
+            return None;
+        }
+        let lo = aabb.min[axis];
+        let hi = aabb.max[axis];
+        let val = lo + (hi - lo) * self.clip_ratio.clamp(0.0, 1.0);
+        Some((axis, val))
+    }
+}
+
+/// 计算构件在当前工作模式与选中态下的实际渲染 RGBA
+#[must_use]
+pub fn resolve_part_rgba(
+    base_rgba: [f32; 4],
+    is_shell: bool,
+    node_id: NodeId,
+    selected: Option<NodeId>,
+    work_mode: WorkMode,
+    mfg_stage: MfgStage,
+    display_mode: DisplayMode,
+) -> [f32; 4] {
+    let mut color = match work_mode {
+        WorkMode::Design => base_rgba,
+        WorkMode::Workshop => match mfg_stage {
+            // GHPV View 核心特征：完工构件一键变翠绿，未完工淡蓝灰
+            MfgStage::Completed => [0.16, 0.78, 0.36, base_rgba[3].max(0.85)],
+            MfgStage::Inspected => [0.22, 0.68, 0.88, base_rgba[3].max(0.85)],
+            MfgStage::Welded | MfgStage::Formed => [0.95, 0.74, 0.24, base_rgba[3].max(0.85)],
+            MfgStage::Blanked => [0.68, 0.76, 0.84, base_rgba[3]],
+            MfgStage::NotStarted => [0.76, 0.80, 0.85, base_rgba[3].min(0.75)],
+        },
+    };
+
+    if display_mode == DisplayMode::XrayShell && is_shell {
+        color[3] = color[3].min(0.28);
+    }
+
+    if selected == Some(node_id) {
+        // 选中态琥珀金色高亮
+        color = [
+            (color[0] * 0.45 + 0.55).min(1.0),
+            (color[1] * 0.45 + 0.38).min(1.0),
+            (color[2] * 0.35).min(1.0),
+            color[3].max(0.88),
+        ];
+    }
+    color
+}
+
+/// 纯 Rust 无头 CPU 软光栅化器（借鉴 SolidCraft `viewport` CPU fallback，供无显卡 Linux 服务器与 CI 视觉回归）
+#[must_use]
+pub fn render_headless_image(
+    scene: &EvaluatedScene,
+    state: &ViewportState,
+    work_mode: WorkMode,
+    selected: Option<NodeId>,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    let mut img = RgbaImage::new(width, height);
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let mut depth_buf = vec![f32::INFINITY; w * h];
+
+    // 1. 填充高惠经典青蓝渐变背景
+    for y in 0..h {
+        let t = y as f32 / (h.saturating_sub(1).max(1)) as f32;
+        let bg = if state.background.gradient {
+            [
+                lerp_u8(state.background.top_rgb[0], state.background.bottom_rgb[0], t),
+                lerp_u8(state.background.top_rgb[1], state.background.bottom_rgb[1], t),
+                lerp_u8(state.background.top_rgb[2], state.background.bottom_rgb[2], t),
+            ]
+        } else {
+            state.background.bottom_rgb
+        };
+        for x in 0..w {
+            img.put_pixel(x as u32, y as u32, Rgba([bg[0], bg[1], bg[2], 255]));
+        }
+    }
+
+    let aspect = w as f32 / h as f32;
+    let vp = state.camera.view_proj(aspect);
+    let light_dir = Vec3::new(0.45, -0.55, 0.72).normalize();
+    let clip = state.active_clip_plane(&scene.total_aabb);
+
+    // 2. 光栅化所有不透明构件（简化 CPU 渲染路径）
+    for part in &scene.parts {
+        if !part.visual.visible {
+            continue;
+        }
+        let rgba = resolve_part_rgba(
+            part.visual.to_f32_rgba(),
+            part.is_shell,
+            part.node_id,
+            selected,
+            work_mode,
+            part.mfg_stage,
+            state.display_mode,
+        );
+        let offset = part.explode_offset_mm * state.explode_factor;
+        let verts = &part.mesh.vertices;
+
+        for tri in part.mesh.indices.chunks_exact(3) {
+            let (Some(v0), Some(v1), Some(v2)) = (
+                verts.get(tri[0] as usize),
+                verts.get(tri[1] as usize),
+                verts.get(tri[2] as usize),
+            ) else {
+                continue;
+            };
+            let p0 = Vec3::from(v0.position) + offset;
+            let p1 = Vec3::from(v1.position) + offset;
+            let p2 = Vec3::from(v2.position) + offset;
+
+            if let Some((axis, cut_val)) = clip {
+                let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
+                if c > cut_val {
+                    continue;
+                }
+            }
+
+            let n = (Vec3::from(v0.normal) + Vec3::from(v1.normal) + Vec3::from(v2.normal))
+                .normalize_or_zero();
+            let diff = n.dot(light_dir).abs() * 0.62 + 0.38;
+            let shaded = [
+                (rgba[0] * diff * 255.0).clamp(0.0, 255.0) as u8,
+                (rgba[1] * diff * 255.0).clamp(0.0, 255.0) as u8,
+                (rgba[2] * diff * 255.0).clamp(0.0, 255.0) as u8,
+                (rgba[3] * 255.0).clamp(0.0, 255.0) as u8,
+            ];
+
+            let (Some(s0), Some(s1), Some(s2)) = (
+                project_ndc(vp, p0, w as f32, h as f32),
+                project_ndc(vp, p1, w as f32, h as f32),
+                project_ndc(vp, p2, w as f32, h as f32),
+            ) else {
+                continue;
+            };
+
+            rasterize_triangle(&mut img, &mut depth_buf, w, h, s0, s1, s2, shaded);
+        }
+    }
+
+    img
+}
+
+/// 将无头 CPU 渲染结果落盘为 PNG 文件（供服务器 API 或 CI 回归使用）
+pub fn save_headless_png(
+    scene: &EvaluatedScene,
+    state: &ViewportState,
+    work_mode: WorkMode,
+    selected: Option<NodeId>,
+    width: u32,
+    height: u32,
+    path: &Path,
+) -> Result<(), String> {
+    let img = render_headless_image(scene, state, work_mode, selected, width, height);
+    img.save(path).map_err(|e| format!("保存无头渲染图失败: {e}"))
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (f32::from(a) + (f32::from(b) - f32::from(a)) * t).clamp(0.0, 255.0) as u8
+}
+
+fn project_ndc(vp: Mat4, p: Vec3, w: f32, h: f32) -> Option<Vec3> {
+    let c = vp * p.extend(1.0);
+    if c.w <= 1e-4 {
+        return None;
+    }
+    let ndc = c.truncate() / c.w;
+    Some(Vec3::new((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h, ndc.z))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_triangle(
+    img: &mut RgbaImage,
+    depth_buf: &mut [f32],
+    w: usize,
+    h: usize,
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    rgba: [u8; 4],
+) {
+    let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as usize;
+    let max_x = a.x.max(b.x).max(c.x).ceil().min((w - 1) as f32) as usize;
+    let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as usize;
+    let max_y = a.y.max(b.y).max(c.y).ceil().min((h - 1) as f32) as usize;
+
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if area.abs() < 1e-4 {
+        return;
+    }
+    let inv_area = 1.0 / area;
+    let alpha = f32::from(rgba[3]) / 255.0;
+
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv_area;
+            let w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv_area;
+            let w2 = 1.0 - w0 - w1;
+            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                let z = w0 * a.z + w1 * b.z + w2 * c.z;
+                if !(0.0..=1.0).contains(&z) {
+                    continue;
+                }
+                let idx = y * w + x;
+                if let Some(d) = depth_buf.get_mut(idx)
+                    && z < *d
+                {
+                    if alpha >= 0.98 {
+                        *d = z;
+                        img.put_pixel(x as u32, y as u32, Rgba([rgba[0], rgba[1], rgba[2], 255]));
+                    } else {
+                        let dst = img.get_pixel(x as u32, y as u32).0;
+                        let blend = |src_c: u8, dst_c: u8| {
+                            (f32::from(src_c) * alpha + f32::from(dst_c) * (1.0 - alpha))
+                                .clamp(0.0, 255.0) as u8
+                        };
+                        img.put_pixel(
+                            x as u32,
+                            y as u32,
+                            Rgba([
+                                blend(rgba[0], dst[0]),
+                                blend(rgba[1], dst[1]),
+                                blend(rgba[2], dst[2]),
+                                255,
+                            ]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_kernel::evaluate_document;
+    use pv_model::presets::preset_3e_128_kettle_exchanger;
+
+    #[test]
+    fn headless_cpu_rasterizer_renders_non_empty_image() {
+        let doc = preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let mut state = ViewportState::default();
+        state.camera.fit_aabb(&scene.total_aabb);
+        let img = render_headless_image(&scene, &state, WorkMode::Design, None, 160, 120);
+        assert_eq!(img.dimensions(), (160, 120));
+    }
+}

@@ -1,0 +1,116 @@
+//! 严格 1:1 GHPV V2.1 亮色浅蓝工业主题与跨平台中文字体注入
+
+use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use std::fs;
+use std::sync::Arc;
+
+/// 顶部菜单栏/面板浅灰底
+pub const SURFACE_TOP: Color32 = Color32::from_rgb(245, 247, 250);
+/// Ribbon 主面板洁白底
+pub const SURFACE_WHITE: Color32 = Color32::from_rgb(255, 255, 255);
+/// 树与属性栏微灰标题底
+pub const SURFACE_SUBHEADER: Color32 = Color32::from_rgb(238, 243, 249);
+/// 细工业边框色
+pub const BORDER_LIGHT: Color32 = Color32::from_rgb(212, 220, 230);
+/// 按钮悬停填充（淡天蓝）
+pub const HOVER_FILL: Color32 = Color32::from_rgb(232, 243, 255);
+/// 按钮悬停边框
+pub const HOVER_BORDER: Color32 = Color32::from_rgb(144, 194, 244);
+/// 选中/激活淡蓝底
+pub const ACCENT_FILL: Color32 = Color32::from_rgb(214, 235, 255);
+/// 高惠主品牌工业蓝
+pub const ACCENT_BLUE: Color32 = Color32::from_rgb(24, 128, 218);
+/// 深蓝强调字色
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(14, 88, 162);
+/// 高惠标志青蓝（图标主色）
+pub const GH_TEAL: Color32 = Color32::from_rgb(22, 164, 186);
+/// 车间完工翠绿（GHPV View 报工完成）
+pub const WORKSHOP_GREEN: Color32 = Color32::from_rgb(32, 178, 86);
+/// 主文字色
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(30, 41, 59);
+/// 次文字色
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(71, 85, 105);
+/// 弱提示色
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(122, 136, 154);
+
+/// 应用 1:1 GHPV 亮色浅蓝主题并加载系统中文字体
+pub fn apply_ghpv_light_theme(ctx: &Context) {
+    install_cjk_fonts(ctx);
+
+    let mut visuals = Visuals::light();
+    visuals.panel_fill = SURFACE_WHITE;
+    visuals.window_fill = SURFACE_WHITE;
+    visuals.extreme_bg_color = Color32::from_rgb(250, 252, 255);
+    visuals.faint_bg_color = Color32::from_rgb(244, 247, 251);
+    visuals.window_stroke = Stroke::new(1.0, BORDER_LIGHT);
+    visuals.window_corner_radius = CornerRadius::same(6);
+    visuals.selection.bg_fill = ACCENT_FILL;
+    visuals.selection.stroke = Stroke::new(1.0, ACCENT_BLUE);
+
+    visuals.widgets.noninteractive.bg_fill = SURFACE_TOP;
+    visuals.widgets.noninteractive.weak_bg_fill = SURFACE_TOP;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_LIGHT);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(246, 249, 252);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(246, 249, 252);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_LIGHT);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(3);
+
+    visuals.widgets.hovered.bg_fill = HOVER_FILL;
+    visuals.widgets.hovered.weak_bg_fill = HOVER_FILL;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, HOVER_BORDER);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, ACCENT_DARK);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(3);
+
+    visuals.widgets.active.bg_fill = ACCENT_FILL;
+    visuals.widgets.active.weak_bg_fill = ACCENT_FILL;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_BLUE);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, ACCENT_DARK);
+
+    ctx.set_theme(egui::Theme::Light);
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
+
+    let mut style = (*ctx.style_of(egui::Theme::Light)).clone();
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = egui::vec2(7.0, 3.0);
+    style.spacing.scroll.bar_width = 7.0;
+    ctx.set_style_of(egui::Theme::Light, style);
+}
+
+/// 跨平台探测并注入系统中文字体（macOS / Windows / Linux），保证中文零乱码
+fn install_cjk_fonts(ctx: &Context) {
+    let candidates = [
+        // macOS 系统高品质中文黑体
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        // Windows 系统字体
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\simhei.ttf",
+        "C:\\Windows\\Fonts\\simsun.ttc",
+        // Linux 常见 CJK 字体
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ];
+
+    for path in candidates {
+        if let Ok(bytes) = fs::read(path) {
+            let mut fonts = FontDefinitions::default();
+            fonts.font_data.insert(
+                "cjk_system".to_string(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
+                fam.insert(0, "cjk_system".to_string());
+            }
+            if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                fam.push("cjk_system".to_string());
+            }
+            ctx.set_fonts(fonts);
+            return;
+        }
+    }
+}

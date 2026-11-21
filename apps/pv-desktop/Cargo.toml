@@ -1,0 +1,23 @@
+[package]
+name = "pv-desktop"
+description = "L5 HuyangPV 1:1 高惠PV (GHPV V2.1 + GHPV View + 湖阳内衬报价) 纯 Rust 原生桌面端"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-geom = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+pv-engine = { workspace = true }
+pv-ui-kit = { workspace = true }
+pv-viewport-gpu = { workspace = true }
+pv-viewport-egui = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+egui-wgpu = { workspace = true }
+serde_json = { workspace = true }

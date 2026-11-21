@@ -1,0 +1,359 @@
+//! 左侧元件树面板（1:1 复刻 GHPV V2.1 `+ 加装配点` / 按名称搜索 / 多级装配树 / 右键菜单）
+
+use crate::HuyangPvApp;
+use egui::{Color32, Frame, Margin, RichText, ScrollArea, Ui};
+use pv_engine::EngineCommand;
+use pv_model::{MfgStage, NodeId, Orientation, WorkMode};
+use pv_ui_kit::theme;
+
+/// 绘制左侧元件树面板
+pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
+    // 面板标题栏
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("元件树 / 模型结构")
+                        .size(12.5)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                if let Some(tab) = app.engine.current() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} 项", tab.doc.total_node_count()))
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                }
+            });
+        });
+
+    // `+ 加装配点` 按钮 + 按名称搜索框（完全对齐 GHPV V2.1 截图）
+    Frame::new()
+        .fill(theme::SURFACE_WHITE)
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                let add_btn = ui.add_sized(
+                    [ui.available_width(), 26.0],
+                    egui::Button::new(
+                        RichText::new("⊕ 加装配点")
+                            .size(12.0)
+                            .color(theme::ACCENT_DARK),
+                    )
+                    .fill(theme::HOVER_FILL),
+                );
+                if add_btn.clicked() {
+                    let count = app
+                        .engine
+                        .current()
+                        .map(|t| t.doc.assemblies.len())
+                        .unwrap_or(0);
+                    app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+                        origin_mm: [0.0, (count as f64) * 2600.0, 0.0],
+                        orientation: Orientation::Horizontal,
+                    });
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.tree_search)
+                            .hint_text("按名称/规格搜索...")
+                            .desired_width(ui.available_width() - 26.0),
+                    );
+                    if !app.tree_search.is_empty() && ui.small_button("×").clicked() {
+                        app.tree_search.clear();
+                    }
+                });
+            });
+        });
+
+    ui.separator();
+
+    // 树状滚动区
+    let mut pending_cmds: Vec<EngineCommand> = Vec::new();
+    let mut pending_select: Option<NodeId> = None;
+    let mut open_edit_node: Option<NodeId> = None;
+    let mut copy_visual_node: Option<NodeId> = None;
+    let mut paste_visual_node: Option<NodeId> = None;
+
+    let query = app.tree_search.trim().to_lowercase();
+    let copied_available = app.engine.copied_visual.is_some();
+
+    ScrollArea::vertical()
+        .id_salt("ghpv_tree_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let Some(tab) = app.engine.current() else {
+                return;
+            };
+            let selected = tab.selected_node;
+            let work_mode = tab.doc.work_mode;
+
+            // 根节点：GHPV Document
+            egui::CollapsingHeader::new(
+                RichText::new(format!("■ HuyangPV Document ({})", tab.doc.meta.equipment_tag))
+                    .size(12.0)
+                    .strong()
+                    .color(theme::ACCENT_DARK),
+            )
+            .default_open(true)
+            .show(ui, |ui| {
+                for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
+                    let ap_title = ap.display_title();
+                    egui::CollapsingHeader::new(
+                        RichText::new(format!("◈ {ap_title}"))
+                            .size(12.0)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .id_salt(("ap", ap.id))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for mc in &ap.main_chain {
+                            let mc_matches = query.is_empty()
+                                || mc.name.to_lowercase().contains(&query)
+                                || mc.kind.spec_description().to_lowercase().contains(&query)
+                                || mc.attachments.iter().any(|a| {
+                                    a.name.to_lowercase().contains(&query)
+                                        || a.kind.spec_description().to_lowercase().contains(&query)
+                                });
+                            if !mc_matches {
+                                continue;
+                            }
+
+                            let is_sel = selected == Some(mc.id);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                // 颜色小方块（车间模式下完工呈绿点）
+                                let swatch = if work_mode == WorkMode::Workshop
+                                    && mc.mfg.stage == MfgStage::Completed
+                                {
+                                    theme::WORKSHOP_GREEN
+                                } else {
+                                    Color32::from_rgb(mc.visual.r, mc.visual.g, mc.visual.b)
+                                };
+                                let (sw_r, _) =
+                                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                ui.painter().rect_filled(sw_r, 2.0, swatch);
+
+                                // 眼睛显隐切换
+                                let eye_txt = if mc.visual.visible { "●" } else { "○" };
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(eye_txt).size(10.5).color(if mc.visual.visible {
+                                                theme::ACCENT_BLUE
+                                            } else {
+                                                theme::TEXT_MUTED
+                                            }),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("显示/隐藏该构件")
+                                    .clicked()
+                                {
+                                    let mut vis = mc.visual;
+                                    vis.visible = !vis.visible;
+                                    pending_cmds.push(EngineCommand::SetPartVisual {
+                                        node_id: mc.id,
+                                        visual: vis,
+                                    });
+                                }
+
+                                let resp = ui.selectable_label(
+                                    is_sel,
+                                    RichText::new(&mc.name).size(12.0).color(if mc.visual.visible {
+                                        theme::TEXT_PRIMARY
+                                    } else {
+                                        theme::TEXT_MUTED
+                                    }),
+                                );
+                                if resp.clicked() {
+                                    pending_select = Some(mc.id);
+                                }
+                                if resp.double_clicked() {
+                                    pending_select = Some(mc.id);
+                                    open_edit_node = Some(mc.id);
+                                }
+                                resp.context_menu(|ui| {
+                                    if ui.button("编辑详细参数...").clicked() {
+                                        pending_select = Some(mc.id);
+                                        open_edit_node = Some(mc.id);
+                                        ui.close();
+                                    }
+                                    if matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. })
+                                        && ui.button("翻转封头朝向").clicked()
+                                    {
+                                        pending_cmds.push(EngineCommand::FlipEllipticalHead {
+                                            node_id: mc.id,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui.button("隔离仅显示此构件").clicked() {
+                                        pending_cmds.push(EngineCommand::IsolatePart {
+                                            node_id: mc.id,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui.button("复制外观颜色 (格式刷)").clicked() {
+                                        copy_visual_node = Some(mc.id);
+                                        ui.close();
+                                    }
+                                    if copied_available && ui.button("粘贴外观颜色").clicked() {
+                                        paste_visual_node = Some(mc.id);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("标记制造完工（变绿）").clicked() {
+                                        pending_cmds.push(EngineCommand::SetMfgStage {
+                                            node_id: mc.id,
+                                            stage: MfgStage::Completed,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui.button("删除该构件").clicked() {
+                                        pending_cmds.push(EngineCommand::DeleteNode {
+                                            node_id: mc.id,
+                                        });
+                                        ui.close();
+                                    }
+                                });
+                            });
+
+                            // 挂载在此主构件下的附属件缩进列表
+                            if !mc.attachments.is_empty() {
+                                ui.indent(("mc_att", mc.id), |ui| {
+                                    for att in &mc.attachments {
+                                        if !query.is_empty()
+                                            && !att.name.to_lowercase().contains(&query)
+                                            && !att
+                                                .kind
+                                                .spec_description()
+                                                .to_lowercase()
+                                                .contains(&query)
+                                        {
+                                            continue;
+                                        }
+                                        let att_sel = selected == Some(att.id);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let swatch = if work_mode == WorkMode::Workshop
+                                                && att.mfg.stage == MfgStage::Completed
+                                            {
+                                                theme::WORKSHOP_GREEN
+                                            } else {
+                                                Color32::from_rgb(att.visual.r, att.visual.g, att.visual.b)
+                                            };
+                                            let (sw_r, _) = ui.allocate_exact_size(
+                                                egui::vec2(8.0, 8.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(sw_r.center(), 4.0, swatch);
+
+                                            let eye = if att.visual.visible { "●" } else { "○" };
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(RichText::new(eye).size(10.0).color(
+                                                        if att.visual.visible {
+                                                            theme::GH_TEAL
+                                                        } else {
+                                                            theme::TEXT_MUTED
+                                                        },
+                                                    ))
+                                                    .frame(false),
+                                                )
+                                                .clicked()
+                                            {
+                                                let mut vis = att.visual;
+                                                vis.visible = !vis.visible;
+                                                pending_cmds.push(EngineCommand::SetPartVisual {
+                                                    node_id: att.id,
+                                                    visual: vis,
+                                                });
+                                            }
+
+                                            let aresp = ui.selectable_label(
+                                                att_sel,
+                                                RichText::new(&att.name).size(11.5).color(
+                                                    if att.visual.visible {
+                                                        theme::TEXT_SECONDARY
+                                                    } else {
+                                                        theme::TEXT_MUTED
+                                                    },
+                                                ),
+                                            );
+                                            if aresp.clicked() {
+                                                pending_select = Some(att.id);
+                                            }
+                                            aresp.context_menu(|ui| {
+                                                if ui.button("隔离显示").clicked() {
+                                                    pending_cmds.push(EngineCommand::IsolatePart {
+                                                        node_id: att.id,
+                                                    });
+                                                    ui.close();
+                                                }
+                                                if ui.button("标记制造完工（变绿）").clicked() {
+                                                    pending_cmds.push(EngineCommand::SetMfgStage {
+                                                        node_id: att.id,
+                                                        stage: MfgStage::Completed,
+                                                    });
+                                                    ui.close();
+                                                }
+                                                if ui.button("删除附属件").clicked() {
+                                                    pending_cmds.push(EngineCommand::DeleteNode {
+                                                        node_id: att.id,
+                                                    });
+                                                    ui.close();
+                                                }
+                                            });
+                                        });
+                                    }
+                                });
+                            }
+                        }
+
+                        if ap.main_chain.is_empty() {
+                            ui.label(
+                                RichText::new("（空装配点，点上方主构件开始搭积木）")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        }
+                        let _ = ap_idx;
+                    });
+                }
+            });
+        });
+
+    // 执行本帧收集的树操作命令
+    if let Some(id) = pending_select
+        && let Some(tab) = app.engine.current_mut()
+    {
+        tab.selected_node = Some(id);
+    }
+    if let Some(id) = copy_visual_node
+        && let Some(vis) = app.engine.current().and_then(|t| t.doc.get_visual(id))
+    {
+        app.engine.copied_visual = Some(vis);
+        app.engine.status_message = "已吸取选中构件颜色与透明度（外观格式刷）".to_string();
+    }
+    if let Some(id) = paste_visual_node
+        && let Some(vis) = app.engine.copied_visual
+    {
+        pending_cmds.push(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: vis,
+        });
+    }
+    for cmd in pending_cmds {
+        app.engine.dispatch(cmd);
+    }
+    if open_edit_node.is_some() {
+        app.open_edit_dialog_for_selected();
+    }
+}

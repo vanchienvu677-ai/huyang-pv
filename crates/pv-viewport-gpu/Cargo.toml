@@ -1,0 +1,20 @@
+[package]
+name = "pv-viewport-gpu"
+description = "L5 原生 wgpu 3D CAD 硬件渲染管线（青蓝渐变、实体+黑色工程硬边、GPU Instancing 万管、X/Y/Z 实时剖切）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-geom = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+glam = { workspace = true }
+bytemuck = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+wgpu = { workspace = true }

@@ -1,0 +1,410 @@
+//! 纯矢量工业 CAD 图标引擎（高辨识度青蓝/深蓝工程风格，Retina 屏无损锐利）
+
+use crate::theme;
+use egui::{Color32, CornerRadius, Painter, Rect, Stroke, Vec2, pos2};
+
+/// 全软件矢量图标枚举（覆盖 9 大 Ribbon 与视口工具条）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CadIcon {
+    // 文件与通用
+    NewDoc,
+    OpenDoc,
+    SaveDoc,
+    Undo,
+    Redo,
+    Delete,
+    Refresh,
+    CommandSearch,
+    Checkpoint,
+    FormatBrush,
+    Settings,
+    // 主构件
+    TechTable,
+    Cylinder,
+    EllipticalHead,
+    SphereHead,
+    Cone,
+    EquipmentFlange,
+    Gasket,
+    Tubesheet,
+    Skirt,
+    Lining,
+    // 附属件
+    Nozzle,
+    Manhole,
+    Saddle,
+    SupportLug,
+    StiffeningRing,
+    TubeBundle,
+    LadderPlatform,
+    Silo,
+    StorageTank,
+    SpherePetal,
+    SphereColumn,
+    PreWeld,
+    CalcTool,
+    // 视口与检验
+    ZoomFit,
+    ViewCube,
+    Shaded,
+    Wireframe,
+    Xray,
+    Clip,
+    Explode,
+    Measure,
+    NozzleText,
+    CenterMass,
+    ClashCheck,
+    EyeAll,
+    AutoColor,
+    // 输出与业务
+    ExportStep,
+    ExportDxf,
+    BomExcel,
+    QuotePrice,
+    WorkshopMode,
+    CappCard,
+    FeaMesh,
+    ServerSync,
+}
+
+/// 用 `egui::Painter` 绘制高保真工业矢量图标
+pub fn paint_icon(painter: &Painter, rect: Rect, icon: CadIcon, dimmed: bool) {
+    let teal = if dimmed {
+        Color32::from_rgb(165, 190, 200)
+    } else {
+        theme::GH_TEAL
+    };
+    let blue = if dimmed {
+        Color32::from_rgb(155, 172, 192)
+    } else {
+        theme::ACCENT_BLUE
+    };
+    let dark = if dimmed {
+        Color32::from_rgb(138, 150, 165)
+    } else {
+        Color32::from_rgb(35, 62, 92)
+    };
+    let warm = if dimmed {
+        Color32::from_rgb(190, 178, 165)
+    } else {
+        Color32::from_rgb(232, 134, 42)
+    };
+    let green = if dimmed {
+        Color32::from_rgb(162, 192, 172)
+    } else {
+        theme::WORKSHOP_GREEN
+    };
+    let stroke = Stroke::new(1.3, dark);
+    let c = rect.center();
+    let w = rect.width();
+    let h = rect.height();
+
+    match icon {
+        CadIcon::Cylinder => {
+            let body = Rect::from_center_size(c, Vec2::new(w * 0.62, h * 0.72));
+            painter.rect_filled(body, CornerRadius::same(3), teal);
+            painter.rect_stroke(body, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            let top = Rect::from_center_size(pos2(c.x, body.top() + 3.0), Vec2::new(w * 0.62, 6.0));
+            painter.rect_filled(top, CornerRadius::same(3), Color32::from_rgb(152, 224, 236));
+            painter.rect_stroke(top, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+        }
+        CadIcon::EllipticalHead => {
+            let dome = Rect::from_center_size(pos2(c.x, c.y + 1.0), Vec2::new(w * 0.82, h * 0.48));
+            painter.rect_filled(dome, CornerRadius::same(10), teal);
+            painter.rect_stroke(dome, CornerRadius::same(10), stroke, egui::StrokeKind::Inside);
+            painter.line_segment(
+                [pos2(dome.left() + 2.0, dome.bottom() - 2.0), pos2(dome.right() - 2.0, dome.bottom() - 2.0)],
+                Stroke::new(1.5, dark),
+            );
+        }
+        CadIcon::SphereHead | CadIcon::SpherePetal => {
+            let r = w.min(h) * 0.42;
+            painter.circle_filled(c, r, teal);
+            painter.circle_stroke(c, r, stroke);
+            // 球罐经纬分瓣线（1:1 对齐 V2.1 截图的球壳板图标）
+            painter.line_segment([pos2(c.x - r, c.y), pos2(c.x + r, c.y)], Stroke::new(1.0, Color32::WHITE));
+            painter.line_segment([pos2(c.x, c.y - r), pos2(c.x, c.y + r)], Stroke::new(1.0, Color32::WHITE));
+            painter.circle_stroke(c, r * 0.55, Stroke::new(0.9, Color32::from_rgba_unmultiplied(255, 255, 255, 190)));
+        }
+        CadIcon::Cone => {
+            let pts = vec![
+                pos2(c.x - w * 0.20, rect.top() + 3.0),
+                pos2(c.x + w * 0.20, rect.top() + 3.0),
+                pos2(c.x + w * 0.42, rect.bottom() - 3.0),
+                pos2(c.x - w * 0.42, rect.bottom() - 3.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, teal, stroke));
+        }
+        CadIcon::EquipmentFlange | CadIcon::Gasket => {
+            let r_out = w.min(h) * 0.42;
+            let r_in = r_out * 0.50;
+            painter.circle_filled(c, r_out, if icon == CadIcon::Gasket { warm } else { blue });
+            painter.circle_stroke(c, r_out, stroke);
+            painter.circle_filled(c, r_in, Color32::WHITE);
+            painter.circle_stroke(c, r_in, stroke);
+            if icon == CadIcon::EquipmentFlange {
+                for i in 0..8 {
+                    let a = (i as f32 / 8.0) * std::f32::consts::TAU;
+                    let p = pos2(c.x + a.cos() * r_out * 0.76, c.y + a.sin() * r_out * 0.76);
+                    painter.circle_filled(p, 1.3, Color32::WHITE);
+                }
+            }
+        }
+        CadIcon::Tubesheet | CadIcon::TubeBundle => {
+            let r = w.min(h) * 0.42;
+            painter.circle_filled(c, r, if icon == CadIcon::TubeBundle { warm } else { teal });
+            painter.circle_stroke(c, r, stroke);
+            for dx in [-4.5_f32, 0.0, 4.5] {
+                for dy in [-4.5_f32, 0.0, 4.5] {
+                    if dx * dx + dy * dy < (r * 0.72).powi(2) {
+                        painter.circle_filled(pos2(c.x + dx, c.y + dy), 1.4, Color32::WHITE);
+                    }
+                }
+            }
+        }
+        CadIcon::Skirt | CadIcon::Silo => {
+            let top = Rect::from_center_size(pos2(c.x, c.y - 4.0), Vec2::new(w * 0.56, h * 0.42));
+            painter.rect_filled(top, CornerRadius::same(2), blue);
+            painter.rect_stroke(top, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            let leg = vec![
+                pos2(top.left(), top.bottom()),
+                pos2(top.right(), top.bottom()),
+                pos2(c.x + w * 0.36, rect.bottom() - 2.0),
+                pos2(c.x - w * 0.36, rect.bottom() - 2.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(leg, teal, stroke));
+        }
+        CadIcon::Lining => {
+            let outer = rect.shrink(3.0);
+            painter.rect_filled(outer, CornerRadius::same(4), blue);
+            painter.rect_stroke(outer, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+            let inner = outer.shrink(4.0);
+            painter.rect_filled(inner, CornerRadius::same(2), Color32::from_rgb(245, 212, 66));
+            painter.rect_stroke(inner, CornerRadius::same(2), Stroke::new(1.0, dark), egui::StrokeKind::Inside);
+        }
+        CadIcon::Nozzle | CadIcon::Manhole => {
+            let neck = Rect::from_center_size(pos2(c.x, c.y + 2.0), Vec2::new(w * 0.36, h * 0.54));
+            painter.rect_filled(neck, CornerRadius::same(1), teal);
+            painter.rect_stroke(neck, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            let flg = Rect::from_center_size(pos2(c.x, rect.top() + 5.5), Vec2::new(w * 0.72, 5.5));
+            painter.rect_filled(flg, CornerRadius::same(2), if icon == CadIcon::Manhole { warm } else { blue });
+            painter.rect_stroke(flg, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+        }
+        CadIcon::Saddle => {
+            let base = Rect::from_min_max(pos2(rect.left() + 2.0, rect.bottom() - 6.0), pos2(rect.right() - 2.0, rect.bottom() - 2.0));
+            painter.rect_filled(base, CornerRadius::same(1), dark);
+            let body = Rect::from_min_max(pos2(rect.left() + 4.0, c.y - 2.0), pos2(rect.right() - 4.0, rect.bottom() - 6.0));
+            painter.rect_filled(body, CornerRadius::same(1), teal);
+            painter.rect_stroke(body, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(pos2(c.x, c.y - 5.0), w * 0.25, Color32::WHITE);
+            painter.circle_stroke(pos2(c.x, c.y - 5.0), w * 0.25, stroke);
+        }
+        CadIcon::SupportLug | CadIcon::PreWeld => {
+            let base = Rect::from_center_size(pos2(c.x, rect.bottom() - 5.0), Vec2::new(w * 0.72, 5.0));
+            painter.rect_filled(base, CornerRadius::same(1), blue);
+            let web = Rect::from_center_size(pos2(c.x, c.y - 1.0), Vec2::new(w * 0.34, h * 0.52));
+            painter.rect_filled(web, CornerRadius::same(1), teal);
+            painter.rect_stroke(web, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        }
+        CadIcon::StiffeningRing => {
+            let r = w.min(h) * 0.40;
+            painter.circle_stroke(c, r, Stroke::new(4.2, warm));
+            painter.circle_stroke(c, r + 2.0, Stroke::new(0.9, dark));
+        }
+        CadIcon::LadderPlatform => {
+            // 竖向爬梯与环形平台弧
+            let x1 = c.x - 4.0;
+            let x2 = c.x + 4.0;
+            painter.line_segment([pos2(x1, rect.top() + 3.0), pos2(x1, rect.bottom() - 3.0)], Stroke::new(1.8, blue));
+            painter.line_segment([pos2(x2, rect.top() + 3.0), pos2(x2, rect.bottom() - 3.0)], Stroke::new(1.8, blue));
+            for i in 0..4 {
+                let y = rect.top() + 6.0 + i as f32 * 5.0;
+                painter.line_segment([pos2(x1, y), pos2(x2, y)], Stroke::new(1.2, teal));
+            }
+            painter.line_segment([pos2(rect.left() + 2.0, rect.top() + 6.0), pos2(rect.right() - 2.0, rect.top() + 6.0)], Stroke::new(2.0, dark));
+        }
+        CadIcon::StorageTank => {
+            let body = Rect::from_min_max(pos2(rect.left() + 3.0, c.y - 3.0), pos2(rect.right() - 3.0, rect.bottom() - 3.0));
+            painter.rect_filled(body, CornerRadius::same(1), teal);
+            painter.rect_stroke(body, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            let roof = vec![
+                pos2(rect.left() + 2.0, c.y - 3.0),
+                pos2(c.x, rect.top() + 3.0),
+                pos2(rect.right() - 2.0, c.y - 3.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(roof, blue, stroke));
+        }
+        CadIcon::SphereColumn => {
+            for dx in [-6.0_f32, 0.0, 6.0] {
+                painter.line_segment(
+                    [pos2(c.x + dx, rect.top() + 4.0), pos2(c.x + dx, rect.bottom() - 3.0)],
+                    Stroke::new(2.0, blue),
+                );
+            }
+            painter.line_segment(
+                [pos2(rect.left() + 3.0, rect.top() + 8.0), pos2(rect.right() - 3.0, rect.top() + 8.0)],
+                Stroke::new(1.5, teal),
+            );
+        }
+        CadIcon::CalcTool | CadIcon::TechTable | CadIcon::CappCard => {
+            let card = rect.shrink(3.0);
+            painter.rect_filled(card, CornerRadius::same(2), Color32::WHITE);
+            painter.rect_stroke(card, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            let hdr = Rect::from_min_max(card.min, pos2(card.right(), card.top() + 5.5));
+            painter.rect_filled(hdr, CornerRadius::same(1), blue);
+            for i in 1..=3 {
+                let y = card.top() + 5.0 + i as f32 * 4.5;
+                if y < card.bottom() - 1.5 {
+                    painter.line_segment([pos2(card.left() + 3.0, y), pos2(card.right() - 3.0, y)], Stroke::new(1.0, teal));
+                }
+            }
+        }
+        CadIcon::ExportStep | CadIcon::ViewCube | CadIcon::Shaded => {
+            let s = w.min(h) * 0.34;
+            let top = vec![
+                pos2(c.x, c.y - s),
+                pos2(c.x + s * 0.9, c.y - s * 0.45),
+                pos2(c.x, c.y + s * 0.1),
+                pos2(c.x - s * 0.9, c.y - s * 0.45),
+            ];
+            let left = vec![
+                pos2(c.x - s * 0.9, c.y - s * 0.45),
+                pos2(c.x, c.y + s * 0.1),
+                pos2(c.x, c.y + s),
+                pos2(c.x - s * 0.9, c.y + s * 0.45),
+            ];
+            let right = vec![
+                pos2(c.x + s * 0.9, c.y - s * 0.45),
+                pos2(c.x + s * 0.9, c.y + s * 0.45),
+                pos2(c.x, c.y + s),
+                pos2(c.x, c.y + s * 0.1),
+            ];
+            painter.add(egui::Shape::convex_polygon(top, Color32::from_rgb(165, 218, 250), stroke));
+            painter.add(egui::Shape::convex_polygon(left, blue, stroke));
+            painter.add(egui::Shape::convex_polygon(right, teal, stroke));
+        }
+        CadIcon::Wireframe => {
+            let r = rect.shrink(4.0);
+            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.4, blue), egui::StrokeKind::Inside);
+            painter.line_segment([r.left_top(), r.right_bottom()], Stroke::new(1.0, teal));
+            painter.line_segment([r.right_top(), r.left_bottom()], Stroke::new(1.0, teal));
+        }
+        CadIcon::Xray => {
+            let r = rect.shrink(4.0);
+            painter.rect_filled(r, CornerRadius::same(3), Color32::from_rgba_unmultiplied(45, 165, 220, 90));
+            painter.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.3, blue), egui::StrokeKind::Inside);
+            painter.circle_filled(c, 3.5, warm);
+        }
+        CadIcon::Clip => {
+            let r = rect.shrink(4.0);
+            let left = Rect::from_min_max(r.min, pos2(c.x, r.bottom()));
+            painter.rect_filled(left, CornerRadius::same(1), teal);
+            painter.rect_stroke(r, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.line_segment([pos2(c.x, rect.top() + 1.0), pos2(c.x, rect.bottom() - 1.0)], Stroke::new(2.0, Color32::from_rgb(220, 56, 62)));
+        }
+        CadIcon::Explode => {
+            for (dx, dy, col) in [(-5.0, -4.0, blue), (5.0, -4.0, teal), (0.0, 5.0, warm)] {
+                let b = Rect::from_center_size(pos2(c.x + dx, c.y + dy), Vec2::splat(7.0));
+                painter.rect_filled(b, CornerRadius::same(1), col);
+                painter.rect_stroke(b, CornerRadius::same(1), Stroke::new(0.9, dark), egui::StrokeKind::Inside);
+            }
+        }
+        CadIcon::Measure => {
+            painter.line_segment([pos2(rect.left() + 3.0, rect.bottom() - 4.0), pos2(rect.right() - 3.0, rect.top() + 4.0)], Stroke::new(2.0, blue));
+            painter.circle_filled(pos2(rect.left() + 3.0, rect.bottom() - 4.0), 2.5, warm);
+            painter.circle_filled(pos2(rect.right() - 3.0, rect.top() + 4.0), 2.5, warm);
+        }
+        CadIcon::NozzleText => {
+            painter.text(c, egui::Align2::CENTER_CENTER, "T", egui::FontId::proportional(rect.height() * 0.78), blue);
+        }
+        CadIcon::CenterMass => {
+            let r = w.min(h) * 0.36;
+            painter.circle_stroke(c, r, Stroke::new(1.5, dark));
+            painter.circle_filled(c, r * 0.45, warm);
+            painter.line_segment([pos2(c.x - r - 2.0, c.y), pos2(c.x + r + 2.0, c.y)], Stroke::new(1.1, dark));
+            painter.line_segment([pos2(c.x, c.y - r - 2.0), pos2(c.x, c.y + r + 2.0)], Stroke::new(1.1, dark));
+        }
+        CadIcon::ClashCheck => {
+            painter.circle_stroke(pos2(c.x - 3.5, c.y), w * 0.25, Stroke::new(1.6, blue));
+            painter.circle_stroke(pos2(c.x + 3.5, c.y), w * 0.25, Stroke::new(1.6, Color32::from_rgb(220, 56, 56)));
+        }
+        CadIcon::ExportDxf => {
+            let pts = vec![pos2(c.x, rect.top() + 3.0), pos2(rect.right() - 3.0, rect.bottom() - 3.0), pos2(rect.left() + 3.0, rect.bottom() - 3.0)];
+            painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(212, 56, 52), stroke));
+        }
+        CadIcon::BomExcel => {
+            let r = rect.shrink(3.0);
+            painter.rect_filled(r, CornerRadius::same(2), green);
+            painter.text(c, egui::Align2::CENTER_CENTER, "X", egui::FontId::proportional(rect.height() * 0.62), Color32::WHITE);
+        }
+        CadIcon::QuotePrice => {
+            let r = w.min(h) * 0.42;
+            painter.circle_filled(c, r, warm);
+            painter.text(c, egui::Align2::CENTER_CENTER, "¥", egui::FontId::proportional(rect.height() * 0.62), Color32::WHITE);
+        }
+        CadIcon::WorkshopMode => {
+            let r = rect.shrink(3.0);
+            painter.rect_filled(r, CornerRadius::same(4), green);
+            painter.text(c, egui::Align2::CENTER_CENTER, "产", egui::FontId::proportional(rect.height() * 0.56), Color32::WHITE);
+        }
+        CadIcon::ZoomFit => {
+            let r = rect.shrink(4.0);
+            let s = Stroke::new(1.6, blue);
+            let k = 5.0;
+            painter.line_segment([r.left_top(), pos2(r.left() + k, r.top())], s);
+            painter.line_segment([r.left_top(), pos2(r.left(), r.top() + k)], s);
+            painter.line_segment([r.right_top(), pos2(r.right() - k, r.top())], s);
+            painter.line_segment([r.right_top(), pos2(r.right(), r.top() + k)], s);
+            painter.line_segment([r.left_bottom(), pos2(r.left() + k, r.bottom())], s);
+            painter.line_segment([r.left_bottom(), pos2(r.left(), r.bottom() - k)], s);
+            painter.line_segment([r.right_bottom(), pos2(r.right() - k, r.bottom())], s);
+            painter.line_segment([r.right_bottom(), pos2(r.right(), r.bottom() - k)], s);
+        }
+        CadIcon::EyeAll => {
+            let r = rect.shrink(3.0);
+            painter.circle_stroke(c, r.height() * 0.34, Stroke::new(1.5, blue));
+            painter.circle_filled(c, 2.5, dark);
+        }
+        CadIcon::AutoColor | CadIcon::FormatBrush => {
+            painter.circle_filled(pos2(c.x - 4.0, c.y - 3.0), 4.0, Color32::from_rgb(225, 78, 128));
+            painter.circle_filled(pos2(c.x + 4.0, c.y - 2.0), 4.0, green);
+            painter.circle_filled(pos2(c.x, c.y + 4.0), 4.0, blue);
+        }
+        CadIcon::NewDoc | CadIcon::OpenDoc | CadIcon::SaveDoc => {
+            let r = rect.shrink(4.0);
+            painter.rect_filled(r, CornerRadius::same(2), if icon == CadIcon::SaveDoc { blue } else { Color32::WHITE });
+            painter.rect_stroke(r, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            if icon == CadIcon::SaveDoc {
+                let top = Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 1.0), pos2(r.right() - 3.0, c.y));
+                painter.rect_filled(top, CornerRadius::same(1), Color32::WHITE);
+            }
+        }
+        CadIcon::Undo | CadIcon::Redo => {
+            let dir = if icon == CadIcon::Undo { -1.0_f32 } else { 1.0_f32 };
+            let s = Stroke::new(1.8, blue);
+            painter.line_segment([pos2(c.x - 6.0 * dir, c.y), pos2(c.x + 6.0 * dir, c.y)], s);
+            painter.line_segment([pos2(c.x + 6.0 * dir, c.y), pos2(c.x + 2.0 * dir, c.y - 4.0)], s);
+            painter.line_segment([pos2(c.x + 6.0 * dir, c.y), pos2(c.x + 2.0 * dir, c.y + 4.0)], s);
+        }
+        CadIcon::Delete => {
+            let s = Stroke::new(1.8, Color32::from_rgb(212, 62, 62));
+            let r = rect.shrink(6.0);
+            painter.line_segment([r.left_top(), r.right_bottom()], s);
+            painter.line_segment([r.right_top(), r.left_bottom()], s);
+        }
+        CadIcon::Refresh | CadIcon::CommandSearch | CadIcon::Checkpoint | CadIcon::Settings | CadIcon::FeaMesh | CadIcon::ServerSync => {
+            let r = w.min(h) * 0.36;
+            painter.circle_stroke(c, r, Stroke::new(1.8, blue));
+            let glyph = match icon {
+                CadIcon::CommandSearch => "S",
+                CadIcon::Checkpoint => "★",
+                CadIcon::FeaMesh => "F",
+                CadIcon::ServerSync => "云",
+                CadIcon::Settings => "⚙",
+                _ => "↻",
+            };
+            painter.text(c, egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(rect.height() * 0.48), dark);
+        }
+    }
+}

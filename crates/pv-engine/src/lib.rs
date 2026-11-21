@@ -1,0 +1,901 @@
+//! L4 中央引擎与统一命令注册表（Everything is a Command）
+//!
+//! 所有来自 GUI Ribbon、三段式弹窗、左侧树右键、命令面板 (`S`) 及未来 CLI/MCP/Server 的操作
+//! 均通过 `EngineCommand` 进入单一事务通道，自动获得无限步 Undo/Redo、检查点与日志审计。
+
+use pv_kernel::{EvaluatedScene, evaluate_document};
+use pv_model::{
+    AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+    MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, PvDocument, ReviewNote,
+    WorkMode, presets,
+};
+use pv_viewport::{DisplayMode, StandardView, ViewportState};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// 9 大 GHPV V2.1 Ribbon 主页签
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum RibbonTab {
+    /// 开始
+    Start,
+    /// 主构件
+    #[default]
+    MainParts,
+    /// 附属件
+    Attachments,
+    /// 换热器
+    HeatExchanger,
+    /// 梯子平台
+    LadderPlatform,
+    /// 料仓
+    Silo,
+    /// 储罐
+    StorageTank,
+    /// 球罐
+    SphericalTank,
+    /// 输出
+    Export,
+}
+
+impl RibbonTab {
+    /// 全部 9 大页签（严格 1:1 复刻 GHPV V2.1 截图顺序）
+    pub const ALL: [Self; 9] = [
+        Self::Start,
+        Self::MainParts,
+        Self::Attachments,
+        Self::HeatExchanger,
+        Self::LadderPlatform,
+        Self::Silo,
+        Self::StorageTank,
+        Self::SphericalTank,
+        Self::Export,
+    ];
+
+    /// 中文页签名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Start => "开始",
+            Self::MainParts => "主构件",
+            Self::Attachments => "附属件",
+            Self::HeatExchanger => "换热器",
+            Self::LadderPlatform => "梯子平台",
+            Self::Silo => "料仓",
+            Self::StorageTank => "储罐",
+            Self::SphericalTank => "球罐",
+            Self::Export => "输出",
+        }
+    }
+}
+
+/// 命令注册表条目（驱动 SolidCraft 式按 `S` 命令搜索面板与未来 MCP `list_commands`）
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RegisteredCommand {
+    /// 规范命令 ID（如 `model.add_cylinder`）
+    pub id: &'static str,
+    /// 中文标题
+    pub title: &'static str,
+    /// 所属分组
+    pub category: &'static str,
+    /// 快捷键提示
+    pub shortcut: &'static str,
+    /// 简短说明
+    pub description: &'static str,
+}
+
+/// 统一引擎动作（序列化兼容，为 CLI/MCP/Server 预留直通通道）
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub enum EngineCommand {
+    /// 新建空白文档
+    NewEmptyDocument,
+    /// 加载预置设备文档
+    OpenPreset {
+        /// 模板键：`3e128` / `v1101` / `sphere`
+        key: String,
+    },
+    /// 新增装配点（+ 加装配点）
+    AddAssemblyPoint {
+        /// 原点偏移（mm）
+        origin_mm: [f64; 3],
+        /// 姿态
+        orientation: Orientation,
+    },
+    /// 切换装配点立/卧姿态
+    ToggleOrientation {
+        /// 装配点索引
+        assembly_index: usize,
+    },
+    /// 向指定装配点末尾顺接主构件
+    AppendMainComponent {
+        /// 装配点索引
+        assembly_index: usize,
+        /// 构件名称
+        name: String,
+        /// 材料牌号
+        material: String,
+        /// 主构件参数
+        kind: MainComponentKind,
+        /// 视觉样式
+        visual: PartVisual,
+    },
+    /// 更新已有主构件参数
+    UpdateMainComponent {
+        /// 目标节点 ID
+        node_id: NodeId,
+        /// 名称
+        name: String,
+        /// 材料
+        material: String,
+        /// 更新后的参数
+        kind: MainComponentKind,
+    },
+    /// 向父主构件寄生挂载附属件
+    AttachToMain {
+        /// 父主构件节点 ID
+        parent_main_id: NodeId,
+        /// 名称/位号
+        name: String,
+        /// 材料
+        material: String,
+        /// 附属件参数
+        kind: AttachmentKind,
+        /// 视觉样式
+        visual: PartVisual,
+    },
+    /// 删除节点
+    DeleteNode {
+        /// 节点 ID
+        node_id: NodeId,
+    },
+    /// 翻转椭圆封头朝向
+    FlipEllipticalHead {
+        /// 节点 ID
+        node_id: NodeId,
+    },
+    /// 更新构件显隐/配色/透明度
+    SetPartVisual {
+        /// 节点 ID
+        node_id: NodeId,
+        /// 新视觉配置
+        visual: PartVisual,
+    },
+    /// 更新构件制造报工阶段（GHPV View 完工变绿）
+    SetMfgStage {
+        /// 节点 ID
+        node_id: NodeId,
+        /// 新工序状态
+        stage: MfgStage,
+    },
+    /// 切换工作模式（设计 ↔ 智能车间制造）
+    SetWorkMode {
+        /// 目标工作模式
+        mode: WorkMode,
+    },
+    /// 更新湖阳特种防腐内衬配方
+    UpdateLining {
+        /// 新内衬配置
+        lining: LiningSpec,
+    },
+    /// 一键切换换热器 20,000 根万管压测模式
+    ToggleStressTubeBundle,
+    /// 添加 3D 审图批注
+    AddReviewNote {
+        /// 关联节点
+        target_node: Option<NodeId>,
+        /// 作者
+        author: String,
+        /// 批注正文
+        content: String,
+    },
+    /// 切换批注销项状态
+    ToggleNoteResolved {
+        /// 批注 ID
+        note_id: u64,
+    },
+    /// 保存命名检查点（SolidCraft `edit.checkpoint`）
+    SaveCheckpoint {
+        /// 快照标签
+        label: String,
+    },
+    /// 恢复指定检查点
+    RestoreCheckpoint {
+        /// 检查点索引
+        index: usize,
+    },
+    /// 全部构件恢复可见
+    ShowAllParts,
+    /// 仅隔离显示指定构件
+    IsolatePart {
+        /// 目标节点 ID
+        node_id: NodeId,
+    },
+    /// 一键随机高亮区分配色（GHPV V1.7 自动设置颜色）
+    AutoAssignColors,
+    /// 撤销
+    Undo,
+    /// 重做
+    Redo,
+}
+
+/// 单个打开的文档会话（文档 + 缓存 3D 场景 + 视口状态 + 独立 Undo/Redo 栈）
+#[derive(Debug, Clone)]
+pub struct DocumentTab {
+    /// 核心设备文档
+    pub doc: PvDocument,
+    /// 已求值的 3D 几何与物理属性缓存（Arc 共享，供视口零拷贝复用）
+    pub scene: Arc<EvaluatedScene>,
+    /// 该文档独立的 3D 视口状态与相机
+    pub viewport: ViewportState,
+    /// 当前选中节点 ID（树 ↔ 3D ↔ 右栏三向联动真源）
+    pub selected_node: Option<NodeId>,
+    /// 撤销栈
+    undo_stack: Vec<PvDocument>,
+    /// 重做栈
+    redo_stack: Vec<PvDocument>,
+}
+
+impl DocumentTab {
+    /// 从 `PvDocument` 创建并求值文档标签页
+    #[must_use]
+    pub fn from_document(doc: PvDocument) -> Self {
+        let scene = Arc::new(evaluate_document(&doc));
+        let mut viewport = ViewportState::default();
+        viewport.camera.fit_aabb(&scene.total_aabb);
+        // 卧式换热器默认用高惠截图经典斜前方轴测角度
+        if doc.title.starts_with("3E-128") {
+            viewport.camera.yaw = -1.16;
+            viewport.camera.pitch = 0.28;
+            viewport.camera.distance *= 0.88;
+        }
+        let first_node = doc
+            .assemblies
+            .first()
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id);
+        Self {
+            doc,
+            scene,
+            viewport,
+            selected_node: first_node,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    /// 重新求值几何与重量统计
+    pub fn rebuild_scene(&mut self) {
+        self.scene = Arc::new(evaluate_document(&self.doc));
+    }
+
+    /// 记录撤销点
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= 64 {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.doc.clone());
+        self.redo_stack.clear();
+    }
+
+    /// 是否可撤销
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// 是否可重做
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+}
+
+/// 全局应用引擎状态（多文档 + 外观刷剪贴板 + 通知流）
+pub struct PvEngine {
+    /// 打开的多文档标签页列表
+    pub tabs: Vec<DocumentTab>,
+    /// 当前激活标签索引
+    pub active_tab: usize,
+    /// 外观格式刷剪贴板（借鉴 SolidCraft `appearance.copy/paste`）
+    pub copied_visual: Option<PartVisual>,
+    /// 最近状态提示文案
+    pub status_message: String,
+    /// 新建未命名文档自增计数
+    untitled_counter: usize,
+}
+
+impl Default for PvEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PvEngine {
+    /// 初始化引擎并预加载 3 套高惠/湖阳经典演示文档（对应多文档标签）
+    #[must_use]
+    pub fn new() -> Self {
+        let tabs = vec![
+            DocumentTab::from_document(presets::preset_3e_128_kettle_exchanger()),
+            DocumentTab::from_document(presets::preset_v1101_vertical_ptfe_tank()),
+            DocumentTab::from_document(presets::preset_spherical_tank()),
+        ];
+        Self {
+            tabs,
+            active_tab: 0,
+            copied_visual: None,
+            status_message:
+                "就绪：左键旋转 | 右键缩放 | 中键/Shift+左键平移 | 滚轮缩放 | 按 S 呼出命令面板"
+                    .to_string(),
+            untitled_counter: 1,
+        }
+    }
+
+    /// 列出全部已注册命令（供命令面板搜索与未来 MCP `list_commands`）
+    #[must_use]
+    pub fn registered_commands() -> &'static [RegisteredCommand] {
+        &[
+            RegisteredCommand {
+                id: "file.new",
+                title: "新建空白压力容器文档",
+                category: "文件",
+                shortcut: "Ctrl+N",
+                description: "新建未命名 .pvdoc 多文档标签页",
+            },
+            RegisteredCommand {
+                id: "model.add_cylinder",
+                title: "添加主构件：筒体",
+                category: "主构件",
+                shortcut: "",
+                description: "打开三段式筒体参数弹窗并顺接至当前装配点",
+            },
+            RegisteredCommand {
+                id: "model.add_elliptical_head",
+                title: "添加主构件：椭圆封头 (GB/T 25198)",
+                category: "主构件",
+                shortcut: "",
+                description: "打开三段式椭圆封头弹窗，实时计算减薄量与最小成形厚度",
+            },
+            RegisteredCommand {
+                id: "model.add_cone",
+                title: "添加主构件：锥壳变径段",
+                category: "主构件",
+                shortcut: "",
+                description: "打开锥壳参数弹窗",
+            },
+            RegisteredCommand {
+                id: "model.add_flange",
+                title: "添加主构件：设备法兰",
+                category: "主构件",
+                shortcut: "",
+                description: "打开设备法兰参数弹窗（自动配螺栓圈）",
+            },
+            RegisteredCommand {
+                id: "attach.add_nozzle",
+                title: "添加附属件：工艺接管 / 人孔",
+                category: "附属件",
+                shortcut: "",
+                description: "挂载至选中主构件，自动生成补强圈与 3D 位号标注",
+            },
+            RegisteredCommand {
+                id: "attach.add_saddle",
+                title: "添加附属件：卧式容器鞍座",
+                category: "附属件",
+                shortcut: "",
+                description: "按 NB/T 47065.1 挂载双腹板筋板鞍座",
+            },
+            RegisteredCommand {
+                id: "hx.stress_20k_tubes",
+                title: "换热器：切换 20,000 根万管 GPU 实例化压测",
+                category: "换热器",
+                shortcut: "",
+                description: "验证高惠级万管 60fps 实例化渲染与抽芯爆炸",
+            },
+            RegisteredCommand {
+                id: "lining.configure",
+                title: "湖阳特种防腐内衬配方设置",
+                category: "内衬/报价",
+                shortcut: "",
+                description: "配置 PTFE/PFA/FEP/PO/衬胶/玻璃鳞片工艺并联动重算报价",
+            },
+            RegisteredCommand {
+                id: "view.fit",
+                title: "视口：缩放适配全机",
+                category: "视图",
+                shortcut: "F",
+                description: "自动调整相机居中显示全部构件",
+            },
+            RegisteredCommand {
+                id: "view.xray",
+                title: "视口：壳体半透明透视开关",
+                category: "视图",
+                shortcut: "X",
+                description: "一键将主壳体切换为半透明观察内部管束/内件",
+            },
+            RegisteredCommand {
+                id: "view.config_bg",
+                title: "设置：视口背景渐变色 (Dlg_Config)",
+                category: "设置",
+                shortcut: "",
+                description: "调整原版青蓝渐变或纯色背景",
+            },
+            RegisteredCommand {
+                id: "mode.toggle_workshop",
+                title: "模式：切换 建模设计 ↔ 智能车间制造看板",
+                category: "GHPV View",
+                shortcut: "W",
+                description: "切换至制造报工模式，完工构件变翠绿并统计完工率",
+            },
+            RegisteredCommand {
+                id: "edit.checkpoint",
+                title: "检查点：保存当前模型命名快照",
+                category: "版本",
+                shortcut: "",
+                description: "借鉴 SolidCraft Checkpoint，随时一键回退对比方案",
+            },
+            RegisteredCommand {
+                id: "edit.undo",
+                title: "编辑：撤销上一步操作",
+                category: "编辑",
+                shortcut: "Ctrl+Z",
+                description: "回退一步命令事务",
+            },
+            RegisteredCommand {
+                id: "edit.redo",
+                title: "编辑：重做操作",
+                category: "编辑",
+                shortcut: "Ctrl+Y",
+                description: "重做已撤销的命令事务",
+            },
+            RegisteredCommand {
+                id: "inspect.clash",
+                title: "检验：3D 干涉与 50mm 净距红线自检",
+                category: "检验",
+                shortcut: "",
+                description: "检查管口与鞍座硬碰撞及安全净距告警",
+            },
+        ]
+    }
+
+    /// 获取当前激活文档标签（不可变）
+    #[must_use]
+    pub fn current(&self) -> Option<&DocumentTab> {
+        self.tabs.get(self.active_tab)
+    }
+
+    /// 获取当前激活文档标签（可变）
+    pub fn current_mut(&mut self) -> Option<&mut DocumentTab> {
+        self.tabs.get_mut(self.active_tab)
+    }
+
+    /// 关闭标签页（至少保留 1 个标签）
+    pub fn close_tab(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len().saturating_sub(1);
+        }
+    }
+
+    /// 快捷切换视角
+    pub fn apply_standard_view(&mut self, view: StandardView) {
+        if let Some(tab) = self.current_mut() {
+            tab.viewport.camera.set_standard_view(view);
+            self.status_message = format!("已切换至「{}」", view.label());
+        }
+    }
+
+    /// 快捷缩放适配全机
+    pub fn fit_current_view(&mut self) {
+        if let Some(tab) = self.current_mut() {
+            let aabb = tab.scene.total_aabb;
+            tab.viewport.camera.fit_aabb(&aabb);
+            self.status_message = "已居中适配整机视口".to_string();
+        }
+    }
+
+    /// 切换壳体半透明
+    pub fn toggle_xray(&mut self) {
+        if let Some(tab) = self.current_mut() {
+            tab.viewport.display_mode = if tab.viewport.display_mode == DisplayMode::XrayShell {
+                DisplayMode::ShadedWithEdges
+            } else {
+                DisplayMode::XrayShell
+            };
+            self.status_message = if tab.viewport.display_mode == DisplayMode::XrayShell {
+                "已开启壳体半透明透视模式".to_string()
+            } else {
+                "已恢复实体边线着色模式".to_string()
+            };
+        }
+    }
+
+    /// 统一命令执行入口
+    pub fn dispatch(&mut self, cmd: EngineCommand) {
+        match cmd {
+            EngineCommand::NewEmptyDocument => {
+                let doc = presets::empty_document(self.untitled_counter);
+                self.untitled_counter += 1;
+                let title = doc.title.clone();
+                self.tabs.push(DocumentTab::from_document(doc));
+                self.active_tab = self.tabs.len().saturating_sub(1);
+                self.status_message = format!("已新建文档「{title}」");
+            }
+            EngineCommand::OpenPreset { key } => {
+                let doc = match key.as_str() {
+                    "3e128" => presets::preset_3e_128_kettle_exchanger(),
+                    "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
+                    _ => presets::preset_spherical_tank(),
+                };
+                let title = doc.title.clone();
+                self.tabs.push(DocumentTab::from_document(doc));
+                self.active_tab = self.tabs.len().saturating_sub(1);
+                self.status_message = format!("已打开模板「{title}」");
+            }
+            EngineCommand::AddAssemblyPoint {
+                origin_mm,
+                orientation,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let id = tab.doc.alloc_id();
+                    let idx = tab.doc.assemblies.len() + 1;
+                    tab.doc.assemblies.push(AssemblyPoint {
+                        id,
+                        name: format!("装配点{idx}"),
+                        origin_mm,
+                        orientation,
+                        main_chain: Vec::new(),
+                    });
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    self.status_message = format!("已新增装配点{idx}");
+                }
+            }
+            EngineCommand::ToggleOrientation { assembly_index } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
+                        ap.orientation = match ap.orientation {
+                            Orientation::Vertical => Orientation::Horizontal,
+                            Orientation::Horizontal => Orientation::Vertical,
+                            Orientation::Tilted { .. } => Orientation::Horizontal,
+                        };
+                        tab.doc.dirty = true;
+                    }
+                    tab.rebuild_scene();
+                    let aabb = tab.scene.total_aabb;
+                    tab.viewport.camera.fit_aabb(&aabb);
+                    self.status_message = "已切换设备立/卧姿态并重算坐标系".to_string();
+                }
+            }
+            EngineCommand::AppendMainComponent {
+                assembly_index,
+                name,
+                material,
+                kind,
+                visual,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let id = tab.doc.alloc_id();
+                    if tab.doc.assemblies.is_empty() {
+                        let ap_id = tab.doc.alloc_id();
+                        tab.doc.assemblies.push(AssemblyPoint {
+                            id: ap_id,
+                            name: "装配点1".to_string(),
+                            origin_mm: [0.0; 3],
+                            orientation: Orientation::Vertical,
+                            main_chain: Vec::new(),
+                        });
+                    }
+                    let target_idx = assembly_index.min(tab.doc.assemblies.len().saturating_sub(1));
+                    if let Some(ap) = tab.doc.assemblies.get_mut(target_idx) {
+                        ap.main_chain.push(MainComponent {
+                            id,
+                            name: name.clone(),
+                            material,
+                            density_kg_m3: 7850.0,
+                            kind,
+                            visual,
+                            mfg: MfgStatus::default(),
+                            attachments: Vec::new(),
+                        });
+                    }
+                    tab.doc.dirty = true;
+                    tab.selected_node = Some(id);
+                    tab.rebuild_scene();
+                    self.status_message = format!("已顺接添加主构件「{name}」");
+                }
+            }
+            EngineCommand::UpdateMainComponent {
+                node_id,
+                name,
+                material,
+                kind,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if let Some(mc) = tab.doc.find_main_mut(node_id) {
+                        mc.name = name.clone();
+                        mc.material = material;
+                        mc.kind = kind;
+                        tab.doc.dirty = true;
+                    }
+                    tab.rebuild_scene();
+                    self.status_message = format!("已更新主构件「{name}」，全链坐标与重量已实时刷新");
+                }
+            }
+            EngineCommand::AttachToMain {
+                parent_main_id,
+                name,
+                material,
+                kind,
+                visual,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let id = tab.doc.alloc_id();
+                    if let Some(mc) = tab.doc.find_main_mut(parent_main_id) {
+                        mc.attachments.push(Attachment {
+                            id,
+                            name: name.clone(),
+                            material,
+                            density_kg_m3: 7850.0,
+                            kind,
+                            visual,
+                            mfg: MfgStatus::default(),
+                        });
+                        tab.doc.dirty = true;
+                        tab.selected_node = Some(id);
+                        tab.rebuild_scene();
+                        self.status_message = format!("已挂载附属件「{name}」");
+                    } else {
+                        self.status_message = "请先在元件树或 3D 视口中选中一个主构件".to_string();
+                    }
+                }
+            }
+            EngineCommand::DeleteNode { node_id } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if tab.doc.delete_node(node_id) {
+                        if tab.selected_node == Some(node_id) {
+                            tab.selected_node = None;
+                        }
+                        tab.rebuild_scene();
+                        self.status_message = "已删除选中构件并更新装配链".to_string();
+                    }
+                }
+            }
+            EngineCommand::FlipEllipticalHead { node_id } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if let Some(mc) = tab.doc.find_main_mut(node_id)
+                        && let MainComponentKind::EllipticalHead { flipped, .. } = &mut mc.kind
+                    {
+                        *flipped = !*flipped;
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = "已翻转椭圆封头朝向".to_string();
+                    }
+                }
+            }
+            EngineCommand::SetPartVisual { node_id, visual } => {
+                if let Some(tab) = self.current_mut() {
+                    if tab.doc.set_visual(node_id, visual) {
+                        tab.rebuild_scene();
+                    }
+                }
+            }
+            EngineCommand::SetMfgStage { node_id, stage } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if tab.doc.set_mfg_stage(node_id, stage) {
+                        tab.rebuild_scene();
+                        self.status_message = format!("已更新报工工序为「{}」", stage.label());
+                    }
+                }
+            }
+            EngineCommand::SetWorkMode { mode } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.doc.work_mode = mode;
+                    self.status_message = match mode {
+                        WorkMode::Design => "已切换至「建模设计模式 (GHPV V2.1)」".to_string(),
+                        WorkMode::Workshop => {
+                            "已切换至「智能车间制造模式 (GHPV View)」：完工构件呈翠绿色".to_string()
+                        }
+                    };
+                }
+            }
+            EngineCommand::UpdateLining { lining } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let mut fixed = lining;
+                    // 严格遵守湖阳工程红线：玻璃鳞片严禁开通过气孔
+                    if fixed.kind == pv_model::LiningKind::GlassFlake {
+                        fixed.vent_hole = false;
+                    }
+                    tab.doc.lining = fixed;
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    self.status_message = format!(
+                        "已更新湖阳防腐内衬为「{}」，重量与估算报价已同步刷新",
+                        tab.doc.lining.kind.label()
+                    );
+                }
+            }
+            EngineCommand::ToggleStressTubeBundle => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let mut toggled = false;
+                    let mut high_density = false;
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            for att in &mut mc.attachments {
+                                if let AttachmentKind::TubeBundle {
+                                    tube_od_mm,
+                                    pitch_mm,
+                                    ..
+                                } = &mut att.kind
+                                {
+                                    if *pitch_mm > 20.0 {
+                                        *tube_od_mm = 7.0;
+                                        *pitch_mm = 8.4; // 约 18,000 ~ 20,000 根！
+                                        high_density = true;
+                                    } else {
+                                        *tube_od_mm = 25.0;
+                                        *pitch_mm = 44.0;
+                                        high_density = false;
+                                    }
+                                    toggled = true;
+                                }
+                            }
+                        }
+                    }
+                    if toggled {
+                        tab.rebuild_scene();
+                        let count = tab.scene.summary.instance_count;
+                        self.status_message = if high_density {
+                            format!("万管 GPU Instancing 压测已开启：当前实例化渲染 {count} 根换热管")
+                        } else {
+                            format!("已恢复标准管束密度：{count} 根换热管")
+                        };
+                    } else {
+                        self.status_message = "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
+                    }
+                }
+            }
+            EngineCommand::AddReviewNote {
+                target_node,
+                author,
+                content,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    let next_id = tab.doc.notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+                    tab.doc.notes.push(ReviewNote {
+                        id: next_id,
+                        target_node,
+                        author,
+                        content,
+                        resolved: false,
+                    });
+                    tab.doc.dirty = true;
+                    self.status_message = "已添加 3D 审图批注".to_string();
+                }
+            }
+            EngineCommand::ToggleNoteResolved { note_id } => {
+                if let Some(tab) = self.current_mut()
+                    && let Some(n) = tab.doc.notes.iter_mut().find(|n| n.id == note_id)
+                {
+                    n.resolved = !n.resolved;
+                    tab.doc.dirty = true;
+                }
+            }
+            EngineCommand::SaveCheckpoint { label } => {
+                if let Some(tab) = self.current_mut()
+                    && let Ok(json) = serde_json::to_string(&tab.doc.assemblies)
+                {
+                    tab.doc.checkpoints.push(NamedCheckpoint {
+                        label: label.clone(),
+                        assemblies_json: json,
+                    });
+                    self.status_message = format!("已保存命名检查点「{label}」");
+                }
+            }
+            EngineCommand::RestoreCheckpoint { index } => {
+                if let Some(tab) = self.current_mut()
+                    && let Some(cp) = tab.doc.checkpoints.get(index).cloned()
+                    && let Ok(restored) = serde_json::from_str::<Vec<AssemblyPoint>>(&cp.assemblies_json)
+                {
+                    tab.push_undo();
+                    tab.doc.assemblies = restored;
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    self.status_message = format!("已恢复至检查点「{}」", cp.label);
+                }
+            }
+            EngineCommand::ShowAllParts => {
+                if let Some(tab) = self.current_mut() {
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            mc.visual.visible = true;
+                            for att in &mut mc.attachments {
+                                att.visual.visible = true;
+                            }
+                        }
+                    }
+                    tab.rebuild_scene();
+                    self.status_message = "已恢复全部构件显示".to_string();
+                }
+            }
+            EngineCommand::IsolatePart { node_id } => {
+                if let Some(tab) = self.current_mut() {
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            mc.visual.visible = mc.id == node_id;
+                            for att in &mut mc.attachments {
+                                att.visual.visible = att.id == node_id;
+                            }
+                        }
+                    }
+                    tab.rebuild_scene();
+                    self.status_message = "已隔离显示选中构件（点击显示全部可恢复）".to_string();
+                }
+            }
+            EngineCommand::AutoAssignColors => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let palette = [
+                        (78, 156, 218),
+                        (226, 74, 152),
+                        (64, 198, 146),
+                        (186, 206, 52),
+                        (156, 86, 214),
+                        (232, 142, 54),
+                        (68, 202, 216),
+                    ];
+                    let mut idx = 0usize;
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            let (r, g, b) = palette[idx % palette.len()];
+                            mc.visual.r = r;
+                            mc.visual.g = g;
+                            mc.visual.b = b;
+                            idx += 1;
+                            for att in &mut mc.attachments {
+                                let (ar, ag, ab) = palette[idx % palette.len()];
+                                att.visual.r = ar;
+                                att.visual.g = ag;
+                                att.visual.b = ab;
+                                idx += 1;
+                            }
+                        }
+                    }
+                    tab.rebuild_scene();
+                    self.status_message = "已一键自动配色全部构件".to_string();
+                }
+            }
+            EngineCommand::Undo => {
+                if let Some(tab) = self.current_mut()
+                    && let Some(prev) = tab.undo_stack.pop()
+                {
+                    tab.redo_stack.push(tab.doc.clone());
+                    tab.doc = prev;
+                    tab.rebuild_scene();
+                    self.status_message = "已撤销上一步操作".to_string();
+                }
+            }
+            EngineCommand::Redo => {
+                if let Some(tab) = self.current_mut()
+                    && let Some(next) = tab.redo_stack.pop()
+                {
+                    tab.undo_stack.push(tab.doc.clone());
+                    tab.doc = next;
+                    tab.rebuild_scene();
+                    self.status_message = "已重做操作".to_string();
+                }
+            }
+        }
+    }
+}

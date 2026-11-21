@@ -1,0 +1,430 @@
+//! L5 egui 3D 视口画布与高惠原版交互控制器
+//!
+//! 1:1 复刻高惠PV操作习惯：
+//! - 按住鼠标左键拖动：围绕设备旋转
+//! - 按住鼠标右键上下拖动：中心缩放
+//! - 按住鼠标中键或 Shift+左键拖动：平移
+//! - 鼠标滚轮：实时缩放
+//! - 单击构件：CPU 射线精确拾取（双向联动左树与右栏）
+//! - 测量模式单击：表面两点精准测距（mm 虚线标注）
+//! - 右上角可点击 3D 中文 ViewCube（前/后/左/右/上/下）+ 左下角 XYZ 三轴坐标
+
+use egui::{Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2};
+use glam::Vec3;
+use pv_kernel::{EvaluatedScene, pick_ray};
+use pv_model::{NodeId, WorkMode};
+use pv_ui_kit::theme;
+use pv_viewport::{MeasurementPair, StandardView, ViewportState};
+use pv_viewport_gpu::CadViewportCallback;
+use std::sync::Arc;
+
+/// 视口本帧产生的交互输出事件
+#[derive(Debug, Default)]
+pub struct ViewportEvents {
+    /// 3D 拾取选中的构件 ID
+    pub picked_node: Option<NodeId>,
+    /// 刚刚完成两点测距的提示文字
+    pub measure_toast: Option<String>,
+    /// 用户点击了中文 ViewCube 的某一个面
+    pub view_cube_clicked: Option<StandardView>,
+}
+
+/// 在 `egui::Ui` 中绘制完整 3D CAD 视口及全部叠层标注
+pub fn show_cad_viewport(
+    ui: &mut Ui,
+    scene: Arc<EvaluatedScene>,
+    vp_state: &mut ViewportState,
+    work_mode: WorkMode,
+    selected: Option<NodeId>,
+    workshop_progress: (usize, usize),
+) -> ViewportEvents {
+    let mut events = ViewportEvents::default();
+    let avail = ui.available_size().max(Vec2::new(240.0, 200.0));
+    let (rect, response) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+
+    // 1. 排定右上角 3D 中文 ViewCube 区域，避免点击 ViewCube 时触发底图射线拾取
+    let cube_rect = Rect::from_min_size(
+        pos2(rect.right() - 104.0, rect.top() + 12.0),
+        Vec2::splat(88.0),
+    );
+    let pointer_in_cube = response
+        .hover_pos()
+        .is_some_and(|p| cube_rect.contains(p));
+
+    // 2. 高惠原版鼠标手势控制（左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放）
+    let shift_down = ui.input(|i| i.modifiers.shift);
+    if !pointer_in_cube {
+        let delta = response.drag_delta();
+        if response.dragged_by(PointerButton::Primary) {
+            if shift_down {
+                vp_state.camera.pan(delta.x, delta.y, rect.height());
+            } else {
+                vp_state.camera.orbit(delta.x, delta.y);
+            }
+        } else if response.dragged_by(PointerButton::Middle) {
+            vp_state.camera.pan(delta.x, delta.y, rect.height());
+        } else if response.dragged_by(PointerButton::Secondary) {
+            // 高惠规范：按住鼠标右键上下拖动进行缩放
+            let zoom_factor = (1.0 + delta.y * 0.006).clamp(0.85, 1.18);
+            vp_state.camera.zoom(zoom_factor);
+        }
+
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.1 {
+                let factor = (1.0 - scroll * 0.0018).clamp(0.72, 1.35);
+                vp_state.camera.zoom(factor);
+            }
+        }
+
+        // 单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取
+        if response.clicked_by(PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
+            let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
+            let aspect = rect.width() / rect.height().max(1.0);
+            let (ray_o, ray_d) = vp_state.camera.screen_ray(ndc_x, ndc_y, aspect);
+            let clip = vp_state.active_clip_plane(&scene.total_aabb);
+            if let Some(hit) = pick_ray(&scene, ray_o, ray_d, vp_state.explode_factor, clip) {
+                if vp_state.measure_mode {
+                    if let Some(start) = vp_state.pending_measure_start.take() {
+                        let pair = MeasurementPair {
+                            start,
+                            end: hit.point_mm,
+                        };
+                        let dist = pair.distance_mm();
+                        if vp_state.measurements.len() >= 6 {
+                            vp_state.measurements.remove(0);
+                        }
+                        vp_state.measurements.push(pair);
+                        events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
+                    } else {
+                        vp_state.pending_measure_start = Some(hit.point_mm);
+                        events.measure_toast = Some("已拾取测量起点，请点击目标表面第二点".to_string());
+                    }
+                } else {
+                    events.picked_node = Some(hit.node_id);
+                }
+            }
+        }
+    }
+
+    // 3. 挂载原生 wgpu 离屏 3D 渲染回调
+    let ppp = ui.ctx().pixels_per_point();
+    let px_w = (rect.width() * ppp).round().max(2.0) as u32;
+    let px_h = (rect.height() * ppp).round().max(2.0) as u32;
+    let cb = egui_wgpu::Callback::new_paint_callback(
+        rect,
+        CadViewportCallback {
+            scene: Arc::clone(&scene),
+            viewport_state: vp_state.clone(),
+            work_mode,
+            selected,
+            pixel_size: [px_w, px_h],
+        },
+    );
+    ui.painter().add(cb);
+
+    let painter = ui.painter().with_clip_rect(rect);
+    let vp_origin = [rect.left(), rect.top()];
+    let vp_size = [rect.width(), rect.height()];
+
+    // 4. 绘制 3D 管口位号浮标（1:1 复刻 GHPV V2.1 / View 的 V1/D1/C1/L1A 标牌）
+    if vp_state.show_nozzle_labels {
+        for part in &scene.parts {
+            if !part.visual.visible {
+                continue;
+            }
+            if let Some((base_pos, label)) = &part.nozzle_label {
+                let world_pos = *base_pos + part.explode_offset_mm * vp_state.explode_factor;
+                if let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
+                    && rect.contains(pos2(sx, sy))
+                {
+                    let is_sel = selected == Some(part.node_id);
+                    let galley = painter.layout_no_wrap(
+                        label.clone(),
+                        FontId::proportional(11.5),
+                        if is_sel { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                    );
+                    let tag_rect = Rect::from_center_size(
+                        pos2(sx, sy),
+                        galley.size() + Vec2::new(10.0, 4.0),
+                    );
+                    let fill = if is_sel {
+                        theme::ACCENT_BLUE
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 224)
+                    };
+                    let stroke = Stroke::new(
+                        1.0,
+                        if is_sel { theme::ACCENT_DARK } else { Color32::from_rgb(138, 154, 174) },
+                    );
+                    painter.rect(tag_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
+                    painter.galley(
+                        pos2(tag_rect.left() + 5.0, tag_rect.top() + 2.0),
+                        galley,
+                        Color32::BLACK,
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. 绘制整机重心坐标球（高惠 V1.9 设备重心显示）
+    if vp_state.show_cg_marker {
+        let cg = Vec3::new(
+            scene.summary.cg_world_mm[0] as f32,
+            scene.summary.cg_world_mm[1] as f32,
+            scene.summary.cg_world_mm[2] as f32,
+        );
+        if let Some([sx, sy]) = vp_state.camera.project_to_screen(cg, vp_origin, vp_size) {
+            let p = pos2(sx, sy);
+            painter.circle_filled(p, 7.0, Color32::from_rgb(245, 166, 35));
+            painter.circle_stroke(p, 7.0, Stroke::new(2.0, Color32::from_rgb(185, 32, 32)));
+            painter.line_segment([pos2(p.x - 11.0, p.y), pos2(p.x + 11.0, p.y)], Stroke::new(1.5, Color32::BLACK));
+            painter.line_segment([pos2(p.x, p.y - 11.0), pos2(p.x, p.y + 11.0)], Stroke::new(1.5, Color32::BLACK));
+            painter.text(
+                pos2(p.x + 12.0, p.y - 10.0),
+                Align2::LEFT_CENTER,
+                format!("CG ({:.0}, {:.0}, {:.0})", cg.x, cg.y, cg.z),
+                FontId::proportional(11.0),
+                Color32::from_rgb(152, 24, 24),
+            );
+        }
+    }
+
+    // 6. 绘制两点表面测量虚线与距离读数
+    for m in &vp_state.measurements {
+        if let (Some([x0, y0]), Some([x1, y1])) = (
+            vp_state.camera.project_to_screen(m.start, vp_origin, vp_size),
+            vp_state.camera.project_to_screen(m.end, vp_origin, vp_size),
+        ) {
+            let p0 = pos2(x0, y0);
+            let p1 = pos2(x1, y1);
+            painter.line_segment([p0, p1], Stroke::new(2.0, Color32::from_rgb(220, 48, 48)));
+            painter.circle_filled(p0, 4.0, Color32::from_rgb(220, 48, 48));
+            painter.circle_filled(p1, 4.0, Color32::from_rgb(220, 48, 48));
+            let mid = pos2((x0 + x1) * 0.5, (y0 + y1) * 0.5 - 12.0);
+            let txt = format!("{:.1} mm", m.distance_mm());
+            let box_r = Rect::from_center_size(mid, Vec2::new(72.0, 18.0));
+            painter.rect_filled(box_r, CornerRadius::same(3), Color32::from_rgb(255, 248, 220));
+            painter.rect_stroke(box_r, CornerRadius::same(3), Stroke::new(1.0, Color32::from_rgb(220, 48, 48)), egui::StrokeKind::Inside);
+            painter.text(mid, Align2::CENTER_CENTER, txt, FontId::proportional(11.0), Color32::from_rgb(175, 24, 24));
+        }
+    }
+    if let Some(start) = vp_state.pending_measure_start
+        && let Some([x0, y0]) = vp_state.camera.project_to_screen(start, vp_origin, vp_size)
+    {
+        painter.circle_filled(pos2(x0, y0), 5.0, Color32::from_rgb(232, 134, 42));
+    }
+
+    // 7. 制造看板模式顶部绿色进度悬浮条（1:1 复刻 GHPV View 车间进度看板）
+    if work_mode == WorkMode::Workshop {
+        let (done, total) = workshop_progress;
+        let pct = if total > 0 {
+            (done as f32 / total as f32) * 100.0
+        } else {
+            0.0
+        };
+        let banner = Rect::from_min_size(pos2(rect.left() + 14.0, rect.top() + 12.0), Vec2::new(340.0, 32.0));
+        painter.rect_filled(banner, CornerRadius::same(5), Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+        painter.rect_stroke(banner, CornerRadius::same(5), Stroke::new(1.2, theme::WORKSHOP_GREEN), egui::StrokeKind::Inside);
+        painter.text(
+            pos2(banner.left() + 12.0, banner.center().y),
+            Align2::LEFT_CENTER,
+            format!("智能车间制造模式 · 已完工 {done}/{total} 件 ({pct:.1}%) — 绿=完工"),
+            FontId::proportional(11.5),
+            Color32::from_rgb(18, 122, 56),
+        );
+    }
+
+    // 8. 右上角可点击 3D 中文 ViewCube（同步主相机旋转矩阵）
+    if let Some(view) = draw_interactive_view_cube(ui, &painter, cube_rect, vp_state) {
+        events.view_cube_clicked = Some(view);
+    }
+
+    // 9. 左下角 XYZ 三轴坐标指示器（对齐 GHPV V2.1 & View）
+    if vp_state.show_origin_axis {
+        draw_origin_triad(&painter, pos2(rect.left() + 42.0, rect.bottom() - 40.0), vp_state);
+    }
+
+    events
+}
+
+/// 绘制右上角 3D 中文 ViewCube（严格与主相机旋转同步，支持点击 6 个面切视角）
+fn draw_interactive_view_cube(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    cube_rect: Rect,
+    vp_state: &ViewportState,
+) -> Option<StandardView> {
+    let center = cube_rect.center();
+    let view = vp_state.camera.view_matrix();
+    let scale = 25.0_f32;
+
+    // ViewCube 6 个面（世界坐标法线 + 4 角点 + 中文面名 + 对应标准视角）
+    let faces: [([Vec3; 4], Vec3, &str, StandardView); 6] = [
+        (
+            [
+                Vec3::new(-1.0, -1.0, -1.0),
+                Vec3::new(1.0, -1.0, -1.0),
+                Vec3::new(1.0, -1.0, 1.0),
+                Vec3::new(-1.0, -1.0, 1.0),
+            ],
+            -Vec3::Y,
+            "前",
+            StandardView::Front,
+        ),
+        (
+            [
+                Vec3::new(1.0, 1.0, -1.0),
+                Vec3::new(-1.0, 1.0, -1.0),
+                Vec3::new(-1.0, 1.0, 1.0),
+                Vec3::new(1.0, 1.0, 1.0),
+            ],
+            Vec3::Y,
+            "后",
+            StandardView::Back,
+        ),
+        (
+            [
+                Vec3::new(-1.0, 1.0, -1.0),
+                Vec3::new(-1.0, -1.0, -1.0),
+                Vec3::new(-1.0, -1.0, 1.0),
+                Vec3::new(-1.0, 1.0, 1.0),
+            ],
+            -Vec3::X,
+            "左",
+            StandardView::Left,
+        ),
+        (
+            [
+                Vec3::new(1.0, -1.0, -1.0),
+                Vec3::new(1.0, 1.0, -1.0),
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(1.0, -1.0, 1.0),
+            ],
+            Vec3::X,
+            "右",
+            StandardView::Right,
+        ),
+        (
+            [
+                Vec3::new(-1.0, -1.0, 1.0),
+                Vec3::new(1.0, -1.0, 1.0),
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(-1.0, 1.0, 1.0),
+            ],
+            Vec3::Z,
+            "上",
+            StandardView::Top,
+        ),
+        (
+            [
+                Vec3::new(-1.0, 1.0, -1.0),
+                Vec3::new(1.0, 1.0, -1.0),
+                Vec3::new(1.0, -1.0, -1.0),
+                Vec3::new(-1.0, -1.0, -1.0),
+            ],
+            -Vec3::Z,
+            "下",
+            StandardView::Bottom,
+        ),
+    ];
+
+    let rot_dir = |v: Vec3| view.transform_vector3(v);
+    let mut visible_faces: Vec<(f32, Vec<Pos2>, Pos2, &str, StandardView)> = Vec::new();
+    for (corners, normal, label, sv) in faces {
+        let vn = rot_dir(normal);
+        if vn.z > 0.05 {
+            let mut pts = Vec::with_capacity(4);
+            let mut sum = Vec2::ZERO;
+            for c in corners {
+                let p = rot_dir(c);
+                let sp = pos2(center.x + p.x * scale, center.y - p.y * scale);
+                sum += sp.to_vec2();
+                pts.push(sp);
+            }
+            let fc = (sum / 4.0).to_pos2();
+            visible_faces.push((vn.z, pts, fc, label, sv));
+        }
+    }
+    visible_faces.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let resp = ui.interact(cube_rect, ui.scope_id().with("view_cube"), Sense::click());
+    let hover_pos = resp.hover_pos();
+    let mut clicked_view = None;
+
+    for (_z, pts, fc, label, sv) in &visible_faces {
+        let is_hover = hover_pos.is_some_and(|hp| point_in_convex_quad(hp, pts));
+        let fill = if is_hover {
+            Color32::from_rgb(198, 228, 252)
+        } else {
+            Color32::from_rgba_unmultiplied(238, 245, 252, 232)
+        };
+        painter.add(egui::Shape::convex_polygon(
+            pts.clone(),
+            fill,
+            Stroke::new(1.1, Color32::from_rgb(108, 134, 166)),
+        ));
+        painter.text(
+            *fc,
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(12.5),
+            theme::TEXT_PRIMARY,
+        );
+        if is_hover && resp.clicked() {
+            clicked_view = Some(*sv);
+        }
+    }
+
+    if resp.double_clicked() {
+        return Some(StandardView::Isometric);
+    }
+
+    clicked_view
+}
+
+fn point_in_convex_quad(p: Pos2, pts: &[Pos2]) -> bool {
+    if pts.len() != 4 {
+        return false;
+    }
+    let mut pos = 0;
+    let mut neg = 0;
+    for i in 0..4 {
+        let a = pts[i];
+        let b = pts[(i + 1) % 4];
+        let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        if cross > 0.0 {
+            pos += 1;
+        } else if cross < 0.0 {
+            neg += 1;
+        }
+    }
+    pos == 0 || neg == 0
+}
+
+/// 左下角三轴坐标系（红 X / 绿 Y / 蓝 Z）
+fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportState) {
+    let view = vp_state.camera.view_matrix();
+    let len = 26.0_f32;
+    let axes = [
+        (Vec3::X, Color32::from_rgb(218, 52, 52), "X"),
+        (Vec3::Y, Color32::from_rgb(38, 168, 72), "Y"),
+        (Vec3::Z, Color32::from_rgb(36, 118, 224), "Z"),
+    ];
+    for (dir, col, label) in axes {
+        let d = view.transform_vector3(dir);
+        let tip = pos2(origin.x + d.x * len, origin.y - d.y * len);
+        painter.line_segment([origin, tip], Stroke::new(2.0, col));
+        painter.text(
+            pos2(tip.x + d.x * 8.0, tip.y - d.y * 8.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            col,
+        );
+    }
+}
