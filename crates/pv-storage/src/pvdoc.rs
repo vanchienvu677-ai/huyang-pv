@@ -1,0 +1,59 @@
+//! `.pvdoc` 独立设备文档原子读写器（写临时文件后原子重命名，防掉电损坏）
+
+use crate::error::StorageError;
+use pv_model::PvDocument;
+use std::fs;
+use std::path::Path;
+
+/// 当前支持的 `.pvdoc` 最大模式版本号
+pub const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 1;
+
+/// 将 `PvDocument` 原子保存为格式化 `.pvdoc` JSON 文件
+pub fn save_pvdoc(path: impl AsRef<Path>, doc: &PvDocument) -> Result<usize, StorageError> {
+    let target = path.as_ref();
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| StorageError::Io(format!("创建目录失败 {}: {e}", parent.display())))?;
+    }
+
+    let json = serde_json::to_string_pretty(doc)
+        .map_err(|e| StorageError::Serialize(format!("序列化 PvDocument 失败: {e}")))?;
+    let bytes = json.as_bytes();
+
+    // 先写同目录临时文件再原子重命名
+    let tmp_name = format!(
+        "{}.pvdoc.tmp",
+        target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+    );
+    let tmp_path = target.with_file_name(tmp_name);
+    fs::write(&tmp_path, bytes)
+        .map_err(|e| StorageError::Io(format!("写入临时文件失败 {}: {e}", tmp_path.display())))?;
+    fs::rename(&tmp_path, target).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        StorageError::Io(format!("原子替换目标文件失败 {}: {e}", target.display()))
+    })?;
+
+    Ok(bytes.len())
+}
+
+/// 从磁盘加载并校验 `.pvdoc` 设备文档
+pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
+    let target = path.as_ref();
+    if !target.exists() {
+        return Err(StorageError::NotFound(target.display().to_string()));
+    }
+    let text = fs::read_to_string(target)
+        .map_err(|e| StorageError::Io(format!("读取 .pvdoc 失败 {}: {e}", target.display())))?;
+    let mut doc: PvDocument = serde_json::from_str(&text)
+        .map_err(|e| StorageError::Deserialize(format!("解析 .pvdoc 失败: {e}")))?;
+    if doc.schema_version == 0 || doc.schema_version > MAX_SUPPORTED_SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedSchemaVersion(doc.schema_version));
+    }
+    doc.dirty = false;
+    Ok(doc)
+}

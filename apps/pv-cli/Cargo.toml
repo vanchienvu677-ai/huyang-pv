@@ -1,0 +1,21 @@
+[package]
+name = "pv-cli"
+description = "L5 工业批处理命令行与 JSON-RPC stdio MCP Server（零 GUI/GPU 依赖，支持无头报价/STEP/DXF/CPU截图）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-engine = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+pv-fab-quote = { workspace = true }
+pv-export = { workspace = true }
+pv-storage = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }

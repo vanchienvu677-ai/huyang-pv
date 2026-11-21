@@ -17,6 +17,7 @@ pv-calc = { workspace = true }
 pv-viewport = { workspace = true }
 pv-fab-quote = { workspace = true }
 pv-export = { workspace = true }
+pv-storage = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }

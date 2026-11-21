@@ -16,6 +16,7 @@ use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_step_ap214,
 };
 use pv_fab_quote::{FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine};
+use pv_storage::{load_pvdoc, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
@@ -251,6 +252,16 @@ pub enum EngineCommand {
         path: String,
         /// DXF 导出配置
         options: DxfExportOptions,
+    },
+    /// 将当前文档原子保存为 `.pvdoc` 文件
+    SaveDocument {
+        /// 目标保存路径
+        path: String,
+    },
+    /// 从磁盘加载 `.pvdoc` 文档并作为新标签页打开
+    LoadDocument {
+        /// 源 `.pvdoc` 文件路径
+        path: String,
     },
     /// 撤销
     Undo,
@@ -599,6 +610,20 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成含主视图、管口方位图、展开排板与四大工程表的 R12 DXF 图纸",
+            },
+            RegisteredCommand {
+                id: "file.save",
+                title: "保存当前压力容器文档 (.pvdoc)",
+                category: "文件",
+                shortcut: "Ctrl+S",
+                description: "将当前激活文档原子写入磁盘 .pvdoc 文件",
+            },
+            RegisteredCommand {
+                id: "file.open",
+                title: "打开本地压力容器文档 (.pvdoc)",
+                category: "文件",
+                shortcut: "Ctrl+O",
+                description: "从磁盘加载 .pvdoc 文档并在新标签页打开",
             },
         ]
     }
@@ -1190,6 +1215,31 @@ impl PvEngine {
                     }
                 }
             }
+            EngineCommand::SaveDocument { path } => {
+                if let Some(tab) = self.current_mut() {
+                    match save_pvdoc(&path, &tab.doc) {
+                        Ok(bytes) => {
+                            tab.doc.dirty = false;
+                            self.status_message =
+                                format!("文档已保存至 {path}（{bytes} 字节）");
+                        }
+                        Err(err) => {
+                            self.status_message = format!("保存文档失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::LoadDocument { path } => match load_pvdoc(&path) {
+                Ok(doc) => {
+                    let title = doc.title.clone();
+                    self.tabs.push(DocumentTab::from_document(doc));
+                    self.active_tab = self.tabs.len().saturating_sub(1);
+                    self.status_message = format!("已加载文档「{title}」（来自 {path}）");
+                }
+                Err(err) => {
+                    self.status_message = format!("加载文档失败：{err}");
+                }
+            },
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()
                     && let Some(prev) = tab.undo_stack.pop()

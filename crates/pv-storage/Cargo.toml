@@ -1,0 +1,23 @@
+[package]
+name = "pv-storage"
+description = "L3 持久化存储引擎（.pvdoc 原子读写、厂内单价配置台账、车间报工流水与项目库，预留 SQLite 轨道）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# 预留 SQLite 后端扩展开关（默认使用零 C 依赖纯 Rust 原子 JSON 目录库）
+sqlite = []
+
+[dependencies]
+# 严格遵循 L0~L2 下层依赖红线：禁依赖同层 L3（pv-fab-quote/pv-export/pv-viewport）与任何 GUI/GPU 库
+pv-geom = { workspace = true }
+pv-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = { workspace = true }

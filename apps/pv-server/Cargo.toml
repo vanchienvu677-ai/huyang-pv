@@ -1,0 +1,21 @@
+[package]
+name = "pv-server"
+description = "L5 Linux 无头协同、车间报工同步、报价核算、STEP/DXF 出图与 CPU 软光栅预览 HTTP API 服务器"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-engine = { workspace = true }
+pv-model = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+pv-fab-quote = { workspace = true }
+pv-export = { workspace = true }
+pv-storage = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

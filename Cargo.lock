@@ -1897,6 +1897,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pv-cli"
+version = "0.1.0"
+dependencies = [
+ "pv-engine",
+ "pv-export",
+ "pv-fab-quote",
+ "pv-kernel",
+ "pv-model",
+ "pv-storage",
+ "pv-viewport",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pv-desktop"
 version = "0.1.0"
 dependencies = [
@@ -1926,6 +1942,7 @@ dependencies = [
  "pv-kernel",
  "pv-lining",
  "pv-model",
+ "pv-storage",
  "pv-viewport",
  "schemars",
  "serde",
@@ -2007,11 +2024,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "pv-server"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "pv-engine",
+ "pv-export",
+ "pv-fab-quote",
+ "pv-kernel",
+ "pv-model",
+ "pv-storage",
+ "pv-viewport",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pv-standards"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pv-storage"
+version = "0.1.0"
+dependencies = [
+ "pv-geom",
+ "pv-model",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
