@@ -81,19 +81,23 @@ pub fn show_cad_viewport(
             }
         }
 
+        let pick_camera = vp_state.camera;
+        let pick_clip = vp_state.active_clip_plane(&scene.total_aabb);
+        let pick_explode = vp_state.explode_factor;
+        let pick_bundle_pull = vp_state.bundle_pull_factor;
+
         let pick_at = |pos: Pos2| {
             let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
             let aspect = rect.width() / rect.height().max(1.0);
-            let (ray_o, ray_d) = vp_state.camera.screen_ray(ndc_x, ndc_y, aspect);
-            let clip = vp_state.active_clip_plane(&scene.total_aabb);
+            let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
             pick_ray(
                 &scene,
                 ray_o,
                 ray_d,
-                vp_state.explode_factor,
-                vp_state.bundle_pull_factor,
-                clip,
+                pick_explode,
+                pick_bundle_pull,
+                pick_clip,
             )
         };
 

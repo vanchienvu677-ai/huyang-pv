@@ -1461,12 +1461,12 @@ impl PvEngine {
                             for s in &summary.seams {
                                 let m = s.length_mm / 1000.0;
                                 match s.weld_class {
-                                    pv_fab_quote::WeldClass::ClassA => len_a += m,
-                                    pv_fab_quote::WeldClass::ClassB => len_b += m,
-                                    pv_fab_quote::WeldClass::ClassC => len_c += m,
-                                    pv_fab_quote::WeldClass::ClassD => len_d += m,
-                                    pv_fab_quote::WeldClass::ClassE => len_e += m,
-                                    pv_fab_quote::WeldClass::TubeToTubesheet => len_tube += m,
+                                    WeldClass::ClassA => len_a += m,
+                                    WeldClass::ClassB => len_b += m,
+                                    WeldClass::ClassC => len_c += m,
+                                    WeldClass::ClassD => len_d += m,
+                                    WeldClass::ClassE => len_e += m,
+                                    WeldClass::TubeToTubesheet => len_tube += m,
                                 }
                             }
                             let total_consumable_kg = summary.carbon_consumable_kg
@@ -1541,10 +1541,10 @@ impl PvEngine {
                                 .map(|(idx, item)| ExportBomRow {
                                     item_no: (idx + 1) as u32,
                                     standard_or_drawing: match &item.weight_source {
-                                        pv_fab_quote::WeightSource::StandardTable { standard } => {
+                                        WeightSource::StandardTable { standard } => {
                                             standard.clone()
                                         }
-                                        pv_fab_quote::WeightSource::GeometricFallback => {
+                                        WeightSource::GeometricFallback => {
                                             item.spec.clone()
                                         }
                                     },
@@ -2015,9 +2015,9 @@ impl PvEngine {
                     let idx = tab.doc.assemblies.len() + 1;
                     cloned_ap.id = tab.doc.alloc_id();
                     cloned_ap.name = format!("装配点{idx}(组合副本)");
-                    for i in 0..3 {
-                        cloned_ap.origin_mm[i] += offset_mm[i];
-                    }
+                    cloned_ap.origin_mm[0] += offset_mm[0];
+                    cloned_ap.origin_mm[1] += offset_mm[1];
+                    cloned_ap.origin_mm[2] += offset_mm[2];
                     for mc in &mut cloned_ap.main_chain {
                         mc.id = tab.doc.alloc_id();
                         for att in &mut mc.attachments {

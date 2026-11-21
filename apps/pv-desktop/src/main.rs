@@ -127,6 +127,7 @@ impl HuyangPvApp {
     }
 
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
+    #[allow(deprecated)]
     fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
         let Some((hit_id, pos)) = self.viewport_context_menu else {
             return;

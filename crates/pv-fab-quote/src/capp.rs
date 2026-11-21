@@ -4,12 +4,12 @@
 //! 自动生成包含工序编号、工序名称、执行车间、质量控制点（H 停工待检 / W 见证 / R 记录）、
 //! 工艺依据标准及关键技术要点的完整工艺路线卡，并支持 Markdown 表格导出。
 
-use crate::WeldConsumableEngine;
+use crate::consumable::ConsumableCalculator;
 use crate::error::FabQuoteError;
 use crate::material::MaterialGroup;
 use crate::ndt_pwht::NdtPwhtEngine;
 use crate::pricing::PricingProfile;
-use crate::weld_extractor::WeldClass;
+use crate::weld_extractor::{WeldClass, WeldExtractionConfig, WeldExtractor};
 use pv_calc::{MediumHazardGroup, MediumPhase, Tsg21Classifier};
 use pv_kernel::EvaluatedScene;
 use pv_model::{LiningKind, MainComponentKind, PvDocument};
@@ -86,7 +86,8 @@ impl CappEngine {
         scene: &EvaluatedScene,
         profile: &PricingProfile,
     ) -> Result<CappProcessCard, FabQuoteError> {
-        let welds = WeldConsumableEngine::evaluate(doc, scene, profile)?;
+        let seams = WeldExtractor::extract(doc, scene, &WeldExtractionConfig::default())?;
+        let welds = ConsumableCalculator::calculate(&seams, profile)?;
         let tsg21 = Tsg21Classifier::classify_document(
             doc,
             doc.meta.design_pressure_a_mpa,
@@ -96,7 +97,7 @@ impl CappEngine {
         let ndt = NdtPwhtEngine::evaluate(
             doc,
             &tsg21,
-            &welds.seams,
+            &seams,
             scene.summary.dry_weight_kg,
             scene.summary.total_inner_area_m2,
             profile,

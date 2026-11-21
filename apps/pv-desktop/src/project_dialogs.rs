@@ -117,6 +117,7 @@ const GB150_MATERIAL_CATALOG: &[MaterialCatalogItem] = &[
 
 /// 第二批可视化业务与工程弹窗
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ProjectDialog {
     /// 可编辑技术特性表 + GB/T 150 材料库选择器
     TechSpecAndMaterial {
