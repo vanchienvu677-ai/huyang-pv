@@ -235,13 +235,14 @@ impl StorageTankEngine {
 
         let shell_weight: f64 = courses.iter().map(|c| c.weight_kg).sum();
         let nominal_volume_m3 = PI * (d_m * 0.5).powi(2) * (h_mm / 1000.0);
+        let total_steel_weight_kg = shell_weight + bottom.total_weight_kg + roof.weight_kg;
 
         StorageTankCalcResult {
             nominal_volume_m3,
             courses,
             bottom,
             roof,
-            total_steel_weight_kg: shell_weight + bottom.total_weight_kg + roof.weight_kg,
+            total_steel_weight_kg,
         }
     }
 }

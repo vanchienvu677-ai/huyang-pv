@@ -361,7 +361,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("huyang_pv_srv_routes_{nanos}"));
+        let dir = env::temp_dir().join(format!("huyang_pv_srv_routes_{nanos}"));
         let store = WorkspaceStore::open(&dir).map_err(|e| e.to_string())?;
 
         let h = handle_request(&store, "GET", "/health", &[]);
