@@ -216,6 +216,9 @@ impl DrawingSheet {
         });
     }
 
+    // 2D 绘图原语的文本参数（层/位置/字高/旋转/对齐/内容）天然超过 7 个，
+    // 与本文件其余绘图 API 风格一致，收拢为参数对象反而伤害调用点可读性。
+    #[allow(clippy::too_many_arguments)]
     pub fn add_text(
         &mut self,
         layer: &'static str,

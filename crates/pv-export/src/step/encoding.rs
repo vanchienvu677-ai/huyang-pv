@@ -77,7 +77,7 @@ pub fn decode_step_string(encoded: &str) -> Result<String, ExportError> {
                     ));
                 };
                 let hex_str = &rest[..end_rel];
-                if hex_str.len() % 4 != 0 {
+                if !hex_str.len().is_multiple_of(4) {
                     return Err(ExportError::EncodingFallback(format!(
                         "STEP \\X2\\ 十六进制长度非 4 的倍数: {hex_str}"
                     )));
