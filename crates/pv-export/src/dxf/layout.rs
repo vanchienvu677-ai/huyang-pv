@@ -10,7 +10,7 @@ use crate::dxf::{DxfExportOptions, PaperSize};
 use crate::error::ExportError;
 use pv_calc::build_document_lining_card;
 use pv_kernel::EvaluatedScene;
-use pv_model::{AttachmentKind, LiningKind, PvDocument};
+use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind};
 
 const STANDARD_SCALES: [f64; 10] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
 
@@ -316,9 +316,10 @@ fn draw_design_data_table(
             format!("{:.0}", doc.meta.design_temp_a_c)
         },
     ));
+    rows.push(("设计规范".to_string(), doc.meta.design_code.clone()));
     rows.push(("介质".to_string(), doc.meta.medium.clone()));
     rows.push((
-        "TSG 21 类别".to_string(),
+        "TSG 21-2016 类别".to_string(),
         tech.map(|t| t.tsg21_category.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
@@ -425,6 +426,89 @@ fn draw_nozzle_table(
     bot_y
 }
 
+/// 汇总当前设备所涉及的国家标准 / 行业标准完整引用（均含年号与《完整标准名称》）
+fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
+    let mut refs: Vec<&'static str> = Vec::new();
+    let mut push_unique = |item: &'static str| {
+        if !refs.contains(&item) {
+            refs.push(item);
+        }
+    };
+
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            match &mc.kind {
+                MainComponentKind::EllipticalHead { .. }
+                | MainComponentKind::SphericalDishedHead { .. } => {
+                    push_unique("GB/T 25198-2023 《压力容器封头》");
+                }
+                MainComponentKind::ExpansionJoint { .. } => {
+                    push_unique("GB/T 16749-2018 《压力容器波形膨胀节》");
+                }
+                MainComponentKind::Tubesheet { .. } => {
+                    push_unique("GB/T 151-2014 《热交换器》");
+                }
+                MainComponentKind::SphereShell { .. } => {
+                    push_unique("GB/T 12337-2014 《钢制球形储罐》");
+                }
+                MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+                    push_unique("GB 50341-2014 《立式圆筒形钢制焊接油罐设计规范》");
+                }
+                MainComponentKind::EquipmentFlange { .. } => {
+                    push_unique("NB/T 47020-2012 《压力容器法兰分类与技术条件》");
+                    push_unique("NB/T 47027-2012 《压力容器法兰用紧固件》");
+                }
+                _ => {}
+            }
+
+            for att in &mc.attachments {
+                match &att.kind {
+                    AttachmentKind::Nozzle { .. } => {
+                        push_unique("HG/T 20592-2009 《钢制管法兰（PN系列）》");
+                    }
+                    AttachmentKind::Saddle { .. } => {
+                        push_unique("NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》");
+                    }
+                    AttachmentKind::SupportLeg { .. } => {
+                        push_unique("NB/T 47065.2-2018 《容器支座 第2部分：腿式支座》");
+                    }
+                    AttachmentKind::SupportLug { .. } => {
+                        push_unique("NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》");
+                    }
+                    AttachmentKind::LiftingLug { .. } => {
+                        push_unique("HG/T 21574-2018 《化工设备吊耳设计选用规范》");
+                    }
+                    AttachmentKind::SightGlass { glass_kind, .. } => match glass_kind {
+                        SightGlassKind::Circular => {
+                            push_unique("HG/T 21619-1986 《压力容器视镜（圆形带颈视镜）》");
+                        }
+                        SightGlassKind::Oblong => {
+                            push_unique("HG/T 21620-1986 《压力容器视镜（长圆形视镜）》");
+                        }
+                    },
+                    AttachmentKind::TowerInternal { internal_kind, .. } => {
+                        if *internal_kind == TowerInternalKind::MeshDemister {
+                            push_unique("HG/T 21618-1998 《丝网除沫器》");
+                        }
+                    }
+                    AttachmentKind::Platform { .. } => {
+                        push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
+                    }
+                    AttachmentKind::Ladder { .. } => {
+                        push_unique("GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》");
+                    }
+                    AttachmentKind::TubeBundle { .. } => {
+                        push_unique("GB/T 151-2014 《热交换器》");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    refs
+}
+
 fn draw_tech_notes(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -435,19 +519,35 @@ fn draw_tech_notes(
 ) {
     let mut lines = vec![
         "技术要求:".to_string(),
-        format!("1. 本设备按 {} 及 TSG 21-2016 制造、检验和验收。", doc.meta.design_code),
-        "2. 焊接接头无损检测按 NB/T 47013 执行。".to_string(),
+        format!(
+            "1. 本设备按 {} 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 制造、检验和验收。",
+            doc.meta.design_code
+        ),
+        "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5-2015 《承压设备无损检测》 执行。".to_string(),
     ];
+
+    let mut note_no = 3_usize;
+    let adopted = collect_document_standard_citations(doc);
+    if !adopted.is_empty() {
+        lines.push(format!("{note_no}. 本图主要采用国家/行业标准："));
+        for chunk in adopted.chunks(2) {
+            lines.push(format!("   {}", chunk.join("；")));
+        }
+        note_no += 1;
+    }
 
     if let Some(card) = build_document_lining_card(doc) {
         lines.push(format!(
-            "3. 防腐内衬采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
+            "{note_no}. 防腐内衬按 HG/T 20678-2000 《衬里钢壳设计技术规定》 及湖阳企标执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
             card.lining_system_category,
             card.surface_prep_gate.max_weld_reinforcement_mm,
             card.surface_prep_gate.min_internal_corner_radius_r_mm
         ));
+        note_no += 1;
         if doc.lining.kind == LiningKind::GlassFlake {
-            lines.push("4. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。".to_string());
+            lines.push(format!(
+                "{note_no}. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。"
+            ));
         }
     }
 

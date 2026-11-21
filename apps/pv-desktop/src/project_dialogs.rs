@@ -24,91 +24,91 @@ struct MaterialCatalogItem {
 const GB150_MATERIAL_CATALOG: &[MaterialCatalogItem] = &[
     MaterialCatalogItem {
         grade: "Q345R",
-        standard: "GB/T 713-2023",
+        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
         category: "碳素/低合金钢板",
         density_kg_m3: 7850.0,
         notes: "最常用中低压容器壳体与封头钢板（-20~475℃）",
     },
     MaterialCatalogItem {
         grade: "Q245R",
-        standard: "GB/T 713-2023",
+        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
         category: "碳素钢板",
         density_kg_m3: 7850.0,
         notes: "低压容器与衬胶/衬塑碳钢基体常用钢板",
     },
     MaterialCatalogItem {
         grade: "16MnDR",
-        standard: "GB/T 713-2023",
+        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
         category: "低温压力容器板",
         density_kg_m3: 7850.0,
         notes: "低温压力容器用钢板（-40℃ 冲击韧性）",
     },
     MaterialCatalogItem {
         grade: "09MnNiDR",
-        standard: "GB/T 713-2023",
+        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
         category: "深冷低温钢板",
         density_kg_m3: 7850.0,
         notes: "低温甲醇洗/液化烃深冷容器（-70℃）",
     },
     MaterialCatalogItem {
         grade: "Q370R",
-        standard: "GB/T 713-2023",
+        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
         category: "高强低合金板",
         density_kg_m3: 7850.0,
         notes: "大型液氨/液化气球罐主力球壳钢板",
     },
     MaterialCatalogItem {
         grade: "16MnII",
-        standard: "NB/T 47008",
+        standard: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
         category: "压力容器锻件",
         density_kg_m3: 7850.0,
         notes: "设备法兰、平盖与承压接管 II 级锻件",
     },
     MaterialCatalogItem {
         grade: "16MnIII",
-        standard: "NB/T 47008",
+        standard: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
         category: "压力容器锻件",
         density_kg_m3: 7850.0,
         notes: "换热器管板、高压法兰 III 级锻件",
     },
     MaterialCatalogItem {
         grade: "20#",
-        standard: "GB/T 9948",
+        standard: "GB/T 9948-2013 《石油裂化用无缝钢管》",
         category: "承压无缝钢管",
         density_kg_m3: 7850.0,
         notes: "石油裂化与压力容器接管用无缝钢管",
     },
     MaterialCatalogItem {
         grade: "S30408",
-        standard: "GB/T 24511",
+        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
         category: "奥氏体不锈钢",
         density_kg_m3: 7930.0,
         notes: "304 承压不锈钢，耐一般腐蚀与低温工况",
     },
     MaterialCatalogItem {
         grade: "S31603",
-        standard: "GB/T 24511",
+        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
         category: "奥氏体不锈钢",
         density_kg_m3: 7980.0,
         notes: "316L 超低碳含钼不锈钢，耐氯离子点蚀",
     },
     MaterialCatalogItem {
         grade: "S32168",
-        standard: "GB/T 24511",
+        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
         category: "奥氏体不锈钢",
         density_kg_m3: 7930.0,
         notes: "321 含钛稳定化不锈钢，抗晶间腐蚀",
     },
     MaterialCatalogItem {
         grade: "Q345R+S31603",
-        standard: "NB/T 47002.1",
+        standard: "NB/T 47002.1-2019 《压力容器用爆炸焊接复合板 第1部分：不锈钢-钢复合板》",
         category: "不锈钢复合板",
         density_kg_m3: 7870.0,
         notes: "基层 Q345R + 复层 316L 爆炸复合板",
     },
     MaterialCatalogItem {
         grade: "Q235B",
-        standard: "GB/T 3274",
+        standard: "GB/T 3274-2017 《碳素结构钢和低合金结构钢热轧钢板和钢带》",
         category: "非受压结构钢",
         density_kg_m3: 7850.0,
         notes: "鞍座、耳座、梯子平台与常压储罐结构用钢",
@@ -296,6 +296,46 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             });
                     });
 
+                    ui.add_space(4.0);
+                    let all_stds = pv_standards::StandardsCatalog::all_standard_citations();
+                    egui::CollapsingHeader::new(
+                        RichText::new(format!(
+                            "三、本系统采用国家标准 / 行业标准总表（{} 项，均含年号与完整标准名称）",
+                            all_stds.len()
+                        ))
+                        .size(12.0)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                    )
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ScrollArea::vertical()
+                            .id_salt("adopted_standards_scroll")
+                            .max_height(150.0)
+                            .show(ui, |ui| {
+                                Grid::new("adopted_standards_grid")
+                                    .striped(true)
+                                    .num_columns(3)
+                                    .spacing([12.0, 3.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("序号").strong());
+                                        ui.label(RichText::new("标准编号（含年号）").strong());
+                                        ui.label(RichText::new("完整标准名称").strong());
+                                        ui.end_row();
+                                        for (idx, std_ref) in all_stds.iter().enumerate() {
+                                            ui.label(format!("{:02}", idx + 1));
+                                            ui.label(
+                                                RichText::new(std_ref.code_with_year)
+                                                    .strong()
+                                                    .color(theme::ACCENT_DARK),
+                                            );
+                                            ui.label(format!("《{}》", std_ref.full_title));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                    });
+
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("导出技术特性表 CSV").clicked() {
@@ -319,6 +359,21 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 meta.fluid_density_kg_m3,
                                 meta.weld_joint_efficiency,
                             );
+                            toast_msg = Some(write_utf8_csv(&path, &csv));
+                        }
+                        if ui.button("导出采用标准清单 CSV").clicked() {
+                            let path = format!("output/{}_采用标准清单.csv", meta.equipment_tag);
+                            let mut csv = String::from("序号,标准编号(含年号),完整标准名称,完整引用\n");
+                            for (idx, s) in all_stds.iter().enumerate() {
+                                let _ = writeln!(
+                                    csv,
+                                    "{},{},《{}»,{}",
+                                    idx + 1,
+                                    s.code_with_year,
+                                    s.full_title,
+                                    s.display_full()
+                                );
+                            }
                             toast_msg = Some(write_utf8_csv(&path, &csv));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

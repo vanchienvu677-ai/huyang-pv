@@ -133,7 +133,7 @@ impl CappEngine {
             "材料入厂复验与标识移植",
             "理化检验室/材料库",
             QcPointLevel::HoldPoint,
-            "TSG 21 / GB/T 713",
+            "TSG 21-2016 《固定式压力容器安全技术监察规程》 / GB/T 713-2023 《承压设备用钢板和钢带》",
             format!(
                 "核对质量证明书、炉批号与化学力学复验；净重约 {:.0} kg，切割前完成低应力钢印移植",
                 scene.summary.dry_weight_kg
@@ -144,7 +144,7 @@ impl CappEngine {
             "数控下料与坡口加工",
             "下料车间",
             QcPointLevel::ReviewPoint,
-            "GB/T 985.1 / NB/T 47015",
+            "GB/T 985.1-2008 《气焊、焊条电弧焊、气体保护焊和高能束焊的推荐坡口》 / NB/T 47015-2023 《压力容器焊接规程》",
             if has_stainless {
                 "不锈钢件严禁碳弧气刨与铁离子污染，采用等离子/激光切割并打磨坡口至金属光泽".to_string()
             } else {
@@ -156,7 +156,7 @@ impl CappEngine {
             "筒节卷圆矫圆与封头复验",
             "成型车间",
             QcPointLevel::WitnessPoint,
-            "GB/T 150.4 / GB/T 25198",
+            "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 / GB/T 25198-2023 《压力容器封头》",
             "三辊卷板机冷卷成型，校核棱角度 E≤0.1δ+2mm 且 ≤5mm；外协封头复验最小成形厚度与椭圆度".to_string(),
         );
 
@@ -165,7 +165,7 @@ impl CappEngine {
                 "管板数控钻孔与管束穿管胀焊",
                 "换热器车间",
                 QcPointLevel::HoldPoint,
-                "GB/T 151-2014",
+                "GB/T 151-2014 《热交换器》",
                 format!(
                     "管板钻孔检查孔径/桥宽/垂直度；管束共 {} 根换热管腿，按顺序穿管并完成强度焊/贴胀",
                     scene.summary.instance_count
@@ -183,7 +183,7 @@ impl CappEngine {
             "壳体组对及主体焊缝施焊",
             "铆焊车间",
             QcPointLevel::WitnessPoint,
-            "NB/T 47015 / NB/T 47014",
+            "NB/T 47015-2023 《压力容器焊接规程》 / NB/T 47014-2023 《承压设备焊接工艺评定》",
             format!(
                 "整机共 {} 条焊缝（总长 {:.2} m，其中 A/B 类 {:.2} m）；持证焊工按评定合格 WPS 施焊并打焊工钢印",
                 welds.seams.len(),
@@ -196,7 +196,7 @@ impl CappEngine {
             "焊缝无损检测 (RT/UT/PT/MT)",
             "无损检测室",
             QcPointLevel::HoldPoint,
-            "NB/T 47013.2~5",
+            "NB/T 47013.2~5-2015 《承压设备无损检测》",
             format!(
                 "A/B 类焊缝拍片 {} 张（比例 {:.0}%），接管与角焊缝表面检测 {:.2} m",
                 ndt.rt_film_count, ndt.rt_ratio_pct, ndt.pt_mt_length_m
@@ -207,12 +207,12 @@ impl CappEngine {
             let reason = ndt
                 .pwht_reason
                 .as_deref()
-                .unwrap_or("按 GB/T 150.4 触发整机炉内消除应力热处理");
+                .unwrap_or("按 GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 触发整机炉内消除应力热处理");
             push_step(
                 "焊后整体热处理 (PWHT)",
                 "热处理车间",
                 QcPointLevel::HoldPoint,
-                "GB/T 150.4 / NB/T 47015",
+                "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 / NB/T 47015-2023 《压力容器焊接规程》",
                 format!("{reason}（炉重约 {:.0} kg），严格记录升温/保温/降温曲线并存档", scene.summary.dry_weight_kg),
             );
         }
@@ -221,7 +221,7 @@ impl CappEngine {
             "耐压试验（水压/气密性试验）",
             "试压站",
             QcPointLevel::HoldPoint,
-            "TSG 21 / GB/T 150.4",
+            "TSG 21-2016 《固定式压力容器安全技术监察规程》 / GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》",
             format!(
                 "设计压力 {:.3} MPa，充水试压总重 {:.0} kg；双表校验保压 ≥30 min 无渗漏无异常变形",
                 doc.meta.design_pressure_a_mpa, scene.summary.hydro_test_weight_kg
@@ -249,7 +249,7 @@ impl CappEngine {
                 "特种防腐内衬施工与电火花检漏",
                 "湖阳特种防腐车间",
                 QcPointLevel::HoldPoint,
-                "HG/T 20678 / 湖阳内衬企标",
+                "HG/T 20678-2000 《衬里钢壳设计技术规定》 / 湖阳工业特种防腐内衬企业标准",
                 lining_req,
             );
         }
@@ -259,7 +259,7 @@ impl CappEngine {
                 "不锈钢酸洗钝化与蓝点检验",
                 "表面处理车间",
                 QcPointLevel::WitnessPoint,
-                "NB/T 47015 / HG/T 20584",
+                "NB/T 47015-2023 《压力容器焊接规程》 / HG/T 20584-2020 《钢制化工容器制造技术规范》",
                 "全表面酸洗钝化并纯水冲洗至中性，蓝点法抽检无游离铁离子污染".to_string(),
             );
         } else {
@@ -267,7 +267,7 @@ impl CappEngine {
                 "外表面喷砂除锈与防腐涂装",
                 "涂装车间",
                 QcPointLevel::ReviewPoint,
-                "GB/T 8923.1 / HG/T 20679",
+                "GB/T 8923.1-2011 《涂覆涂料前钢材表面处理 表面清洁度的目视评定 第1部分》 / HG/T 20679-2014 《化工设备、管道外防腐设计规范》",
                 format!(
                     "外表面积 {:.2} m²，喷砂至 Sa2.5 级后涂装环氧富锌底漆 + 中间漆 + 面漆，测干膜厚度",
                     scene.summary.total_outer_area_m2
@@ -279,7 +279,7 @@ impl CappEngine {
             "竣工终检、铭牌铆接与资料交付",
             "质检部/包装发运",
             QcPointLevel::HoldPoint,
-            "TSG 21",
+            "TSG 21-2016 《固定式压力容器安全技术监察规程》",
             "核查竣工图、产品质量证明书与监检证书，管口加装防尘盲盖并铆接产品铭牌".to_string(),
         );
 
@@ -355,6 +355,20 @@ mod tests {
         let scene = evaluate_document(&doc);
         let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
         assert!(card.steps.iter().any(|s| s.operation_name.contains("管板数控钻孔")));
+        for step in &card.steps {
+            assert!(
+                step.standard_ref.contains('《') && step.standard_ref.contains('》'),
+                "CAPP 工序 {} 的依据标准缺少完整中文标准名称: {}",
+                step.operation_name,
+                step.standard_ref
+            );
+            assert!(
+                step.standard_ref.contains("-20") || step.standard_ref.contains("-19"),
+                "CAPP 工序 {} 的依据标准缺少标准年号: {}",
+                step.operation_name,
+                step.standard_ref
+            );
+        }
         Ok(())
     }
 }
