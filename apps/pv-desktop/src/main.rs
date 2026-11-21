@@ -117,9 +117,12 @@ impl HuyangPvApp {
         }
     }
 
-    /// 打开标准化 BOM 明细与重量溯源表弹窗
+    /// 打开高惠风格 BOM 零部件明细、材料汇总与管口成套弹窗
     pub fn open_bom_dialog(&mut self) {
-        self.project_dialog = Some(ProjectDialog::BomTable);
+        self.project_dialog = Some(ProjectDialog::BomTable {
+            active_tab: crate::project_dialogs::BomViewTab::DetailBySection,
+            filter_text: String::new(),
+        });
     }
 
     /// 打开 CAPP 制造工艺过程卡 & 焊缝汇总弹窗

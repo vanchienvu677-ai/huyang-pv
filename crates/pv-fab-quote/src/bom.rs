@@ -54,6 +54,40 @@ pub enum BomCategory {
     SupportAndRing,
 }
 
+impl BomCategory {
+    /// 高惠 BOM 三大结构分组标题
+    #[must_use]
+    pub const fn gaohui_section(self) -> &'static str {
+        match self {
+            Self::MainPlate
+            | Self::Head
+            | Self::VesselFlange
+            | Self::Gasket
+            | Self::Tubesheet
+            | Self::TubeBundle => "一、主体承压构件",
+            Self::NozzlePipe | Self::StandardFlange => "二、工艺管口及人孔组件",
+            Self::Saddle | Self::SupportAndRing => "三、支座、吊耳及结构附件",
+        }
+    }
+
+    /// 中文物料分类名称（供采购汇总表）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MainPlate => "主承压钢板",
+            Self::Head => "封头",
+            Self::StandardFlange => "管法兰/视镜标准件",
+            Self::VesselFlange => "容器设备法兰",
+            Self::Gasket => "密封垫片",
+            Self::Tubesheet => "换热器管板",
+            Self::TubeBundle => "换热管束",
+            Self::NozzlePipe => "接管与补强圈",
+            Self::Saddle => "卧式鞍座",
+            Self::SupportAndRing => "支座/吊耳/内件与结构附件",
+        }
+    }
+}
+
 /// 单条标准化 BOM 明细行
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BomItem {
@@ -115,6 +149,206 @@ pub struct BomSummary {
     pub total_tubesheet_holes: u32,
     pub total_bolts: u32,
     pub warnings: Vec<String>,
+}
+
+/// 高惠风格：按材料牌号与物料类别聚合的采购汇总行
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MaterialProcurementRow {
+    pub category_label: String,
+    pub material: String,
+    pub sample_spec: String,
+    pub total_quantity: u32,
+    pub total_weight_kg: f64,
+    pub weight_ratio_pct: f64,
+    pub outer_area_m2: f64,
+    pub inner_area_m2: f64,
+    pub is_standard_purchased: bool,
+}
+
+/// 高惠风格：按管口位号（N1/N2/M1...）聚合的管口成套明细组
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NozzleGroupSummary {
+    pub nozzle_tag: String,
+    pub items: Vec<BomItem>,
+    pub subtotal_weight_kg: f64,
+    pub total_bolts: u32,
+    pub extended_bolt_length_mm: Option<f64>,
+}
+
+impl BomSummary {
+    /// 生成高惠风格「按材料汇总采购表」（按材料牌号 + 物料类别 + 采购属性聚合）
+    #[must_use]
+    pub fn material_procurement_summary(&self) -> Vec<MaterialProcurementRow> {
+        let mut map: std::collections::BTreeMap<(String, String, bool), MaterialProcurementRow> =
+            std::collections::BTreeMap::new();
+        for item in &self.items {
+            let key = (
+                item.material.clone(),
+                item.category.label().to_string(),
+                item.is_standard_purchased,
+            );
+            let entry = map.entry(key).or_insert_with(|| MaterialProcurementRow {
+                category_label: item.category.label().to_string(),
+                material: item.material.clone(),
+                sample_spec: item.cutting_size.clone(),
+                total_quantity: 0,
+                total_weight_kg: 0.0,
+                weight_ratio_pct: 0.0,
+                outer_area_m2: 0.0,
+                inner_area_m2: 0.0,
+                is_standard_purchased: item.is_standard_purchased,
+            });
+            entry.total_quantity = entry.total_quantity.saturating_add(item.quantity);
+            entry.total_weight_kg += item.total_weight_kg;
+            entry.outer_area_m2 += item.outer_area_m2;
+            entry.inner_area_m2 += item.inner_area_m2;
+        }
+        let denom = self.total_net_weight_kg.max(1e-6);
+        let mut rows: Vec<MaterialProcurementRow> = map.into_values().collect();
+        for r in &mut rows {
+            r.weight_ratio_pct = (r.total_weight_kg / denom) * 100.0;
+        }
+        rows.sort_by(|a, b| b.total_weight_kg.total_cmp(&a.total_weight_kg));
+        rows
+    }
+
+    /// 生成高惠风格「按管口位号分组明细表」（N1/N2/M1 接管 + 法兰 + 螺栓成套小计）
+    #[must_use]
+    pub fn nozzle_group_summary(&self) -> Vec<NozzleGroupSummary> {
+        let mut order: Vec<String> = Vec::new();
+        let mut groups: std::collections::HashMap<String, Vec<BomItem>> =
+            std::collections::HashMap::new();
+        for item in &self.items {
+            if let Some(tag) = &item.nozzle_group {
+                if !groups.contains_key(tag) {
+                    order.push(tag.clone());
+                }
+                groups.entry(tag.clone()).or_default().push(item.clone());
+            }
+        }
+        order
+            .into_iter()
+            .filter_map(|tag| {
+                let list = groups.remove(&tag)?;
+                let subtotal_weight_kg: f64 = list.iter().map(|i| i.total_weight_kg).sum();
+                let total_bolts: u32 = list.iter().filter_map(|i| i.bolt_count).sum();
+                let extended_bolt_length_mm = list
+                    .iter()
+                    .filter_map(|i| i.extended_bolt_length_mm)
+                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                Some(NozzleGroupSummary {
+                    nozzle_tag: tag,
+                    items: list,
+                    subtotal_weight_kg,
+                    total_bolts,
+                    extended_bolt_length_mm,
+                })
+            })
+            .collect()
+    }
+
+    /// 导出高惠标准格式「零部件明细表 CSV」（按三大结构分组 + 分组小计 + 整机合计）
+    #[must_use]
+    pub fn to_gaohui_detail_csv(&self, equipment_tag: &str, equipment_name: &str) -> String {
+        use std::fmt::Write as _;
+        let mut csv = String::with_capacity(4096);
+        let _ = writeln!(csv, "设备位号,{equipment_tag},设备名称,{equipment_name},净重合计(kg),{:.2}", self.total_net_weight_kg);
+        csv.push_str("件号,结构分组,管口位号,图号/标准号(含年号全称),零件名称,规格描述,工艺下料尺寸,材料,单台数量,备件数,单重(kg),总重(kg),内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),螺栓套数,工艺路线\n");
+        let sections = [
+            "一、主体承压构件",
+            "二、工艺管口及人孔组件",
+            "三、支座、吊耳及结构附件",
+        ];
+        let mut item_no = 1_usize;
+        for sec in sections {
+            let sec_items: Vec<&BomItem> = self
+                .items
+                .iter()
+                .filter(|it| it.category.gaohui_section() == sec)
+                .collect();
+            if sec_items.is_empty() {
+                continue;
+            }
+            let mut sec_wt = 0.0;
+            let mut sec_in = 0.0;
+            let mut sec_out = 0.0;
+            let mut sec_vol = 0.0;
+            for it in &sec_items {
+                let std_ref = match &it.weight_source {
+                    WeightSource::StandardTable { standard } => standard.as_str(),
+                    WeightSource::GeometricFallback => "自制件(3D解析重)",
+                };
+                let grp = it.nozzle_group.as_deref().unwrap_or("-");
+                let bolts = it.bolt_count.map_or_else(|| "-".to_string(), |b| b.to_string());
+                let _ = writeln!(
+                    csv,
+                    "{item_no},{sec},{grp},\"{std_ref}\",{},\"{}\",\"{}\",{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{}",
+                    it.name,
+                    it.spec.replace('"', "\"\""),
+                    it.cutting_size.replace('"', "\"\""),
+                    it.material,
+                    it.quantity,
+                    it.spare_quantity,
+                    it.unit_weight_kg,
+                    it.total_weight_kg,
+                    it.inner_area_m2,
+                    it.outer_area_m2,
+                    it.internal_volume_m3,
+                    bolts,
+                    it.process_route
+                );
+                sec_wt += it.total_weight_kg;
+                sec_in += it.inner_area_m2;
+                sec_out += it.outer_area_m2;
+                sec_vol += it.internal_volume_m3;
+                item_no += 1;
+            }
+            let _ = writeln!(
+                csv,
+                ",{sec} 小计,,,,,,,,,,{:.2},{:.3},{:.3},{:.4},,\n",
+                sec_wt, sec_in, sec_out, sec_vol
+            );
+        }
+        let _ = writeln!(
+            csv,
+            "合计,整机总计,,,,,,,,,,{:.2},{:.3},{:.3},{:.4},{},碳钢{:.1}kg/不锈钢{:.1}kg/外购标准件{:.1}kg",
+            self.total_net_weight_kg,
+            self.total_lining_inner_area_m2,
+            self.total_paint_outer_area_m2,
+            self.total_internal_volume_m3,
+            self.total_bolts,
+            self.carbon_steel_weight_kg,
+            self.stainless_steel_weight_kg,
+            self.standard_parts_weight_kg,
+        );
+        csv
+    }
+
+    /// 导出高惠标准格式「按材料汇总采购表 CSV」
+    #[must_use]
+    pub fn to_gaohui_material_summary_csv(&self, equipment_tag: &str) -> String {
+        use std::fmt::Write as _;
+        let mut csv = String::with_capacity(2048);
+        let _ = writeln!(csv, "设备位号,{equipment_tag},材料采购汇总表,总净重(kg),{:.2}", self.total_net_weight_kg);
+        csv.push_str("序号,物料分类,材料牌号,代表规格/下料尺寸,汇总件数,汇总净重(kg),占净重比(%),外表面积(m2),内表面积(m2),采购属性\n");
+        for (idx, r) in self.material_procurement_summary().iter().enumerate() {
+            let _ = writeln!(
+                csv,
+                "{},{},{},\"{}\",{},{:.2},{:.1}%,{:.3},{:.3},{}",
+                idx + 1,
+                r.category_label,
+                r.material,
+                r.sample_spec.replace('"', "\"\""),
+                r.total_quantity,
+                r.total_weight_kg,
+                r.weight_ratio_pct,
+                r.outer_area_m2,
+                r.inner_area_m2,
+                if r.is_standard_purchased { "外购标准件" } else { "主材/自制件" }
+            );
+        }
+        csv
+    }
 }
 
 /// 标准化 BOM 构建器
@@ -1039,6 +1273,13 @@ mod tests {
             assert!(bom.total_internal_volume_m3 > 0.0);
             assert!(bom.items.iter().all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty()));
             assert!(bom.items.iter().any(|it| it.nozzle_group.is_some()));
+            assert!(!bom.material_procurement_summary().is_empty());
+            assert!(!bom.nozzle_group_summary().is_empty());
+            let detail_csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+            assert!(detail_csv.contains("一、主体承压构件"));
+            assert!(detail_csv.contains("二、工艺管口及人孔组件"));
+            let mat_csv = bom.to_gaohui_material_summary_csv(&doc.meta.equipment_tag);
+            assert!(mat_csv.contains("材料采购汇总表"));
         }
     }
 }

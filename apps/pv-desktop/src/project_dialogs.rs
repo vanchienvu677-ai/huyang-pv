@@ -131,8 +131,11 @@ pub enum ProjectDialog {
         profile: PricingProfile,
         show_profile_editor: bool,
     },
-    /// 标准化 BOM 物料明细与重量溯源表弹窗
-    BomTable,
+    /// 高惠风格 BOM 物料明细、材料采购汇总与管口成套表弹窗
+    BomTable {
+        active_tab: BomViewTab,
+        filter_text: String,
+    },
     /// 规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总弹窗
     CappAndWelds,
     /// GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书弹窗
@@ -160,6 +163,18 @@ pub enum ProjectDialog {
         pan: egui::Vec2,
         dark_cad_bg: bool,
     },
+}
+
+/// 高惠风格 BOM 三视图切换页签
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BomViewTab {
+    /// 零部件明细表（按高惠三大结构分组 + 分组小计 + 整机合计）
+    #[default]
+    DetailBySection,
+    /// 材料采购汇总表（按材料牌号与分类归并 + 占净重比）
+    MaterialSummary,
+    /// 管口成套明细表（按管口位号 N1/N2/M1 分组含螺栓与加长螺栓）
+    NozzleGrouped,
 }
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
@@ -599,159 +614,323 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     }
                 });
         }
-        ProjectDialog::BomTable => {
-            egui::Window::new("标准化材料 BOM 明细、工艺下料与衬里/油漆/容积汇总表")
+        ProjectDialog::BomTable {
+            active_tab,
+            filter_text,
+        } => {
+            egui::Window::new("高惠风格 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([1080.0, 540.0])
+                .default_size([1140.0, 580.0])
                 .show(ctx, |ui| {
                     let report = app.engine.current().and_then(|tab| {
-                        QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()
+                        let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()?;
+                        Some((tab.doc.meta.equipment_name.clone(), rep))
                     });
-                    if let Some(rep) = report {
+                    if let Some((eq_name, rep)) = report {
                         let bom = &rep.bom;
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "净重合计：{:.1} kg | 碳钢：{:.1} kg | 不锈钢：{:.1} kg | 外购标准件：{:.1} kg | 螺栓总数：{} 套",
-                                    bom.total_net_weight_kg,
-                                    bom.carbon_steel_weight_kg,
-                                    bom.stainless_steel_weight_kg,
-                                    bom.standard_parts_weight_kg,
-                                    bom.total_bolts,
-                                ))
-                                .size(11.5)
-                                .strong()
-                                .color(theme::ACCENT_DARK),
-                            );
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "内表面积(衬里)：{:.2} m²  |  外表面积(油漆)：{:.2} m²  |  设备总容积：{:.3} m³",
-                                    bom.total_lining_inner_area_m2,
-                                    bom.total_paint_outer_area_m2,
-                                    bom.total_internal_volume_m3,
-                                ))
-                                .size(11.5)
-                                .strong()
-                                .color(Color32::from_rgb(16, 132, 58)),
+                        // 顶部高惠 BOM 汇总头栏
+                        Frame::new()
+                            .fill(theme::SURFACE_TOP)
+                            .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ({}) | 净重：{:.1} kg | 碳钢：{:.1} kg | 不锈钢：{:.1} kg | 复合板：{:.1} kg | 外购标准件：{:.1} kg | 螺栓：{} 套",
+                                            rep.equipment_tag,
+                                            eq_name,
+                                            bom.total_net_weight_kg,
+                                            bom.carbon_steel_weight_kg,
+                                            bom.stainless_steel_weight_kg,
+                                            bom.clad_plate_weight_kg,
+                                            bom.standard_parts_weight_kg,
+                                            bom.total_bolts,
+                                        ))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(theme::ACCENT_DARK),
+                                    );
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "衬里内表面积：{:.2} m²  |  油漆外表面积：{:.2} m²  |  设备总容积：{:.3} m³  |  管板钻孔：{} 孔",
+                                            bom.total_lining_inner_area_m2,
+                                            bom.total_paint_outer_area_m2,
+                                            bom.total_internal_volume_m3,
+                                            bom.total_tubesheet_holes,
+                                        ))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(Color32::from_rgb(16, 132, 58)),
+                                    );
+                                });
+                            });
+
+                        ui.add_space(4.0);
+                        // 三视图切换页签 + 实时过滤
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(active_tab, BomViewTab::DetailBySection, "一、零部件明细表（高惠分组）");
+                            ui.selectable_value(active_tab, BomViewTab::MaterialSummary, "二、材料采购汇总表");
+                            ui.selectable_value(active_tab, BomViewTab::NozzleGrouped, "三、管口成套明细表");
+                            ui.separator();
+                            ui.label("筛选:");
+                            ui.add(
+                                egui::TextEdit::singleline(filter_text)
+                                    .hint_text("零件名/材料/图号标准/管口位号...")
+                                    .desired_width(210.0),
                             );
                         });
                         ui.separator();
-                        ScrollArea::both().max_height(395.0).show(ui, |ui| {
-                            Grid::new("bom_detail_grid")
-                                .striped(true)
-                                .num_columns(13)
-                                .spacing([8.0, 4.0])
-                                .show(ui, |ui| {
-                                    for h in [
-                                        "序号",
-                                        "分组",
-                                        "名称",
-                                        "材料",
-                                        "规格描述",
-                                        "工艺下料尺寸",
-                                        "数量",
-                                        "单重(kg)",
-                                        "总重(kg)",
-                                        "内表面积(m²)",
-                                        "外表面积(m²)",
-                                        "内容积(m³)",
-                                        "工艺路线 / 重量溯源",
-                                    ] {
-                                        ui.label(RichText::new(h).strong());
-                                    }
-                                    ui.end_row();
-                                    for (idx, item) in bom.items.iter().enumerate() {
-                                        ui.label(format!("{}", idx + 1));
-                                        if let Some(grp) = &item.nozzle_group {
-                                            ui.label(
-                                                RichText::new(grp)
-                                                    .strong()
-                                                    .color(theme::ACCENT_DARK),
-                                            );
-                                        } else {
-                                            ui.label(RichText::new("主体").color(theme::TEXT_MUTED));
-                                        }
-                                        ui.label(&item.name);
-                                        ui.label(&item.material);
-                                        ui.label(&item.spec);
-                                        ui.label(
-                                            RichText::new(&item.cutting_size)
+
+                        let q = filter_text.trim().to_lowercase();
+                        match active_tab {
+                            BomViewTab::DetailBySection => {
+                                ScrollArea::both().id_salt("gh_bom_detail_scroll").max_height(385.0).show(ui, |ui| {
+                                    Grid::new("gh_bom_detail_grid")
+                                        .striped(true)
+                                        .num_columns(13)
+                                        .spacing([8.0, 4.0])
+                                        .show(ui, |ui| {
+                                            for h in [
+                                                "件号",
+                                                "图号/标准号（含年号全称）",
+                                                "零件名称",
+                                                "规格描述",
+                                                "工艺下料尺寸",
+                                                "材料",
+                                                "数量",
+                                                "备件",
+                                                "单重(kg)",
+                                                "总重(kg)",
+                                                "内面积(m²)",
+                                                "外面积(m²)",
+                                                "工艺路线",
+                                            ] {
+                                                ui.label(RichText::new(h).strong());
+                                            }
+                                            ui.end_row();
+
+                                            let sections = [
+                                                "一、主体承压构件",
+                                                "二、工艺管口及人孔组件",
+                                                "三、支座、吊耳及结构附件",
+                                            ];
+                                            let mut item_no = 1_usize;
+                                            for sec in sections {
+                                                let sec_items: Vec<_> = bom
+                                                    .items
+                                                    .iter()
+                                                    .filter(|it| it.category.gaohui_section() == sec)
+                                                    .filter(|it| {
+                                                        if q.is_empty() {
+                                                            return true;
+                                                        }
+                                                        let std_str = match &it.weight_source {
+                                                            WeightSource::StandardTable { standard } => standard.as_str(),
+                                                            WeightSource::GeometricFallback => "自制件",
+                                                        };
+                                                        it.name.to_lowercase().contains(&q)
+                                                            || it.material.to_lowercase().contains(&q)
+                                                            || it.spec.to_lowercase().contains(&q)
+                                                            || std_str.to_lowercase().contains(&q)
+                                                            || it.nozzle_group.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                                                    })
+                                                    .collect();
+                                                if sec_items.is_empty() {
+                                                    continue;
+                                                }
+                                                // 分组标题行
+                                                ui.label(RichText::new("▸").strong().color(theme::ACCENT_DARK));
+                                                ui.label(RichText::new(sec).strong().color(theme::ACCENT_DARK));
+                                                for _ in 0..11 {
+                                                    ui.label("");
+                                                }
+                                                ui.end_row();
+
+                                                let mut sec_wt = 0.0;
+                                                let mut sec_in = 0.0;
+                                                let mut sec_out = 0.0;
+                                                for it in &sec_items {
+                                                    ui.label(format!("{:02}", item_no));
+                                                    match &it.weight_source {
+                                                        WeightSource::StandardTable { standard } => {
+                                                            ui.label(RichText::new(standard).size(10.5).color(Color32::from_rgb(16, 132, 58)));
+                                                        }
+                                                        WeightSource::GeometricFallback => {
+                                                            ui.label(RichText::new("自制件（3D解析重）").size(10.5).color(theme::TEXT_MUTED));
+                                                        }
+                                                    }
+                                                    ui.label(RichText::new(&it.name).strong());
+                                                    ui.label(&it.spec);
+                                                    ui.label(RichText::new(&it.cutting_size).color(theme::ACCENT_DARK));
+                                                    ui.label(&it.material);
+                                                    ui.label(format!("{}", it.quantity));
+                                                    ui.label(format!("{}", it.spare_quantity));
+                                                    ui.label(format!("{:.2}", it.unit_weight_kg));
+                                                    ui.label(format!("{:.2}", it.total_weight_kg));
+                                                    ui.label(format!("{:.3}", it.inner_area_m2));
+                                                    ui.label(format!("{:.3}", it.outer_area_m2));
+                                                    ui.label(RichText::new(&it.process_route).size(10.5).color(theme::TEXT_SECONDARY));
+                                                    ui.end_row();
+                                                    sec_wt += it.total_weight_kg;
+                                                    sec_in += it.inner_area_m2;
+                                                    sec_out += it.outer_area_m2;
+                                                    item_no += 1;
+                                                }
+                                                // 分组小计行
+                                                ui.label("");
+                                                ui.label(RichText::new(format!("{sec} 小计（{} 项）", sec_items.len())).strong().color(theme::TEXT_SECONDARY));
+                                                for _ in 0..7 {
+                                                    ui.label("");
+                                                }
+                                                ui.label(RichText::new(format!("{sec_wt:.2}")).strong().color(theme::ACCENT_DARK));
+                                                ui.label(RichText::new(format!("{sec_in:.3}")).strong());
+                                                ui.label(RichText::new(format!("{sec_out:.3}")).strong());
+                                                ui.label("");
+                                                ui.end_row();
+                                            }
+
+                                            // 整机合计行
+                                            ui.label(RichText::new("合计").strong().color(theme::ACCENT_DARK));
+                                            ui.label(RichText::new(format!("整机共 {} 项（含螺栓 {} 套）", bom.items.len(), bom.total_bolts)).strong().color(theme::ACCENT_DARK));
+                                            for _ in 0..7 {
+                                                ui.label("");
+                                            }
+                                            ui.label(RichText::new(format!("{:.2}", bom.total_net_weight_kg)).strong().color(theme::ACCENT_DARK));
+                                            ui.label(RichText::new(format!("{:.3}", bom.total_lining_inner_area_m2)).strong().color(Color32::from_rgb(16, 132, 58)));
+                                            ui.label(RichText::new(format!("{:.3}", bom.total_paint_outer_area_m2)).strong().color(Color32::from_rgb(16, 132, 58)));
+                                            ui.label(RichText::new(format!("总容积 {:.3} m³", bom.total_internal_volume_m3)).strong());
+                                            ui.end_row();
+                                        });
+                                });
+                            }
+                            BomViewTab::MaterialSummary => {
+                                let rows = bom.material_procurement_summary();
+                                ScrollArea::both().id_salt("gh_bom_mat_scroll").max_height(385.0).show(ui, |ui| {
+                                    Grid::new("gh_bom_mat_grid")
+                                        .striped(true)
+                                        .num_columns(10)
+                                        .spacing([12.0, 4.0])
+                                        .show(ui, |ui| {
+                                            for h in [
+                                                "序号",
+                                                "物料分类",
+                                                "材料牌号",
+                                                "代表规格/下料尺寸",
+                                                "汇总件数",
+                                                "汇总净重(kg)",
+                                                "占净重比",
+                                                "外表面积(m²)",
+                                                "内表面积(m²)",
+                                                "采购属性",
+                                            ] {
+                                                ui.label(RichText::new(h).strong());
+                                            }
+                                            ui.end_row();
+                                            for (idx, r) in rows.iter().enumerate() {
+                                                if !q.is_empty()
+                                                    && !r.material.to_lowercase().contains(&q)
+                                                    && !r.category_label.to_lowercase().contains(&q)
+                                                    && !r.sample_spec.to_lowercase().contains(&q)
+                                                {
+                                                    continue;
+                                                }
+                                                ui.label(format!("{:02}", idx + 1));
+                                                ui.label(&r.category_label);
+                                                ui.label(RichText::new(&r.material).strong().color(theme::ACCENT_DARK));
+                                                ui.label(&r.sample_spec);
+                                                ui.label(format!("{}", r.total_quantity));
+                                                ui.label(RichText::new(format!("{:.2}", r.total_weight_kg)).strong());
+                                                ui.label(format!("{:.1}%", r.weight_ratio_pct));
+                                                ui.label(format!("{:.3}", r.outer_area_m2));
+                                                ui.label(format!("{:.3}", r.inner_area_m2));
+                                                let (tag, col) = if r.is_standard_purchased {
+                                                    ("外购标准件", Color32::from_rgb(16, 132, 58))
+                                                } else {
+                                                    ("主材/自制件", theme::ACCENT_DARK)
+                                                };
+                                                ui.label(RichText::new(tag).color(col));
+                                                ui.end_row();
+                                            }
+                                        });
+                                });
+                            }
+                            BomViewTab::NozzleGrouped => {
+                                let groups = bom.nozzle_group_summary();
+                                ScrollArea::both().id_salt("gh_bom_noz_scroll").max_height(385.0).show(ui, |ui| {
+                                    if groups.is_empty() {
+                                        ui.label(RichText::new("当前设备暂无工艺管口或视镜组件。").color(theme::TEXT_MUTED));
+                                    } else {
+                                        for g in &groups {
+                                            if !q.is_empty() && !g.nozzle_tag.to_lowercase().contains(&q) {
+                                                continue;
+                                            }
+                                            let bolt_note = match g.extended_bolt_length_mm {
+                                                Some(len) => format!("螺栓 {} 套（内衬翻边加长 L={len:.0}mm）", g.total_bolts),
+                                                None => format!("螺栓 {} 套", g.total_bolts),
+                                            };
+                                            egui::CollapsingHeader::new(
+                                                RichText::new(format!(
+                                                    "管口 {}  |  成套总重 {:.2} kg  |  {}  |  共 {} 子项",
+                                                    g.nozzle_tag,
+                                                    g.subtotal_weight_kg,
+                                                    bolt_note,
+                                                    g.items.len()
+                                                ))
+                                                .size(11.5)
+                                                .strong()
                                                 .color(theme::ACCENT_DARK),
-                                        );
-                                        ui.label(format!("{}", item.quantity));
-                                        ui.label(format!("{:.2}", item.unit_weight_kg));
-                                        ui.label(format!("{:.2}", item.total_weight_kg));
-                                        ui.label(format!("{:.3}", item.inner_area_m2));
-                                        ui.label(format!("{:.3}", item.outer_area_m2));
-                                        ui.label(format!("{:.3}", item.internal_volume_m3));
-                                        match &item.weight_source {
-                                            WeightSource::StandardTable { standard } => {
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{} | 官标: {standard}",
-                                                        item.process_route
-                                                    ))
-                                                    .color(Color32::from_rgb(16, 132, 58)),
-                                                );
-                                            }
-                                            WeightSource::GeometricFallback => {
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{} | 3D实体重",
-                                                        item.process_route
-                                                    ))
-                                                    .color(theme::TEXT_MUTED),
-                                                );
-                                            }
+                                            )
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                Grid::new(format!("noz_grp_{}", g.nozzle_tag))
+                                                    .striped(true)
+                                                    .num_columns(7)
+                                                    .spacing([10.0, 3.0])
+                                                    .show(ui, |ui| {
+                                                        for h in ["子件名称", "材料", "规格描述", "下料尺寸", "单重(kg)", "总重(kg)", "依据标准（含年号全称）"] {
+                                                            ui.label(RichText::new(h).strong());
+                                                        }
+                                                        ui.end_row();
+                                                        for it in &g.items {
+                                                            ui.label(&it.name);
+                                                            ui.label(&it.material);
+                                                            ui.label(&it.spec);
+                                                            ui.label(&it.cutting_size);
+                                                            ui.label(format!("{:.2}", it.unit_weight_kg));
+                                                            ui.label(format!("{:.2}", it.total_weight_kg));
+                                                            let std_txt = match &it.weight_source {
+                                                                WeightSource::StandardTable { standard } => standard.as_str(),
+                                                                WeightSource::GeometricFallback => "自制接管（3D解析重）",
+                                                            };
+                                                            ui.label(std_txt);
+                                                            ui.end_row();
+                                                        }
+                                                    });
+                                            });
                                         }
-                                        ui.end_row();
                                     }
                                 });
-                        });
+                            }
+                        }
+
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("导出 BOM 明细表 CSV（含工艺下料/衬里/油漆/容积）").clicked() {
-                                let path = format!("output/{}_BOM明细表.csv", rep.equipment_tag);
-                                let mut csv = String::from(
-                                    "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源\n",
-                                );
-                                for (idx, item) in bom.items.iter().enumerate() {
-                                    let src = match &item.weight_source {
-                                        WeightSource::StandardTable { standard } => standard.as_str(),
-                                        WeightSource::GeometricFallback => "3D实体解析重",
-                                    };
-                                    let grp = item.nozzle_group.as_deref().unwrap_or("主体");
-                                    let _ = writeln!(
-                                        csv,
-                                        "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{:.3},{:.3},{:.4},{}",
-                                        idx + 1,
-                                        grp,
-                                        item.name,
-                                        item.material,
-                                        item.spec,
-                                        item.cutting_size,
-                                        item.quantity,
-                                        item.spare_quantity,
-                                        item.unit_weight_kg,
-                                        item.total_weight_kg,
-                                        item.process_route,
-                                        item.inner_area_m2,
-                                        item.outer_area_m2,
-                                        item.internal_volume_m3,
-                                        src
-                                    );
-                                }
-                                let _ = writeln!(
-                                    csv,
-                                    "合计,,,,,,,,,{:.2},,{:.3},{:.3},{:.4},设备总净重/衬里面积/油漆面积/总容积",
-                                    bom.total_net_weight_kg,
-                                    bom.total_lining_inner_area_m2,
-                                    bom.total_paint_outer_area_m2,
-                                    bom.total_internal_volume_m3,
-                                );
+                            if ui
+                                .add(egui::Button::new(RichText::new("导出高惠零部件明细表 CSV").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                let path = format!("output/{}_高惠BOM零部件明细表.csv", rep.equipment_tag);
+                                let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, &eq_name);
+                                toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                            if ui.button("导出材料采购汇总表 CSV").clicked() {
+                                let path = format!("output/{}_材料采购汇总表.csv", rep.equipment_tag);
+                                let csv = bom.to_gaohui_material_summary_csv(&rep.equipment_tag);
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
                         });

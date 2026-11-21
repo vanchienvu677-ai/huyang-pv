@@ -16,7 +16,10 @@ pub mod pricing;
 pub mod quote14;
 pub mod weld_extractor;
 
-pub use bom::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
+pub use bom::{
+    BomBuilder, BomCategory, BomItem, BomSummary, MaterialProcurementRow, NozzleGroupSummary,
+    WeightSource,
+};
 pub use capp::{CappEngine, CappOperationStep, CappProcessCard, QcPointLevel};
 pub use consumable::{ConsumableCalculator, SeamConsumableDetail, WeldConsumableSummary};
 pub use error::FabQuoteError;

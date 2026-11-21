@@ -231,38 +231,50 @@ fn draw_bom_table(
 ) -> f64 {
     let row_h = 7.0 * scale;
     let max_rows = bom.rows.len().min(16);
-    let total_rows = max_rows + 1;
+    // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
+    let total_rows = max_rows + 2;
     let total_h = row_h * (total_rows as f64);
 
     sheet.add_rect("PV_TABLE", x, base_y, w, total_h);
-    // 表头在最底行（国标由下向上生长）
     sheet.add_line("PV_TABLE", x, base_y + row_h, x + w, base_y + row_h);
     sheet.add_text(
         "PV_TEXT",
-        x + 4.0 * scale,
+        x + 3.0 * scale,
         base_y + 2.0 * scale,
-        text_h * 0.85,
+        text_h * 0.78,
         0.0,
         TextAlign::Left,
-        "件号 | 名称 | 数量 | 材料 | 单重(kg) | 总重(kg)",
+        "件号 | 图号/标准号 | 名称 | 数量 | 材料 | 单重 | 总重",
     );
 
     for (i, row) in bom.rows.iter().take(max_rows).enumerate() {
         let ry = base_y + row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry + row_h, x + w, ry + row_h);
+        let short_std: String = row.standard_or_drawing.chars().take(18).collect();
         sheet.add_text(
             "PV_TEXT",
-            x + 4.0 * scale,
+            x + 3.0 * scale,
             ry + 2.0 * scale,
-            text_h * 0.8,
+            text_h * 0.74,
             0.0,
             TextAlign::Left,
             format!(
-                "{:>2} | {} | {} | {} | {:.1} | {:.1}",
-                row.item_no, row.name, row.quantity, row.material, row.unit_weight_kg, row.total_weight_kg
+                "{:>2} | {} | {} | {} | {} | {:.1} | {:.1}",
+                row.item_no, short_std, row.name, row.quantity, row.material, row.unit_weight_kg, row.total_weight_kg
             ),
         );
     }
+
+    let sum_y = base_y + row_h * ((max_rows + 1) as f64);
+    sheet.add_text(
+        "PV_TEXT",
+        x + 3.0 * scale,
+        sum_y + 2.0 * scale,
+        text_h * 0.8,
+        0.0,
+        TextAlign::Left,
+        format!("设备总净重合计：{:.1} kg（共 {} 项）", bom.total_weight_kg, bom.rows.len()),
+    );
 
     base_y + total_h
 }

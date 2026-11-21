@@ -27,7 +27,8 @@ use pv_export::{
     export_pdms_macro_to_file, export_step_ap214,
 };
 pub use pv_fab_quote::{
-    CappEngine, PricingProfile, QuoteEngine, WeldClass, WeightSource, round_cent,
+    BomCategory, CappEngine, MaterialProcurementRow, NozzleGroupSummary, PricingProfile,
+    QuoteEngine, WeldClass, WeightSource, round_cent,
 };
 use pv_fab_quote::{FabQuoteError, QuoteReport, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_pvdoc};
