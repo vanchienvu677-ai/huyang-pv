@@ -1,0 +1,144 @@
+//! ISO 10303-21 STEP AP214 导出子模块
+
+pub mod analytic_brep;
+pub mod assembly;
+pub mod backend;
+pub mod encoding;
+pub mod mesh_clean;
+pub mod writer;
+
+use crate::dto::{ExportReport, ExportTechSummary};
+use crate::error::ExportError;
+use backend::{BuiltinStepBackend, StepGeometryBackend};
+use pv_kernel::EvaluatedScene;
+use pv_model::PvDocument;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// STEP 导出万管与精简策略模式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum StepExportMode {
+    /// 配管提资精简模式（跳过内部换热管束与折流板，体积 < 2MB，专供 PDMS/E3D/SP3D 提资）
+    PipingSimplified,
+    /// 装配引用复用模式（默认：相同规格换热管仅写 1 份原型几何，通过 NAUO+变换矩阵复用）
+    #[default]
+    AssemblyInstanced,
+    /// 全量展开模式（逐根展开，超 2000 根自动告警截断防溢爆）
+    FullExpanded,
+}
+
+/// STEP AP214 导出配置项
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StepExportOptions {
+    /// 导出模式（默认 `AssemblyInstanced`）
+    pub mode: StepExportMode,
+    /// 主构件优先使用解析回转体精确 B-Rep（默认 `true`）
+    pub prefer_analytic_brep: bool,
+    /// 是否使用车间制造报工配色（完工构件翠绿色）
+    pub use_workshop_colors: bool,
+    /// 网格兜底顶点焊接容差（mm，默认 `1e-4`）
+    pub mesh_weld_tolerance_mm: f64,
+}
+
+impl Default for StepExportOptions {
+    fn default() -> Self {
+        Self {
+            mode: StepExportMode::AssemblyInstanced,
+            prefer_analytic_brep: true,
+            use_workshop_colors: false,
+            mesh_weld_tolerance_mm: 1e-4,
+        }
+    }
+}
+
+/// 内存导出 STEP AP214 字符串及统计报告
+pub fn export_step_to_string(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    tech: Option<&ExportTechSummary>,
+    options: &StepExportOptions,
+) -> Result<(String, ExportReport), ExportError> {
+    let (content, stats, warnings) = BuiltinStepBackend.export_step(doc, scene, tech, options)?;
+    let report = ExportReport {
+        format: "STEP AP214".to_string(),
+        output_path: None,
+        stats,
+        warnings,
+    };
+    Ok((content, report))
+}
+
+/// 导出 STEP AP214 文件至指定路径
+pub fn export_step_to_file(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    tech: Option<&ExportTechSummary>,
+    options: &StepExportOptions,
+) -> Result<ExportReport, ExportError> {
+    let (content, mut report) = export_step_to_string(doc, scene, tech, options)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
+    }
+    std::fs::write(path_ref, content.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入 STEP 文件失败: {e}")))?;
+    report.output_path = Some(path_ref.display().to_string());
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_kernel::evaluate_document;
+    use pv_model::presets;
+
+    #[test]
+    fn step_piping_simplified_stays_under_2mb_and_skips_tubes() -> Result<(), ExportError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let opts = StepExportOptions {
+            mode: StepExportMode::PipingSimplified,
+            ..Default::default()
+        };
+        let (step, report) = export_step_to_string(&doc, &scene, None, &opts)?;
+        assert!(step.starts_with("ISO-10303-21;"));
+        assert!(step.trim_end().ends_with("END-ISO-10303-21;"));
+        assert!(step.contains("AUTOMOTIVE_DESIGN"));
+        assert_eq!(report.stats.instanced_tube_count, 0);
+        assert!(report.stats.byte_len < 2 * 1024 * 1024);
+        Ok(())
+    }
+
+    #[test]
+    fn step_assembly_instanced_reuses_single_tube_prototype_on_3e_128() -> Result<(), ExportError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let opts = StepExportOptions {
+            mode: StepExportMode::AssemblyInstanced,
+            ..Default::default()
+        };
+        let (step, report) = export_step_to_string(&doc, &scene, None, &opts)?;
+        assert_eq!(report.stats.tube_prototype_count, 1);
+        assert!(report.stats.instanced_tube_count >= 400);
+        assert!(step.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE"));
+        assert!(step.contains("ITEM_DEFINED_TRANSFORMATION"));
+        Ok(())
+    }
+
+    #[test]
+    fn step_v1101_embeds_chinese_x2_property_tree_and_elliptical_nurbs() -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let (step, _) = export_step_to_string(&doc, &scene, None, &StepExportOptions::default())?;
+        assert!(step.contains("\\X2\\"));
+        assert!(step.contains("DESCRIPTIVE_REPRESENTATION_ITEM"));
+        assert!(step.contains("SURFACE_OF_REVOLUTION"));
+        assert!(step.contains("RATIONAL_B_SPLINE_CURVE"));
+        Ok(())
+    }
+}

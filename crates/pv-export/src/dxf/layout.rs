@@ -1,0 +1,472 @@
+//! GB/T 14689 图幅/比例自动选择与四大工程表格（标题栏、BOM、设计数据表、管口表、技术要求）排版
+
+use crate::dto::{ExportBomTable, ExportTechSummary};
+use crate::dxf::projection::{
+    measure_primary_envelope, project_front_view, project_nozzle_orientation_view,
+    project_unfold_plate_layout,
+};
+use crate::dxf::sheet::{DrawingSheet, TextAlign};
+use crate::dxf::{DxfExportOptions, PaperSize};
+use crate::error::ExportError;
+use pv_calc::build_document_lining_card;
+use pv_kernel::EvaluatedScene;
+use pv_model::{AttachmentKind, LiningKind, PvDocument};
+
+const STANDARD_SCALES: [f64; 10] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
+
+/// 自动匹配图幅与出图比例并组装完整 2D 工程图纸 `DrawingSheet`
+pub fn build_engineering_sheet(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: &ExportBomTable,
+    tech: Option<&ExportTechSummary>,
+    options: &DxfExportOptions,
+) -> Result<DrawingSheet, ExportError> {
+    if doc.assemblies.is_empty() {
+        return Err(ExportError::EmptyScene(
+            "当前文档无任何装配点，无法生成 DXF 工程图".to_string(),
+        ));
+    }
+
+    let env = measure_primary_envelope(doc);
+    let (paper, scale) = select_paper_and_scale(&env, options)?;
+    let (pw, ph) = paper.dimensions_mm();
+    let mut sheet = DrawingSheet::new(pw, ph, scale);
+
+    // 模型空间 1:1 实体 + 放大 scale 倍图框
+    let frame_w = pw * scale;
+    let frame_h = ph * scale;
+    let text_h = 3.5 * scale;
+    let title_h = 5.0 * scale;
+
+    // 1. GB/T 14689 图框（外框 0..W, 0..H；左侧装订边 25mm，其余三边 10mm）
+    sheet.add_rect("PV_FRAME", 0.0, 0.0, frame_w, frame_h);
+    let ix0 = 25.0 * scale;
+    let iy0 = 10.0 * scale;
+    let ix1 = frame_w - 10.0 * scale;
+    let iy1 = frame_h - 10.0 * scale;
+    sheet.add_rect("PV_FRAME", ix0, iy0, ix1 - ix0, iy1 - iy0);
+
+    // 2. 右下角标题栏（GB/T 10609.1：180 × 56 mm）
+    let tb_w = 180.0 * scale;
+    let tb_h = 56.0 * scale;
+    let tb_x = ix1 - tb_w;
+    let tb_y = iy0;
+    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h);
+
+    // 3. 零部件明细表（BOM 表，紧贴标题栏正上方，由下向上生长）
+    let bom_top_y = draw_bom_table(&mut sheet, bom, tb_x, tb_y + tb_h, tb_w, scale, text_h);
+
+    // 4. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
+    let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h);
+
+    // 5. 管口表（紧贴设计数据表下方）
+    let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, tech_bot_y - 6.0 * scale, tb_w, scale, text_h);
+
+    // 6. 技术要求（置于管口表与 BOM 表之间或左下角空余区）
+    let notes_x = if noz_bot_y - bom_top_y > 45.0 * scale {
+        tb_x
+    } else {
+        ix0 + 8.0 * scale
+    };
+    let notes_y = if noz_bot_y - bom_top_y > 45.0 * scale {
+        noz_bot_y - 8.0 * scale
+    } else {
+        iy0 + 55.0 * scale
+    };
+    draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
+
+    // 7. 左侧绘图区：主视图 + 管口方位图
+    let draw_area_w = (tb_x - ix0).max(100.0 * scale);
+    let draw_area_h = (iy1 - iy0).max(100.0 * scale);
+    let front_cx = ix0 + draw_area_w * 0.44;
+    let front_cy = iy0 + draw_area_h * 0.62;
+    project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
+
+    if options.include_nozzle_orientation_view {
+        let noz_cx = ix0 + draw_area_w * 0.25;
+        let noz_cy = iy0 + draw_area_h * 0.22;
+        project_nozzle_orientation_view(
+            &mut sheet,
+            doc,
+            noz_cx,
+            noz_cy,
+            env.max_shell_od_mm * 0.5,
+            text_h,
+        );
+    }
+
+    // 8. 可选展开排板图（置于图幅右侧外独立参考区，不与总图图框重叠）
+    if options.include_unfold_sheet {
+        project_unfold_plate_layout(&mut sheet, doc, scene, frame_w + 40.0 * scale, iy0, text_h);
+    }
+
+    Ok(sheet)
+}
+
+fn select_paper_and_scale(
+    env: &crate::dxf::projection::VesselEnvelope2D,
+    options: &DxfExportOptions,
+) -> Result<(PaperSize, f64), ExportError> {
+    let req_w = if env.is_vertical {
+        env.radial_span_mm * 1.6
+    } else {
+        env.axial_length_mm * 1.35
+    };
+    let req_h = if env.is_vertical {
+        env.axial_length_mm * 1.35
+    } else {
+        env.radial_span_mm * 1.8
+    };
+
+    if let (Some(paper), Some(scale)) = (options.paper_size, options.forced_scale) {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(ExportError::InvalidParameter(format!(
+                "强制出图比例必须为正数: {scale}"
+            )));
+        }
+        return Ok((paper, scale));
+    }
+
+    let papers: &[PaperSize] = match options.paper_size {
+        Some(PaperSize::A3) => &[PaperSize::A3],
+        Some(PaperSize::A2) => &[PaperSize::A2],
+        Some(PaperSize::A1) => &[PaperSize::A1],
+        Some(PaperSize::A0) => &[PaperSize::A0],
+        None => &[PaperSize::A2, PaperSize::A1, PaperSize::A0],
+    };
+
+    for &paper in papers {
+        let (pw, ph) = paper.dimensions_mm();
+        let usable_w = (pw - 220.0).max(160.0);
+        let usable_h = (ph - 40.0).max(160.0);
+        for &scale in &STANDARD_SCALES {
+            if let Some(forced) = options.forced_scale
+                && (scale - forced).abs() > 1e-6
+            {
+                continue;
+            }
+            if req_w <= usable_w * scale && req_h <= usable_h * scale {
+                return Ok((paper, scale));
+            }
+        }
+    }
+
+    Ok((
+        options.paper_size.unwrap_or(PaperSize::A0),
+        options.forced_scale.unwrap_or(100.0),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_title_block(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    scale: f64,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    text_h: f64,
+    title_h: f64,
+) {
+    sheet.add_rect("PV_TABLE", x, y, w, h);
+    // 水平分栏
+    let row1_y = y + 18.0 * scale;
+    let row2_y = y + 36.0 * scale;
+    sheet.add_line("PV_TABLE", x, row1_y, x + w, row1_y);
+    sheet.add_line("PV_TABLE", x, row2_y, x + w, row2_y);
+    // 左侧签字区与右侧标题区竖线
+    let split_x = x + 70.0 * scale;
+    sheet.add_line("PV_TABLE", split_x, y, split_x, y + h);
+
+    // 签字格
+    for (idx, lbl) in ["设计", "校核", "审核", "审定"].iter().enumerate() {
+        let ry = y + (idx as f64 + 0.35) * (h / 4.0);
+        sheet.add_text("PV_TEXT", x + 4.0 * scale, ry, text_h * 0.85, 0.0, TextAlign::Left, *lbl);
+    }
+
+    // 单位 / 设备名 / 位号 / 比例 / 质量
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + (w - 70.0 * scale) * 0.5,
+        row2_y + 7.0 * scale,
+        text_h,
+        0.0,
+        TextAlign::Center,
+        &doc.meta.company_name,
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + (w - 70.0 * scale) * 0.5,
+        row1_y + 6.0 * scale,
+        title_h,
+        0.0,
+        TextAlign::Center,
+        format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + 4.0 * scale,
+        y + 6.0 * scale,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Left,
+        format!(
+            "比例 1:{scale:.0} | 净重 {:.0}kg | 水压重 {:.0}kg",
+            scene.summary.dry_weight_kg, scene.summary.hydro_test_weight_kg
+        ),
+    );
+}
+
+fn draw_bom_table(
+    sheet: &mut DrawingSheet,
+    bom: &ExportBomTable,
+    x: f64,
+    base_y: f64,
+    w: f64,
+    scale: f64,
+    text_h: f64,
+) -> f64 {
+    let row_h = 7.0 * scale;
+    let max_rows = bom.rows.len().min(16);
+    let total_rows = max_rows + 1;
+    let total_h = row_h * (total_rows as f64);
+
+    sheet.add_rect("PV_TABLE", x, base_y, w, total_h);
+    // 表头在最底行（国标由下向上生长）
+    sheet.add_line("PV_TABLE", x, base_y + row_h, x + w, base_y + row_h);
+    sheet.add_text(
+        "PV_TEXT",
+        x + 4.0 * scale,
+        base_y + 2.0 * scale,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Left,
+        "件号 | 名称 | 数量 | 材料 | 单重(kg) | 总重(kg)",
+    );
+
+    for (i, row) in bom.rows.iter().take(max_rows).enumerate() {
+        let ry = base_y + row_h * ((i + 1) as f64);
+        sheet.add_line("PV_TABLE", x, ry + row_h, x + w, ry + row_h);
+        sheet.add_text(
+            "PV_TEXT",
+            x + 4.0 * scale,
+            ry + 2.0 * scale,
+            text_h * 0.8,
+            0.0,
+            TextAlign::Left,
+            format!(
+                "{:>2} | {} | {} | {} | {:.1} | {:.1}",
+                row.item_no, row.name, row.quantity, row.material, row.unit_weight_kg, row.total_weight_kg
+            ),
+        );
+    }
+
+    base_y + total_h
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_design_data_table(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    tech: Option<&ExportTechSummary>,
+    x: f64,
+    top_y: f64,
+    w: f64,
+    scale: f64,
+    text_h: f64,
+) -> f64 {
+    let is_dual = doc.meta.design_pressure_b_mpa > 0.0
+        || doc.assemblies.iter().any(|a| {
+            a.main_chain.iter().any(|m| {
+                m.attachments
+                    .iter()
+                    .any(|att| matches!(att.kind, AttachmentKind::TubeBundle { .. }))
+            })
+        });
+
+    let mut rows: Vec<(String, String)> = Vec::new();
+    rows.push((
+        "设计数据表 (技术特性表)".to_string(),
+        if is_dual {
+            "壳程 / 管程".to_string()
+        } else {
+            "单腔".to_string()
+        },
+    ));
+    rows.push((
+        "设计压力 (MPa)".to_string(),
+        if is_dual {
+            format!(
+                "{:.2} / {:.2}",
+                doc.meta.design_pressure_a_mpa, doc.meta.design_pressure_b_mpa
+            )
+        } else {
+            format!("{:.2}", doc.meta.design_pressure_a_mpa)
+        },
+    ));
+    rows.push((
+        "设计温度 (℃)".to_string(),
+        if is_dual {
+            format!("{:.0} / {:.0}", doc.meta.design_temp_a_c, doc.meta.design_temp_b_c)
+        } else {
+            format!("{:.0}", doc.meta.design_temp_a_c)
+        },
+    ));
+    rows.push(("介质".to_string(), doc.meta.medium.clone()));
+    rows.push((
+        "TSG 21 类别".to_string(),
+        tech.map(|t| t.tsg21_category.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
+    ));
+    rows.push((
+        "焊接接头系数 / 腐蚀裕量".to_string(),
+        format!("{:.2} / {:.1}mm", doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm),
+    ));
+    rows.push((
+        "全容积 (m³)".to_string(),
+        format!("{:.2}", scene.summary.total_internal_vol_m3),
+    ));
+    if let Some(t) = tech
+        && !t.pressure_test_desc.is_empty()
+    {
+        rows.push(("耐压试验".to_string(), t.pressure_test_desc.clone()));
+    }
+    if doc.lining.kind != LiningKind::None {
+        rows.push((
+            "湖阳特种防腐内衬".to_string(),
+            format!(
+                "{} {:.1}mm (电火花 {:.0}kV)",
+                doc.lining.kind.label(),
+                doc.lining.thickness_mm,
+                doc.lining.spark_test_kv
+            ),
+        ));
+    }
+
+    let row_h = 7.0 * scale;
+    let total_h = row_h * (rows.len() as f64);
+    let bot_y = top_y - total_h;
+    sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
+    let mid_x = x + w * 0.46;
+    sheet.add_line("PV_TABLE", mid_x, bot_y, mid_x, top_y);
+
+    for (i, (k, v)) in rows.iter().enumerate() {
+        let ry = top_y - row_h * ((i + 1) as f64);
+        sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        sheet.add_text("PV_TEXT", x + 3.0 * scale, ry + 2.0 * scale, text_h * 0.8, 0.0, TextAlign::Left, k);
+        sheet.add_text("PV_TEXT", mid_x + 3.0 * scale, ry + 2.0 * scale, text_h * 0.8, 0.0, TextAlign::Left, v);
+    }
+
+    bot_y
+}
+
+fn draw_nozzle_table(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    x: f64,
+    top_y: f64,
+    w: f64,
+    scale: f64,
+    text_h: f64,
+) -> f64 {
+    let mut nozzles: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    dn_mm,
+                    pn_mpa,
+                    projection_mm,
+                    angle_deg,
+                    ..
+                } = att.kind
+                {
+                    nozzles.push((att.name.clone(), dn_mm, pn_mpa, projection_mm, angle_deg));
+                }
+            }
+        }
+    }
+
+    let row_h = 6.5 * scale;
+    let shown = nozzles.len().min(10);
+    let total_h = row_h * ((shown + 1) as f64);
+    let bot_y = top_y - total_h;
+    sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
+    sheet.add_line("PV_TABLE", x, top_y - row_h, x + w, top_y - row_h);
+    sheet.add_text(
+        "PV_TEXT",
+        x + 3.0 * scale,
+        top_y - row_h + 1.8 * scale,
+        text_h * 0.8,
+        0.0,
+        TextAlign::Left,
+        "管口表: 符号 | DN | PN(MPa) | 外伸(mm) | 方位角",
+    );
+
+    for (i, (tag, dn, pn, proj, ang)) in nozzles.iter().take(shown).enumerate() {
+        let ry = top_y - row_h * ((i + 2) as f64);
+        sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        sheet.add_text(
+            "PV_TEXT",
+            x + 3.0 * scale,
+            ry + 1.8 * scale,
+            text_h * 0.78,
+            0.0,
+            TextAlign::Left,
+            format!("{tag} | DN{dn:.0} | {pn:.1} | {proj:.0} | {ang:.0}°"),
+        );
+    }
+
+    bot_y
+}
+
+fn draw_tech_notes(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    tech: Option<&ExportTechSummary>,
+    x: f64,
+    start_y: f64,
+    text_h: f64,
+) {
+    let mut lines = vec![
+        "技术要求:".to_string(),
+        format!("1. 本设备按 {} 及 TSG 21-2016 制造、检验和验收。", doc.meta.design_code),
+        "2. 焊接接头无损检测按 NB/T 47013 执行。".to_string(),
+    ];
+
+    if let Some(card) = build_document_lining_card(doc) {
+        lines.push(format!(
+            "3. 防腐内衬采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
+            card.lining_system_category,
+            card.surface_prep_gate.max_weld_reinforcement_mm,
+            card.surface_prep_gate.min_internal_corner_radius_r_mm
+        ));
+        if doc.lining.kind == LiningKind::GlassFlake {
+            lines.push("4. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。".to_string());
+        }
+    }
+
+    if let Some(t) = tech {
+        for note in &t.extra_tech_notes {
+            lines.push(note.clone());
+        }
+    }
+
+    let step = text_h * 1.65;
+    for (idx, line) in lines.iter().enumerate() {
+        sheet.add_text(
+            "PV_TEXT",
+            x,
+            start_y - step * (idx as f64),
+            text_h * 0.85,
+            0.0,
+            TextAlign::Left,
+            line,
+        );
+    }
+}

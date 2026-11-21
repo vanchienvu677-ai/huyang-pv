@@ -1,0 +1,47 @@
+//! L3 工业数字化交付导出引擎（STEP AP214 & AutoCAD R12 AC1009 DXF）
+//!
+//! 严格遵循 HuyangPV L0→L5 分层门禁：
+//! - 仅依赖 L0~L2（`pv-geom` / `pv-standards` / `pv-model` / `pv-lining` / `pv-kernel` / `pv-calc`）
+//! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-viewport` / `pv-storage`）与任何 GUI/GPU 库
+//! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
+
+pub mod dto;
+pub mod dxf;
+pub mod error;
+pub mod step;
+
+pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
+pub use dxf::{
+    DxfExportOptions, DxfTextEncoding, PaperSize, export_dxf_to_file, export_dxf_to_string,
+};
+pub use error::ExportError;
+pub use step::{
+    StepExportMode, StepExportOptions, export_step_to_file, export_step_to_string,
+};
+
+use pv_kernel::EvaluatedScene;
+use pv_model::PvDocument;
+use std::path::Path;
+
+/// 快捷导出 STEP AP214 文件（中文属性树 + 万管原型复用 / 配管精简模式）
+pub fn export_step_ap214(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    tech: Option<&ExportTechSummary>,
+    options: &StepExportOptions,
+) -> Result<ExportReport, ExportError> {
+    export_step_to_file(path, doc, scene, tech, options)
+}
+
+/// 快捷导出 AutoCAD R12 (AC1009) 2D DXF 工程图（主视图 + 管口方位图 + 展开图 + 四大表格）
+pub fn export_dxf_r12(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DxfExportOptions,
+) -> Result<ExportReport, ExportError> {
+    export_dxf_to_file(path, doc, scene, bom, tech, options)
+}

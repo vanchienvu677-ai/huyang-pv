@@ -11,6 +11,10 @@ use pv_calc::{
     build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
     liquid_level_for_document,
 };
+pub use pv_export::{DxfExportOptions, StepExportMode, StepExportOptions};
+use pv_export::{
+    ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_step_ap214,
+};
 use pv_fab_quote::{FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
@@ -234,6 +238,20 @@ pub enum EngineCommand {
     },
     /// 检查并摘要汇报当前设备的 A/B/C/D/E 类焊缝总长与焊材消耗
     InspectWeldSummary,
+    /// 导出 ISO 10303-21 STEP AP214 三维装配模型（支持中文属性树与万管复用/精简模式）
+    ExportStep {
+        /// 目标输出文件路径（如 `output/3E-128.stp`）
+        path: String,
+        /// STEP 导出配置
+        options: StepExportOptions,
+    },
+    /// 导出 AutoCAD R12 (AC1009) 2D DXF 工程施工图
+    ExportDxf {
+        /// 目标输出文件路径（如 `output/3E-128.dxf`）
+        path: String,
+        /// DXF 导出配置
+        options: DxfExportOptions,
+    },
     /// 撤销
     Undo,
     /// 重做
@@ -567,6 +585,20 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "按 GB/T 150.4 分类汇总整机焊缝总长、焊材消耗与燃弧工时",
+            },
+            RegisteredCommand {
+                id: "export.step",
+                title: "导出：STEP AP214 三维装配模型（中文属性树）",
+                category: "输出",
+                shortcut: "",
+                description: "导出 ISO 10303-21 AP214 模型（支持万管原型复用与配管提资精简模式）",
+            },
+            RegisteredCommand {
+                id: "export.dxf",
+                title: "导出：AutoCAD R12 (AC1009) 2D DXF 施工图",
+                category: "输出",
+                shortcut: "",
+                description: "生成含主视图、管口方位图、展开排板与四大工程表的 R12 DXF 图纸",
             },
         ]
     }
@@ -1057,6 +1089,103 @@ impl PvEngine {
                         }
                         Err(err) => {
                             self.status_message = format!("焊缝汇总失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportStep { path, options } => {
+                if let Some(tab) = self.current() {
+                    let tsg = tab.classify_tsg21(
+                        tab.doc.meta.design_pressure_a_mpa,
+                        MediumHazardGroup::Group2General,
+                        MediumPhase::GasOrLiquefiedGas,
+                    );
+                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let tech = ExportTechSummary {
+                        tsg21_category: tsg.category_name,
+                        requires_gov_inspection: tsg.requires_gov_inspection,
+                        pressure_test_desc: ptest.describe(),
+                        ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
+                        extra_tech_notes: Vec::new(),
+                    };
+                    match export_step_ap214(&path, &tab.doc, &tab.scene, Some(&tech), &options) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "STEP AP214 已导出至 {}（{} 实体，{} 字节，复用管束 {} 根/{} 原型）",
+                                path,
+                                report.stats.entity_count,
+                                report.stats.byte_len,
+                                report.stats.instanced_tube_count,
+                                report.stats.tube_prototype_count,
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("STEP 导出失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportDxf { path, options } => {
+                if let Some(tab) = self.current() {
+                    let tsg = tab.classify_tsg21(
+                        tab.doc.meta.design_pressure_a_mpa,
+                        MediumHazardGroup::Group2General,
+                        MediumPhase::GasOrLiquefiedGas,
+                    );
+                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let tech = ExportTechSummary {
+                        tsg21_category: tsg.category_name,
+                        requires_gov_inspection: tsg.requires_gov_inspection,
+                        pressure_test_desc: ptest.describe(),
+                        ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
+                        extra_tech_notes: Vec::new(),
+                    };
+                    let bom = if let Some(q) = &tab.quote_cache {
+                        ExportBomTable {
+                            rows: q
+                                .bom
+                                .items
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, item)| ExportBomRow {
+                                    item_no: (idx + 1) as u32,
+                                    standard_or_drawing: match &item.weight_source {
+                                        pv_fab_quote::WeightSource::StandardTable { standard } => {
+                                            standard.clone()
+                                        }
+                                        pv_fab_quote::WeightSource::GeometricFallback => {
+                                            item.spec.clone()
+                                        }
+                                    },
+                                    name: item.name.clone(),
+                                    quantity: item.quantity,
+                                    material: item.material.clone(),
+                                    unit_weight_kg: item.unit_weight_kg,
+                                    total_weight_kg: item.total_weight_kg,
+                                    remark: item.spec.clone(),
+                                })
+                                .collect(),
+                            total_weight_kg: q.bom.total_net_weight_kg,
+                        }
+                    } else {
+                        ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene)
+                    };
+                    match export_dxf_r12(
+                        &path,
+                        &tab.doc,
+                        &tab.scene,
+                        Some(&bom),
+                        Some(&tech),
+                        &options,
+                    ) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "AC1009 DXF 工程图已导出至 {}（{} 图元，{} 字节）",
+                                path, report.stats.entity_count, report.stats.byte_len,
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("DXF 导出失败：{err}");
                         }
                     }
                 }

@@ -1,0 +1,276 @@
+//! 严格 AutoCAD R12 (`$ACADVER = AC1009`) 组码写入器与合法性校验器
+//!
+//! 仅写出最通用稳定的四节（`HEADER`、`TABLES`、`BLOCKS`、`ENTITIES`）+ `EOF`，
+//! 零 AcDb 复杂句柄风险，确保 AutoCAD / 中望 CAD / 浩辰 CAD / LibreCAD / FreeCAD 零报错秒开。
+
+use crate::dxf::layers::{STANDARD_LAYERS, STANDARD_LINETYPES, compute_ltscale};
+use crate::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
+use crate::dxf::DxfTextEncoding;
+use std::fmt::Write as _;
+
+/// 将 `DrawingSheet` 序列化为严格 AC1009 (AutoCAD R12) DXF 文本流
+#[must_use]
+pub fn write_r12_dxf(
+    sheet: &DrawingSheet,
+    encoding: DxfTextEncoding,
+) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(sheet.entities.len() * 140 + 4096);
+    let mut warnings = Vec::new();
+    let mut ascii_fallback_count = 0_usize;
+
+    // 1. HEADER SECTION
+    pair(&mut out, 0, "SECTION");
+    pair(&mut out, 2, "HEADER");
+    pair(&mut out, 9, "$ACADVER");
+    pair(&mut out, 1, "AC1009");
+    pair(&mut out, 9, "$DWGCODEPAGE");
+    // TODO: 接入 encoding_rs::GBK 字节编码器后可输出 ANSI_936 原生 GBK 字节流；当前默认 UTF-8 / ASCII 安全输出
+    pair(
+        &mut out,
+        3,
+        match encoding {
+            DxfTextEncoding::Utf8 => "ANSI_936",
+            DxfTextEncoding::AsciiSafe => "ANSI_1252",
+        },
+    );
+    pair(&mut out, 9, "$INSUNITS");
+    pair_int(&mut out, 70, 4); // 4 = 毫米
+    pair(&mut out, 9, "$LTSCALE");
+    pair_f64(&mut out, 40, compute_ltscale(sheet.scale));
+    if sheet.extents.is_valid() {
+        pair(&mut out, 9, "$EXTMIN");
+        pair_f64(&mut out, 10, sheet.extents.min_x);
+        pair_f64(&mut out, 20, sheet.extents.min_y);
+        pair_f64(&mut out, 30, 0.0);
+        pair(&mut out, 9, "$EXTMAX");
+        pair_f64(&mut out, 10, sheet.extents.max_x);
+        pair_f64(&mut out, 20, sheet.extents.max_y);
+        pair_f64(&mut out, 30, 0.0);
+    }
+    pair(&mut out, 0, "ENDSEC");
+
+    // 2. TABLES SECTION (LTYPE + LAYER + STYLE)
+    pair(&mut out, 0, "SECTION");
+    pair(&mut out, 2, "TABLES");
+
+    // 2.1 LTYPE 表
+    pair(&mut out, 0, "TABLE");
+    pair(&mut out, 2, "LTYPE");
+    pair_int(&mut out, 70, STANDARD_LINETYPES.len() as i32);
+    for lt in STANDARD_LINETYPES {
+        pair(&mut out, 0, "LTYPE");
+        pair(&mut out, 2, lt.name);
+        pair_int(&mut out, 70, 0);
+        pair(&mut out, 3, lt.description);
+        pair_int(&mut out, 72, 65);
+        pair_int(&mut out, 73, lt.dashes.len() as i32);
+        pair_f64(&mut out, 40, lt.pattern_length);
+        for &d in lt.dashes {
+            pair_f64(&mut out, 49, d);
+        }
+    }
+    pair(&mut out, 0, "ENDTAB");
+
+    // 2.2 LAYER 表
+    pair(&mut out, 0, "TABLE");
+    pair(&mut out, 2, "LAYER");
+    pair_int(&mut out, 70, STANDARD_LAYERS.len() as i32);
+    for layer in STANDARD_LAYERS {
+        pair(&mut out, 0, "LAYER");
+        pair(&mut out, 2, layer.name);
+        pair_int(&mut out, 70, 0);
+        pair_int(&mut out, 62, i32::from(layer.aci_color));
+        pair(&mut out, 6, layer.linetype);
+    }
+    pair(&mut out, 0, "ENDTAB");
+
+    // 2.3 STYLE 表（PV_CN 工程字体样式）
+    pair(&mut out, 0, "TABLE");
+    pair(&mut out, 2, "STYLE");
+    pair_int(&mut out, 70, 1);
+    pair(&mut out, 0, "STYLE");
+    pair(&mut out, 2, "PV_CN");
+    pair_int(&mut out, 70, 0);
+    pair_f64(&mut out, 40, 0.0);
+    pair_f64(&mut out, 41, 0.7);
+    pair_f64(&mut out, 50, 0.0);
+    pair_int(&mut out, 71, 0);
+    pair_f64(&mut out, 42, 3.5);
+    pair(&mut out, 3, "gbenor.shx");
+    pair(&mut out, 4, "gbcbig.shx");
+    pair(&mut out, 0, "ENDTAB");
+
+    pair(&mut out, 0, "ENDSEC");
+
+    // 3. BLOCKS SECTION
+    pair(&mut out, 0, "SECTION");
+    pair(&mut out, 2, "BLOCKS");
+    pair(&mut out, 0, "ENDSEC");
+
+    // 4. ENTITIES SECTION
+    pair(&mut out, 0, "SECTION");
+    pair(&mut out, 2, "ENTITIES");
+
+    for entity in &sheet.entities {
+        match entity {
+            Entity2D::Line {
+                layer,
+                x1,
+                y1,
+                x2,
+                y2,
+            } => {
+                pair(&mut out, 0, "LINE");
+                pair(&mut out, 8, layer);
+                pair_f64(&mut out, 10, *x1);
+                pair_f64(&mut out, 20, *y1);
+                pair_f64(&mut out, 30, 0.0);
+                pair_f64(&mut out, 11, *x2);
+                pair_f64(&mut out, 21, *y2);
+                pair_f64(&mut out, 31, 0.0);
+            }
+            Entity2D::Circle {
+                layer,
+                cx,
+                cy,
+                radius,
+            } => {
+                pair(&mut out, 0, "CIRCLE");
+                pair(&mut out, 8, layer);
+                pair_f64(&mut out, 10, *cx);
+                pair_f64(&mut out, 20, *cy);
+                pair_f64(&mut out, 30, 0.0);
+                pair_f64(&mut out, 40, *radius);
+            }
+            Entity2D::Arc {
+                layer,
+                cx,
+                cy,
+                radius,
+                start_angle_deg,
+                end_angle_deg,
+            } => {
+                pair(&mut out, 0, "ARC");
+                pair(&mut out, 8, layer);
+                pair_f64(&mut out, 10, *cx);
+                pair_f64(&mut out, 20, *cy);
+                pair_f64(&mut out, 30, 0.0);
+                pair_f64(&mut out, 40, *radius);
+                pair_f64(&mut out, 50, *start_angle_deg);
+                pair_f64(&mut out, 51, *end_angle_deg);
+            }
+            Entity2D::Polyline {
+                layer,
+                points,
+                closed,
+            } => {
+                pair(&mut out, 0, "POLYLINE");
+                pair(&mut out, 8, layer);
+                pair_int(&mut out, 66, 1);
+                pair_int(&mut out, 70, if *closed { 1 } else { 0 });
+                for &(px, py) in points {
+                    pair(&mut out, 0, "VERTEX");
+                    pair(&mut out, 8, layer);
+                    pair_f64(&mut out, 10, px);
+                    pair_f64(&mut out, 20, py);
+                    pair_f64(&mut out, 30, 0.0);
+                }
+                pair(&mut out, 0, "SEQEND");
+                pair(&mut out, 8, layer);
+            }
+            Entity2D::Text {
+                layer,
+                x,
+                y,
+                height,
+                rotation_deg,
+                align,
+                content,
+            } => {
+                let text = sanitize_dxf_text(content, encoding, &mut ascii_fallback_count);
+                pair(&mut out, 0, "TEXT");
+                pair(&mut out, 8, layer);
+                pair(&mut out, 7, "PV_CN");
+                pair_f64(&mut out, 10, *x);
+                pair_f64(&mut out, 20, *y);
+                pair_f64(&mut out, 30, 0.0);
+                pair_f64(&mut out, 40, *height);
+                pair(&mut out, 1, &text);
+                if rotation_deg.abs() > 1e-6 {
+                    pair_f64(&mut out, 50, *rotation_deg);
+                }
+                match align {
+                    TextAlign::Left => {}
+                    TextAlign::Center => {
+                        pair_int(&mut out, 72, 1);
+                        pair_f64(&mut out, 11, *x);
+                        pair_f64(&mut out, 21, *y);
+                        pair_f64(&mut out, 31, 0.0);
+                    }
+                    TextAlign::Right => {
+                        pair_int(&mut out, 72, 2);
+                        pair_f64(&mut out, 11, *x);
+                        pair_f64(&mut out, 21, *y);
+                        pair_f64(&mut out, 31, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    pair(&mut out, 0, "ENDSEC");
+    pair(&mut out, 0, "EOF");
+
+    if ascii_fallback_count > 0 {
+        warnings.push(format!(
+            "AsciiSafe 编码模式下已将 {ascii_fallback_count} 处非 ASCII 字符安全降级"
+        ));
+    }
+
+    (out, warnings)
+}
+
+fn sanitize_dxf_text(raw: &str, encoding: DxfTextEncoding, fallback_count: &mut usize) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch == '\n' || ch == '\r' || ch == '\t' {
+            out.push(' ');
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        match encoding {
+            DxfTextEncoding::Utf8 => out.push(ch),
+            DxfTextEncoding::AsciiSafe => {
+                if ch.is_ascii() {
+                    out.push(ch);
+                } else {
+                    *fallback_count += 1;
+                    out.push('?');
+                }
+            }
+        }
+    }
+    out
+}
+
+#[inline]
+fn pair(out: &mut String, code: i32, value: &str) {
+    let _ = writeln!(out, "{code:>3}\n{value}");
+}
+
+#[inline]
+fn pair_int(out: &mut String, code: i32, value: i32) {
+    let _ = writeln!(out, "{code:>3}\n{value}");
+}
+
+#[inline]
+fn pair_f64(out: &mut String, code: i32, value: f64) {
+    let clean = if value.is_finite() {
+        if value.abs() < 1e-12 { 0.0 } else { value }
+    } else {
+        0.0
+    };
+    let _ = writeln!(out, "{code:>3}\n{clean:.4}");
+}

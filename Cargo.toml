@@ -10,6 +10,7 @@ members = [
     "crates/pv-calc",
     "crates/pv-viewport",
     "crates/pv-fab-quote",
+    "crates/pv-export",
     "crates/pv-engine",
     "crates/pv-ui-kit",
     "crates/pv-viewport-gpu",
@@ -46,6 +47,7 @@ pv-kernel = { path = "crates/pv-kernel" }
 pv-calc = { path = "crates/pv-calc" }
 pv-viewport = { path = "crates/pv-viewport" }
 pv-fab-quote = { path = "crates/pv-fab-quote" }
+pv-export = { path = "crates/pv-export" }
 pv-engine = { path = "crates/pv-engine" }
 pv-ui-kit = { path = "crates/pv-ui-kit" }
 pv-viewport-gpu = { path = "crates/pv-viewport-gpu" }

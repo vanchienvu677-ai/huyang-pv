@@ -173,6 +173,28 @@ impl HuyangPvApp {
             "quote.inspect_welds" => {
                 self.engine.dispatch(EngineCommand::InspectWeldSummary);
             }
+            "export.step" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportStep {
+                    path: format!("output/{tag}.stp"),
+                    options: pv_engine::StepExportOptions::default(),
+                });
+            }
+            "export.dxf" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportDxf {
+                    path: format!("output/{tag}.dxf"),
+                    options: pv_engine::DxfExportOptions::default(),
+                });
+            }
             _ => {}
         }
     }

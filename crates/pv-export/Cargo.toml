@@ -1,0 +1,28 @@
+[package]
+name = "pv-export"
+description = "L3 工业数字化交付导出引擎（ISO 10303-21 STEP AP214 中文属性树/万管复用 + AutoCAD R12 AC1009 2D DXF 工程图）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# 预留 solidcore-brep 外部几何内核轨道（通过三项互操作门禁后按需启用）
+solidcore-brep = []
+
+[dependencies]
+# 严格遵循 L0~L2 下层依赖红线：严禁依赖同层 L3（pv-fab-quote/pv-viewport/pv-storage）与任何 GUI/GPU 库
+pv-geom = { workspace = true }
+pv-standards = { workspace = true }
+pv-model = { workspace = true }
+pv-lining = { workspace = true }
+pv-kernel = { workspace = true }
+pv-calc = { workspace = true }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = { workspace = true }

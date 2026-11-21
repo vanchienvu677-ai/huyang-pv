@@ -1,0 +1,193 @@
+//! AutoCAD R12 (AC1009) 2D 工程图导出子模块
+
+pub mod layers;
+pub mod layout;
+pub mod projection;
+pub mod r12_writer;
+pub mod sheet;
+
+use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
+use crate::dxf::layout::build_engineering_sheet;
+use crate::dxf::r12_writer::write_r12_dxf;
+use crate::error::ExportError;
+use pv_kernel::EvaluatedScene;
+use pv_model::PvDocument;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// GB/T 14689 标准工程图幅（横向 mm）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum PaperSize {
+    A0,
+    A1,
+    A2,
+    A3,
+}
+
+impl PaperSize {
+    /// 返回标准横向图幅尺寸 `(宽, 高)`（mm）
+    #[must_use]
+    pub const fn dimensions_mm(self) -> (f64, f64) {
+        match self {
+            Self::A0 => (1189.0, 841.0),
+            Self::A1 => (841.0, 594.0),
+            Self::A2 => (594.0, 420.0),
+            Self::A3 => (420.0, 297.0),
+        }
+    }
+}
+
+/// DXF 文本输出编码策略
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum DxfTextEncoding {
+    /// 标准 UTF-8 文本流（保留完整中文工程字符，现代 CAD 秒开）
+    #[default]
+    Utf8,
+    /// 纯 ASCII 安全回退模式（用于仅支持英文 ASCII 的老旧数控套料机）
+    AsciiSafe,
+}
+
+/// AutoCAD R12 (AC1009) DXF 导出选项
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DxfExportOptions {
+    /// 可选指定图幅（为空时按设备尺寸自动匹配 A2/A1/A0）
+    pub paper_size: Option<PaperSize>,
+    /// 可选强制比例分母（如 `20.0` 表示 1:20；为空时自动匹配标准比例序列）
+    pub forced_scale: Option<f64>,
+    /// 文本编码策略
+    pub encoding: DxfTextEncoding,
+    /// 是否输出管口方位图
+    pub include_nozzle_orientation_view: bool,
+    /// 是否在图幅右侧附加筒节展开排板图与封头下料圆
+    pub include_unfold_sheet: bool,
+}
+
+impl Default for DxfExportOptions {
+    fn default() -> Self {
+        Self {
+            paper_size: None,
+            forced_scale: None,
+            encoding: DxfTextEncoding::Utf8,
+            include_nozzle_orientation_view: true,
+            include_unfold_sheet: true,
+        }
+    }
+}
+
+/// 内存导出 AC1009 (R12) DXF 字符串及导出报告
+pub fn export_dxf_to_string(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DxfExportOptions,
+) -> Result<(String, ExportReport), ExportError> {
+    let fallback_bom;
+    let effective_bom = match bom {
+        Some(b) => b,
+        None => {
+            fallback_bom = ExportBomTable::from_document_and_scene(doc, scene);
+            &fallback_bom
+        }
+    };
+
+    let sheet = build_engineering_sheet(doc, scene, effective_bom, tech, options)?;
+    let entity_count = sheet.entities.len();
+    let (content, warnings) = write_r12_dxf(&sheet, options.encoding);
+
+    let report = ExportReport {
+        format: "DXF AC1009 (R12)".to_string(),
+        output_path: None,
+        stats: ExportStats {
+            byte_len: content.len(),
+            entity_count,
+            instanced_tube_count: 0,
+            tube_prototype_count: 0,
+        },
+        warnings,
+    };
+    Ok((content, report))
+}
+
+/// 导出 AC1009 (R12) DXF 文件至指定路径
+pub fn export_dxf_to_file(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DxfExportOptions,
+) -> Result<ExportReport, ExportError> {
+    let (content, mut report) = export_dxf_to_string(doc, scene, bom, tech, options)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
+    }
+    std::fs::write(path_ref, content.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入 DXF 文件失败: {e}")))?;
+    report.output_path = Some(path_ref.display().to_string());
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxf::layers::STANDARD_LAYERS;
+    use pv_kernel::evaluate_document;
+    use pv_model::presets;
+
+    /// 校验 DXF 组码严格成对且全部组码均为合法整数
+    fn assert_valid_ac1009_pairs(dxf: &str) {
+        let lines: Vec<&str> = dxf.lines().collect();
+        assert!(lines.len() >= 20);
+        assert_eq!(lines.len() % 2, 0, "DXF 组码必须严格成对");
+        for pair in lines.chunks_exact(2) {
+            let code_res = pair[0].trim().parse::<i32>();
+            assert!(code_res.is_ok(), "非法组码行: {}", pair[0]);
+        }
+        assert!(dxf.contains("AC1009"));
+        assert!(dxf.contains("HEADER"));
+        assert!(dxf.contains("TABLES"));
+        assert!(dxf.contains("BLOCKS"));
+        assert!(dxf.contains("ENTITIES"));
+        assert!(dxf.trim_end().ends_with("EOF"));
+    }
+
+    #[test]
+    fn dxf_r12_3e_128_has_valid_ac1009_structure_all_layers_and_no_tube_explosion()
+    -> Result<(), ExportError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let (dxf, report) =
+            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+
+        assert_valid_ac1009_pairs(&dxf);
+        for layer in STANDARD_LAYERS {
+            assert!(dxf.contains(layer.name), "缺少标准图层: {}", layer.name);
+        }
+        // 严禁把数百/万根换热管逐根投影进 DXF，图元总数应保持轻量可控
+        assert!(report.stats.entity_count < 2000);
+        assert!(dxf.contains("壳程 / 管程"));
+        assert!(dxf.contains("PV_WELD"));
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_r12_v1101_ptfe_tank_embeds_lining_layer_and_unfold_dimensions()
+    -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let (dxf, _) =
+            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+
+        assert_valid_ac1009_pairs(&dxf);
+        assert!(dxf.contains("PV_LINING"));
+        assert!(dxf.contains("展开"));
+        assert!(dxf.contains("下料"));
+        Ok(())
+    }
+}

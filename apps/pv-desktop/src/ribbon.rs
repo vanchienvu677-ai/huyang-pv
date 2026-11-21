@@ -576,11 +576,27 @@ fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
 
 fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "数字化交付与工程图", |ui| {
-        if ribbon_large_btn(ui, CadIcon::ExportStep, "STEP导出", false, Some("M1.4")).clicked() {
-            app.engine.status_message = "STEP AP214(中文属性树+精简配管模式) 与 solidcore-brep 基准排期在 M1.4".to_string();
+        if ribbon_large_btn(ui, CadIcon::ExportStep, "STEP导出", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportStep {
+                path: format!("output/{tag}.stp"),
+                options: pv_engine::StepExportOptions::default(),
+            });
         }
-        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, Some("M1.2")).clicked() {
-            app.engine.status_message = "AC1009 AutoCAD R12 DXF 投影与展开排板图从 vesselcad-rs 清洗移植（M1.2）".to_string();
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportDxf {
+                path: format!("output/{tag}.dxf"),
+                options: pv_engine::DxfExportOptions::default(),
+            });
         }
         if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, Some("P3")).clicked() {
             app.engine.status_message = "抽中面有限元前处理导出排期在 Phase 3".to_string();
