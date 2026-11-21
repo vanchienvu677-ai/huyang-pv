@@ -93,7 +93,7 @@ pub struct ChamberClassificationInput {
 }
 
 /// 单个压力腔在 TSG 21 附件 A 分类图上的打点定位结果
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ChamberPlotPoint {
     pub chamber_name: String,
     pub chart_id: String,
@@ -108,7 +108,7 @@ pub struct ChamberPlotPoint {
 }
 
 /// 整台压力容器 TSG 21-2016 查图分类汇总结果
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Tsg21ClassificationResult {
     pub final_category: VesselCategory,
     pub category_name: String,
@@ -351,7 +351,7 @@ pub struct ThicknessEstimationResult {
 }
 
 /// 全负压 / 外压失稳初算结果
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VacuumStabilityResult {
     pub critical_pressure_mpa: f64,
     pub allowable_external_pressure_mpa: f64,
@@ -509,14 +509,16 @@ impl PressureTestBasis {
         }
     }
 
-    /// 中文规范标签
+    /// 中文规范标签（含年号与完整标准名称）
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::GbT150Vessel => "GB/T 150.1 容器",
-            Self::HgT2650JacketedHeatExchanger => "HG/T 2650 套管式换热器",
-            Self::GbT20801Piping => "GB/T 20801.5 工业管道",
-            Self::GbT20801HighPressureHydrogen => "GB/T 20801.5 附录A 高压氢气管道",
+            Self::GbT150Vessel => "GB/T 150.1-2024 《压力容器 第1部分：通用要求》",
+            Self::HgT2650JacketedHeatExchanger => "HG/T 2650-2016 《套管式换热器》",
+            Self::GbT20801Piping => "GB/T 20801.5-2020 《压力管道规范 工业管道 第5部分：检验与试验》",
+            Self::GbT20801HighPressureHydrogen => {
+                "GB/T 20801.5-2020 《压力管道规范 工业管道 第5部分：检验与试验》（附录A 高压氢气管道）"
+            }
         }
     }
 }

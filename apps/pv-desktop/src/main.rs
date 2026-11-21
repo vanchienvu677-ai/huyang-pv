@@ -521,6 +521,9 @@ impl HuyangPvApp {
             if i.modifiers.command && i.key_pressed(egui::Key::N) {
                 self.engine.dispatch(EngineCommand::NewEmptyDocument);
             }
+            if i.modifiers.command && (i.key_pressed(egui::Key::S) || i.key_pressed(egui::Key::O)) {
+                self.open_project_file_io_dialog();
+            }
         });
     }
 }
