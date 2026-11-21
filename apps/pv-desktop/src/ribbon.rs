@@ -506,7 +506,15 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
             });
         }
         let _ = ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, Some("P2"));
-        let _ = ribbon_large_btn(ui, CadIcon::CalcTool, "绕管换热器", false, Some("P3"));
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "绕管换热器", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "wound".to_string(),
+            });
+            app.engine.dispatch(EngineCommand::RunWoundTubeCalc {
+                shell_inner_diameter_mm: 1600.0,
+                bundle_height_mm: 6500.0,
+            });
+        }
     });
 }
 
@@ -869,16 +877,31 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 profile_override: None,
             });
         }
-        if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, Some("P2")).clicked() {
-            app.engine.status_message = "规则驱动 CAPP 工艺过程卡排期在 Phase 2".to_string();
+        if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::GenerateCappCard {
+                output_md_path: Some(format!("output/{tag}_CAPP.md")),
+            });
         }
     });
-    ribbon_group(ui, "检验与服务端", |ui| {
+    ribbon_group(ui, "配管接口与检验", |ui| {
+        if ribbon_large_btn(ui, CadIcon::ServerSync, "PDMS/E3D", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportPdmsMacro {
+                path: format!("output/{tag}.mac"),
+                options: pv_engine::PdmsExportOptions::default(),
+            });
+        }
         if ribbon_large_btn(ui, CadIcon::ClashCheck, "干涉净距", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::ClashReport);
-        }
-        if ribbon_large_btn(ui, CadIcon::ServerSync, "推送看板", false, Some("M1.4")).clicked() {
-            app.engine.status_message = "pv-server 无头 Linux 协同看板与报工同步 API 排期在 M1.4".to_string();
         }
     });
 }

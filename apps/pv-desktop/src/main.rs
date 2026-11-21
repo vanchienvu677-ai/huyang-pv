@@ -225,6 +225,33 @@ impl HuyangPvApp {
                     hopper_height_mm: 3600.0,
                 });
             }
+            "pdms.export_mac" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportPdmsMacro {
+                    path: format!("output/{tag}.mac"),
+                    options: pv_engine::PdmsExportOptions::default(),
+                });
+            }
+            "capp.generate" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::GenerateCappCard {
+                    output_md_path: Some(format!("output/{tag}_CAPP.md")),
+                });
+            }
+            "hx.wound_calc" => {
+                self.engine.dispatch(EngineCommand::RunWoundTubeCalc {
+                    shell_inner_diameter_mm: di.max(1200.0),
+                    bundle_height_mm: 6500.0,
+                });
+            }
             _ => {}
         }
     }

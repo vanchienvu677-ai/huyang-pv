@@ -6,8 +6,12 @@
 
 use image::ImageEncoder;
 use pv_engine::PvEngine;
-use pv_export::{DxfExportOptions, StepExportMode, StepExportOptions, export_dxf_to_string, export_step_to_string};
-use pv_fab_quote::{PricingProfile, QuoteEngine};
+use pv_export::{
+    DxfExportOptions, FeaExportOptions, PdmsExportOptions, StepExportMode, StepExportOptions,
+    export_dxf_to_string, export_fea_inp_to_string, export_pdms_macro_to_string,
+    export_step_to_string,
+};
+use pv_fab_quote::{CappEngine, PricingProfile, QuoteEngine};
 use pv_kernel::evaluate_document;
 use pv_model::{MfgStage, NodeId, PvDocument, WorkMode, presets};
 use pv_storage::WorkspaceStore;
@@ -73,7 +77,10 @@ fn load_doc_or_preset(store: &WorkspaceStore, id: &str) -> Result<PvDocument, St
         "3e128" => Ok(presets::preset_3e_128_kettle_exchanger()),
         "e205" => Ok(presets::preset_u_tube_exchanger()),
         "v1101" => Ok(presets::preset_v1101_vertical_ptfe_tank()),
+        "tank" => Ok(presets::preset_t301_atmospheric_storage_tank()),
         "sphere" => Ok(presets::preset_spherical_tank()),
+        "silo" => Ok(presets::preset_s401_industrial_silo()),
+        "wound" => Ok(presets::preset_e301_spiral_wound_exchanger()),
         _ => Err(format!("未找到项目或预置模板: {id}")),
     }
 }
@@ -108,7 +115,7 @@ pub fn handle_request(
             Ok(list) => {
                 let val = serde_json::to_value(&list).unwrap_or_else(|_| json!([]));
                 HttpResponse::json_ok(&json!({
-                    "presets": ["3e128", "e205", "v1101", "sphere"],
+                    "presets": ["3e128", "e205", "v1101", "tank", "sphere", "silo", "wound"],
                     "stored": val,
                 }))
             }
@@ -238,6 +245,50 @@ pub fn handle_request(
                     content_type: "application/dxf; charset=utf-8",
                     body: dxf_text.into_bytes(),
                 },
+                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+            }
+        }
+        ("GET", ["api", "v1", "projects", id, "export", "fea"]) => {
+            let doc = match load_doc_or_preset(store, id) {
+                Ok(d) => d,
+                Err(e) => return HttpResponse::error(404, "Not Found", e),
+            };
+            match export_fea_inp_to_string(&doc, &FeaExportOptions::default()) {
+                Ok((inp_text, _)) => HttpResponse {
+                    status_code: 200,
+                    status_text: "OK",
+                    content_type: "text/plain; charset=utf-8",
+                    body: inp_text.into_bytes(),
+                },
+                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+            }
+        }
+        ("GET", ["api", "v1", "projects", id, "export", "pdms"]) => {
+            let doc = match load_doc_or_preset(store, id) {
+                Ok(d) => d,
+                Err(e) => return HttpResponse::error(404, "Not Found", e),
+            };
+            match export_pdms_macro_to_string(&doc, &PdmsExportOptions::default()) {
+                Ok((mac_text, _)) => HttpResponse {
+                    status_code: 200,
+                    status_text: "OK",
+                    content_type: "text/plain; charset=utf-8",
+                    body: mac_text.into_bytes(),
+                },
+                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+            }
+        }
+        ("GET", ["api", "v1", "projects", id, "capp"]) => {
+            let doc = match load_doc_or_preset(store, id) {
+                Ok(d) => d,
+                Err(e) => return HttpResponse::error(404, "Not Found", e),
+            };
+            let scene = evaluate_document(&doc);
+            match CappEngine::generate(&doc, &scene, &PricingProfile::default()) {
+                Ok(card) => {
+                    let val = serde_json::to_value(&card).unwrap_or_else(|_| json!({}));
+                    HttpResponse::json_ok(&val)
+                }
                 Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
             }
         }

@@ -1,0 +1,287 @@
+//! Phase 3 AVEVA PDMS / E3D / SP3D 工厂配管深度接口导出器（`.mac` PML 宏脚本）
+//!
+//! 将 `PvDocument` 的设备基础实体（`CYLI` / `DISH` / `CONE` / `SNOUT`）与全部工艺接管（`NOZZ` 含位号、DN、PN、空间坐标与方位）
+//! 导出为可直接导入 AVEVA PDMS / E3D 的标准设备建模宏脚本，实现化工装置三维配管提资零手工重绘。
+
+use crate::dto::{ExportReport, ExportStats};
+use crate::error::ExportError;
+use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// PDMS / E3D 宏脚本导出配置
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PdmsExportOptions {
+    /// 目标 ZONE 路径（默认 `/EQUI_ZONE`）
+    pub target_zone: String,
+    /// 法兰规范前缀（默认 `/A150` 或 `/HG20592`）
+    pub nozzle_spec_prefix: String,
+}
+
+impl Default for PdmsExportOptions {
+    fn default() -> Self {
+        Self {
+            target_zone: "/EQUI_ZONE".to_string(),
+            nozzle_spec_prefix: "/HG20592".to_string(),
+        }
+    }
+}
+
+fn sanitize_pdms_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "EQUIP".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// 内存生成 AVEVA PDMS / E3D `.mac` 设备与管口提资宏脚本
+pub fn export_pdms_macro_to_string(
+    doc: &PvDocument,
+    options: &PdmsExportOptions,
+) -> Result<(String, ExportReport), ExportError> {
+    if doc.assemblies.is_empty() {
+        return Err(ExportError::EmptyScene(
+            "当前文档无装配点，无法生成 PDMS/E3D 宏脚本".to_string(),
+        ));
+    }
+
+    let eq_name = sanitize_pdms_name(&doc.meta.equipment_tag);
+    let mut out = String::with_capacity(4096);
+    let mut entity_count = 0_usize;
+
+    let _ = writeln!(
+        out,
+        "$* HuyangPV AVEVA PDMS / E3D Equipment Macro (.mac)"
+    );
+    let _ = writeln!(
+        out,
+        "$* Equipment: {} ({}) | Code: {}",
+        doc.meta.equipment_tag, doc.meta.equipment_name, doc.meta.design_code
+    );
+    let _ = writeln!(out, "{}", options.target_zone);
+    let _ = writeln!(out, "NEW EQUI /{eq_name}");
+    let _ = writeln!(
+        out,
+        "  DESC '{} | P={:.2}MPa T={:.1}C'",
+        doc.meta.equipment_name, doc.meta.design_pressure_a_mpa, doc.meta.design_temp_a_c
+    );
+    let _ = writeln!(out, "  POS E 0 N 0 U 0");
+
+    for ap in &doc.assemblies {
+        let is_horizontal = matches!(ap.orientation, Orientation::Horizontal);
+        let mut cursor_mm = 0.0_f64;
+
+        for (idx, mc) in ap.main_chain.iter().enumerate() {
+            let adv = mc.kind.axial_advance_mm();
+            let mid_z = cursor_mm + adv * 0.5;
+            let pos_str = if is_horizontal {
+                format!("E {mid_z:.1} N 0 U 0")
+            } else {
+                format!("E 0 N 0 U {mid_z:.1}")
+            };
+            let ori_str = if is_horizontal {
+                "ORI Y IS U AND Z IS E"
+            } else {
+                "ORI Y IS N AND Z IS U"
+            };
+
+            match &mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let od = inner_diameter_mm + 2.0 * thickness_mm;
+                    let _ = writeln!(out, "  NEW CYLI");
+                    let _ = writeln!(out, "    $* Part {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(out, "    DIAM {od:.1} HEIG {length_mm:.1}");
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let od = inner_diameter_mm + 2.0 * thickness_mm;
+                    let h = inner_diameter_mm * 0.25 + straight_flange_mm;
+                    let _ = writeln!(out, "  NEW DISH");
+                    let _ = writeln!(out, "    $* Part {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(out, "    DIAM {od:.1} HEIG {h:.1} RADI {:.1}", od * 0.17);
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let _ = writeln!(out, "  NEW CONE");
+                    let _ = writeln!(out, "    $* Part {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(
+                        out,
+                        "    DBOT {:.1} DTOP {:.1} HEIG {length_mm:.1}",
+                        d1_mm + 2.0 * thickness_mm,
+                        d2_mm + 2.0 * thickness_mm
+                    );
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    ..
+                } => {
+                    let od = inner_diameter_mm + 2.0 * thickness_mm;
+                    let _ = writeln!(out, "  NEW DISH");
+                    let _ = writeln!(out, "    $* SphereShell {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(out, "    DIAM {od:.1} HEIG {od:.1}");
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    top_diameter_mm,
+                    thickness_mm,
+                    height_mm,
+                } => {
+                    let _ = writeln!(out, "  NEW CONE");
+                    let _ = writeln!(out, "    $* Skirt {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(
+                        out,
+                        "    DBOT {:.1} DTOP {:.1} HEIG {height_mm:.1}",
+                        bottom_diameter_mm + 2.0 * thickness_mm,
+                        top_diameter_mm + 2.0 * thickness_mm
+                    );
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::TankRoof {
+                    diameter_mm,
+                    rise_height_mm,
+                    ..
+                } => {
+                    let _ = writeln!(out, "  NEW CONE");
+                    let _ = writeln!(out, "    $* TankRoof {}: {}", idx + 1, mc.name);
+                    let _ = writeln!(
+                        out,
+                        "    DBOT {diameter_mm:.1} DTOP 50.0 HEIG {rise_height_mm:.1}"
+                    );
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                _ => {}
+            }
+
+            // 导出全部工艺接管 NOZZ（配管提资核心）
+            for att in &mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    dn_mm,
+                    projection_mm,
+                    axial_offset_mm,
+                    angle_deg,
+                    pn_mpa,
+                    ..
+                } = &att.kind
+                {
+                    let noz_tag = sanitize_pdms_name(&att.name);
+                    let z_noz = cursor_mm + axial_offset_mm;
+                    let ang_rad = angle_deg.to_radians();
+                    let dx = projection_mm * ang_rad.cos();
+                    let dy = projection_mm * ang_rad.sin();
+                    let noz_pos = if is_horizontal {
+                        format!("E {z_noz:.1} N {:.1} U {:.1}", -dy, dx)
+                    } else {
+                        format!("E {dx:.1} N {dy:.1} U {z_noz:.1}")
+                    };
+                    let _ = writeln!(out, "  NEW NOZZ /{eq_name}-{noz_tag}");
+                    let _ = writeln!(
+                        out,
+                        "    CATREF {}/DN{:.0}_PN{:.0}",
+                        options.nozzle_spec_prefix,
+                        dn_mm,
+                        pn_mpa * 10.0
+                    );
+                    let _ = writeln!(out, "    HEIG {:.1}", (projection_mm * 0.35).max(150.0));
+                    let _ = writeln!(out, "    POS {noz_pos}");
+                    let _ = writeln!(out, "    DESC '{} DN{:.0} PN{:.1}'", att.name, dn_mm, pn_mpa);
+                    entity_count += 1;
+                }
+            }
+
+            cursor_mm += adv;
+        }
+    }
+
+    out.push_str("END\n");
+
+    let report = ExportReport {
+        format: "AVEVA PDMS / E3D Macro (.mac)".to_string(),
+        output_path: None,
+        stats: ExportStats {
+            byte_len: out.len(),
+            entity_count,
+            instanced_tube_count: 0,
+            tube_prototype_count: 0,
+        },
+        warnings: Vec::new(),
+    };
+    Ok((out, report))
+}
+
+/// 写出 AVEVA PDMS / E3D `.mac` 宏文件
+pub fn export_pdms_macro_to_file(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    options: &PdmsExportOptions,
+) -> Result<ExportReport, ExportError> {
+    let (content, mut report) = export_pdms_macro_to_string(doc, options)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建 PDMS 导出目录失败: {e}")))?;
+    }
+    std::fs::write(path_ref, content.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入 PDMS .mac 失败: {e}")))?;
+    report.output_path = Some(path_ref.display().to_string());
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::presets;
+
+    #[test]
+    fn pdms_macro_exports_equipment_primitives_and_nozzles() -> Result<(), ExportError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let (mac, report) = export_pdms_macro_to_string(&doc, &PdmsExportOptions::default())?;
+        assert!(mac.contains("NEW EQUI /3E-128"));
+        assert!(mac.contains("NEW CYLI"));
+        assert!(mac.contains("NEW NOZZ /3E-128-D1"));
+        assert!(report.stats.entity_count >= 15);
+        Ok(())
+    }
+}

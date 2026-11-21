@@ -9,15 +9,20 @@ use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, MediumHazardGroup, MediumPhase,
     PressureTestEngine, PressureTestResult, SiloDesignInput, SiloEngine, SphericalTankEngine,
     SphericalTankInput, StorageTankDesignInput, StorageTankEngine, TowerPlatformBatchConfig,
-    Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue, build_document_lining_card,
-    document_max_level_mm, evaluate_document_lining_area, liquid_level_for_document,
+    Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue, WoundTubeEngine, WoundTubeInput,
+    build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
+    liquid_level_for_document,
 };
-pub use pv_export::{DxfExportOptions, FeaExportOptions, StepExportMode, StepExportOptions};
+pub use pv_export::{
+    DxfExportOptions, FeaExportOptions, PdmsExportOptions, StepExportMode, StepExportOptions,
+};
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
-    export_step_ap214,
+    export_pdms_macro_to_file, export_step_ap214,
 };
-use pv_fab_quote::{FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine};
+use pv_fab_quote::{
+    CappEngine, FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine,
+};
 use pv_storage::{load_pvdoc, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
@@ -309,6 +314,25 @@ pub enum EngineCommand {
         path: String,
         /// 抽中面网格划分配置
         options: FeaExportOptions,
+    },
+    /// 导出 AVEVA PDMS / E3D 设备与管口配管提资宏脚本（`.mac`）
+    ExportPdmsMacro {
+        /// 目标输出文件路径（如 `output/3E-128.mac`）
+        path: String,
+        /// PDMS 导出配置
+        options: PdmsExportOptions,
+    },
+    /// 生成规则驱动 CAPP 压力容器制造工艺过程卡（可选写出 Markdown 文件）
+    GenerateCappCard {
+        /// 可选输出 Markdown 路径
+        output_md_path: Option<String>,
+    },
+    /// 执行绕管式换热器多层螺旋缠绕传热面积与管束重量计算
+    RunWoundTubeCalc {
+        /// 壳体内径（mm）
+        shell_inner_diameter_mm: f64,
+        /// 有效缠绕高度（mm）
+        bundle_height_mm: f64,
     },
     /// 撤销
     Undo,
@@ -693,6 +717,27 @@ impl PvEngine {
                 shortcut: "",
                 description: "沿壳体中面自动抽取 S4R 四节点薄壳网格与截面定义",
             },
+            RegisteredCommand {
+                id: "pdms.export_mac",
+                title: "导出：AVEVA PDMS / E3D 配管宏脚本 (.mac)",
+                category: "输出",
+                shortcut: "",
+                description: "导出设备主实体与全部工艺接管 NOZZ 坐标至 PDMS/E3D",
+            },
+            RegisteredCommand {
+                id: "capp.generate",
+                title: "工艺：生成规则驱动 CAPP 制造工艺过程卡",
+                category: "工艺/输出",
+                shortcut: "",
+                description: "融合焊缝/NDT/PWHT/特种防腐内衬生成全流程 H/W/R 质控工艺卡",
+            },
+            RegisteredCommand {
+                id: "hx.wound_calc",
+                title: "换热器：绕管式换热器多层螺旋缠绕计算",
+                category: "换热器",
+                shortcut: "",
+                description: "计算多层交替螺旋绕管层数、总管数、传热面积与管束净重",
+            },
         ]
     }
 
@@ -769,6 +814,7 @@ impl PvEngine {
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
                     "tank" => presets::preset_t301_atmospheric_storage_tank(),
                     "silo" => presets::preset_s401_industrial_silo(),
+                    "wound" => presets::preset_e301_spiral_wound_exchanger(),
                     _ => presets::preset_spherical_tank(),
                 };
                 let title = doc.title.clone();
@@ -1458,6 +1504,77 @@ impl PvEngine {
                         }
                     }
                 }
+            }
+            EngineCommand::ExportPdmsMacro { path, options } => {
+                if let Some(tab) = self.current() {
+                    match export_pdms_macro_to_file(&path, &tab.doc, &options) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "PDMS/E3D 宏脚本已导出至 {}（{} 个实体/管口，{} 字节）",
+                                path, report.stats.entity_count, report.stats.byte_len
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("PDMS/E3D 导出失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::GenerateCappCard { output_md_path } => {
+                if let Some(tab) = self.current() {
+                    match CappEngine::generate(&tab.doc, &tab.scene, &tab.pricing_profile) {
+                        Ok(card) => {
+                            let md = CappEngine::to_markdown(&card);
+                            if let Some(path) = output_md_path {
+                                if let Some(parent) = std::path::Path::new(&path).parent()
+                                    && !parent.as_os_str().is_empty()
+                                {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                match std::fs::write(&path, md.as_bytes()) {
+                                    Ok(()) => {
+                                        self.status_message = format!(
+                                            "CAPP 工艺过程卡已生成 {} 道工序并保存至 {path}（PWHT: {}）",
+                                            card.steps.len(),
+                                            if card.requires_pwht { "需要" } else { "免除" }
+                                        );
+                                    }
+                                    Err(err) => {
+                                        self.status_message = format!("写出 CAPP 文件失败：{err}");
+                                    }
+                                }
+                            } else {
+                                self.status_message = format!(
+                                    "CAPP 工艺过程卡生成完成：共 {} 道工序 | 焊缝 {:.2}m | PWHT: {}",
+                                    card.steps.len(),
+                                    card.total_weld_length_m,
+                                    if card.requires_pwht { "需要" } else { "免除" }
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            self.status_message = format!("CAPP 工艺卡生成失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::RunWoundTubeCalc {
+                shell_inner_diameter_mm,
+                bundle_height_mm,
+            } => {
+                let res = WoundTubeEngine::calculate(&WoundTubeInput {
+                    shell_inner_diameter_mm,
+                    bundle_height_mm,
+                    ..Default::default()
+                });
+                self.status_message = format!(
+                    "绕管换热器核算：{}层交替缠绕 | 共{}根管 | 总管长 {:.0}m | 传热面积 {:.1}m² | 管束重 {:.0}kg",
+                    res.layer_count,
+                    res.total_tube_count,
+                    res.total_tube_length_m,
+                    res.total_heat_transfer_area_m2,
+                    res.tube_bundle_weight_kg,
+                );
             }
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()

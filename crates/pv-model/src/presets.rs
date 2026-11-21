@@ -1767,3 +1767,227 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
 
     doc
 }
+
+/// Phase 3 立式绕管式换热器模板：`E-301_绕管换热器.pvdoc`（裙座 + 封头 + 高压绕管壳体 + 芯筒多层螺旋管束概念表示）
+#[must_use]
+pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "E-301_绕管换热器.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "E-301".to_string(),
+            equipment_name: "立式缠绕管式换热器 (SWHE)".to_string(),
+            client: "湖阳工业煤化工低温甲醇洗装置".to_string(),
+            company_name: "湖阳工业装备研究院".to_string(),
+            design_code: "GB/T 150 / NB/T 47004".to_string(),
+            design_life_years: 20,
+            equipment_type: "GB绕管换热器".to_string(),
+            design_pressure_a_mpa: 4.2,
+            design_pressure_b_mpa: 5.5,
+            design_temp_a_c: -45.0,
+            design_temp_b_c: 85.0,
+            corr_allow_a_mm: 1.0,
+            corr_allow_b_mm: 1.0,
+            fluid_density_kg_m3: 790.0,
+            medium: "甲醇 / 合成气".to_string(),
+            weld_joint_efficiency: 1.0,
+            extra_params: Default::default(),
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: vec![ReviewNote {
+            id: 1,
+            target_node: None,
+            author: "低温换热器组".to_string(),
+            content: "多股流螺旋缠绕管束 Φ14×1.5，右旋/左旋交替缠绕，100% RT+UT 检测".to_string(),
+            resolved: false,
+        }],
+        checkpoints: Vec::new(),
+        next_node_id: 700,
+    };
+
+    let ap_id = doc.alloc_id();
+    let mut chain = Vec::new();
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "支承裙座".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Skirt {
+            top_diameter_mm: 1600.0,
+            bottom_diameter_mm: 1760.0,
+            thickness_mm: 24.0,
+            height_mm: 2200.0,
+        },
+        visual: PartVisual::rgb(112, 134, 158),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "下椭圆封头".to_string(),
+        material: "S30408".to_string(),
+        density_kg_m3: 7930.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: 1600.0,
+            thickness_mm: 32.0,
+            blank_thickness_mm: 34.0,
+            min_formed_thickness_mm: 29.0,
+            straight_flange_mm: 40.0,
+            flipped: true,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgb(78, 152, 218),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    let n_shell_in = doc.alloc_id();
+    let n_shell_out = doc.alloc_id();
+    let n_tube_in = doc.alloc_id();
+    let n_tube_out = doc.alloc_id();
+    let bundle_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "绕管主壳体".to_string(),
+        material: "S30408".to_string(),
+        density_kg_m3: 7930.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1600.0,
+            thickness_mm: 32.0,
+            length_mm: 7200.0,
+        },
+        visual: PartVisual::rgba(82, 178, 224, 128),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: bundle_id,
+                name: "多层螺旋绕管束".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::TubeBundle {
+                    bundle_kind: TubeBundleKind::FixedTubesheet,
+                    layout_pattern: TubeLayoutPattern::Triangular30,
+                    tube_od_mm: 14.0,
+                    pitch_mm: 28.0,
+                    length_mm: 6500.0,
+                    outer_limit_dia_mm: 1520.0,
+                    baffle_count: 10,
+                    baffle_cut_ratio: 0.2,
+                    tie_rod_count: 8,
+                    tie_rod_dia_mm: 16.0,
+                    pass_partition_lanes: 0,
+                    u_bend_min_radius_mm: 0.0,
+                    axial_start_mm: 350.0,
+                },
+                visual: PartVisual::rgb(218, 152, 74),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: n_shell_in,
+                name: "S1(壳程进)".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 300.0,
+                    projection_mm: 1180.0,
+                    wall_thickness_mm: 14.0,
+                    axial_offset_mm: 6500.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 6.3,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(52, 196, 128),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: n_shell_out,
+                name: "S2(壳程出)".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 300.0,
+                    projection_mm: 1180.0,
+                    wall_thickness_mm: 14.0,
+                    axial_offset_mm: 700.0,
+                    angle_deg: 180.0,
+                    has_repad: true,
+                    pn_mpa: 6.3,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(228, 134, 52),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: n_tube_in,
+                name: "T1(管程进)".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 250.0,
+                    projection_mm: 1160.0,
+                    wall_thickness_mm: 14.0,
+                    axial_offset_mm: 1200.0,
+                    angle_deg: 90.0,
+                    has_repad: true,
+                    pn_mpa: 6.3,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(172, 102, 224),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: n_tube_out,
+                name: "T2(管程出)".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 250.0,
+                    projection_mm: 1160.0,
+                    wall_thickness_mm: 14.0,
+                    axial_offset_mm: 6000.0,
+                    angle_deg: 270.0,
+                    has_repad: true,
+                    pn_mpa: 6.3,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(68, 198, 214),
+                mfg: MfgStatus::default(),
+            },
+        ],
+    });
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "上椭圆封头".to_string(),
+        material: "S30408".to_string(),
+        density_kg_m3: 7930.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: 1600.0,
+            thickness_mm: 32.0,
+            blank_thickness_mm: 34.0,
+            min_formed_thickness_mm: 29.0,
+            straight_flange_mm: 40.0,
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgb(78, 152, 218),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+        main_chain: chain,
+    });
+
+    doc
+}

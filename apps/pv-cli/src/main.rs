@@ -2,7 +2,10 @@
 
 mod mcp;
 
-use pv_engine::{DxfExportOptions, EngineCommand, PvEngine, StepExportMode, StepExportOptions};
+use pv_engine::{
+    DxfExportOptions, EngineCommand, FeaExportOptions, PdmsExportOptions, PvEngine,
+    StepExportMode, StepExportOptions,
+};
 use pv_viewport::save_headless_png;
 use std::env;
 use std::path::Path;
@@ -11,10 +14,13 @@ use std::process::ExitCode;
 fn print_usage() {
     println!("HuyangPV CLI & MCP Server");
     println!("用法:");
-    println!("  pv-cli inspect [--preset 3e128|e205|v1101|sphere | --file <a.pvdoc>]");
+    println!("  pv-cli inspect [--preset 3e128|e205|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
+    println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
     println!("  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]");
     println!("  pv-cli export-dxf --out <out.dxf> [--preset ...]");
+    println!("  pv-cli export-fea --out <out.inp> [--preset ...]");
+    println!("  pv-cli export-pdms --out <out.mac> [--preset ...]");
     println!("  pv-cli screenshot --out <out.png> [--width 800] [--height 600] [--preset ...]");
     println!("  pv-cli mcp [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server");
 }
@@ -122,6 +128,35 @@ fn run(args: &[String]) -> Result<(), String> {
             engine.dispatch(EngineCommand::ExportDxf {
                 path: out.to_string(),
                 options: DxfExportOptions::default(),
+            });
+            println!("{}", engine.status_message);
+            Ok(())
+        }
+        "export-fea" => {
+            let out = flag_value(args, "--out").ok_or("缺少 --out <path.inp>")?;
+            let mut engine = load_engine_from_args(args)?;
+            engine.dispatch(EngineCommand::ExportFeaInp {
+                path: out.to_string(),
+                options: FeaExportOptions::default(),
+            });
+            println!("{}", engine.status_message);
+            Ok(())
+        }
+        "export-pdms" => {
+            let out = flag_value(args, "--out").ok_or("缺少 --out <path.mac>")?;
+            let mut engine = load_engine_from_args(args)?;
+            engine.dispatch(EngineCommand::ExportPdmsMacro {
+                path: out.to_string(),
+                options: PdmsExportOptions::default(),
+            });
+            println!("{}", engine.status_message);
+            Ok(())
+        }
+        "capp" => {
+            let out = flag_value(args, "--out").map(str::to_string);
+            let mut engine = load_engine_from_args(args)?;
+            engine.dispatch(EngineCommand::GenerateCappCard {
+                output_md_path: out,
             });
             println!("{}", engine.status_message);
             Ok(())

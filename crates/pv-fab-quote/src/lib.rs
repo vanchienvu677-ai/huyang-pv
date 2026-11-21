@@ -6,6 +6,7 @@
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
 pub mod bom;
+pub mod capp;
 pub mod consumable;
 pub mod error;
 pub mod groove;
@@ -16,6 +17,7 @@ pub mod quote14;
 pub mod weld_extractor;
 
 pub use bom::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
+pub use capp::{CappEngine, CappOperationStep, CappProcessCard, QcPointLevel};
 pub use consumable::{ConsumableCalculator, SeamConsumableDetail, WeldConsumableSummary};
 pub use error::FabQuoteError;
 pub use groove::{

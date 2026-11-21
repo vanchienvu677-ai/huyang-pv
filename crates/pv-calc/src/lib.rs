@@ -13,6 +13,7 @@ pub mod silo;
 pub mod spherical_tank;
 pub mod storage_tank;
 pub mod validation;
+pub mod wound_tube;
 
 use pv_geom::formulas::{
     cone_props, cylinder_internal_volume_m3, elliptical_head_2to1_volume_m3,
@@ -46,6 +47,7 @@ pub use storage_tank::{
     TankBottomLayoutCalc, TankRoofCalc, TankShellCourseCalc,
 };
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
+pub use wound_tube::{WoundLayerSpec, WoundTubeCalcResult, WoundTubeEngine, WoundTubeInput};
 
 /// 将 `pv-model::LiningSpec` 映射为 `pv-lining::LiningSystem`
 #[must_use]
