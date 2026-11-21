@@ -13,7 +13,7 @@ use glam::{Mat4, Vec3};
 use pv_geom::formulas;
 use pv_geom::{Aabb, CadMesh, InstanceRaw, MeshVertex, PhysicalProps};
 use pv_model::{TubeBundleKind, TubeLayoutPattern};
-use std::f32::consts::{PI as PI_F32, TAU};
+use std::f32::consts::{FRAC_PI_8, PI as PI_F32, TAU};
 use std::f64::consts::PI;
 
 /// 单根直管中心坐标（局部 XY 平面，mm）
@@ -534,7 +534,7 @@ pub fn build_tube_bundle_assembly(
 
     for r_idx in 0..n_rods {
         // 避开正上/正下弓形缺口，从 22.5° 起均布
-        let ang = (r_idx as f32 / n_rods as f32) * TAU + 0.392_699_1;
+        let ang = (r_idx as f32 / n_rods as f32) * TAU + FRAC_PI_8;
         let rx = rod_ring_r * ang.cos();
         let ry = rod_ring_r * ang.sin();
         hardware_local.append_transformed(
