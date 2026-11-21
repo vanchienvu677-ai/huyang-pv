@@ -1884,6 +1884,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
+name = "pv-calc"
+version = "0.1.0"
+dependencies = [
+ "pv-geom",
+ "pv-lining",
+ "pv-model",
+ "pv-standards",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pv-desktop"
 version = "0.1.0"
 dependencies = [
@@ -1906,8 +1919,10 @@ dependencies = [
 name = "pv-engine"
 version = "0.1.0"
 dependencies = [
+ "pv-calc",
  "pv-geom",
  "pv-kernel",
+ "pv-lining",
  "pv-model",
  "pv-viewport",
  "schemars",
@@ -1933,6 +1948,16 @@ dependencies = [
  "pv-geom",
  "pv-model",
  "serde",
+]
+
+[[package]]
+name = "pv-lining"
+version = "0.1.0"
+dependencies = [
+ "pv-geom",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
