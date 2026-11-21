@@ -801,6 +801,7 @@ fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     });
     ui.add_space(4.0);
+    let mut focus_node: Option<u64> = None;
     if let Some(tab) = app.engine.current() {
         for note in &tab.doc.notes {
             Frame::new()
@@ -814,13 +815,18 @@ fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                 .inner_margin(Margin::same(6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&note.author).size(11.0).strong());
+                        ui.label(RichText::new(format!("#{} {}", note.id, note.author)).size(11.0).strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .small_button(if note.resolved { "已销项" } else { "待处理" })
                                 .clicked()
                             {
                                 cmds.push(EngineCommand::ToggleNoteResolved { note_id: note.id });
+                            }
+                            if let Some(tid) = note.target_node
+                                && ui.small_button("定位").on_hover_text("在树与3D视口选中关联构件").clicked()
+                            {
+                                focus_node = Some(tid);
                             }
                         });
                     });
@@ -830,6 +836,11 @@ fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     }
 
+    if let Some(tid) = focus_node
+        && let Some(tab) = app.engine.current_mut()
+    {
+        tab.selected_node = Some(tid);
+    }
     for c in cmds {
         app.engine.dispatch(c);
     }

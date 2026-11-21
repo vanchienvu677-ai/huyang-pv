@@ -504,6 +504,25 @@ impl HuyangPvApp {
                     options: pv_engine::PdmsExportOptions::default(),
                 });
             }
+            "export.html_delivery" => {
+                let (tag, is_ws) = self
+                    .engine
+                    .current()
+                    .map(|t| {
+                        (
+                            t.doc.meta.equipment_tag.clone(),
+                            t.doc.work_mode == WorkMode::Workshop,
+                        )
+                    })
+                    .unwrap_or_else(|| ("vessel".to_string(), false));
+                self.engine.dispatch(EngineCommand::ExportHtmlDelivery {
+                    path: format!("output/{tag}_View.html"),
+                    options: pv_engine::HtmlDeliveryOptions {
+                        default_workshop_mode: is_ws,
+                        ..Default::default()
+                    },
+                });
+            }
             "capp.generate" => {
                 let tag = self
                     .engine
@@ -847,6 +866,7 @@ impl eframe::App for HuyangPvApp {
                         work_mode,
                         selected,
                         progress,
+                        &tab.doc.notes,
                     )
                 } else {
                     Default::default()

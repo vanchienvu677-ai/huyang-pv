@@ -9,6 +9,7 @@ pub mod dto;
 pub mod dxf;
 pub mod error;
 pub mod fea;
+pub mod html_viewer;
 pub mod pdms;
 pub mod step;
 
@@ -18,6 +19,9 @@ pub use dxf::{
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
+pub use html_viewer::{
+    HtmlDeliveryOptions, export_html_delivery_to_file, export_html_delivery_to_string,
+};
 pub use pdms::{PdmsExportOptions, export_pdms_macro_to_file, export_pdms_macro_to_string};
 pub use step::{
     StepExportMode, StepExportOptions, export_step_to_file, export_step_to_string,

@@ -49,6 +49,7 @@ pub fn show_cad_viewport(
     work_mode: WorkMode,
     selected: Option<NodeId>,
     workshop_progress: (usize, usize),
+    notes: &[pv_model::ReviewNote],
 ) -> ViewportEvents {
     let mut events = ViewportEvents::default();
     let avail = ui.available_size().max(Vec2::new(240.0, 200.0));
@@ -296,6 +297,77 @@ pub fn show_cad_viewport(
         && let Some([x0, y0]) = vp_state.camera.project_to_screen(start, vp_origin, vp_size)
     {
         painter.circle_filled(pos2(x0, y0), 5.0, Color32::from_rgb(232, 134, 42));
+    }
+
+    // 6.5 绘制 3D 空间审图批注气泡标牌（对齐 GHPV View / SolidCraft 3D 批注联动，点击直选构件）
+    for note in notes {
+        let anchor_world = if let Some(tid) = note.target_node {
+            scene
+                .parts
+                .iter()
+                .find(|p| p.node_id == tid && p.visual.visible)
+                .map(|p| {
+                    p.aabb.center()
+                        + p.explode_offset_mm * vp_state.explode_factor
+                        + p.bundle_pull_offset_mm * vp_state.bundle_pull_factor
+                })
+        } else if scene.total_aabb.is_valid() {
+            Some(scene.total_aabb.center())
+        } else {
+            None
+        };
+        if let Some(world_pos) = anchor_world
+            && let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
+            && rect.contains(pos2(sx, sy))
+        {
+            let short_txt: String = note.content.chars().take(12).collect();
+            let badge_txt = if note.resolved {
+                format!("✓ #{} {}", note.id, short_txt)
+            } else {
+                format!("💬 #{} {}", note.id, short_txt)
+            };
+            let galley = painter.layout_no_wrap(
+                badge_txt,
+                FontId::proportional(10.5),
+                if note.resolved {
+                    Color32::from_rgb(16, 122, 54)
+                } else {
+                    Color32::from_rgb(148, 76, 8)
+                },
+            );
+            let pin_rect = Rect::from_center_size(
+                pos2(sx, sy - 18.0),
+                galley.size() + Vec2::new(10.0, 5.0),
+            );
+            let fill = if note.resolved {
+                Color32::from_rgba_unmultiplied(238, 250, 242, 236)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 248, 224, 242)
+            };
+            let stroke = Stroke::new(
+                1.0,
+                if note.resolved {
+                    theme::WORKSHOP_GREEN
+                } else {
+                    Color32::from_rgb(224, 152, 32)
+                },
+            );
+            painter.line_segment([pos2(sx, sy), pos2(sx, pin_rect.bottom())], stroke);
+            painter.rect(pin_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+            painter.galley(
+                pos2(pin_rect.left() + 5.0, pin_rect.top() + 2.5),
+                galley,
+                Color32::BLACK,
+            );
+            if let Some(tid) = note.target_node {
+                let pin_resp = ui
+                    .interact(pin_rect, ui.scope_id().with(("note_pin", note.id)), Sense::click())
+                    .on_hover_text(format!("[{}] {}", note.author, note.content));
+                if pin_resp.clicked() {
+                    events.picked_node = Some(tid);
+                }
+            }
+        }
     }
 
     // 7. 制造看板模式顶部绿色进度悬浮条（1:1 复刻 GHPV View 车间进度看板）

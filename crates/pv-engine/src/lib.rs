@@ -19,12 +19,12 @@ use pv_calc::{
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
-    DxfExportOptions, DxfTextEncoding, FeaExportOptions, PaperSize, PdmsExportOptions,
-    StepExportMode, StepExportOptions,
+    DxfExportOptions, DxfTextEncoding, FeaExportOptions, HtmlDeliveryOptions, PaperSize,
+    PdmsExportOptions, StepExportMode, StepExportOptions,
 };
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
-    export_pdms_macro_to_file, export_step_ap214,
+    export_html_delivery_to_file, export_pdms_macro_to_file, export_step_ap214,
 };
 pub use pv_fab_quote::{
     BomCategory, CappEngine, MaterialProcurementRow, NozzleGroupSummary, PricingProfile,
@@ -442,6 +442,13 @@ pub enum EngineCommand {
         path: String,
         /// PDMS 导出配置
         options: PdmsExportOptions,
+    },
+    /// 导出 GHPV View 风格零依赖离线 HTML 数字化交付看图包（`.html`）
+    ExportHtmlDelivery {
+        /// 目标输出文件路径（如 `output/3E-128_View.html`）
+        path: String,
+        /// HTML 交付包配置
+        options: HtmlDeliveryOptions,
     },
     /// 生成规则驱动 CAPP 压力容器制造工艺过程卡（可选写出 Markdown 文件）
     GenerateCappCard {
@@ -967,6 +974,13 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "导出设备主实体与全部工艺接管 NOZZ 坐标至 PDMS/E3D",
+            },
+            RegisteredCommand {
+                id: "export.html_delivery",
+                title: "导出：GHPV View 离线 HTML 数字化交付看图包 (.html)",
+                category: "输出",
+                shortcut: "",
+                description: "生成零依赖单文件浏览器 3D 交互看图包（含元件树、管口黄牌、BOM与车间进度）",
             },
             RegisteredCommand {
                 id: "capp.generate",
@@ -1858,6 +1872,42 @@ impl PvEngine {
                         }
                         Err(err) => {
                             self.status_message = format!("PDMS/E3D 导出失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportHtmlDelivery { path, options } => {
+                if let Some(tab) = self.current() {
+                    let tsg = tab.classify_tsg21(
+                        tab.doc.meta.design_pressure_a_mpa,
+                        MediumHazardGroup::Group2General,
+                        MediumPhase::GasOrLiquefiedGas,
+                    );
+                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let tech = ExportTechSummary {
+                        tsg21_category: tsg.category_name,
+                        requires_gov_inspection: tsg.requires_gov_inspection,
+                        pressure_test_desc: ptest.describe(),
+                        ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
+                        extra_tech_notes: Vec::new(),
+                    };
+                    let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
+                    match export_html_delivery_to_file(
+                        &path,
+                        &tab.doc,
+                        &tab.scene,
+                        Some(&bom),
+                        Some(&tech),
+                        &options,
+                    ) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "GHPV View 离线数字化交付包已导出至 {}（{} 条 3D 轮廓线，{} 字节，浏览器直接打开）",
+                                path, report.stats.entity_count, report.stats.byte_len
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("HTML 交付包导出失败：{err}");
                         }
                     }
                 }

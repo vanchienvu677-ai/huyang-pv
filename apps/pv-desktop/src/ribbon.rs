@@ -1039,6 +1039,9 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {
             app.open_export_config_dialog();
         }
+        if ribbon_large_btn(ui, CadIcon::WorkshopMode, "View交付包", false, None).clicked() {
+            app.trigger_registered_command("export.html_delivery");
+        }
     });
     ribbon_group(ui, "清单、报价与工艺", |ui| {
         if ribbon_large_btn(ui, CadIcon::BomExcel, "材料BOM", false, None).clicked() {
