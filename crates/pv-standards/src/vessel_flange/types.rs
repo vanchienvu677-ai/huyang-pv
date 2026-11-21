@@ -58,6 +58,17 @@ pub struct VesselFlangeRecord {
 }
 
 impl VesselFlangeRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        let title = match self.flange_type {
+            VesselFlangeType::TypeAFlatWeld => "甲型平焊法兰",
+            VesselFlangeType::TypeBFlatWeld => "乙型平焊法兰",
+            VesselFlangeType::LongWeldNeck => "长颈对焊法兰",
+        };
+        format!("{} 《{title}》", self.standard)
+    }
+
     pub fn to_flange_spec(&self) -> FlangeSpec {
         FlangeSpec {
             standard: self.standard.to_string(),

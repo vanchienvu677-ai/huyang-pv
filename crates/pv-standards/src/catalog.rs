@@ -1,19 +1,27 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::accessories::{
+    ALL_STANDARD_CITATIONS, DemisterStandardRecord, EarLugSupportRecord,
+    ExpansionJointStandardRecord, LegSupportRecord, LiftingLugRecord, SightGlassRecord,
+    StandardCitation, StudBoltCalcResult, calc_nbt47027_stud, find_demister, find_ear_lug_support,
+    find_expansion_joint, find_leg_support, find_lifting_lug, find_sight_glass,
+};
 use crate::flange::{
-    load_all_flanges_with_count, FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord,
+    FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
 };
 use crate::forging::parser::load_all_forgings;
 use crate::forging::types::{ForgingIndexKey, ForgingNeckSpec};
-use crate::head::tables::{compute_eha_spec, compute_tha_spec, HEAD_DN_LIST};
+use crate::head::tables::{
+    HEAD_DN_LIST, compute_eha_spec, compute_hha_spec, compute_sdh_spec, compute_tha_spec,
+};
 use crate::head::types::HeadSpecRecord;
 use crate::platform::parser::load_platform_standards;
 use crate::platform::types::{PlatformStandardItem, SeiPlatformStandard};
 use crate::saddle::tables::SADDLE_STANDARDS;
 use crate::saddle::types::{SaddleIndexKey, SaddleStandardRecord};
 use crate::vessel_flange::{
-    VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType, VESSEL_FLANGE_STANDARDS,
+    VESSEL_FLANGE_STANDARDS, VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType,
 };
 
 /// 内部存储全局预构建静态索引容器
@@ -22,6 +30,8 @@ pub(crate) struct StandardsStorage {
     pub(crate) raw_flange_count: usize,
     pub(crate) heads_eha: HashMap<u32, HeadSpecRecord>,
     pub(crate) heads_tha: HashMap<u32, HeadSpecRecord>,
+    pub(crate) heads_hha: HashMap<u32, HeadSpecRecord>,
+    pub(crate) heads_sdh: HashMap<u32, HeadSpecRecord>,
     pub(crate) saddles: HashMap<SaddleIndexKey, SaddleStandardRecord>,
     pub(crate) forgings: HashMap<ForgingIndexKey, ForgingNeckSpec>,
     pub(crate) platform: PlatformStandardItem,
@@ -30,18 +40,19 @@ pub(crate) struct StandardsStorage {
 
 impl StandardsStorage {
     fn load_all() -> Self {
-        // 1. 加载并索引法兰全库 (20592, 20615, 20623A, 20623B)
         let (flanges, raw_flange_count) = load_all_flanges_with_count();
 
-        // 2. 加载并索引封头全库 (EHA, THA)
         let mut heads_eha = HashMap::new();
         let mut heads_tha = HashMap::new();
+        let mut heads_hha = HashMap::new();
+        let mut heads_sdh = HashMap::new();
         for &dn in &HEAD_DN_LIST {
             heads_eha.insert(dn, compute_eha_spec(dn));
             heads_tha.insert(dn, compute_tha_spec(dn));
+            heads_hha.insert(dn, compute_hha_spec(dn));
+            heads_sdh.insert(dn, compute_sdh_spec(dn));
         }
 
-        // 3. 加载并索引鞍座全库 (BI, BII)
         let mut saddles = HashMap::new();
         for record in SADDLE_STANDARDS {
             let key = SaddleIndexKey {
@@ -52,13 +63,9 @@ impl StandardsStorage {
             saddles.insert(key, record.clone());
         }
 
-        // 4. 加载并索引锻件库 (04-1484)
         let forgings = load_all_forgings();
-
-        // 5. 加载设备平台标准图 (SEI D-CV510901C)
         let platform = load_platform_standards();
 
-        // 6. 加载并索引容器设备法兰 (NB/T 47021~47023-2012)
         let mut vessel_flanges = HashMap::new();
         for vf in VESSEL_FLANGE_STANDARDS {
             let key = VesselFlangeIndexKey {
@@ -74,6 +81,8 @@ impl StandardsStorage {
             raw_flange_count,
             heads_eha,
             heads_tha,
+            heads_hha,
+            heads_sdh,
             saddles,
             forgings,
             platform,
@@ -89,6 +98,12 @@ static STORAGE: LazyLock<StandardsStorage> = LazyLock::new(StandardsStorage::loa
 pub struct StandardsCatalog;
 
 impl StandardsCatalog {
+    /// 获取全部内置国家标准 / 行业标准总表（均带年号与完整标准名称）
+    #[inline]
+    pub fn all_standard_citations() -> &'static [StandardCitation] {
+        ALL_STANDARD_CITATIONS
+    }
+
     /// 获取底层标准数据源中收录的法兰总原始记录数 (确切为 1,866 条)
     #[inline]
     pub fn raw_flange_count() -> usize {
@@ -115,25 +130,30 @@ impl StandardsCatalog {
         STORAGE.flanges.get(&key)
     }
 
-    /// 欧标 HG/T 20592-2009 带颈对焊 (WN) 快捷检索
+    /// 欧标 HG/T 20592-2009 《钢制管法兰（PN系列）》带颈对焊 (WN) 快捷检索
     #[inline]
     pub fn find_flange_20592_wn(pn_bar: f64, dn_mm: f64) -> Option<&'static UnifiedFlangeRecord> {
         Self::find_flange(FlangeStandard::Hgt20592_2009, FlangeType::WeldNeck, pn_bar, dn_mm)
     }
 
-    /// 美标 HG/T 20615-2009 带颈对焊 (WN) 快捷检索
+    /// 美标 HG/T 20615-2009 《钢制管法兰（Class系列）》带颈对焊 (WN) 快捷检索
     #[inline]
     pub fn find_flange_20615_wn(class: u32, dn_mm: f64) -> Option<&'static UnifiedFlangeRecord> {
         Self::find_flange(FlangeStandard::Hgt20615_2009, FlangeType::WeldNeck, class as f64, dn_mm)
     }
 
-    /// 美标 HG/T 20615-2009 长高颈 (LWN) 快捷检索
+    /// 美标 HG/T 20615-2009 《钢制管法兰（Class系列）》长高颈 (LWN) 快捷检索
     #[inline]
     pub fn find_flange_20615_lwn(class: u32, dn_mm: f64) -> Option<&'static UnifiedFlangeRecord> {
-        Self::find_flange(FlangeStandard::Hgt20615_2009, FlangeType::LongWeldNeck, class as f64, dn_mm)
+        Self::find_flange(
+            FlangeStandard::Hgt20615_2009,
+            FlangeType::LongWeldNeck,
+            class as f64,
+            dn_mm,
+        )
     }
 
-    /// 大口径 HG/T 20623 A/B 系列 (WN / BL) 快捷检索
+    /// 大口径 HG/T 20623-2009 《大直径钢制管法兰（Class系列）》A/B 系列 (WN / BL) 快捷检索
     pub fn find_flange_20623_large(
         series: &str,
         ftype: &str,
@@ -155,19 +175,31 @@ impl StandardsCatalog {
         Self::find_flange(std, flange_type, class as f64, dn_mm)
     }
 
-    /// GB/T 25198 2:1 椭圆形封头 (EHA) 规格检索
+    /// GB/T 25198-2023 《压力容器封头》2:1 椭圆形封头 (EHA) 规格检索
     #[inline]
     pub fn find_head_eha(dn: u32) -> Option<&'static HeadSpecRecord> {
         STORAGE.heads_eha.get(&dn)
     }
 
-    /// GB/T 25198 标准碟形封头 (THA) 规格检索
+    /// GB/T 25198-2023 《压力容器封头》标准碟形封头 (THA) 规格检索
     #[inline]
     pub fn find_head_tha(dn: u32) -> Option<&'static HeadSpecRecord> {
         STORAGE.heads_tha.get(&dn)
     }
 
-    /// NB/T 47065.1 鞍座支座标准规格检索
+    /// GB/T 25198-2023 《压力容器封头》半球形封头 (HHA) 规格检索
+    #[inline]
+    pub fn find_head_hha(dn: u32) -> Option<&'static HeadSpecRecord> {
+        STORAGE.heads_hha.get(&dn)
+    }
+
+    /// GB/T 25198-2023 《压力容器封头》球冠形封头 (SDH) 规格检索
+    #[inline]
+    pub fn find_head_sdh(dn: u32) -> Option<&'static HeadSpecRecord> {
+        STORAGE.heads_sdh.get(&dn)
+    }
+
+    /// NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》标准规格检索
     #[inline]
     pub fn find_saddle(
         saddle_type: &str,
@@ -180,6 +212,63 @@ impl StandardsCatalog {
             dn,
         };
         STORAGE.saddles.get(&key)
+    }
+
+    /// NB/T 47065.2-2018 《容器支座 第2部分：腿式支座》标准规格检索
+    #[inline]
+    pub fn find_leg_support(
+        series_group: &str,
+        section_size_mm: f64,
+    ) -> Option<&'static LegSupportRecord> {
+        find_leg_support(series_group, section_size_mm)
+    }
+
+    /// NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》标准规格检索
+    #[inline]
+    pub fn find_ear_lug_support(min_load_kn: f64) -> Option<&'static EarLugSupportRecord> {
+        find_ear_lug_support(min_load_kn)
+    }
+
+    /// HG/T 21574-2018 《化工设备吊耳设计选用规范》吊耳检索（SP/AX/TP）
+    #[inline]
+    pub fn find_lifting_lug(
+        lug_code: &str,
+        rated_load_ton: f64,
+    ) -> Option<&'static LiftingLugRecord> {
+        find_lifting_lug(lug_code, rated_load_ton)
+    }
+
+    /// HG/T 21619-1986 / HG/T 21620-1986 《压力容器视镜》检索
+    #[inline]
+    pub fn find_sight_glass(
+        is_oblong: bool,
+        dn_mm: u32,
+        pn_bar: u32,
+    ) -> Option<&'static SightGlassRecord> {
+        find_sight_glass(is_oblong, dn_mm, pn_bar)
+    }
+
+    /// NB/T 47027-2012 《压力容器法兰用紧固件》等长双头螺柱自动算长
+    #[inline]
+    pub fn calc_nbt47027_stud(
+        bolt_dia_mm: f64,
+        flange_ring_t_mm: f64,
+        gasket_t_mm: f64,
+        lining_extra_mm: f64,
+    ) -> StudBoltCalcResult {
+        calc_nbt47027_stud(bolt_dia_mm, flange_ring_t_mm, gasket_t_mm, lining_extra_mm)
+    }
+
+    /// GB/T 16749-2018 《压力容器波形膨胀节》标准系列检索
+    #[inline]
+    pub fn find_expansion_joint(dn_mm: u32) -> Option<&'static ExpansionJointStandardRecord> {
+        find_expansion_joint(dn_mm)
+    }
+
+    /// HG/T 21618-1998 《丝网除沫器》标准系列检索
+    #[inline]
+    pub fn find_demister(mesh_type: &str) -> Option<&'static DemisterStandardRecord> {
+        find_demister(mesh_type)
     }
 
     /// 04-1484 通用带颈高压承压锻件接管检索

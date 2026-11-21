@@ -801,7 +801,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("查询结果（依据 GB/T 25198，曲面面积 = 1.084·Di²）").size(11.0).strong());
+                                ui.label(RichText::new("查询结果（依据 GB/T 25198-2023 《压力容器封头》，曲面面积 = 1.084·Di²）").size(11.0).strong());
                                 if let Some(rec) = std_head {
                                     if ui.small_button(format!("套用标准直边 h={:.0}mm", rec.straight_flange_h)).clicked() {
                                         *straight_flange_mm = rec.straight_flange_h;
@@ -1075,10 +1075,10 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     }
                 })
                 .unwrap_or(0.0);
-            egui::Window::new("设备法兰与配对螺柱算长 — NB/T 47021~47023")
+            egui::Window::new("设备法兰与配对螺柱算长 — NB/T 47021~47023-2012 《压力容器法兰》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([575.0, 415.0])
+                .fixed_size([600.0, 430.0])
                 .show(ctx, |ui| {
                     let pn_bar = (*pn_mpa * 10.0).round() as u32;
                     let dn_u32 = di_mm.round() as u32;
@@ -1088,11 +1088,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     let ring_t = std_vf
                         .map(|vf| vf.thickness_c)
                         .unwrap_or((*height_mm * 0.45).max(24.0));
-                    // 高惠 4.3 节配对法兰螺柱自动算长：夹紧总厚 + 2×螺母高 + 垫圈 + 两侧余扣，按 5mm 圆整
-                    let grip_mm = 2.0 * ring_t + *gasket_thickness_mm + lining_extra;
-                    let raw_bolt_len = grip_mm + 2.0 * (*bolt_dia_mm * 0.9) + 8.0 + 2.0 * (*bolt_dia_mm * 0.32);
-                    let std_bolt_len = (raw_bolt_len / 5.0).ceil() * 5.0;
-                    let one_side_protrusion = (std_bolt_len - grip_mm) * 0.5;
+                    let stud = StandardsCatalog::calc_nbt47027_stud(
+                        *bolt_dia_mm,
+                        ring_t,
+                        *gasket_thickness_mm,
+                        lining_extra,
+                    );
+                    let grip_mm = stud.grip_length_mm;
+                    let std_bolt_len = stud.standard_length_mm;
+                    let one_side_protrusion = stud.one_side_protrusion_mm;
 
                     ui.horizontal(|ui| {
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
@@ -1149,7 +1153,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
                     if let Some(vf) = std_vf {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("匹配 {}: D={:.0} C={:.0} H={:.0} {}孔", vf.standard, vf.flange_od, vf.thickness_c, vf.total_height_h, vf.bolt_count)).size(11.0).color(theme::ACCENT_DARK));
+                            ui.label(RichText::new(format!("匹配 {}: D={:.0} C={:.0} H={:.0} {}孔", vf.full_standard(), vf.flange_od, vf.thickness_c, vf.total_height_h, vf.bolt_count)).size(11.0).color(theme::ACCENT_DARK));
                             if ui.small_button("按国标填充").clicked() {
                                 *do_mm = vf.flange_od;
                                 *height_mm = vf.total_height_h;
@@ -1163,13 +1167,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.label(RichText::new("配对螺柱自动算长（对齐高惠 4.3 节 · 自动联动内衬翻边）").size(11.0).strong());
+                            ui.label(RichText::new(format!("{} — {}（自动联动内衬翻边）", stud.full_standard(), stud.designation)).size(11.0).strong());
                             ui.horizontal(|ui| {
-                                ui.label(format!("双法兰+垫片夹紧厚: {grip_mm:.1} mm"));
+                                ui.label(format!("夹紧总厚: {grip_mm:.1} mm"));
                                 ui.separator();
-                                ui.label(RichText::new(format!("螺柱总长 L = {std_bolt_len:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                ui.label(RichText::new(format!("标准长 L = {std_bolt_len:.0} mm")).strong().color(theme::ACCENT_DARK));
                                 ui.separator();
-                                ui.label(format!("一侧露头长: {one_side_protrusion:.1} mm"));
+                                ui.label(format!("一侧露头: {one_side_protrusion:.1} mm"));
+                                ui.separator();
+                                ui.label(format!("单套重: {:.2} kg", stud.unit_assembly_weight_kg));
                             });
                             if lining_extra > 0.0 {
                                 ui.label(RichText::new(format!("已自动叠加双侧翻边内衬厚度 +{lining_extra:.1} mm")).size(10.5).color(theme::WORKSHOP_GREEN));
@@ -1251,10 +1257,10 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             flipped,
             standard,
         } => {
-            egui::Window::new("球形 / 碟形 / 球冠形封头 — GB/T 25198")
+            egui::Window::new("球形 / 碟形 / 球冠形封头 — GB/T 25198-2023 《压力容器封头》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([580.0, 395.0])
+                .fixed_size([595.0, 415.0])
                 .show(ctx, |ui| {
                     let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
                     let r_m = *di_mm / 2000.0;
@@ -1396,13 +1402,26 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             ply_count,
             standard,
         } => {
-            egui::Window::new("金属波纹膨胀节 — GB/T 16749 参数设置")
+            egui::Window::new("金属波纹膨胀节 — GB/T 16749-2018 《压力容器波形膨胀节》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([560.0, 355.0])
+                .fixed_size([585.0, 380.0])
                 .show(ctx, |ui| {
+                    let std_ej = StandardsCatalog::find_expansion_joint(di_mm.round() as u32);
                     let bellows_len = f64::from(*wave_count) * *wave_pitch_mm;
                     let developed_len = f64::from(*wave_count) * (std::f64::consts::PI * *wave_height_mm + *wave_pitch_mm * 0.5);
+                    if let Some(ej) = std_ej {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} DN{}：推荐波高{:.0}/波距{:.0}/{}层×{}波", ej.full_standard(), ej.dn_mm, ej.wave_height_mm, ej.wave_pitch_mm, ej.recommended_plies, ej.recommended_waves)).size(10.8).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *wave_height_mm = ej.wave_height_mm;
+                                *wave_pitch_mm = ej.wave_pitch_mm;
+                                *ply_count = ej.recommended_plies;
+                                *wave_count = ej.recommended_waves;
+                                *length_mm = (f64::from(ej.recommended_waves) * ej.wave_pitch_mm + 240.0).max(400.0);
+                            }
+                        });
+                    }
                     ui.horizontal(|ui| {
                         Grid::new("exp_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称 / 材料:");
@@ -1500,11 +1519,24 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             start_angle_deg,
             has_repad,
         } => {
-            egui::Window::new("立式 A/C 型支腿 — NB/T 47065.2 参数设置")
+            egui::Window::new("立式腿式支座 — NB/T 47065.2-2018 《容器支座 第2部分：腿式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([490.0, 315.0])
+                .fixed_size([540.0, 345.0])
                 .show(ctx, |ui| {
+                    let grp = match leg_type {
+                        LegType::TypeA => "A",
+                        LegType::TypeC => "C",
+                    };
+                    if let Some(std_leg) = StandardsCatalog::find_leg_support(grp, *section_size_mm) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} {} ({}, Q≤{:.0}kN, 螺栓{})", std_leg.full_standard(), std_leg.model_code, std_leg.section_spec, std_leg.max_load_kn, std_leg.anchor_bolt)).size(10.8).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *section_size_mm = std_leg.section_size_mm;
+                                *leg_height_mm = std_leg.default_height_mm;
+                            }
+                        });
+                    }
                     Grid::new("leg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("支腿型式:");
                         ui.horizontal(|ui| {
@@ -1587,11 +1619,25 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             start_angle_deg,
             projection_mm,
         } => {
-            egui::Window::new("吊耳 / 轴耳 / 顶板吊耳 — HG/T 21574")
+            egui::Window::new("吊耳 / 轴耳 / 顶板吊耳 — HG/T 21574-2018 《化工设备吊耳设计选用规范》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([490.0, 295.0])
+                .fixed_size([545.0, 325.0])
                 .show(ctx, |ui| {
+                    let code = match lug_kind {
+                        LiftingLugKind::PlateSide => "SP",
+                        LiftingLugKind::TrunnionShaft => "AX",
+                        LiftingLugKind::TopPlate => "TP",
+                    };
+                    if let Some(std_lug) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} {}-{:.0}t：外伸{:.0}mm / 单件{:.1}kg", std_lug.full_standard(), std_lug.lug_code, std_lug.rated_load_ton, std_lug.projection_mm, std_lug.unit_weight_kg)).size(10.8).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *rated_load_ton = std_lug.rated_load_ton;
+                                *projection_mm = std_lug.projection_mm;
+                            }
+                        });
+                    }
                     Grid::new("lift_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("吊耳型式:");
                         ui.horizontal(|ui| {
@@ -1672,11 +1718,24 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             angle_deg,
             pn_mpa,
         } => {
-            egui::Window::new("视镜 — HG/T 21619~21620 参数设置")
+            egui::Window::new("压力容器视镜 — HG/T 21619~21620-1986 《压力容器视镜》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([480.0, 305.0])
+                .fixed_size([545.0, 335.0])
                 .show(ctx, |ui| {
+                    let is_ob = *glass_kind == SightGlassKind::Oblong;
+                    if let Some(std_sg) = StandardsCatalog::find_sight_glass(is_ob, dn_mm.round() as u32, (*pn_mpa * 10.0).round() as u32) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} DN{} PN{} ({}×{}, {:.1}kg)", std_sg.full_standard(), std_sg.dn_mm, std_sg.pn_bar, std_sg.bolt_count, std_sg.bolt_spec, std_sg.unit_weight_kg)).size(10.8).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *dn_mm = f64::from(std_sg.dn_mm);
+                                *pn_mpa = f64::from(std_sg.pn_bar) / 10.0;
+                                if std_sg.slot_length_mm > 0.0 {
+                                    *slot_length_mm = std_sg.slot_length_mm;
+                                }
+                            }
+                        });
+                    }
                     Grid::new("sg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("视镜型式:");
                         ui.horizontal(|ui| {
@@ -1762,11 +1821,21 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             layer_thickness_mm,
             diameter_mm,
         } => {
-            egui::Window::new("塔盘 / 填料层 / 丝网除沫器 — 塔内件参数设置")
+            egui::Window::new("塔盘 / 填料层 / 丝网除沫器 — HG/T 21618-1998 《丝网除沫器》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([495.0, 305.0])
+                .fixed_size([540.0, 335.0])
                 .show(ctx, |ui| {
+                    if *internal_kind == TowerInternalKind::MeshDemister
+                        && let Some(dem) = StandardsCatalog::find_demister("SP")
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{} {}型：标准厚{:.0}mm / 堆密度{:.0}kg/m³", dem.full_standard(), dem.mesh_type, dem.thickness_mm, dem.bulk_density_kg_m3)).size(10.8).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *layer_thickness_mm = dem.thickness_mm;
+                            }
+                        });
+                    }
                     Grid::new("ti_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("内件类型:");
                         ui.horizontal(|ui| {
@@ -1977,7 +2046,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             wrap_angle_deg,
             width_mm,
         } => {
-            egui::Window::new("卧式容器鞍座 — NB/T 47065.1")
+            egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
                 .fixed_size([460.0, 275.0])

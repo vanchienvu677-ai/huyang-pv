@@ -58,6 +58,14 @@ pub struct SaddleStandardRecord {
     pub weight_kg: f64,
 }
 
+impl SaddleStandardRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《容器支座 第1部分：鞍式支座》", self.standard)
+    }
+}
+
 /// 鞍座多维哈希索引键
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaddleIndexKey {

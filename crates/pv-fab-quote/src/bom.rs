@@ -9,7 +9,10 @@ use crate::error::FabQuoteError;
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
-use pv_model::{AttachmentKind, MainComponentKind, NodeId, PvDocument};
+use pv_model::{
+    AttachmentKind, LegType, LiftingLugKind, MainComponentKind, NodeId, PvDocument,
+    SightGlassKind, SphericalHeadKind, TowerInternalKind,
+};
 use pv_standards::{StandardsCatalog, VesselFlangeType};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -139,22 +142,41 @@ impl BomBuilder {
                         None,
                         None,
                     ),
-                    MainComponentKind::SphericalDishedHead { .. } => (
-                        BomCategory::Head,
-                        false,
-                        geom_props.weight_kg,
-                        WeightSource::GeometricFallback,
-                        None,
-                        None,
-                    ),
-                    MainComponentKind::ExpansionJoint { .. } => (
-                        BomCategory::SupportAndRing,
-                        true,
-                        geom_props.weight_kg,
-                        WeightSource::GeometricFallback,
-                        None,
-                        None,
-                    ),
+                    MainComponentKind::SphericalDishedHead {
+                        head_kind,
+                        inner_diameter_mm,
+                        ..
+                    } => {
+                        let dn = inner_diameter_mm.round().max(0.0) as u32;
+                        let std_rec = match head_kind {
+                            SphericalHeadKind::Hemispherical => StandardsCatalog::find_head_hha(dn),
+                            SphericalHeadKind::Torispherical => StandardsCatalog::find_head_tha(dn),
+                            SphericalHeadKind::SphericalCap => StandardsCatalog::find_head_sdh(dn),
+                        };
+                        let src = if let Some(rec) = std_rec {
+                            WeightSource::StandardTable {
+                                standard: format!("{} {}{dn}", rec.full_standard(), head_kind.code()),
+                            }
+                        } else {
+                            WeightSource::GeometricFallback
+                        };
+                        (BomCategory::Head, false, geom_props.weight_kg, src, None, None)
+                    }
+                    MainComponentKind::ExpansionJoint {
+                        inner_diameter_mm,
+                        wave_count,
+                        ..
+                    } => {
+                        let dn = inner_diameter_mm.round().max(0.0) as u32;
+                        let src = if let Some(rec) = StandardsCatalog::find_expansion_joint(dn) {
+                            WeightSource::StandardTable {
+                                standard: format!("{} DN{} ({}波)", rec.full_standard(), rec.dn_mm, wave_count),
+                            }
+                        } else {
+                            WeightSource::GeometricFallback
+                        };
+                        (BomCategory::SupportAndRing, true, geom_props.weight_kg, src, None, None)
+                    }
                     MainComponentKind::EllipticalHead {
                         inner_diameter_mm,
                         blank_thickness_mm,
@@ -170,7 +192,7 @@ impl BomBuilder {
                         let wt = geom_props.weight_kg * wt_ratio;
                         let src = if let Some(rec) = StandardsCatalog::find_head_eha(dn) {
                             WeightSource::StandardTable {
-                                standard: format!("GB/T 25198 EHA{dn} (曲面内高 {:.0}mm)", rec.inner_depth_hi),
+                                standard: format!("{} EHA{dn} (曲面内高 {:.0}mm)", rec.full_standard(), rec.inner_depth_hi),
                             }
                         } else {
                             WeightSource::GeometricFallback
@@ -201,7 +223,7 @@ impl BomBuilder {
                             }) {
                             (
                                 WeightSource::StandardTable {
-                                    standard: format!("{} {}", vf.standard, vf.spec_key),
+                                    standard: format!("{} {}", vf.full_standard(), vf.spec_key),
                                 },
                                 vf.bolt_count,
                                 vf.thickness_c * 2.4,
@@ -307,7 +329,7 @@ impl BomBuilder {
                                         m,
                                         WeightSource::StandardTable {
                                             standard: format!(
-                                                "HG/T 20592-2009 WN {} DN{:.0}",
+                                                "HG/T 20592-2009 《钢制管法兰（PN系列）》 WN {} DN{:.0}",
                                                 frec.pressure_str, frec.dn_mm
                                             ),
                                         },
@@ -400,7 +422,7 @@ impl BomBuilder {
                                 (
                                     srec.weight_kg,
                                     WeightSource::StandardTable {
-                                        standard: format!("{} {}", srec.standard, srec.model_key),
+                                        standard: format!("{} {}", srec.full_standard(), srec.model_key),
                                     },
                                 )
                             } else {
@@ -435,7 +457,9 @@ impl BomBuilder {
                                 quantity: 1,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
-                                weight_source: WeightSource::GeometricFallback,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "GB/T 151-2014 《热交换器》 换热管束".to_string(),
+                                },
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: att_props.inner_area_m2,
                                 is_standard_purchased: false,
@@ -443,16 +467,211 @@ impl BomBuilder {
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::SupportLug { .. }
-                        | AttachmentKind::SphereColumns { .. }
+                        AttachmentKind::SupportLug { count, .. } => {
+                            let (wt, src) = if let Some(rec) = StandardsCatalog::find_ear_lug_support(40.0) {
+                                (
+                                    rec.unit_weight_kg * f64::from(*count),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} {} ×{count}", rec.full_standard(), rec.model_code),
+                                    },
+                                )
+                            } else {
+                                (att_props.weight_kg, WeightSource::GeometricFallback)
+                            };
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: *count,
+                                unit_weight_kg: wt / f64::from((*count).max(1)),
+                                total_weight_kg: wt,
+                                weight_source: src,
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::SupportLeg { leg_type, count, section_size_mm, .. } => {
+                            let grp = match leg_type {
+                                LegType::TypeA => "A",
+                                LegType::TypeC => "C",
+                            };
+                            let (wt, src) = if let Some(rec) = StandardsCatalog::find_leg_support(grp, *section_size_mm) {
+                                (
+                                    rec.unit_weight_kg * f64::from(*count),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} {} ({})", rec.full_standard(), rec.model_code, rec.section_spec),
+                                    },
+                                )
+                            } else {
+                                (att_props.weight_kg, WeightSource::GeometricFallback)
+                            };
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: *count,
+                                unit_weight_kg: wt / f64::from((*count).max(1)),
+                                total_weight_kg: wt,
+                                weight_source: src,
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::LiftingLug { lug_kind, count, rated_load_ton, .. } => {
+                            let code = match lug_kind {
+                                LiftingLugKind::PlateSide => "SP",
+                                LiftingLugKind::TrunnionShaft => "AX",
+                                LiftingLugKind::TopPlate => "TP",
+                            };
+                            let (wt, src) = if let Some(rec) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
+                                (
+                                    rec.unit_weight_kg * f64::from(*count),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} {}-{:.0}t", rec.full_standard(), rec.lug_code, rec.rated_load_ton),
+                                    },
+                                )
+                            } else {
+                                (att_props.weight_kg, WeightSource::GeometricFallback)
+                            };
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: *count,
+                                unit_weight_kg: wt / f64::from((*count).max(1)),
+                                total_weight_kg: wt,
+                                weight_source: src,
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::SightGlass { glass_kind, dn_mm, pn_mpa, .. } => {
+                            let is_oblong = *glass_kind == SightGlassKind::Oblong;
+                            let dn = dn_mm.round().max(50.0) as u32;
+                            let pn_bar = (pn_mpa * 10.0).round().max(6.0) as u32;
+                            let (wt, src, n_bolts) = if let Some(rec) = StandardsCatalog::find_sight_glass(is_oblong, dn, pn_bar) {
+                                total_bolts = total_bolts.saturating_add(rec.bolt_count);
+                                (
+                                    rec.unit_weight_kg,
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} DN{} PN{}", rec.full_standard(), rec.dn_mm, rec.pn_bar),
+                                    },
+                                    Some(rec.bolt_count),
+                                )
+                            } else {
+                                (att_props.weight_kg, WeightSource::GeometricFallback, None)
+                            };
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::StandardFlange,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: 1,
+                                unit_weight_kg: wt,
+                                total_weight_kg: wt,
+                                weight_source: src,
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: true,
+                                bolt_count: n_bolts,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::TowerInternal { internal_kind, .. } => {
+                            let src = if *internal_kind == TowerInternalKind::MeshDemister {
+                                if let Some(rec) = StandardsCatalog::find_demister("SP") {
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} {}型", rec.full_standard(), rec.mesh_type),
+                                    }
+                                } else {
+                                    WeightSource::GeometricFallback
+                                }
+                            } else {
+                                WeightSource::GeometricFallback
+                            };
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: 1,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: src,
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: *internal_kind == TowerInternalKind::MeshDemister,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::Platform { .. } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: 1,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "HG/T 21543-2018 《化工设备梯子、平台设计规范》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::Ladder { .. } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                quantity: 1,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::SphereColumns { .. }
                         | AttachmentKind::StiffeningRing { .. }
-                        | AttachmentKind::Platform { .. }
-                        | AttachmentKind::Ladder { .. }
-                        | AttachmentKind::PreWeldClip { .. }
-                        | AttachmentKind::SupportLeg { .. }
-                        | AttachmentKind::LiftingLug { .. }
-                        | AttachmentKind::SightGlass { .. }
-                        | AttachmentKind::TowerInternal { .. } => {
+                        | AttachmentKind::PreWeldClip { .. } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),

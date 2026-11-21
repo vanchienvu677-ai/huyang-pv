@@ -320,7 +320,7 @@ impl Default for ProjectMeta {
             equipment_name: "压力容器".to_string(),
             client: "湖阳工业客户".to_string(),
             company_name: "湖阳工业装备研究院".to_string(),
-            design_code: "GB/T 150".to_string(),
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》".to_string(),
             design_life_years: 20,
             equipment_type: "GB立式容器".to_string(),
             design_pressure_a_mpa: 0.6,
@@ -1208,7 +1208,7 @@ impl AttachmentKind {
                 center_height_mm,
                 wrap_angle_deg,
                 ..
-            } => format!("NB/T 47065.1 H={center_height_mm:.0} {wrap_angle_deg:.0}°"),
+            } => format!("NB/T 47065.1-2018 H={center_height_mm:.0} {wrap_angle_deg:.0}°"),
             Self::SupportLug {
                 count,
                 slotted_hole,
@@ -1246,7 +1246,7 @@ impl AttachmentKind {
                 sweep_angle_deg,
                 width_mm,
                 ..
-            } => format!("HG/T 21543 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"),
+            } => format!("HG/T 21543-2018 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"),
             Self::Ladder {
                 start_elevation_mm,
                 end_elevation_mm,

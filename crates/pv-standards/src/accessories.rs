@@ -1,0 +1,570 @@
+//! 国家标准 / 行业标准附件原表库
+//!
+//! 覆盖压力容器高频标准件：
+//! - NB/T 47065.2-2018 容器支座 第2部分：腿式支座（A/B 型及重型槽钢规格）
+//! - NB/T 47065.3-2018 容器支座 第3部分：耳式支座（A/B 型）
+//! - HG/T 21574-2018 化工设备吊耳设计选用规范（SP / AX / TP）
+//! - HG/T 21619~21620-1986 压力容器视镜（圆形带颈 / 长圆形）
+//! - NB/T 47027-2012 压力容器法兰用等长双头螺柱与螺母长度系列
+//! - GB/T 16749-2018 压力容器波形膨胀节系列参数
+//! - HG/T 21618-1998 丝网除沫器标准系列
+
+use serde::{Deserialize, Serialize};
+
+/// NB/T 47065.2-2018 腿式支座标准记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LegSupportRecord {
+    pub standard: &'static str,
+    /// 系列代号（如 "A1"~"A5"、"B1"~"B5"）
+    pub model_code: &'static str,
+    /// 结构型式（"A" 管式/角钢、"C" 重型槽钢/B型重型）
+    pub series_group: &'static str,
+    /// 单腿最大许用载荷 Q（kN）
+    pub max_load_kn: f64,
+    /// 型材主尺寸（钢管外径或槽钢高度 mm）
+    pub section_size_mm: f64,
+    /// 型材标准名称（如 "Φ114×6"、"槽钢 14a"）
+    pub section_spec: &'static str,
+    /// 默认基准高度 H（mm）
+    pub default_height_mm: f64,
+    /// 地脚螺栓规格
+    pub anchor_bolt: &'static str,
+    /// 单根支腿参考质量（kg，按基准高度）
+    pub unit_weight_kg: f64,
+}
+
+/// NB/T 47065.2-2018 腿式支座常用标准系列表
+pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "B1",
+        series_group: "A",
+        max_load_kn: 15.0,
+        section_size_mm: 89.0,
+        section_spec: "无缝钢管 Φ89×5",
+        default_height_mm: 1000.0,
+        anchor_bolt: "M16",
+        unit_weight_kg: 16.5,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "B2",
+        series_group: "A",
+        max_load_kn: 25.0,
+        section_size_mm: 114.0,
+        section_spec: "无缝钢管 Φ114×6",
+        default_height_mm: 1200.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 26.8,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "B3",
+        series_group: "A",
+        max_load_kn: 40.0,
+        section_size_mm: 140.0,
+        section_spec: "无缝钢管 Φ140×7",
+        default_height_mm: 1200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 38.4,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "B4",
+        series_group: "A",
+        max_load_kn: 60.0,
+        section_size_mm: 168.0,
+        section_spec: "无缝钢管 Φ168×8",
+        default_height_mm: 1500.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 58.2,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "B5",
+        series_group: "A",
+        max_load_kn: 90.0,
+        section_size_mm: 219.0,
+        section_spec: "无缝钢管 Φ219×10",
+        default_height_mm: 1800.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 96.5,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "A1",
+        series_group: "C",
+        max_load_kn: 20.0,
+        section_size_mm: 100.0,
+        section_spec: "热轧槽钢 [10",
+        default_height_mm: 1000.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 21.0,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "A2",
+        series_group: "C",
+        max_load_kn: 35.0,
+        section_size_mm: 126.0,
+        section_spec: "热轧槽钢 [12.6",
+        default_height_mm: 1200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 31.6,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "A3",
+        series_group: "C",
+        max_load_kn: 50.0,
+        section_size_mm: 140.0,
+        section_spec: "热轧槽钢 [14a",
+        default_height_mm: 1200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 41.2,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "A4",
+        series_group: "C",
+        max_load_kn: 75.0,
+        section_size_mm: 160.0,
+        section_spec: "热轧槽钢 [16a",
+        default_height_mm: 1500.0,
+        anchor_bolt: "M27",
+        unit_weight_kg: 59.8,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "A5",
+        series_group: "C",
+        max_load_kn: 110.0,
+        section_size_mm: 200.0,
+        section_spec: "热轧槽钢 [20a",
+        default_height_mm: 1800.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 88.4,
+    },
+];
+
+/// NB/T 47065.3-2018 耳式支座标准记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EarLugSupportRecord {
+    pub standard: &'static str,
+    pub model_code: &'static str,
+    pub max_load_kn: f64,
+    pub base_width_mm: f64,
+    pub base_length_mm: f64,
+    pub height_mm: f64,
+    pub anchor_bolt: &'static str,
+    pub unit_weight_kg: f64,
+}
+
+/// NB/T 47065.3-2018 耳式支座（B 型带垫板常用系列）
+pub const EAR_LUG_SUPPORT_STANDARDS: &[EarLugSupportRecord] = &[
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B1",
+        max_load_kn: 20.0,
+        base_width_mm: 140.0,
+        base_length_mm: 160.0,
+        height_mm: 210.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 8.2,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B2",
+        max_load_kn: 40.0,
+        base_width_mm: 180.0,
+        base_length_mm: 210.0,
+        height_mm: 260.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 15.6,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B3",
+        max_load_kn: 70.0,
+        base_width_mm: 220.0,
+        base_length_mm: 260.0,
+        height_mm: 320.0,
+        anchor_bolt: "M27",
+        unit_weight_kg: 28.5,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B4",
+        max_load_kn: 120.0,
+        base_width_mm: 270.0,
+        base_length_mm: 320.0,
+        height_mm: 380.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 49.0,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B5",
+        max_load_kn: 180.0,
+        base_width_mm: 320.0,
+        base_length_mm: 380.0,
+        height_mm: 450.0,
+        anchor_bolt: "M36",
+        unit_weight_kg: 78.4,
+    },
+];
+
+/// HG/T 21574-2018 化工设备吊耳标准记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LiftingLugRecord {
+    pub standard: &'static str,
+    /// 型式代号："SP"(侧壁板式)、"AX"(轴式)、"TP"(顶板式)
+    pub lug_code: &'static str,
+    /// 公称起重量（t）
+    pub rated_load_ton: f64,
+    /// 推荐外伸长或轴伸长（mm）
+    pub projection_mm: f64,
+    /// 吊耳板厚或轴径（mm）
+    pub thickness_or_dia_mm: f64,
+    /// 销孔直径（mm，轴耳为 0）
+    pub pin_hole_dia_mm: f64,
+    /// 单件理论质量（kg，含垫板）
+    pub unit_weight_kg: f64,
+}
+
+/// HG/T 21574-2018 常用吊耳标准系列表
+pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
+    // SP 侧壁板式吊耳
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 3.0, projection_mm: 140.0, thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 32.0, unit_weight_kg: 6.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 5.0, projection_mm: 170.0, thickness_or_dia_mm: 20.0, pin_hole_dia_mm: 38.0, unit_weight_kg: 11.2 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 10.0, projection_mm: 210.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 52.0, unit_weight_kg: 21.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 15.0, projection_mm: 250.0, thickness_or_dia_mm: 30.0, pin_hole_dia_mm: 62.0, unit_weight_kg: 36.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 20.0, projection_mm: 290.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 72.0, unit_weight_kg: 52.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 30.0, projection_mm: 340.0, thickness_or_dia_mm: 42.0, pin_hole_dia_mm: 85.0, unit_weight_kg: 84.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 50.0, projection_mm: 410.0, thickness_or_dia_mm: 50.0, pin_hole_dia_mm: 105.0, unit_weight_kg: 146.0 },
+    // AX 轴式吊耳（吊轴）
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 5.0, projection_mm: 160.0, thickness_or_dia_mm: 76.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 12.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 10.0, projection_mm: 200.0, thickness_or_dia_mm: 108.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 24.6 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 15.0, projection_mm: 230.0, thickness_or_dia_mm: 133.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 39.2 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 20.0, projection_mm: 260.0, thickness_or_dia_mm: 159.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 58.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 30.0, projection_mm: 300.0, thickness_or_dia_mm: 194.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 92.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 50.0, projection_mm: 360.0, thickness_or_dia_mm: 245.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 162.0 },
+    // TP 顶板式吊耳
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 3.0, projection_mm: 150.0, thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 32.0, unit_weight_kg: 5.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 5.0, projection_mm: 180.0, thickness_or_dia_mm: 20.0, pin_hole_dia_mm: 40.0, unit_weight_kg: 10.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 10.0, projection_mm: 220.0, thickness_or_dia_mm: 26.0, pin_hole_dia_mm: 52.0, unit_weight_kg: 19.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 20.0, projection_mm: 280.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 72.0, unit_weight_kg: 46.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 30.0, projection_mm: 330.0, thickness_or_dia_mm: 44.0, pin_hole_dia_mm: 86.0, unit_weight_kg: 76.2 },
+];
+
+/// HG/T 21619~21620-1986 视镜标准记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SightGlassRecord {
+    pub standard: &'static str,
+    pub is_oblong: bool,
+    pub dn_mm: u32,
+    pub pn_bar: u32,
+    pub slot_length_mm: f64,
+    pub outer_dia_or_width_mm: f64,
+    pub bolt_spec: &'static str,
+    pub bolt_count: u32,
+    pub unit_weight_kg: f64,
+}
+
+/// HG/T 21619(圆形) & HG/T 21620(长圆形) 视镜标准系列表
+pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 50, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 6.2 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 80, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 200.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 10.5 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 100, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 220.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 13.8 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 125, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 250.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 18.6 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 150, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 285.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 25.4 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 100, pn_bar: 25, slot_length_mm: 0.0, outer_dia_or_width_mm: 235.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 17.5 },
+    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 150, pn_bar: 25, slot_length_mm: 0.0, outer_dia_or_width_mm: 300.0, bolt_spec: "M24", bolt_count: 8, unit_weight_kg: 32.0 },
+    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 80, pn_bar: 16, slot_length_mm: 240.0, outer_dia_or_width_mm: 140.0, bolt_spec: "M16", bolt_count: 10, unit_weight_kg: 16.5 },
+    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 100, pn_bar: 16, slot_length_mm: 320.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 12, unit_weight_kg: 24.0 },
+    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 125, pn_bar: 16, slot_length_mm: 400.0, outer_dia_or_width_mm: 195.0, bolt_spec: "M20", bolt_count: 14, unit_weight_kg: 34.5 },
+];
+
+/// NB/T 47027-2012 等长双头螺柱与螺母标准参数
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StudBoltThreadSpec {
+    pub diameter_mm: u32,
+    pub pitch_mm: f64,
+    /// NB/T 47027 配套重型六角螺母厚度 m（mm）
+    pub nut_height_mm: f64,
+    /// 配套垫圈厚度（mm）
+    pub washer_thickness_mm: f64,
+    /// 螺柱长度递进步长（mm，M16~M30 常用 5mm，M33 以上常用 10mm）
+    pub length_step_mm: f64,
+}
+
+/// NB/T 47027-2012 常用公称直径系列（M16 ~ M52）
+pub const NBT47027_THREAD_SPECS: &[StudBoltThreadSpec] = &[
+    StudBoltThreadSpec { diameter_mm: 16, pitch_mm: 2.0, nut_height_mm: 16.0, washer_thickness_mm: 3.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 20, pitch_mm: 2.5, nut_height_mm: 20.0, washer_thickness_mm: 3.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 22, pitch_mm: 2.5, nut_height_mm: 22.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 24, pitch_mm: 3.0, nut_height_mm: 24.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 27, pitch_mm: 3.0, nut_height_mm: 27.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 30, pitch_mm: 3.5, nut_height_mm: 30.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
+    StudBoltThreadSpec { diameter_mm: 33, pitch_mm: 3.5, nut_height_mm: 33.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 36, pitch_mm: 4.0, nut_height_mm: 36.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 39, pitch_mm: 4.0, nut_height_mm: 39.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 42, pitch_mm: 4.5, nut_height_mm: 42.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 45, pitch_mm: 4.5, nut_height_mm: 45.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 48, pitch_mm: 5.0, nut_height_mm: 48.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec { diameter_mm: 52, pitch_mm: 5.0, nut_height_mm: 52.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
+];
+
+/// NB/T 47027-2012 双头螺柱算长结果
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudBoltCalcResult {
+    pub standard: &'static str,
+    pub bolt_dia_mm: u32,
+    pub grip_length_mm: f64,
+    pub standard_length_mm: f64,
+    pub one_side_protrusion_mm: f64,
+    pub designation: String,
+    pub unit_assembly_weight_kg: f64,
+}
+
+/// 严格按 NB/T 47027-2012 计算配对法兰用等长双头螺柱标准长度与一侧露头长
+pub fn calc_nbt47027_stud(
+    bolt_dia_mm: f64,
+    flange_ring_t_mm: f64,
+    gasket_t_mm: f64,
+    lining_extra_mm: f64,
+) -> StudBoltCalcResult {
+    let target = bolt_dia_mm.round().max(16.0) as u32;
+    let spec = NBT47027_THREAD_SPECS
+        .iter()
+        .min_by_key(|s| s.diameter_mm.abs_diff(target))
+        .copied()
+        .unwrap_or(NBT47027_THREAD_SPECS[3]);
+
+    let grip = 2.0 * flange_ring_t_mm.max(16.0) + gasket_t_mm.max(1.5) + lining_extra_mm.max(0.0);
+    // 两侧各含 1 个重型螺母 + 1 个垫圈 + 2.5 倍螺距外露丝扣
+    let min_len = grip + 2.0 * (spec.nut_height_mm + spec.washer_thickness_mm + 2.5 * spec.pitch_mm);
+    let step = spec.length_step_mm;
+    let std_len = (min_len / step).ceil() * step;
+    let protrusion = (std_len - grip) * 0.5;
+    let d_m = f64::from(spec.diameter_mm) / 1000.0;
+    let stud_vol = std::f64::consts::PI * (d_m * 0.5).powi(2) * (std_len / 1000.0);
+    let nut_vol = 2.0 * 1.9 * d_m * d_m * (spec.nut_height_mm / 1000.0);
+    let weight_kg = (stud_vol + nut_vol) * 7850.0;
+
+    StudBoltCalcResult {
+        standard: "NB/T 47027-2012",
+        bolt_dia_mm: spec.diameter_mm,
+        grip_length_mm: grip,
+        standard_length_mm: std_len,
+        one_side_protrusion_mm: protrusion,
+        designation: format!("NB/T 47027-2012 螺柱 M{}×{:.0}", spec.diameter_mm, std_len),
+        unit_assembly_weight_kg: (weight_kg * 100.0).round() / 100.0,
+    }
+}
+
+/// GB/T 16749-2018 压力容器 U 形波形膨胀节标准推荐参数
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ExpansionJointStandardRecord {
+    pub standard: &'static str,
+    pub dn_mm: u32,
+    pub wave_height_mm: f64,
+    pub wave_pitch_mm: f64,
+    pub ply_thickness_mm: f64,
+    pub recommended_plies: u32,
+    pub recommended_waves: u32,
+    pub axial_comp_per_wave_mm: f64,
+}
+
+/// GB/T 16749-2018 压力容器波形膨胀节常用系列表
+pub const EXPANSION_JOINT_STANDARDS: &[ExpansionJointStandardRecord] = &[
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 400, wave_height_mm: 32.0, wave_pitch_mm: 40.0, ply_thickness_mm: 1.0, recommended_plies: 1, recommended_waves: 4, axial_comp_per_wave_mm: 3.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 600, wave_height_mm: 38.0, wave_pitch_mm: 48.0, ply_thickness_mm: 1.2, recommended_plies: 1, recommended_waves: 4, axial_comp_per_wave_mm: 4.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 800, wave_height_mm: 44.0, wave_pitch_mm: 56.0, ply_thickness_mm: 1.2, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 5.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1000, wave_height_mm: 48.0, wave_pitch_mm: 60.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 6.0 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1200, wave_height_mm: 52.0, wave_pitch_mm: 64.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 6.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1600, wave_height_mm: 56.0, wave_pitch_mm: 72.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 7.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 2000, wave_height_mm: 64.0, wave_pitch_mm: 80.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 8.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 2600, wave_height_mm: 72.0, wave_pitch_mm: 90.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 9.5 },
+    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 3000, wave_height_mm: 80.0, wave_pitch_mm: 100.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 10.5 },
+];
+
+/// HG/T 21618-1998 丝网除沫器标准系列参数
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DemisterStandardRecord {
+    pub standard: &'static str,
+    /// 型式代号："SP"(标准型)、"HP"(高效型)、"DP"(高穿透型)
+    pub mesh_type: &'static str,
+    pub thickness_mm: f64,
+    /// 丝网堆密度（kg/m³）
+    pub bulk_density_kg_m3: f64,
+    /// 比表面积（m²/m³）
+    pub specific_surface_m2_m3: f64,
+}
+
+/// HG/T 21618-1998 丝网除沫器标准表
+pub const DEMISTER_STANDARDS: &[DemisterStandardRecord] = &[
+    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "SP", thickness_mm: 100.0, bulk_density_kg_m3: 128.0, specific_surface_m2_m3: 325.0 },
+    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "SP", thickness_mm: 150.0, bulk_density_kg_m3: 128.0, specific_surface_m2_m3: 325.0 },
+    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "HP", thickness_mm: 150.0, bulk_density_kg_m3: 182.0, specific_surface_m2_m3: 626.0 },
+    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "DP", thickness_mm: 100.0, bulk_density_kg_m3: 98.0, specific_surface_m2_m3: 313.0 },
+];
+
+/// 按系列与规格尺寸查找最近的 NB/T 47065.2-2018 腿式支座记录
+pub fn find_leg_support(series_group: &str, section_size_mm: f64) -> Option<&'static LegSupportRecord> {
+    let target = series_group.trim().to_uppercase();
+    LEG_SUPPORT_STANDARDS
+        .iter()
+        .filter(|r| r.series_group == target)
+        .min_by(|a, b| {
+            (a.section_size_mm - section_size_mm)
+                .abs()
+                .total_cmp(&(b.section_size_mm - section_size_mm).abs())
+        })
+}
+
+/// 按许用载荷或默认规格查找 NB/T 47065.3-2018 耳式支座记录
+pub fn find_ear_lug_support(min_load_kn: f64) -> Option<&'static EarLugSupportRecord> {
+    EAR_LUG_SUPPORT_STANDARDS
+        .iter()
+        .find(|r| r.max_load_kn >= min_load_kn)
+        .or_else(|| EAR_LUG_SUPPORT_STANDARDS.last())
+}
+
+/// 按型式代号（SP/AX/TP）与额定起重量（t）查找满足起重的 HG/T 21574-2018 吊耳记录
+pub fn find_lifting_lug(lug_code: &str, rated_load_ton: f64) -> Option<&'static LiftingLugRecord> {
+    let code = lug_code.trim().to_uppercase();
+    LIFTING_LUG_STANDARDS
+        .iter()
+        .filter(|r| r.lug_code == code)
+        .find(|r| r.rated_load_ton >= rated_load_ton)
+        .or_else(|| LIFTING_LUG_STANDARDS.iter().rev().find(|r| r.lug_code == code))
+}
+
+/// 按型式（圆形/长圆形）、公称通径 DN 与公称压力 PN(bar) 查找 HG/T 21619~21620 视镜记录
+pub fn find_sight_glass(is_oblong: bool, dn_mm: u32, pn_bar: u32) -> Option<&'static SightGlassRecord> {
+    SIGHT_GLASS_STANDARDS
+        .iter()
+        .filter(|r| r.is_oblong == is_oblong)
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm) * 10 + r.pn_bar.abs_diff(pn_bar))
+}
+
+/// 按公称直径查找最近的 GB/T 16749-2018 波形膨胀节标准推荐参数
+pub fn find_expansion_joint(dn_mm: u32) -> Option<&'static ExpansionJointStandardRecord> {
+    EXPANSION_JOINT_STANDARDS
+        .iter()
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+}
+
+/// 国家标准 / 行业标准完整引用条目（严格包含年号与完整标准名称）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandardCitation {
+    /// 带年号的完整标准编号（如 "GB/T 25198-2023"）
+    pub code_with_year: &'static str,
+    /// 完整标准名称（如 "压力容器封头"）
+    pub full_title: &'static str,
+}
+
+impl StandardCitation {
+    /// 输出规范格式：`GB/T 25198-2023 《压力容器封头》`
+    #[must_use]
+    pub fn display_full(&self) -> String {
+        format!("{} 《{}》", self.code_with_year, self.full_title)
+    }
+}
+
+/// 全部内置国家标准 / 行业标准总表（均带年号与完整标准名称）
+pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
+    StandardCitation { code_with_year: "GB/T 150.1~150.4-2024", full_title: "压力容器" },
+    StandardCitation { code_with_year: "GB/T 151-2014", full_title: "热交换器" },
+    StandardCitation { code_with_year: "GB/T 12337-2014", full_title: "钢制球形储罐" },
+    StandardCitation { code_with_year: "GB 50341-2014", full_title: "立式圆筒形钢制焊接油罐设计规范" },
+    StandardCitation { code_with_year: "GB/T 25198-2023", full_title: "压力容器封头" },
+    StandardCitation { code_with_year: "GB/T 16749-2018", full_title: "压力容器波形膨胀节" },
+    StandardCitation { code_with_year: "NB/T 47020-2012", full_title: "压力容器法兰分类与技术条件" },
+    StandardCitation { code_with_year: "NB/T 47021-2012", full_title: "甲型平焊法兰" },
+    StandardCitation { code_with_year: "NB/T 47022-2012", full_title: "乙型平焊法兰" },
+    StandardCitation { code_with_year: "NB/T 47023-2012", full_title: "长颈对焊法兰" },
+    StandardCitation { code_with_year: "NB/T 47027-2012", full_title: "压力容器法兰用紧固件" },
+    StandardCitation { code_with_year: "NB/T 47065.1-2018", full_title: "容器支座 第1部分：鞍式支座" },
+    StandardCitation { code_with_year: "NB/T 47065.2-2018", full_title: "容器支座 第2部分：腿式支座" },
+    StandardCitation { code_with_year: "NB/T 47065.3-2018", full_title: "容器支座 第3部分：耳式支座" },
+    StandardCitation { code_with_year: "HG/T 20592-2009", full_title: "钢制管法兰（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20615-2009", full_title: "钢制管法兰（Class系列）" },
+    StandardCitation { code_with_year: "HG/T 20623-2009", full_title: "大直径钢制管法兰（Class系列）" },
+    StandardCitation { code_with_year: "HG/T 21543-2018", full_title: "化工设备梯子、平台设计规范" },
+    StandardCitation { code_with_year: "HG/T 21574-2018", full_title: "化工设备吊耳设计选用规范" },
+    StandardCitation { code_with_year: "HG/T 21618-1998", full_title: "丝网除沫器" },
+    StandardCitation { code_with_year: "HG/T 21619-1986", full_title: "压力容器视镜（圆形带颈视镜）" },
+    StandardCitation { code_with_year: "HG/T 21620-1986", full_title: "压力容器视镜（长圆形视镜）" },
+    StandardCitation { code_with_year: "GB 4053.1-2009", full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯" },
+];
+
+impl LegSupportRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《容器支座 第2部分：腿式支座》", self.standard)
+    }
+}
+
+impl EarLugSupportRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《容器支座 第3部分：耳式支座》", self.standard)
+    }
+}
+
+impl LiftingLugRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《化工设备吊耳设计选用规范》", self.standard)
+    }
+}
+
+impl SightGlassRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        if self.is_oblong {
+            format!("{} 《压力容器视镜（长圆形视镜）》", self.standard)
+        } else {
+            format!("{} 《压力容器视镜（圆形带颈视镜）》", self.standard)
+        }
+    }
+}
+
+impl StudBoltCalcResult {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《压力容器法兰用紧固件》", self.standard)
+    }
+}
+
+impl ExpansionJointStandardRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《压力容器波形膨胀节》", self.standard)
+    }
+}
+
+impl DemisterStandardRecord {
+    /// 完整标准编号（含年号）与标准名称
+    #[must_use]
+    pub fn full_standard(&self) -> String {
+        format!("{} 《丝网除沫器》", self.standard)
+    }
+}
+
+/// 按型式查找 HG/T 21618-1998 丝网除沫器标准参数
+pub fn find_demister(mesh_type: &str) -> Option<&'static DemisterStandardRecord> {
+    let code = mesh_type.trim().to_uppercase();
+    DEMISTER_STANDARDS
+        .iter()
+        .find(|r| r.mesh_type == code)
+        .or_else(|| DEMISTER_STANDARDS.first())
+}

@@ -246,3 +246,41 @@ fn test_o1_instant_response_performance_assertion() {
         elapsed
     );
 }
+
+#[test]
+fn test_all_standard_citations_have_year_and_full_title() {
+    let all = StandardsCatalog::all_standard_citations();
+    assert!(all.len() >= 20);
+    for c in all {
+        assert!(
+            c.code_with_year.contains("-19") || c.code_with_year.contains("-20"),
+            "标准编号必须包含完整年号: {}",
+            c.code_with_year
+        );
+        assert!(!c.full_title.trim().is_empty(), "标准全称不能为空: {}", c.code_with_year);
+        let full = c.display_full();
+        assert!(full.contains('《') && full.contains('》'));
+    }
+
+    // 验证全部新增国标/行标原表查表 API
+    let hha = StandardsCatalog::find_head_hha(1600).expect("HHA DN1600 exists");
+    assert!(hha.full_standard().contains("GB/T 25198-2023"));
+    let sdh = StandardsCatalog::find_head_sdh(1600).expect("SDH DN1600 exists");
+    assert!(sdh.full_standard().contains("《压力容器封头》"));
+
+    let leg = StandardsCatalog::find_leg_support("A", 140.0).expect("NB/T 47065.2 leg exists");
+    assert!(leg.full_standard().contains("NB/T 47065.2-2018"));
+    let ear = StandardsCatalog::find_ear_lug_support(50.0).expect("NB/T 47065.3 ear exists");
+    assert!(ear.full_standard().contains("NB/T 47065.3-2018"));
+    let lug = StandardsCatalog::find_lifting_lug("AX", 15.0).expect("HG/T 21574 AX exists");
+    assert!(lug.full_standard().contains("HG/T 21574-2018"));
+    let sg = StandardsCatalog::find_sight_glass(true, 100, 16).expect("HG/T 21620 oblong exists");
+    assert!(sg.full_standard().contains("HG/T 21620-1986"));
+    let stud = StandardsCatalog::calc_nbt47027_stud(24.0, 50.0, 4.5, 0.0);
+    assert!(stud.full_standard().contains("NB/T 47027-2012"));
+    assert!(stud.standard_length_mm >= 165.0);
+    let ej = StandardsCatalog::find_expansion_joint(1600).expect("GB/T 16749 DN1600 exists");
+    assert!(ej.full_standard().contains("GB/T 16749-2018"));
+    let dem = StandardsCatalog::find_demister("SP").expect("HG/T 21618 SP exists");
+    assert!(dem.full_standard().contains("HG/T 21618-1998"));
+}
