@@ -1,0 +1,752 @@
+//! 法定合规划类（TSG 21-2016 图 A-1/A-2）、GB/T 150.3 初算与耐压试验统一引擎
+//!
+//! 核准红线：
+//! - 气压试验基准系数严格为 `1.10`（GB/T 150.1），绝不回退旧标 `1.15`
+//! - 液压试验系数区分规范体系：GB/T 150.1 容器 `1.25`、HG/T 2650 套管式换热器 `1.5`、
+//!   GB/T 20801.5 工业管道 `1.5`、高压氢气管道 `2.0`
+//! - 支持液柱静压叠加核算（立式/高大容器底部实测试验压力 `P_bottom = P_top + ρ·g·H`）
+
+use crate::document_internal_volume_and_max_di;
+use pv_model::PvDocument;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// TSG 21-2016 附件 A 介质危害分组
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediumHazardGroup {
+    /// 第一组介质：极度危害、高度危害化学介质，易爆介质，液化气体
+    Group1ToxicOrExplosive,
+    /// 第二组介质：除第一组以外的介质
+    Group2General,
+}
+
+/// TSG 21-2016 第 1.3 条介质相态与沸点条件
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediumPhase {
+    /// 气体或液化气体
+    GasOrLiquefiedGas,
+    /// 最高工作温度 >= 标准沸点的液体
+    LiquidAtOrAboveBoilingPoint,
+    /// 最高工作温度 < 标准沸点的液体（注 1-4：仅当气相空间容积 >= 0.03 m³ 时纳入管辖）
+    LiquidBelowBoilingPoint { gas_space_volume_m3: f64 },
+}
+
+/// 压力容器法定类别（TSG 21-2016）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VesselCategory {
+    /// 不属于 TSG 21 管辖范围（常压容器、纯外压真空容器或低温满液气相空间 < 0.03 m³）
+    NonSupervised,
+    /// 第 I 类：简单压力容器（满足附件 A 简单压力容器条件，免监检）
+    SimplePressureVessel,
+    /// 第 I 类压力容器
+    ClassI,
+    /// 第 II 类压力容器
+    ClassII,
+    /// 第 III 类压力容器
+    ClassIII,
+}
+
+impl VesselCategory {
+    /// 中文法定名称
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::NonSupervised => "非监检/常压特种容器",
+            Self::SimplePressureVessel => "第 I 类压力容器（简单压力容器）",
+            Self::ClassI => "第 I 类压力容器",
+            Self::ClassII => "第 II 类压力容器",
+            Self::ClassIII => "第 III 类压力容器",
+        }
+    }
+
+    /// 是否需要法定监督检验
+    #[must_use]
+    pub const fn requires_gov_inspection(self) -> bool {
+        matches!(self, Self::ClassI | Self::ClassII | Self::ClassIII)
+    }
+
+    /// 最低制造许可级别要求
+    #[must_use]
+    pub const fn min_license_level(self) -> &'static str {
+        match self {
+            Self::NonSupervised => "无需压力容器制造许可",
+            Self::SimplePressureVessel | Self::ClassI | Self::ClassII => "D 级（中低压压力容器）",
+            Self::ClassIII => "A2 级（第 III 类低、中压容器）",
+        }
+    }
+}
+
+/// 单个独立压力腔的查图分类输入参数
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ChamberClassificationInput {
+    pub chamber_name: String,
+    pub working_pressure_mpa: f64,
+    pub design_pressure_mpa: f64,
+    pub volume_m3: f64,
+    pub inner_diameter_mm: f64,
+    pub hazard_group: MediumHazardGroup,
+    pub phase: MediumPhase,
+    pub is_simple_vessel_eligible: bool,
+}
+
+/// 单个压力腔在 TSG 21 附件 A 分类图上的打点定位结果
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ChamberPlotPoint {
+    pub chamber_name: String,
+    pub chart_id: String,
+    pub volume_m3: f64,
+    pub design_pressure_mpa: f64,
+    pub pv_mpa_m3: f64,
+    pub category: VesselCategory,
+    /// 距离更高一类分界线的最近裕量百分比（%）
+    pub margin_to_next_class_pct: Option<f64>,
+    pub near_boundary_warning: bool,
+    pub reason: String,
+}
+
+/// 整台压力容器 TSG 21-2016 查图分类汇总结果
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Tsg21ClassificationResult {
+    pub final_category: VesselCategory,
+    pub category_name: String,
+    pub requires_gov_inspection: bool,
+    pub min_license_level: String,
+    pub recommended_ndt_ratio_pct: f64,
+    pub chambers: Vec<ChamberPlotPoint>,
+    pub warnings: Vec<String>,
+}
+
+/// TSG 21-2016 查图分类引擎
+pub struct Tsg21Classifier;
+
+impl Tsg21Classifier {
+    /// 对单个压力腔执行 TSG 21-2016 第 1.3 条适用性判定与图 A-1/A-2 精确查图分类
+    #[must_use]
+    pub fn classify_chamber(input: &ChamberClassificationInput) -> ChamberPlotPoint {
+        let v = input.volume_m3.max(0.0);
+        let p_design = input.design_pressure_mpa;
+        let pv = p_design.max(0.0) * v;
+
+        if input.working_pressure_mpa < 0.1 {
+            return ChamberPlotPoint {
+                chamber_name: input.chamber_name.clone(),
+                chart_id: "不适用".to_string(),
+                volume_m3: v,
+                design_pressure_mpa: p_design,
+                pv_mpa_m3: pv,
+                category: VesselCategory::NonSupervised,
+                margin_to_next_class_pct: None,
+                near_boundary_warning: false,
+                reason: format!(
+                    "工作压力 {:.3} MPa < 0.1 MPa（常压或纯外压容器），不属 TSG 21-2016 第 1.3 条管辖范围",
+                    input.working_pressure_mpa
+                ),
+            };
+        }
+
+        if v < 0.03 || input.inner_diameter_mm < 150.0 {
+            return ChamberPlotPoint {
+                chamber_name: input.chamber_name.clone(),
+                chart_id: "不适用".to_string(),
+                volume_m3: v,
+                design_pressure_mpa: p_design,
+                pv_mpa_m3: pv,
+                category: VesselCategory::NonSupervised,
+                margin_to_next_class_pct: None,
+                near_boundary_warning: false,
+                reason: format!(
+                    "几何容积 {:.4} m³ < 0.03 m³ 或内直径 {:.1} mm < 150 mm，不属 TSG 21-2016 管辖范围",
+                    v, input.inner_diameter_mm
+                ),
+            };
+        }
+
+        if let MediumPhase::LiquidBelowBoilingPoint {
+            gas_space_volume_m3,
+        } = input.phase
+            && gas_space_volume_m3 < 0.03
+        {
+            return ChamberPlotPoint {
+                chamber_name: input.chamber_name.clone(),
+                chart_id: "不适用".to_string(),
+                volume_m3: v,
+                design_pressure_mpa: p_design,
+                pv_mpa_m3: pv,
+                category: VesselCategory::NonSupervised,
+                margin_to_next_class_pct: None,
+                near_boundary_warning: false,
+                reason: format!(
+                    "介质最高工作温度低于标准沸点且气相空间容积 {gas_space_volume_m3:.4} m³ < 0.03 m³（TSG 21 注 1-4），不纳入监检范围"
+                ),
+            };
+        }
+
+        let (chart_id, category, margin_pct, reason) = match input.hazard_group {
+            MediumHazardGroup::Group1ToxicOrExplosive => {
+                if p_design >= 1.6 || pv >= 0.2 {
+                    (
+                        "图 A-1（第一组介质）",
+                        VesselCategory::ClassIII,
+                        None,
+                        format!(
+                            "第一组介质：设计压力 p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-1 分界折线之上/线上，划为第 III 类"
+                        ),
+                    )
+                } else {
+                    let margin_p = ((1.6 - p_design) / 1.6).max(0.0) * 100.0;
+                    let margin_pv = ((0.2 - pv) / 0.2).max(0.0) * 100.0;
+                    let min_margin = margin_p.min(margin_pv);
+                    (
+                        "图 A-1（第一组介质）",
+                        VesselCategory::ClassII,
+                        Some(min_margin),
+                        format!(
+                            "第一组介质：p={p_design:.2} MPa < 1.6 且 p·V={pv:.3} < 0.2 MPa·m³，位于图 A-1 第 II 类区（距 III 类临界线裕量 {min_margin:.1}%）"
+                        ),
+                    )
+                }
+            }
+            MediumHazardGroup::Group2General => {
+                if input.is_simple_vessel_eligible && p_design <= 1.6 && v <= 1.0 && pv <= 1.0 {
+                    (
+                        "图 A-2（第二组介质）",
+                        VesselCategory::SimplePressureVessel,
+                        None,
+                        format!(
+                            "第二组介质且满足简单压力容器条件（p={p_design:.2}≤1.6 MPa, V={v:.2}≤1.0 m³, p·V={pv:.3}≤1.0），划为简单压力容器（免监检）"
+                        ),
+                    )
+                } else if p_design >= 10.0 || (p_design >= 1.6 && pv >= 1.0) {
+                    (
+                        "图 A-2（第二组介质）",
+                        VesselCategory::ClassIII,
+                        None,
+                        format!(
+                            "第二组介质：p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-2 II/III 分界折线之上/线上，划为第 III 类"
+                        ),
+                    )
+                } else if p_design >= 1.6 || pv >= 1.0 {
+                    let min_margin = if p_design >= 1.6 {
+                        let m_p = ((10.0 - p_design) / 10.0).max(0.0) * 100.0;
+                        let m_pv = ((1.0 - pv) / 1.0).max(0.0) * 100.0;
+                        m_p.min(m_pv)
+                    } else {
+                        ((1.6 - p_design) / 1.6).max(0.0) * 100.0
+                    };
+                    (
+                        "图 A-2（第二组介质）",
+                        VesselCategory::ClassII,
+                        Some(min_margin),
+                        format!(
+                            "第二组介质：p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-2 第 II 类区（距 III 类临界线裕量 {min_margin:.1}%）"
+                        ),
+                    )
+                } else {
+                    let m_p = ((1.6 - p_design) / 1.6).max(0.0) * 100.0;
+                    let m_pv = ((1.0 - pv) / 1.0).max(0.0) * 100.0;
+                    let min_margin = m_p.min(m_pv);
+                    (
+                        "图 A-2（第二组介质）",
+                        VesselCategory::ClassI,
+                        Some(min_margin),
+                        format!(
+                            "第二组介质：p={p_design:.2} MPa < 1.6 且 p·V={pv:.3} < 1.0 MPa·m³，位于图 A-2 第 I 类区（距 II 类临界线裕量 {min_margin:.1}%）"
+                        ),
+                    )
+                }
+            }
+        };
+
+        let near_boundary_warning = margin_pct.is_some_and(|m| m < 5.0);
+
+        ChamberPlotPoint {
+            chamber_name: input.chamber_name.clone(),
+            chart_id: chart_id.to_string(),
+            volume_m3: v,
+            design_pressure_mpa: p_design,
+            pv_mpa_m3: pv,
+            category,
+            margin_to_next_class_pct: margin_pct,
+            near_boundary_warning,
+            reason,
+        }
+    }
+
+    /// 对多腔压力容器逐腔查图分类，按 A1.3.5 取最高类别
+    #[must_use]
+    pub fn classify_multi_chamber(
+        chambers: &[ChamberClassificationInput],
+    ) -> Tsg21ClassificationResult {
+        let mut points = Vec::with_capacity(chambers.len());
+        let mut warnings = Vec::new();
+        let mut final_cat = VesselCategory::NonSupervised;
+
+        for ch in chambers {
+            let pt = Self::classify_chamber(ch);
+            if pt.category > final_cat {
+                final_cat = pt.category;
+            }
+            if pt.near_boundary_warning {
+                warnings.push(format!(
+                    "【跨类临界预警】腔体 '{}' 距更高一类分界线裕量不足 5%（当前 {}），建议复核设计压力或容积避免跨类增加监检与探伤成本",
+                    pt.chamber_name,
+                    pt.category.display_name()
+                ));
+            }
+            points.push(pt);
+        }
+
+        let recommended_ndt_ratio_pct = match final_cat {
+            VesselCategory::ClassIII => 100.0,
+            VesselCategory::ClassII | VesselCategory::ClassI => 20.0,
+            VesselCategory::SimplePressureVessel | VesselCategory::NonSupervised => 0.0,
+        };
+
+        Tsg21ClassificationResult {
+            final_category: final_cat,
+            category_name: final_cat.display_name().to_string(),
+            requires_gov_inspection: final_cat.requires_gov_inspection(),
+            min_license_level: final_cat.min_license_level().to_string(),
+            recommended_ndt_ratio_pct,
+            chambers: points,
+            warnings,
+        }
+    }
+
+    /// 对 `PvDocument` 快捷执行 TSG 21-2016 划类
+    #[must_use]
+    pub fn classify_document(
+        doc: &PvDocument,
+        working_pressure_mpa: f64,
+        hazard_group: MediumHazardGroup,
+        phase: MediumPhase,
+    ) -> Tsg21ClassificationResult {
+        let (vol_m3, max_di_mm) = document_internal_volume_and_max_di(doc);
+        let chamber = ChamberClassificationInput {
+            chamber_name: "壳程主腔".to_string(),
+            working_pressure_mpa,
+            design_pressure_mpa: doc.meta.design_pressure_a_mpa,
+            volume_m3: vol_m3,
+            inner_diameter_mm: max_di_mm,
+            hazard_group,
+            phase,
+            is_simple_vessel_eligible: false,
+        };
+        Self::classify_multi_chamber(&[chamber])
+    }
+}
+
+/// GB/T 150.3 壁厚初算结果
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ThicknessEstimationResult {
+    /// 计算厚度 δ（mm）
+    pub calculated_thickness_mm: f64,
+    /// 设计厚度 δd = δ + C2（mm）
+    pub design_thickness_mm: f64,
+    /// 圆整后推荐名义厚度 δn（mm）
+    pub recommended_nominal_mm: f64,
+}
+
+/// 全负压 / 外压失稳初算结果
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct VacuumStabilityResult {
+    pub critical_pressure_mpa: f64,
+    pub allowable_external_pressure_mpa: f64,
+    pub is_stable: bool,
+    pub max_unsupported_length_mm: f64,
+    pub recommendation: String,
+}
+
+/// GB/T 150.3 壁厚与外压稳定性初算引擎
+pub struct StrengthEstimator;
+
+impl StrengthEstimator {
+    /// 向上圆整至国标常用钢板公称厚度系列（mm）
+    #[must_use]
+    pub fn round_up_plate_thickness(raw_mm: f64) -> f64 {
+        const STD_PLATES: [f64; 24] = [
+            4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0,
+            32.0, 36.0, 40.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0,
+        ];
+        for &t in &STD_PLATES {
+            if t >= raw_mm {
+                return t;
+            }
+        }
+        raw_mm.ceil()
+    }
+
+    /// GB/T 150.3 内压圆柱筒体壁厚初算：`δ = p·Di / (2·[σ]^t·φ - p)`
+    #[must_use]
+    pub fn estimate_cylinder_thickness(
+        design_pressure_mpa: f64,
+        inner_diameter_mm: f64,
+        allowable_stress_mpa: f64,
+        joint_efficiency: f64,
+        corrosion_allowance_mm: f64,
+        mill_tolerance_mm: f64,
+    ) -> ThicknessEstimationResult {
+        let denom = (2.0 * allowable_stress_mpa * joint_efficiency - design_pressure_mpa).max(1.0);
+        let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
+        let design = calc + corrosion_allowance_mm.max(0.0);
+        let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
+        ThicknessEstimationResult {
+            calculated_thickness_mm: calc,
+            design_thickness_mm: design,
+            recommended_nominal_mm: nominal,
+        }
+    }
+
+    /// GB/T 150.3 2:1 标准椭圆封头内压壁厚初算（K = 1.0）：`δ = p·Di / (2·[σ]^t·φ - 0.5·p)`
+    #[must_use]
+    pub fn estimate_elliptical_head_thickness(
+        design_pressure_mpa: f64,
+        inner_diameter_mm: f64,
+        allowable_stress_mpa: f64,
+        joint_efficiency: f64,
+        corrosion_allowance_mm: f64,
+        mill_tolerance_mm: f64,
+    ) -> ThicknessEstimationResult {
+        let denom =
+            (2.0 * allowable_stress_mpa * joint_efficiency - 0.5 * design_pressure_mpa).max(1.0);
+        let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
+        let design = calc + corrosion_allowance_mm.max(0.0);
+        let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
+        ThicknessEstimationResult {
+            calculated_thickness_mm: calc,
+            design_thickness_mm: design,
+            recommended_nominal_mm: nominal,
+        }
+    }
+
+    /// 负压 / 外压圆筒弹性失稳简易初算（用于钢衬四氟/PO 全真空 -0.098 MPa 防亏本预警）
+    #[must_use]
+    pub fn check_vacuum_external_pressure(
+        outer_diameter_mm: f64,
+        effective_thickness_mm: f64,
+        unsupported_length_mm: f64,
+        external_pressure_mpa: f64,
+        elastic_modulus_mpa: f64,
+    ) -> VacuumStabilityResult {
+        if outer_diameter_mm <= 0.0
+            || effective_thickness_mm <= 0.0
+            || unsupported_length_mm <= 0.0
+        {
+            return VacuumStabilityResult {
+                critical_pressure_mpa: 0.0,
+                allowable_external_pressure_mpa: 0.0,
+                is_stable: false,
+                max_unsupported_length_mm: 0.0,
+                recommendation: "输入几何参数无效，无法校核外压稳定性".to_string(),
+            };
+        }
+
+        let t_over_d = effective_thickness_mm / outer_diameter_mm;
+        let l_over_d = unsupported_length_mm / outer_diameter_mm;
+        let denom = (l_over_d - 0.45 * t_over_d.sqrt()).max(0.05);
+        let p_cr = (2.6 * elastic_modulus_mpa * t_over_d.powf(2.5)) / denom;
+        let p_allow = p_cr / 3.0;
+        let is_stable = p_allow >= external_pressure_mpa;
+
+        let req_p_cr = (external_pressure_mpa * 3.0).max(1e-4);
+        let max_l_over_d =
+            (2.6 * elastic_modulus_mpa * t_over_d.powf(2.5)) / req_p_cr + 0.45 * t_over_d.sqrt();
+        let max_l = max_l_over_d * outer_diameter_mm;
+
+        let recommendation = if is_stable {
+            format!(
+                "外压初算通过：许用外压 {p_allow:.3} MPa ≥ 设计外压 {external_pressure_mpa:.3} MPa（最大允许无支撑长度 {max_l:.0} mm）"
+            )
+        } else {
+            format!(
+                "【负压失稳预警】许用外压 {p_allow:.3} MPa < 设计外压 {external_pressure_mpa:.3} MPa！建议增厚筒体或增设外加强圈（加强圈间距需 ≤ {max_l:.0} mm）"
+            )
+        };
+
+        VacuumStabilityResult {
+            critical_pressure_mpa: p_cr,
+            allowable_external_pressure_mpa: p_allow,
+            is_stable,
+            max_unsupported_length_mm: max_l,
+            recommendation,
+        }
+    }
+}
+
+/// 耐压试验适用的规范体系
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum PressureTestBasis {
+    /// GB/T 150.1 容器本体：液压 1.25 × p × [σ]/[σ]ᵗ
+    GbT150Vessel,
+    /// HG/T 2650 套管式换热器：液压 1.5 × p × [σ]/[σ]ᵗ
+    HgT2650JacketedHeatExchanger,
+    /// GB/T 20801.5 工业管道：液压 1.5 × p × [σ]/[σ]ᵗ
+    GbT20801Piping,
+    /// GB/T 20801.5 附录 A 高压氢气管道（41 MPa < p < 100 MPa）：2.0 × p
+    GbT20801HighPressureHydrogen,
+}
+
+impl PressureTestBasis {
+    /// 液压试验基准系数
+    #[must_use]
+    pub const fn hydraulic_factor(self) -> f64 {
+        match self {
+            Self::GbT150Vessel => 1.25,
+            Self::HgT2650JacketedHeatExchanger | Self::GbT20801Piping => 1.5,
+            Self::GbT20801HighPressureHydrogen => 2.0,
+        }
+    }
+
+    /// 气压试验基准系数（GB/T 150.1 红线：严格为 1.10，绝不回退旧标 1.15）
+    #[must_use]
+    pub const fn pneumatic_factor(self) -> Option<f64> {
+        match self {
+            Self::GbT20801HighPressureHydrogen => None,
+            _ => Some(1.10),
+        }
+    }
+
+    /// 中文规范标签
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GbT150Vessel => "GB/T 150.1 容器",
+            Self::HgT2650JacketedHeatExchanger => "HG/T 2650 套管式换热器",
+            Self::GbT20801Piping => "GB/T 20801.5 工业管道",
+            Self::GbT20801HighPressureHydrogen => "GB/T 20801.5 附录A 高压氢气管道",
+        }
+    }
+}
+
+/// 耐压试验压力计算结果（含液柱静压叠加）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PressureTestResult {
+    pub basis: PressureTestBasis,
+    /// 采用的应力比 `[σ]/[σ]ᵗ`，恒 ≥ 1.0
+    pub stress_ratio: f64,
+    /// 顶部表压液压试验压力（MPa）
+    pub hydraulic_mpa: f64,
+    /// 液柱静压增量（MPa，`ρ·g·H / 1e6`）
+    pub liquid_static_head_mpa: f64,
+    /// 底部实测液压试验压力（MPa，= 顶部试验压力 + 液柱静压）
+    pub hydraulic_bottom_mpa: f64,
+    /// 气压试验压力（MPa，该体系不允许时为 None）
+    pub pneumatic_mpa: Option<f64>,
+    /// 是否为常压设备（p_design <= 0，做充水试漏）
+    pub is_atmospheric: bool,
+}
+
+impl PressureTestResult {
+    /// 生成可写入技术特性表的说明文字
+    #[must_use]
+    pub fn describe(&self) -> String {
+        if self.is_atmospheric {
+            return "常压设备，充水试漏，不做耐压试验".to_string();
+        }
+        let base = if self.liquid_static_head_mpa > 0.001 {
+            format!(
+                "{}：顶部液压 {:.2} MPa（{:.2}×p×{:.3}），叠加液柱静压 {:.3} MPa → 底部 {:.2} MPa",
+                self.basis.label(),
+                self.hydraulic_mpa,
+                self.basis.hydraulic_factor(),
+                self.stress_ratio,
+                self.liquid_static_head_mpa,
+                self.hydraulic_bottom_mpa
+            )
+        } else {
+            format!(
+                "{}：液压 {:.2} MPa（{:.2}×p×{:.3}）",
+                self.basis.label(),
+                self.hydraulic_mpa,
+                self.basis.hydraulic_factor(),
+                self.stress_ratio
+            )
+        };
+        match self.pneumatic_mpa {
+            Some(p) => format!("{base}；气压 {p:.2} MPa"),
+            None => format!("{base}；该体系不做气压试验"),
+        }
+    }
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// 耐压试验压力统一引擎
+pub struct PressureTestEngine;
+
+impl PressureTestEngine {
+    /// 计算耐压试验压力（不含液柱静压，等效于 `liquid_column_height_mm = 0.0`）
+    #[must_use]
+    pub fn calculate(
+        p_design: f64,
+        allowed_stress_mpa: f64,
+        base_stress_mpa: f64,
+        basis: PressureTestBasis,
+    ) -> PressureTestResult {
+        Self::calculate_with_static_head(
+            p_design,
+            allowed_stress_mpa,
+            base_stress_mpa,
+            basis,
+            0.0,
+            1000.0,
+        )
+    }
+
+    /// 计算耐压试验压力并叠加立式/卧式水压试验液柱静压（`ρ * g * H`）
+    #[must_use]
+    pub fn calculate_with_static_head(
+        p_design: f64,
+        allowed_stress_mpa: f64,
+        base_stress_mpa: f64,
+        basis: PressureTestBasis,
+        liquid_column_height_mm: f64,
+        test_fluid_density_kg_m3: f64,
+    ) -> PressureTestResult {
+        let h_m = liquid_column_height_mm.max(0.0) / 1000.0;
+        let rho = test_fluid_density_kg_m3.max(0.0);
+        // g = 9.80665 m/s²，换算为 MPa（÷ 1e6）
+        let static_head_mpa = (rho * 9.806_65 * h_m) / 1_000_000.0;
+
+        if p_design <= 0.0 {
+            return PressureTestResult {
+                basis,
+                stress_ratio: 1.0,
+                hydraulic_mpa: 0.10,
+                liquid_static_head_mpa: static_head_mpa,
+                hydraulic_bottom_mpa: round2(0.10 + static_head_mpa),
+                pneumatic_mpa: None,
+                is_atmospheric: true,
+            };
+        }
+
+        let stress_ratio = if allowed_stress_mpa > 0.0 && base_stress_mpa > 0.0 {
+            (base_stress_mpa / allowed_stress_mpa).max(1.0)
+        } else {
+            1.0
+        };
+
+        let hydraulic = round2(basis.hydraulic_factor() * p_design * stress_ratio);
+        let hydraulic_bottom = round2(hydraulic + static_head_mpa);
+        let pneumatic = basis
+            .pneumatic_factor()
+            .map(|f| round2(f * p_design * stress_ratio));
+
+        PressureTestResult {
+            basis,
+            stress_ratio,
+            hydraulic_mpa: hydraulic,
+            liquid_static_head_mpa: static_head_mpa,
+            hydraulic_bottom_mpa: hydraulic_bottom,
+            pneumatic_mpa: pneumatic,
+            is_atmospheric: false,
+        }
+    }
+
+    /// 从设备名称保守推断规范体系
+    #[must_use]
+    pub fn infer_basis(equipment_name: &str) -> PressureTestBasis {
+        let n = equipment_name.to_lowercase();
+        if n.contains("套管") || n.contains("double pipe") || n.contains("double-pipe") {
+            PressureTestBasis::HgT2650JacketedHeatExchanger
+        } else {
+            PressureTestBasis::GbT150Vessel
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsg21_chart_boundaries_and_lines_round_up() {
+        // 图 A-2：p=1.6, V=0.5 (pv=0.8 < 1.0) => 第 II 类
+        let c1 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+            chamber_name: "主腔".to_string(),
+            working_pressure_mpa: 1.5,
+            design_pressure_mpa: 1.6,
+            volume_m3: 0.5,
+            inner_diameter_mm: 800.0,
+            hazard_group: MediumHazardGroup::Group2General,
+            phase: MediumPhase::GasOrLiquefiedGas,
+            is_simple_vessel_eligible: false,
+        });
+        assert_eq!(c1.category, VesselCategory::ClassII);
+
+        // 图 A-2 拐点落线 (V=0.625, p=1.6, pv=1.0) => 按 A1.3.5 从高划为第 III 类
+        let c3 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+            chamber_name: "主腔".to_string(),
+            working_pressure_mpa: 1.5,
+            design_pressure_mpa: 1.6,
+            volume_m3: 0.625,
+            inner_diameter_mm: 800.0,
+            hazard_group: MediumHazardGroup::Group2General,
+            phase: MediumPhase::GasOrLiquefiedGas,
+            is_simple_vessel_eligible: false,
+        });
+        assert_eq!(c3.category, VesselCategory::ClassIII);
+
+        // 低于标准沸点且气相空间 < 0.03 m³ => 非监检容器
+        let c5 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+            chamber_name: "满液酸罐".to_string(),
+            working_pressure_mpa: 0.3,
+            design_pressure_mpa: 0.4,
+            volume_m3: 5.0,
+            inner_diameter_mm: 1400.0,
+            hazard_group: MediumHazardGroup::Group1ToxicOrExplosive,
+            phase: MediumPhase::LiquidBelowBoilingPoint {
+                gas_space_volume_m3: 0.01,
+            },
+            is_simple_vessel_eligible: false,
+        });
+        assert_eq!(c5.category, VesselCategory::NonSupervised);
+    }
+
+    #[test]
+    fn pressure_test_redlines_and_static_head() -> Result<(), String> {
+        // 气压试验必须为 1.10，绝不可回退 1.15
+        let r = PressureTestEngine::calculate(1.0, 150.0, 150.0, PressureTestBasis::GbT150Vessel);
+        let pneu = r.pneumatic_mpa.ok_or("容器体系应允许气压试验")?;
+        assert!((pneu - 1.10).abs() < 0.005);
+
+        // 套管式换热器 1.5 倍
+        let hx = PressureTestEngine::calculate(
+            1.75,
+            150.0,
+            165.0,
+            PressureTestBasis::HgT2650JacketedHeatExchanger,
+        );
+        assert!((hx.hydraulic_mpa - 2.89).abs() < 0.005);
+
+        // 立式 10m 水柱静压叠加：1000 * 9.80665 * 10 / 1e6 = 0.098 MPa
+        let tall = PressureTestEngine::calculate_with_static_head(
+            1.0,
+            150.0,
+            150.0,
+            PressureTestBasis::GbT150Vessel,
+            10_000.0,
+            1000.0,
+        );
+        assert!((tall.liquid_static_head_mpa - 0.098_066_5).abs() < 1e-6);
+        assert!((tall.hydraulic_bottom_mpa - 1.35).abs() < 0.005);
+        Ok(())
+    }
+
+    #[test]
+    fn vacuum_stability_and_thickness_estimation() {
+        let thk = StrengthEstimator::estimate_cylinder_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        assert!(thk.calculated_thickness_mm > 7.5 && thk.calculated_thickness_mm < 8.5);
+        assert_eq!(thk.recommended_nominal_mm, 12.0);
+
+        let vac = StrengthEstimator::check_vacuum_external_pressure(
+            1420.0, 9.2, 2650.0, 0.1, 190_000.0,
+        );
+        assert!(vac.is_stable);
+    }
+}

@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 pv-geom = { workspace = true }
 pv-model = { workspace = true }
+pv-lining = { workspace = true }
 pv-kernel = { workspace = true }
+pv-calc = { workspace = true }
 pv-viewport = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

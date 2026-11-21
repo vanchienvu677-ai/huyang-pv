@@ -1,0 +1,218 @@
+//! L2 压力容器工程计算、法定合规划类与制造门禁引擎
+//!
+//! 从 `vesselcad-rs` 精选清洗移植并适配 HuyangPV 多装配点 `PvDocument` 模型：
+//! - `compliance`：TSG 21-2016 图 A-1/A-2 精确查图划类、GB/T 150.3 内压/外压初算、耐压试验压力与液柱静压叠加
+//! - `liquid`：立/卧容器椭球缺/球缺/圆筒/锥壳解析液位体积与 Antoine 水饱和蒸气压
+//! - `validation`：GB/T 150 / NB/T 47023 TG 勘误 / 湖阳特种内衬工程门禁自检
+//! - 同时作为 L2 桥接层，把 `pv-model::PvDocument` 映射至 `pv-lining` 核算整机衬里面积与工艺卡。
+
+pub mod compliance;
+pub mod liquid;
+pub mod validation;
+
+use pv_geom::formulas::{
+    cone_props, cylinder_internal_volume_m3, elliptical_head_2to1_volume_m3,
+};
+use pv_lining::{
+    LiningFabricationCard, LiningLayoutEngine, LiningProcessEngine, LiningSystem,
+    NozzleLiningInput, PolyolefinGrade, VesselLiningAreaInput, VesselLiningAreaSummary,
+};
+use pv_model::{AttachmentKind, LiningKind, LiningSpec, MainComponentKind, PvDocument};
+use std::f64::consts::PI;
+
+pub use compliance::{
+    ChamberClassificationInput, ChamberPlotPoint, MediumHazardGroup, MediumPhase,
+    PressureTestBasis, PressureTestEngine, PressureTestResult, StrengthEstimator,
+    ThicknessEstimationResult, Tsg21ClassificationResult, Tsg21Classifier, VacuumStabilityResult,
+    VesselCategory,
+};
+pub use liquid::{
+    LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
+};
+pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
+
+/// 将 `pv-model::LiningSpec` 映射为 `pv-lining::LiningSystem`
+#[must_use]
+pub fn lining_spec_to_system(spec: &LiningSpec) -> LiningSystem {
+    let thk = spec.thickness_mm.max(0.0);
+    let kv = spec.spark_test_kv.max(0.0);
+    match spec.kind {
+        LiningKind::None => LiningSystem::None,
+        LiningKind::Ptfe => LiningSystem::PtfeSheetBonded {
+            thickness_mm: if thk > 0.0 { thk } else { 4.0 },
+            adhesive_type: "高温改性环氧胶泥".to_string(),
+            spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+        },
+        LiningKind::Pfa => LiningSystem::PfaMolded {
+            thickness_mm: if thk > 0.0 { thk } else { 4.5 },
+            is_electronic_grade: true,
+            spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+        },
+        LiningKind::Fep => LiningSystem::FepLined {
+            thickness_mm: if thk > 0.0 { thk } else { 3.0 },
+            is_welded_sheet: false,
+            adhesive_type: "高温环氧底胶".to_string(),
+            spark_voltage_kv: if kv > 0.0 { kv } else { 12.0 },
+        },
+        LiningKind::Po => LiningSystem::RotomoldedPolyolefin {
+            grade: PolyolefinGrade::Po,
+            thickness_mm: if thk > 0.0 { thk } else { 5.0 },
+            spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+        },
+        LiningKind::PpPe => LiningSystem::RotomoldedPolyolefin {
+            grade: PolyolefinGrade::Pp,
+            thickness_mm: if thk > 0.0 { thk } else { 4.5 },
+            spark_voltage_kv: if kv > 0.0 { kv } else { 12.0 },
+        },
+        LiningKind::Rubber => {
+            if thk >= 5.5 {
+                let half = thk * 0.5;
+                LiningSystem::DualLayerCompositeRubber {
+                    soft_layer_mm: half,
+                    hard_layer_mm: half,
+                    spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+                }
+            } else {
+                LiningSystem::SingleLayerAcidRubber {
+                    rubber_type: "耐酸天然软胶".to_string(),
+                    thickness_mm: if thk > 0.0 { thk } else { 4.0 },
+                    spark_voltage_kv: if kv > 0.0 { kv } else { 10.0 },
+                }
+            }
+        }
+        LiningKind::ButylRubber => LiningSystem::ButylRubberIir {
+            thickness_mm: if thk > 0.0 { thk } else { 4.0 },
+            spark_voltage_kv: if kv > 0.0 { kv } else { 12.0 },
+        },
+        LiningKind::GlassFlake => LiningSystem::GlassFlakeVinylEster {
+            thickness_mm: if thk > 0.0 { thk } else { 2.5 },
+            resin_base: "酚醛乙烯基酯树脂".to_string(),
+            flake_content_percent: 25.0,
+            spark_voltage_kv: if kv > 0.0 { kv } else { 10.0 },
+        },
+    }
+}
+
+/// 从 `PvDocument` 提取全部内表面几何并核算整机衬胶/衬氟面积与衬层重量
+#[must_use]
+pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummary {
+    let mut input = VesselLiningAreaInput::default();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            match mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    length_mm,
+                    ..
+                } => {
+                    input.cylinders.push((inner_diameter_mm, length_mm));
+                }
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    input
+                        .elliptical_heads
+                        .push((inner_diameter_mm, straight_flange_mm));
+                }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    input.cones.push((d1_mm, d2_mm, thickness_mm, length_mm));
+                }
+                MainComponentKind::FlatCover {
+                    outer_diameter_mm, ..
+                } => {
+                    input.flat_covers_dia_mm.push(outer_diameter_mm);
+                }
+                _ => {}
+            }
+
+            for att in &mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    dn_mm,
+                    projection_mm,
+                    wall_thickness_mm,
+                    angle_deg,
+                    ..
+                } = att.kind
+                {
+                    let pipe_od = dn_mm + 2.0 * wall_thickness_mm;
+                    input.nozzles.push(NozzleLiningInput {
+                        tag: att.name.clone(),
+                        pipe_od_mm: pipe_od,
+                        pipe_thickness_mm: wall_thickness_mm,
+                        projection_len_mm: projection_mm,
+                        internal_projection_mm: 0.0,
+                        clock_angle_deg: angle_deg,
+                        flange_lining_lip_od_mm: 0.0,
+                        internal_corner_radius_r_mm: 8.0,
+                    });
+                }
+            }
+        }
+    }
+
+    let system = lining_spec_to_system(&doc.lining);
+    LiningLayoutEngine::compute_vessel_lining_area(&input, &system)
+}
+
+/// 为 `PvDocument` 生成标准化湖阳内衬制造工艺卡
+#[must_use]
+pub fn build_document_lining_card(doc: &PvDocument) -> Option<LiningFabricationCard> {
+    let system = lining_spec_to_system(&doc.lining);
+    LiningProcessEngine::generate_fabrication_card(&doc.meta.equipment_tag, &system)
+}
+
+/// 解析计算 `PvDocument` 的总几何内容积（m³）与最大主壳体内径（mm）
+#[must_use]
+pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
+    let mut vol = 0.0;
+    let mut max_di = 0.0_f64;
+
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            match mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    length_mm,
+                    ..
+                } => {
+                    vol += cylinder_internal_volume_m3(inner_diameter_mm, length_mm);
+                    max_di = max_di.max(inner_diameter_mm);
+                }
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    vol += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+                    max_di = max_di.max(inner_diameter_mm);
+                }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let (_, inner_vol, _, _) = cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
+                    vol += inner_vol;
+                    max_di = max_di.max(d1_mm.max(d2_mm));
+                }
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm, ..
+                } => {
+                    let r_m = (inner_diameter_mm * 0.5) / 1000.0;
+                    vol += (4.0 / 3.0) * PI * r_m * r_m * r_m;
+                    max_di = max_di.max(inner_diameter_mm);
+                }
+                _ => {}
+            }
+        }
+    }
+    (vol, max_di)
+}

@@ -5,7 +5,9 @@ members = [
     "crates/pv-geom",
     "crates/pv-standards",
     "crates/pv-model",
+    "crates/pv-lining",
     "crates/pv-kernel",
+    "crates/pv-calc",
     "crates/pv-viewport",
     "crates/pv-engine",
     "crates/pv-ui-kit",
@@ -38,7 +40,9 @@ dbg_macro = "deny"
 pv-geom = { path = "crates/pv-geom" }
 pv-standards = { path = "crates/pv-standards" }
 pv-model = { path = "crates/pv-model" }
+pv-lining = { path = "crates/pv-lining" }
 pv-kernel = { path = "crates/pv-kernel" }
+pv-calc = { path = "crates/pv-calc" }
 pv-viewport = { path = "crates/pv-viewport" }
 pv-engine = { path = "crates/pv-engine" }
 pv-ui-kit = { path = "crates/pv-ui-kit" }

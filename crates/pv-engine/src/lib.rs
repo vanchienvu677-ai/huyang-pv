@@ -5,7 +5,14 @@
 
 #![allow(clippy::collapsible_if)]
 
+use pv_calc::{
+    DocumentValidator, LiquidLevelResult, MediumHazardGroup, MediumPhase, PressureTestEngine,
+    PressureTestResult, Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue,
+    build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
+    liquid_level_for_document,
+};
 use pv_kernel::{EvaluatedScene, evaluate_document};
+use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
     MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, PvDocument, ReviewNote,
@@ -289,6 +296,60 @@ impl DocumentTab {
     #[must_use]
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
+    }
+
+    /// 执行当前文档的工程与内衬制造门禁校验
+    #[must_use]
+    pub fn validate_engineering_gates(&self) -> Vec<ValidationIssue> {
+        DocumentValidator::validate(&self.doc)
+    }
+
+    /// 执行当前文档的 TSG 21-2016 法定合规划类
+    #[must_use]
+    pub fn classify_tsg21(
+        &self,
+        working_pressure_mpa: f64,
+        hazard_group: MediumHazardGroup,
+        phase: MediumPhase,
+    ) -> Tsg21ClassificationResult {
+        Tsg21Classifier::classify_document(&self.doc, working_pressure_mpa, hazard_group, phase)
+    }
+
+    /// 核算当前文档的耐压试验压力（自动叠加设备总高液柱静压）
+    #[must_use]
+    pub fn compute_pressure_test(
+        &self,
+        allowed_stress_mpa: f64,
+        base_stress_mpa: f64,
+    ) -> PressureTestResult {
+        let basis = PressureTestEngine::infer_basis(&self.doc.meta.equipment_name);
+        let max_h_mm = document_max_level_mm(&self.doc);
+        PressureTestEngine::calculate_with_static_head(
+            self.doc.meta.design_pressure_a_mpa,
+            allowed_stress_mpa,
+            base_stress_mpa,
+            basis,
+            max_h_mm,
+            1000.0,
+        )
+    }
+
+    /// 核算当前文档指定液位高度下的充液体积与质量
+    #[must_use]
+    pub fn compute_liquid_level(&self, level_mm: f64) -> LiquidLevelResult {
+        liquid_level_for_document(&self.doc, level_mm, self.doc.meta.fluid_density_kg_m3)
+    }
+
+    /// 核算当前文档整机衬胶/衬氟内表面积与衬层重量
+    #[must_use]
+    pub fn evaluate_lining_area(&self) -> VesselLiningAreaSummary {
+        evaluate_document_lining_area(&self.doc)
+    }
+
+    /// 生成当前文档的湖阳特种防腐内衬标准化制造工艺卡
+    #[must_use]
+    pub fn build_lining_card(&self) -> Option<LiningFabricationCard> {
+        build_document_lining_card(&self.doc)
     }
 }
 
