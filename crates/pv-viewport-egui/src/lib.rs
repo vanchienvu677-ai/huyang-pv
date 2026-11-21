@@ -86,7 +86,14 @@ pub fn show_cad_viewport(
             let aspect = rect.width() / rect.height().max(1.0);
             let (ray_o, ray_d) = vp_state.camera.screen_ray(ndc_x, ndc_y, aspect);
             let clip = vp_state.active_clip_plane(&scene.total_aabb);
-            if let Some(hit) = pick_ray(&scene, ray_o, ray_d, vp_state.explode_factor, clip) {
+            if let Some(hit) = pick_ray(
+                &scene,
+                ray_o,
+                ray_d,
+                vp_state.explode_factor,
+                vp_state.bundle_pull_factor,
+                clip,
+            ) {
                 if vp_state.measure_mode {
                     if let Some(start) = vp_state.pending_measure_start.take() {
                         let pair = MeasurementPair {
@@ -137,7 +144,9 @@ pub fn show_cad_viewport(
                 continue;
             }
             if let Some((base_pos, label)) = &part.nozzle_label {
-                let world_pos = *base_pos + part.explode_offset_mm * vp_state.explode_factor;
+                let world_pos = *base_pos
+                    + part.explode_offset_mm * vp_state.explode_factor
+                    + part.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
                 if let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
                     && rect.contains(pos2(sx, sy))
                 {

@@ -8,7 +8,10 @@
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
+pub mod heat_exchanger;
+
 use glam::{Mat4, Quat, Vec3};
+use heat_exchanger::{TubeBundleSpec, build_tube_bundle_assembly};
 use pv_geom::formulas;
 use pv_geom::{Aabb, CadMesh, InstanceRaw, MeshVertex, PhysicalProps};
 use pv_model::{
@@ -41,6 +44,8 @@ pub struct RenderPart {
     pub mfg_stage: MfgStage,
     /// 爆炸图位移方向与基准距离（mm）
     pub explode_offset_mm: Vec3,
+    /// 换热器管束独立抽芯位移（mm，受 `bundle_pull_factor` 控制）
+    pub bundle_pull_offset_mm: Vec3,
     /// 实体与硬边网格
     pub mesh: CadMesh,
     /// 世界空间包围盒
@@ -62,6 +67,8 @@ pub struct InstancedTubeBatch {
     pub instances: Vec<InstanceRaw>,
     /// 爆炸抽芯偏移（mm）
     pub explode_offset_mm: Vec3,
+    /// 换热器管束独立抽芯位移（mm，受 `bundle_pull_factor` 控制）
+    pub bundle_pull_offset_mm: Vec3,
     /// 是否可见
     pub visible: bool,
     /// 制造状态
@@ -222,6 +229,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 visual: mc.visual,
                 mfg_stage: mc.mfg.stage,
                 explode_offset_mm,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh,
                 aabb,
                 props,
@@ -757,6 +765,7 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: explode_dir,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
                 props,
@@ -843,6 +852,7 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode + down * 340.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
                 props,
@@ -919,6 +929,7 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
                 props,
@@ -981,6 +992,7 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
                 props,
@@ -988,144 +1000,86 @@ fn build_attachment(
             });
         }
         AttachmentKind::TubeBundle {
+            bundle_kind,
+            layout_pattern,
             tube_od_mm,
             pitch_mm,
             length_mm,
             outer_limit_dia_mm,
             baffle_count,
+            baffle_cut_ratio,
+            tie_rod_count,
+            tie_rod_dia_mm,
+            pass_partition_lanes,
+            u_bend_min_radius_mm,
             axial_start_mm,
         } => {
-            // 1. 生成多色 GPU 实例化换热管阵列（1:1 复刻高惠 3E-128 截图内的彩虹管束）
-            let r_limit = (*outer_limit_dia_mm * 0.5) as f32;
-            let tube_r = (*tube_od_mm * 0.5).max(1.0) as f32;
-            let pitch = (*pitch_mm as f32).max(tube_r * 2.0 + 0.5);
-            let len = *length_mm as f32;
-            let z_start = *axial_start_mm as f32;
-
-            let unit_mesh = make_solid_cylinder(1.0, 1.0, 8);
-            let mut instances = Vec::new();
-            let mut batch_aabb = Aabb::empty();
-
-            // 正三角形 30° 布管网格（高惠换热器标准排管方式）
-            let dy = pitch * 0.866_025_4;
-            let max_rows = (r_limit / dy).ceil() as i32;
-            let max_cols = (r_limit / pitch).ceil() as i32;
-            let palette: [[f32; 4]; 8] = [
-                [0.86, 0.34, 0.32, 1.0],
-                [0.92, 0.68, 0.22, 1.0],
-                [0.36, 0.78, 0.42, 1.0],
-                [0.24, 0.68, 0.84, 1.0],
-                [0.64, 0.44, 0.86, 1.0],
-                [0.88, 0.46, 0.72, 1.0],
-                [0.78, 0.82, 0.28, 1.0],
-                [0.92, 0.52, 0.28, 1.0],
-            ];
-
-            let mut idx = 0usize;
-            for row in -max_rows..=max_rows {
-                let y = row as f32 * dy;
-                let row_shift = if row.rem_euclid(2) == 1 {
-                    pitch * 0.5
-                } else {
-                    0.0
-                };
-                for col in -max_cols..=max_cols {
-                    let x = col as f32 * pitch + row_shift;
-                    if x * x + y * y <= (r_limit - tube_r).powi(2) {
-                        let local = Mat4::from_translation(Vec3::new(x, y, z_start))
-                            * Mat4::from_scale(Vec3::new(tube_r, tube_r, len));
-                        let world = parent_to_world * local;
-                        let p0 = world.transform_point3(Vec3::ZERO);
-                        let p1 = world.transform_point3(Vec3::Z);
-                        batch_aabb.expand_point(p0.to_array());
-                        batch_aabb.expand_point(p1.to_array());
-
-                        instances.push(InstanceRaw {
-                            model: world.to_cols_array_2d(),
-                            color: palette[idx % palette.len()],
-                        });
-                        idx += 1;
-                    }
-                }
-            }
-
-            // 2. 同时生成折流板组（可见圆盘/弓形折流板，供点选拾取管束总成）
-            let mut baffles_local = CadMesh::default();
-            let nb = (*baffle_count).clamp(2, 24);
-            let step = len / (nb as f32 + 1.0);
-            for i in 1..=nb {
-                let bz = z_start + step * i as f32;
-                let disc = make_hollow_frustum(
-                    r_limit * 0.94,
-                    r_limit * 1.02,
-                    r_limit * 0.94,
-                    r_limit * 1.02,
-                    bz - 6.0,
-                    bz + 6.0,
-                    36,
-                    true,
-                );
-                baffles_local.append_transformed(&disc, Mat4::IDENTITY);
-            }
-            let mut baffles_world = CadMesh::default();
-            baffles_world.append_transformed(&baffles_local, parent_to_world);
-            let baffle_aabb = baffles_world.compute_aabb();
-            batch_aabb.union(&baffle_aabb);
-            scene.total_aabb.union(&batch_aabb);
-
-            let tube_count = instances.len();
-            let wall_t = 2.0_f64;
-            let one_tube_vol =
-                formulas::cylinder_solid_volume_m3(*tube_od_mm - 2.0 * wall_t, wall_t, *length_mm);
-            let solid_vol = one_tube_vol * (tube_count as f64);
-            let weight = solid_vol * rho;
-            let outer_area =
-                (tube_count as f64) * PI * (*tube_od_mm / 1000.0) * (*length_mm / 1000.0);
-            let cg = batch_aabb.center();
-            let props = PhysicalProps {
-                weight_kg: weight,
-                solid_volume_m3: solid_vol,
-                internal_volume_m3: 0.0,
-                outer_area_m2: outer_area,
-                inner_area_m2: outer_area * 0.85,
-                cg_offset_mm: *axial_start_mm + *length_mm * 0.5,
-                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: *length_mm,
+            let spec = TubeBundleSpec {
+                bundle_kind: *bundle_kind,
+                layout_pattern: *layout_pattern,
+                tube_od_mm: *tube_od_mm,
+                pitch_mm: *pitch_mm,
+                length_mm: *length_mm,
+                outer_limit_dia_mm: *outer_limit_dia_mm,
+                baffle_count: *baffle_count,
+                baffle_cut_ratio: *baffle_cut_ratio,
+                tie_rod_count: *tie_rod_count,
+                tie_rod_dia_mm: *tie_rod_dia_mm,
+                pass_partition_lanes: *pass_partition_lanes,
+                u_bend_min_radius_mm: *u_bend_min_radius_mm,
+                axial_start_mm: *axial_start_mm,
             };
-            *dry_weight += weight;
-            *total_outer += outer_area;
+            let unit_mesh = make_solid_cylinder(1.0, 1.0, 8);
+            let built = build_tube_bundle_assembly(&spec, parent_to_world, rho, make_solid_cylinder);
+            scene.total_aabb.union(&built.batch_aabb);
+
+            let tube_count = built.instances.len();
+            *dry_weight += built.props.weight_kg;
+            *total_outer += built.props.outer_area_m2;
             for i in 0..3 {
-                weighted_cg[i] += props.cg_world_mm[i] * weight;
+                weighted_cg[i] += built.props.cg_world_mm[i] * built.props.weight_kg;
             }
-            scene.props_by_id.insert(att.id, props);
+            scene.props_by_id.insert(att.id, built.props);
             scene.summary.instance_count += tube_count;
-            scene.summary.triangle_count += baffles_world.indices.len() / 3;
+            scene.summary.triangle_count += built.hardware_world_mesh.indices.len() / 3;
 
             let pull_dir = orientation_quat(ap.orientation) * Vec3::Z;
             let bundle_explode = pull_dir * 1650.0;
+            // 独立抽芯距离：沿轴向平滑抽出约 92% 管束长，便于完整检查折流板、拉杆与 U 形弯管
+            let bundle_pull = pull_dir * ((*length_mm as f32) * 0.92).max(1650.0);
 
             scene.instanced_batches.push(InstancedTubeBatch {
                 node_id: att.id,
                 unit_mesh,
-                instances,
+                instances: built.instances,
                 explode_offset_mm: bundle_explode,
+                bundle_pull_offset_mm: bundle_pull,
                 visible: att.visual.visible,
                 mfg_stage: att.mfg.stage,
-                aabb: batch_aabb,
+                aabb: built.batch_aabb,
             });
 
+            let count_tag = if built.layout.u_tube_count > 0 {
+                format!("{}根U形管/{tube_count}腿", built.layout.u_tube_count)
+            } else {
+                format!("{tube_count}根")
+            };
             scene.parts.push(RenderPart {
                 node_id: att.id,
-                name: format!("{} ({tube_count}根)", att.name.split('(').next().unwrap_or(&att.name)),
+                name: format!("{} ({count_tag})", att.name.split('(').next().unwrap_or(&att.name)),
                 type_label: att.kind.type_label().to_string(),
-                spec: format!("Φ{tube_od_mm:.0}×{tube_count}根 L={length_mm:.0}"),
+                spec: format!(
+                    "{} Φ{tube_od_mm:.0}×{count_tag} L={length_mm:.0}",
+                    layout_pattern.label()
+                ),
                 is_shell: false,
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: bundle_explode,
-                mesh: baffles_world,
-                aabb: baffle_aabb,
-                props,
+                bundle_pull_offset_mm: bundle_pull,
+                mesh: built.hardware_world_mesh,
+                aabb: built.hardware_aabb,
+                props: built.props,
                 nozzle_label: None,
             });
         }
@@ -1192,6 +1146,7 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: Vec3::new(0.0, 0.0, -600.0),
+                bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
                 props,
@@ -1247,13 +1202,14 @@ fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> {
     alerts
 }
 
-/// CPU 射线拾取（支持爆炸偏移与 X/Y/Z 剖切面剔除）
+/// CPU 射线拾取（支持爆炸偏移、管束独立抽芯与 X/Y/Z 剖切面剔除）
 #[must_use]
 pub fn pick_ray(
     scene: &EvaluatedScene,
     ray_origin: Vec3,
     ray_dir: Vec3,
     explode_factor: f32,
+    bundle_pull_factor: f32,
     clip_plane: Option<(usize, f32)>,
 ) -> Option<RayHit> {
     let dir = ray_dir.normalize_or_zero();
@@ -1266,7 +1222,8 @@ pub fn pick_ray(
         if !part.visual.visible {
             continue;
         }
-        let offset = part.explode_offset_mm * explode_factor;
+        let offset =
+            part.explode_offset_mm * explode_factor + part.bundle_pull_offset_mm * bundle_pull_factor;
         let shifted_aabb = Aabb {
             min: [
                 part.aabb.min[0] + offset.x,
@@ -1685,7 +1642,7 @@ fn make_box(sx: f32, sy: f32, sz: f32) -> CadMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pv_model::presets::preset_3e_128_kettle_exchanger;
+    use pv_model::presets::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
 
     #[test]
     fn evaluate_3e_128_builds_parts_and_instanced_tubes() {
@@ -1695,6 +1652,20 @@ mod tests {
         assert!(scene.parts.len() >= 25);
         assert!(scene.summary.instance_count >= 400);
         assert!(scene.summary.dry_weight_kg > 5000.0);
+        assert!(scene.total_aabb.is_valid());
+        assert!(scene
+            .instanced_batches
+            .iter()
+            .all(|b| b.bundle_pull_offset_mm.length() > 1000.0));
+    }
+
+    #[test]
+    fn evaluate_u_tube_exchanger_builds_bends_baffles_and_tie_rods() {
+        let doc = preset_u_tube_exchanger();
+        let scene = evaluate_document(&doc);
+        assert!(scene.summary.instance_count >= 300);
+        assert_eq!(scene.summary.instance_count % 2, 0);
+        assert!(scene.summary.triangle_count > 10_000);
         assert!(scene.total_aabb.is_valid());
     }
 

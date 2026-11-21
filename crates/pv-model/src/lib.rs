@@ -615,18 +615,39 @@ pub enum AttachmentKind {
         /// 是否采用长圆孔（防附塔换热器热膨胀卡死）
         slotted_hole: bool,
     },
-    /// 换热器管束阵列（通过 GPU Instancing 极速渲染，支持切换万管压测）
+    /// 换热器管束阵列（支持固定管板 / U 形管，GPU Instancing 极速渲染与独立抽芯）
     TubeBundle {
+        /// 管束类型（固定管板 / U 形管）
+        #[serde(default)]
+        bundle_kind: TubeBundleKind,
+        /// 布管排列形式（30°正三角 / 60°转角三角 / 90°正方 / 45°转角正方）
+        #[serde(default)]
+        layout_pattern: TubeLayoutPattern,
         /// 换热管外径（mm，如 19 / 25）
         tube_od_mm: f64,
         /// 管心距（mm，如 25 / 32）
         pitch_mm: f64,
-        /// 管束长度（mm）
+        /// 直管段长度（mm）
         length_mm: f64,
         /// 布管限定圆直径（mm）
         outer_limit_dia_mm: f64,
         /// 折流板数量
         baffle_count: u32,
+        /// 弓形折流板缺口率（默认 0.25，GB/T 151 常用 0.20~0.35）
+        #[serde(default = "default_baffle_cut_ratio")]
+        baffle_cut_ratio: f64,
+        /// 拉杆数量（默认 6）
+        #[serde(default = "default_tie_rod_count")]
+        tie_rod_count: u32,
+        /// 拉杆直径（mm，默认 12.0）
+        #[serde(default = "default_tie_rod_dia_mm")]
+        tie_rod_dia_mm: f64,
+        /// 管程分程隔板槽道数（0=单管程，1=双管程，2=四管程）
+        #[serde(default)]
+        pass_partition_lanes: u32,
+        /// U 形管最小弯曲半径（mm，GB/T 151-2014 要求 >= 2 * d_o）
+        #[serde(default)]
+        u_bend_min_radius_mm: f64,
         /// 轴向起点偏移（mm）
         axial_start_mm: f64,
     },
@@ -650,6 +671,66 @@ pub enum AttachmentKind {
     },
 }
 
+const fn default_baffle_cut_ratio() -> f64 {
+    0.25
+}
+
+const fn default_tie_rod_count() -> u32 {
+    6
+}
+
+const fn default_tie_rod_dia_mm() -> f64 {
+    12.0
+}
+
+/// 换热器管束结构形式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum TubeBundleKind {
+    /// 固定管板式直管管束
+    #[default]
+    FixedTubesheet,
+    /// U 形管式可抽芯管束（含 180° 弯管段与中心分程槽道）
+    UTube,
+}
+
+impl TubeBundleKind {
+    /// 中文标签
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FixedTubesheet => "固定管板管束",
+            Self::UTube => "U形管管束",
+        }
+    }
+}
+
+/// GB/T 151 换热管布管排列形式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum TubeLayoutPattern {
+    /// 30° 正三角形排列（紧凑，换热面积最大）
+    #[default]
+    Triangular30,
+    /// 60° 转角正三角形排列
+    RotatedTriangular60,
+    /// 90° 正方形排列（便于机械清洗管间结垢）
+    Square90,
+    /// 45° 转角正方形排列
+    RotatedSquare45,
+}
+
+impl TubeLayoutPattern {
+    /// 中文标签
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Triangular30 => "30°正三角",
+            Self::RotatedTriangular60 => "60°转角三角",
+            Self::Square90 => "90°正方形",
+            Self::RotatedSquare45 => "45°转角正方",
+        }
+    }
+}
+
 impl AttachmentKind {
     /// 中文类型名称
     #[must_use]
@@ -661,6 +742,10 @@ impl AttachmentKind {
             } => "接管法兰",
             Self::Saddle { .. } => "鞍座",
             Self::SupportLug { .. } => "耳座",
+            Self::TubeBundle {
+                bundle_kind: TubeBundleKind::UTube,
+                ..
+            } => "U形管管束",
             Self::TubeBundle { .. } => "换热管束",
             Self::SphereColumns { .. } => "球罐支柱",
             Self::StiffeningRing { .. } => "加强圈",
@@ -691,12 +776,19 @@ impl AttachmentKind {
                 if *slotted_hole { "长圆孔防热胀" } else { "标准圆孔" }
             ),
             Self::TubeBundle {
+                bundle_kind,
+                layout_pattern,
                 tube_od_mm,
                 pitch_mm,
                 length_mm,
                 baffle_count,
+                tie_rod_count,
                 ..
-            } => format!("Φ{tube_od_mm:.0}×L{length_mm:.0} P={pitch_mm:.0} {baffle_count}折流板"),
+            } => format!(
+                "{}({}) Φ{tube_od_mm:.0}×L{length_mm:.0} P={pitch_mm:.0} {baffle_count}折流板 {tie_rod_count}拉杆",
+                bundle_kind.label(),
+                layout_pattern.label()
+            ),
             Self::SphereColumns {
                 count,
                 column_od_mm,

@@ -344,6 +344,8 @@ pub struct ViewportState {
     pub clip_ratio: f32,
     /// 爆炸图展开因子 `0.0..=1.0`
     pub explode_factor: f32,
+    /// 换热器管束独立抽芯因子 `0.0..=1.0`（仅平滑抽出管束/折流板/拉杆/U形弯管）
+    pub bundle_pull_factor: f32,
     /// 液位可视化高度因子 `0.0..=1.0`（0=关闭）
     pub liquid_level: f32,
     /// 是否显示管口位号标注（TEXT 开关）
@@ -371,6 +373,7 @@ impl Default for ViewportState {
             clip_axis: ClipAxis::Off,
             clip_ratio: 0.5,
             explode_factor: 0.0,
+            bundle_pull_factor: 0.0,
             liquid_level: 0.0,
             show_nozzle_labels: true,
             show_cg_marker: false,
@@ -488,7 +491,8 @@ pub fn render_headless_image(
             part.mfg_stage,
             state.display_mode,
         );
-        let offset = part.explode_offset_mm * state.explode_factor;
+        let offset = part.explode_offset_mm * state.explode_factor
+            + part.bundle_pull_offset_mm * state.bundle_pull_factor;
         let verts = &part.mesh.vertices;
 
         for tri in part.mesh.indices.chunks_exact(3) {

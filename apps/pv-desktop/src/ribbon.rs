@@ -488,17 +488,21 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked() {
             if let Some(tab) = app.engine.current_mut() {
-                tab.viewport.explode_factor = if tab.viewport.explode_factor > 0.1 {
-                    0.0
-                } else {
-                    0.75
-                };
+                let pulling = tab.viewport.bundle_pull_factor <= 0.1;
+                tab.viewport.bundle_pull_factor = if pulling { 0.85 } else { 0.0 };
+                if pulling {
+                    tab.viewport.display_mode = DisplayMode::XrayShell;
+                }
             }
         }
     });
     ribbon_group(ui, "进阶换热器", |ui| {
-        let _ = ribbon_large_btn(ui, CadIcon::TubeBundle, "U形管向导", false, Some("M1.3"));
-        let _ = ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, Some("M1.3"));
+        if ribbon_large_btn(ui, CadIcon::TubeBundle, "U形管向导", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "e205".to_string(),
+            });
+        }
+        let _ = ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, Some("P2"));
         let _ = ribbon_large_btn(ui, CadIcon::CalcTool, "绕管换热器", false, Some("P3"));
     });
 }
@@ -698,9 +702,23 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                             .show_value(false)
                             .max_decimals(2),
                     )
-                    .on_hover_text("拖动查看封头分离与管束抽芯爆炸图");
+                    .on_hover_text("拖动查看整机封头与构件分离爆炸图");
                     ui.label(
                         RichText::new(format!("{:.0}%", tab.viewport.explode_factor * 100.0))
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+
+                    // 换热器管束独立抽芯滑杆（60fps GPU Uniform 驱动，零缓冲重建）
+                    ui.label(RichText::new("抽芯:").size(11.5).color(theme::TEXT_SECONDARY));
+                    ui.add(
+                        egui::Slider::new(&mut tab.viewport.bundle_pull_factor, 0.0..=1.0)
+                            .show_value(false)
+                            .max_decimals(2),
+                    )
+                    .on_hover_text("拖动仅沿轴向抽出换热管束、弓形折流板、拉杆与U形弯管");
+                    ui.label(
+                        RichText::new(format!("{:.0}%", tab.viewport.bundle_pull_factor * 100.0))
                             .size(11.0)
                             .color(theme::TEXT_MUTED),
                     );

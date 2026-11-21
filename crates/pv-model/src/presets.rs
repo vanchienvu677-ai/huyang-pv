@@ -3,7 +3,7 @@
 use crate::{
     AssemblyPoint, Attachment, AttachmentKind, LiningKind, LiningSpec, MainComponent,
     MainComponentKind, MfgStage, MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument,
-    ReviewNote, WorkMode,
+    ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
 
 /// 1:1 复刻高惠 V2.1 & GHPV View 截图中的标志性设备：`3E-128.pvdoc`（卧式扩径固定管板换热器）
@@ -255,11 +255,18 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                 material: "S30408".to_string(),
                 density_kg_m3: 7930.0,
                 kind: AttachmentKind::TubeBundle {
+                    bundle_kind: TubeBundleKind::FixedTubesheet,
+                    layout_pattern: TubeLayoutPattern::Triangular30,
                     tube_od_mm: 25.0,
                     pitch_mm: 44.0,
                     length_mm: 5400.0,
                     outer_limit_dia_mm: 1180.0,
                     baffle_count: 8,
+                    baffle_cut_ratio: 0.25,
+                    tie_rod_count: 6,
+                    tie_rod_dia_mm: 12.0,
+                    pass_partition_lanes: 0,
+                    u_bend_min_radius_mm: 0.0,
                     axial_start_mm: -20.0,
                 },
                 visual: PartVisual::rgb(208, 148, 86),
@@ -1013,6 +1020,299 @@ pub fn preset_spherical_tank() -> PvDocument {
                 },
             ],
         }],
+    });
+
+    doc
+}
+
+/// 经典卧式 U 形管换热器模板：`E-205_U形管换热器.pvdoc`（单管板 + 弓形折流板 + 拉杆定距管 + 180° U 形弯管 + 可抽芯）
+#[must_use]
+pub fn preset_u_tube_exchanger() -> PvDocument {
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "E-205_U形管换热器.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "E-205".to_string(),
+            equipment_name: "卧式 U 形管管壳式换热器".to_string(),
+            client: "湖阳工业工艺装置".to_string(),
+            company_name: "湖阳工业装备研究院".to_string(),
+            design_code: "GB/T 150 / GB/T 151".to_string(),
+            design_life_years: 20,
+            equipment_type: "GB U形管换热器".to_string(),
+            design_pressure_a_mpa: 1.6,
+            design_pressure_b_mpa: 2.5,
+            design_temp_a_c: 180.0,
+            design_temp_b_c: 220.0,
+            corr_allow_a_mm: 2.0,
+            corr_allow_b_mm: 2.0,
+            fluid_density_kg_m3: 880.0,
+            medium: "导热油 / 工艺介质".to_string(),
+            weld_joint_efficiency: 0.85,
+            extra_params: Default::default(),
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: vec![ReviewNote {
+            id: 1,
+            target_node: None,
+            author: "换热器设计组".to_string(),
+            content: "U 形管束最小弯曲半径 R≥2do (50mm)，支持整束抽芯清洗与热膨胀自由补偿".to_string(),
+            resolved: false,
+        }],
+        checkpoints: Vec::new(),
+        next_node_id: 400,
+    };
+
+    let ap_id = doc.alloc_id();
+    let mut chain = Vec::new();
+
+    // 1. 左管箱椭圆封头
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "管箱封头".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: 1000.0,
+            thickness_mm: 14.0,
+            blank_thickness_mm: 14.0,
+            min_formed_thickness_mm: 12.0,
+            straight_flange_mm: 25.0,
+            flipped: true,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgb(78, 152, 218),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    // 2. 管箱筒体 + 管程进出口接管
+    let t_in = doc.alloc_id();
+    let t_out = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "管箱筒体".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1000.0,
+            thickness_mm: 14.0,
+            length_mm: 520.0,
+        },
+        visual: PartVisual::rgba(86, 178, 218, 185),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: t_in,
+                name: "T1(管程进)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 760.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: 260.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 2.5,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(52, 192, 118),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: t_out,
+                name: "T2(管程出)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 760.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: 260.0,
+                    angle_deg: 180.0,
+                    has_repad: true,
+                    pn_mpa: 2.5,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(228, 134, 52),
+                mfg: MfgStatus::default(),
+            },
+        ],
+    });
+
+    // 3. 管箱主法兰 + 单块 U 形管管板
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "管箱法兰".to_string(),
+        material: "16MnII".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EquipmentFlange {
+            inner_diameter_mm: 1000.0,
+            outer_diameter_mm: 1210.0,
+            height_mm: 125.0,
+            bolt_count: 36,
+            facing: "MFM".to_string(),
+            pn_mpa: 2.5,
+        },
+        visual: PartVisual::rgb(138, 86, 206),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "U形管管板".to_string(),
+        material: "16MnIII".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Tubesheet {
+            outer_diameter_mm: 1180.0,
+            thickness_mm: 75.0,
+            tube_od_mm: 25.0,
+            tube_pitch_mm: 32.0,
+            hole_count: 540,
+        },
+        visual: PartVisual::rgb(214, 58, 98),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    // 4. 壳程筒体（半透明透视内部 U 形管束、弓形折流板与拉杆定距管）
+    let bundle_id = doc.alloc_id();
+    let s1_id = doc.alloc_id();
+    let s2_id = doc.alloc_id();
+    let sad1_id = doc.alloc_id();
+    let sad2_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "壳程筒体".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1000.0,
+            thickness_mm: 14.0,
+            length_mm: 4600.0,
+        },
+        visual: PartVisual::rgba(222, 84, 152, 110),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: bundle_id,
+                name: "U形管束".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: AttachmentKind::TubeBundle {
+                    bundle_kind: TubeBundleKind::UTube,
+                    layout_pattern: TubeLayoutPattern::Triangular30,
+                    tube_od_mm: 25.0,
+                    pitch_mm: 34.0,
+                    length_mm: 3900.0,
+                    outer_limit_dia_mm: 920.0,
+                    baffle_count: 8,
+                    baffle_cut_ratio: 0.25,
+                    tie_rod_count: 6,
+                    tie_rod_dia_mm: 12.0,
+                    pass_partition_lanes: 1,
+                    u_bend_min_radius_mm: 50.0,
+                    axial_start_mm: 0.0,
+                },
+                visual: PartVisual::rgb(208, 148, 86),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: s1_id,
+                name: "S1(壳程进)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 760.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: 550.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(68, 198, 212),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: s2_id,
+                name: "S2(壳程出)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 760.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: 4050.0,
+                    angle_deg: 180.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(176, 206, 54),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: sad1_id,
+                name: "鞍座1(固定)".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Saddle {
+                    axial_offset_mm: 850.0,
+                    center_height_mm: 920.0,
+                    wrap_angle_deg: 120.0,
+                    width_mm: 240.0,
+                },
+                visual: PartVisual::rgb(138, 184, 52),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: sad2_id,
+                name: "鞍座2(滑动)".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Saddle {
+                    axial_offset_mm: 3750.0,
+                    center_height_mm: 920.0,
+                    wrap_angle_deg: 120.0,
+                    width_mm: 240.0,
+                },
+                visual: PartVisual::rgb(46, 178, 92),
+                mfg: MfgStatus::default(),
+            },
+        ],
+    });
+
+    // 5. 右端壳程封头（包覆 U 形管弯管区）
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "壳程右封头".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: 1000.0,
+            thickness_mm: 14.0,
+            blank_thickness_mm: 14.0,
+            min_formed_thickness_mm: 12.0,
+            straight_flange_mm: 25.0,
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgba(78, 152, 218, 165),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Horizontal,
+        main_chain: chain,
     });
 
     doc

@@ -588,6 +588,7 @@ impl PvEngine {
             EngineCommand::OpenPreset { key } => {
                 let doc = match key.as_str() {
                     "3e128" => presets::preset_3e_128_kettle_exchanger(),
+                    "e205" => presets::preset_u_tube_exchanger(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
                     _ => presets::preset_spherical_tank(),
                 };

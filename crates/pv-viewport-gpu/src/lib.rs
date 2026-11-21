@@ -36,12 +36,26 @@ struct PartUniforms {
     color: [f32; 4],
 }
 
+/// 单帧 GPU 渲染统计（供 60fps 万管性能监控与回归测试）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuFrameStats {
+    /// 本帧总 DrawCall 数
+    pub draw_calls: u32,
+    /// 本帧实例化渲染的换热管总数
+    pub instanced_tubes: u32,
+    /// 当前缓存的场景版本号
+    pub cached_revision: u64,
+    /// 累计 GPU 缓冲重建次数
+    pub buffer_rebuilds: u64,
+}
+
 struct GpuPartBuffer {
     node_id: NodeId,
     is_shell: bool,
     base_rgba: [f32; 4],
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
+    bundle_pull_offset_mm: Vec3,
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
@@ -56,6 +70,7 @@ struct GpuInstancedBatch {
     node_id: NodeId,
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
+    bundle_pull_offset_mm: Vec3,
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
@@ -89,6 +104,7 @@ pub struct GpuCadResources {
     cached_revision: u64,
     cached_parts: Vec<GpuPartBuffer>,
     cached_instanced: Vec<GpuInstancedBatch>,
+    last_stats: GpuFrameStats,
 }
 
 impl GpuCadResources {
@@ -269,7 +285,8 @@ impl GpuCadResources {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
+                // 实例化换热管为闭合外法线圆柱，启用背面剔除可将 2 万管片元开销减半
+                cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -368,7 +385,14 @@ impl GpuCadResources {
             cached_revision: 0,
             cached_parts: Vec::new(),
             cached_instanced: Vec::new(),
+            last_stats: GpuFrameStats::default(),
         }
+    }
+
+    /// 读取最近一帧的 GPU 渲染统计（DrawCall / 实例化管数 / 缓冲重建次数）
+    #[must_use]
+    pub const fn last_frame_stats(&self) -> GpuFrameStats {
+        self.last_stats
     }
 
     fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -490,6 +514,7 @@ impl GpuCadResources {
                 base_rgba: part.visual.to_f32_rgba(),
                 mfg_stage: part.mfg_stage,
                 explode_offset_mm: part.explode_offset_mm,
+                bundle_pull_offset_mm: part.bundle_pull_offset_mm,
                 vbuf,
                 ibuf,
                 index_count: part.mesh.indices.len() as u32,
@@ -537,6 +562,7 @@ impl GpuCadResources {
                 node_id: batch.node_id,
                 mfg_stage: batch.mfg_stage,
                 explode_offset_mm: batch.explode_offset_mm,
+                bundle_pull_offset_mm: batch.bundle_pull_offset_mm,
                 vbuf,
                 ibuf,
                 index_count: batch.unit_mesh.indices.len() as u32,
@@ -548,6 +574,8 @@ impl GpuCadResources {
         }
 
         self.cached_revision = scene.revision;
+        self.last_stats.cached_revision = scene.revision;
+        self.last_stats.buffer_rebuilds += 1;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -609,7 +637,8 @@ impl GpuCadResources {
                 part.mfg_stage,
                 vp_state.display_mode,
             );
-            let offset = part.explode_offset_mm * vp_state.explode_factor;
+            let offset = part.explode_offset_mm * vp_state.explode_factor
+                + part.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
             let p_uni = PartUniforms {
                 explode_offset: [offset.x, offset.y, offset.z, 0.0],
                 color: rgba,
@@ -619,7 +648,8 @@ impl GpuCadResources {
         }
 
         for batch in &self.cached_instanced {
-            let offset = batch.explode_offset_mm * vp_state.explode_factor;
+            let offset = batch.explode_offset_mm * vp_state.explode_factor
+                + batch.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
             let tint = match work_mode {
                 WorkMode::Design => {
                     if selected == Some(batch.node_id) {
@@ -675,13 +705,17 @@ impl GpuCadResources {
             multiview_mask: None,
         });
 
+        let mut draw_calls = 0_u32;
+        let mut instanced_tubes = 0_u32;
+
         // Pass 1: 高惠青蓝渐变背景
         pass.set_pipeline(&self.bg_pipeline);
         pass.set_bind_group(0, &self.frame_bg, &[]);
         pass.draw(0..3, 0..1);
+        draw_calls += 1;
 
         if !draw_wireframe_only {
-            // Pass 2: GPU Instancing 万管阵列
+            // Pass 2: GPU Instancing 万管阵列（每批次单次 DrawCall，支持 2 万+ 换热管 60fps 抽芯）
             pass.set_pipeline(&self.instanced_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
             for batch in &self.cached_instanced {
@@ -690,6 +724,8 @@ impl GpuCadResources {
                 pass.set_vertex_buffer(1, batch.inst_buf.slice(..));
                 pass.set_index_buffer(batch.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..batch.index_count, 0, 0..batch.instance_count);
+                draw_calls += 1;
+                instanced_tubes = instanced_tubes.saturating_add(batch.instance_count);
             }
 
             // Pass 3: 不透明实体
@@ -700,6 +736,7 @@ impl GpuCadResources {
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..part.index_count, 0, 0..1);
+                draw_calls += 1;
             }
 
             // Pass 4: 半透明壳体
@@ -710,6 +747,7 @@ impl GpuCadResources {
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..part.index_count, 0, 0..1);
+                draw_calls += 1;
             }
         }
 
@@ -724,9 +762,14 @@ impl GpuCadResources {
                     pass.set_bind_group(1, &part.part_bg, &[]);
                     pass.set_vertex_buffer(0, ebuf.slice(..));
                     pass.draw(0..part.edge_vertex_count, 0..1);
+                    draw_calls += 1;
                 }
             }
         }
+
+        drop(pass);
+        self.last_stats.draw_calls = draw_calls;
+        self.last_stats.instanced_tubes = instanced_tubes;
     }
 }
 
