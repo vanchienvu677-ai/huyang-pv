@@ -58,6 +58,12 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                         });
                         ui.close();
                     }
+                    if ui.button("打开示例：E-208 AES 浮头式换热器").clicked() {
+                        app.engine.dispatch(EngineCommand::OpenPreset {
+                            key: "aes".to_string(),
+                        });
+                        ui.close();
+                    }
                     ui.separator();
                     if ui.button("保存 / 打开本地项目 (.pvdoc)...").clicked() {
                         app.open_project_file_io_dialog();
@@ -533,7 +539,11 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
                 key: "e205".to_string(),
             });
         }
-        let _ = ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, Some("P2"));
+        if ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "aes".to_string(),
+            });
+        }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "绕管换热器", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "wound".to_string(),

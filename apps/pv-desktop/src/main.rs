@@ -481,6 +481,9 @@ impl HuyangPvApp {
             "export.config_dialog" => self.open_export_config_dialog(),
             "export.dxf_preview" => self.open_dxf_preview_dialog(),
             "file.save" | "file.open" => self.open_project_file_io_dialog(),
+            "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
+                key: "aes".to_string(),
+            }),
             _ => {}
         }
     }

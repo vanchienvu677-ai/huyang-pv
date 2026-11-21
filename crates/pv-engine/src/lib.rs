@@ -1045,6 +1045,13 @@ impl PvEngine {
                 shortcut: "",
                 description: "所见即所得预览主视图、管口方位图、展开排板与四大工程表，支持滚轮缩放与平移",
             },
+            RegisteredCommand {
+                id: "hx.floating_head",
+                title: "换热器：新建 AES 浮头式换热器模板 (GB/T 151-2014)",
+                category: "换热器",
+                shortcut: "",
+                description: "打开 E-208 AES 浮头式换热器（含平盖/固定管板/可抽芯浮头管束/外头盖）",
+            },
         ]
     }
 
@@ -1118,6 +1125,7 @@ impl PvEngine {
                 let doc = match key.as_str() {
                     "3e128" => presets::preset_3e_128_kettle_exchanger(),
                     "e205" => presets::preset_u_tube_exchanger(),
+                    "aes" | "floating" => presets::preset_aes_floating_head_exchanger(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
                     "tank" => presets::preset_t301_atmospheric_storage_tank(),
                     "silo" => presets::preset_s401_industrial_silo(),
