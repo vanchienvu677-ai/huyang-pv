@@ -152,7 +152,7 @@ impl BomBuilder {
                         let wt = geom_props.weight_kg * wt_ratio;
                         let src = if let Some(rec) = StandardsCatalog::find_head_eha(dn) {
                             WeightSource::StandardTable {
-                                standard: format!("GB/T 25198 EHA{dn} (曲面内高 {:.0}mm)", rec.crown_depth_mm),
+                                standard: format!("GB/T 25198 EHA{dn} (曲面内高 {:.0}mm)", rec.inner_depth_hi),
                             }
                         } else {
                             WeightSource::GeometricFallback

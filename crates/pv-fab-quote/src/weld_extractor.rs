@@ -504,6 +504,7 @@ fn make_butt_seam(
     } else {
         WeldProcess::Smaw
     };
+    let requires_back_purge = material_group == MaterialGroup::StainlessSteel;
     WeldSeamRecord {
         id,
         name,
@@ -515,7 +516,7 @@ fn make_butt_seam(
         groove_type,
         primary_process,
         uses_gtaw_root: is_ss_or_clad || thickness_mm >= 12.0,
-        requires_back_purge: material_group == MaterialGroup::StainlessSteel,
+        requires_back_purge,
     }
 }
 
