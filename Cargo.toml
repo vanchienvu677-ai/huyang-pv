@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "xtask",
     "crates/pv-geom",
+    "crates/pv-standards",
     "crates/pv-model",
     "crates/pv-kernel",
     "crates/pv-viewport",
@@ -35,6 +36,7 @@ dbg_macro = "deny"
 [workspace.dependencies]
 # 内部工作区 Crate（严格遵循 L0 -> L5 分层，由 cargo xtask layers 强制校验）
 pv-geom = { path = "crates/pv-geom" }
+pv-standards = { path = "crates/pv-standards" }
 pv-model = { path = "crates/pv-model" }
 pv-kernel = { path = "crates/pv-kernel" }
 pv-viewport = { path = "crates/pv-viewport" }

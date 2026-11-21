@@ -6,6 +6,7 @@ use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke
 use pv_engine::{EngineCommand, PvEngine};
 use pv_geom::formulas;
 use pv_model::{AttachmentKind, MainComponent, MainComponentKind, NodeId, PartVisual};
+use pv_standards::{StandardsCatalog, VesselFlangeType};
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::BackgroundConfig;
 
@@ -344,14 +345,22 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
 
                     ui.add_space(6.0);
-                    // 底段：实时规范查询结果栏（1:1 对齐手册第 9 页底部框）
+                    // 底段：实时规范查询结果栏（1:1 对齐手册第 9 页底部框 + GB/T 25198 原表查表）
+                    let std_head = StandardsCatalog::find_head_eha(di_mm.round() as u32);
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
                         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.label(RichText::new("查询结果（依据 GB/T 25198-2023，曲面面积 = 1.084·Di²）").size(11.0).strong());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("查询结果（依据 GB/T 25198，曲面面积 = 1.084·Di²）").size(11.0).strong());
+                                if let Some(rec) = std_head {
+                                    if ui.small_button(format!("套用标准直边 h={:.0}mm", rec.straight_flange_h)).clicked() {
+                                        *straight_flange_mm = rec.straight_flange_h;
+                                    }
+                                }
+                            });
                             ui.horizontal(|ui| {
                                 ui.label(format!("封头容积: {vol_m3:.4} m³"));
                                 ui.separator();
@@ -364,7 +373,8 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 ui.separator();
                                 ui.label(format!("外表面积: {outer_area:.4} m²"));
                                 ui.separator();
-                                ui.label(format!("展开毛坯径: {blank_d:.0} mm"));
+                                let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
+                                ui.label(format!("展开毛坯径: {std_d0:.0} mm"));
                             });
                         });
 
@@ -592,8 +602,13 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("设备法兰 — NB/T 47021~47023 参数设置")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([520.0, 290.0])
+                .fixed_size([540.0, 325.0])
                 .show(ctx, |ui| {
+                    let pn_bar = (*pn_mpa * 10.0).round() as u32;
+                    let dn_u32 = di_mm.round() as u32;
+                    let std_vf = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, pn_bar, dn_u32)
+                        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_bar, dn_u32))
+                        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_bar, dn_u32));
                     ui.horizontal(|ui| {
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
@@ -626,6 +641,16 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             &[format!("DN{di_mm:.0} PN{pn_mpa:.1} {facing}"), format!("外径 {do_mm:.0} / {bolt_count}孔")],
                         );
                     });
+                    if let Some(vf) = std_vf {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("匹配 {}: D={:.0} H={:.0} {}孔", vf.standard, vf.flange_od, vf.total_height_h, vf.bolt_count)).size(11.0).color(theme::ACCENT_DARK));
+                            if ui.small_button("按国标填充").clicked() {
+                                *do_mm = vf.flange_od;
+                                *height_mm = vf.total_height_h;
+                                *bolt_count = vf.bolt_count;
+                            }
+                        });
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
@@ -680,8 +705,9 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([520.0, 310.0])
+                .fixed_size([540.0, 340.0])
                 .show(ctx, |ui| {
+                    let std_flg = StandardsCatalog::find_flange_20592_wn(*pn_mpa * 10.0, *dn_mm);
                     ui.horizontal(|ui| {
                         Grid::new("noz_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("位号:");
@@ -714,6 +740,17 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             &[format!("位号 {name} DN{dn_mm:.0} PN{pn_mpa:.1}"), format!("方位 {angle_deg:.0}° | 外伸 {projection_mm:.0}")],
                         );
                     });
+                    if let Some(flg) = std_flg {
+                        let mass_str = flg.mass_kg.map(|m| format!(" | 理论重 {m:.1}kg")).unwrap_or_default();
+                        ui.label(
+                            RichText::new(format!(
+                                "HG/T 20592-2009 WN {}：D={:.0} K={:.0} {}×{} ({}){mass_str}",
+                                flg.pressure_str, flg.flange_od, flg.bolt_circle, flg.bolt_count, flg.bolt_spec, flg.pipe_od
+                            ))
+                            .size(11.0)
+                            .color(theme::ACCENT_DARK),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
@@ -764,8 +801,13 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([440.0, 240.0])
+                .fixed_size([460.0, 275.0])
                 .show(ctx, |ui| {
+                    let parent_di = app.suggested_diameter_mm();
+                    let angle_u32 = wrap_angle_deg.round() as u32;
+                    let std_sad = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32)
+                        .or_else(|| StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32))
+                        .or_else(|| StandardsCatalog::find_saddle("A", angle_u32, parent_di.round() as u32));
                     Grid::new("sad_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("名称:");
                         ui.text_edit_singleline(name);
@@ -786,6 +828,22 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0));
                         ui.end_row();
                     });
+                    if let Some(sad) = std_sad {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "NB/T 47065.1-2018 {} DN{}：许用载荷 {:.0}kN | 螺栓 {} | 重 {:.0}kg",
+                                    sad.saddle_type.as_str(), sad.dn_mm, sad.allowable_load_kn, sad.bolt_spec, sad.weight_kg
+                                ))
+                                .size(11.0)
+                                .color(theme::ACCENT_DARK),
+                            );
+                            if ui.small_button("套用国标").clicked() {
+                                *center_height_mm = parent_di * 0.5 + sad.axis_height_h;
+                                *width_mm = sad.base_plate_len_b1;
+                            }
+                        });
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("取消").clicked() {
                             close_clicked = true;

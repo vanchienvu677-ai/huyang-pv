@@ -1894,6 +1894,7 @@ dependencies = [
  "pv-geom",
  "pv-kernel",
  "pv-model",
+ "pv-standards",
  "pv-ui-kit",
  "pv-viewport",
  "pv-viewport-egui",
@@ -1943,6 +1944,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pv-standards"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

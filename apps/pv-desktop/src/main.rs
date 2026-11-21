@@ -1,5 +1,7 @@
 //! HuyangPV 1:1 高惠PV (GHPV V2.1 + GHPV View) 纯 Rust 原生桌面主程序
 
+#![allow(clippy::collapsible_if)]
+
 mod dialogs;
 mod inspector_panel;
 mod ribbon;

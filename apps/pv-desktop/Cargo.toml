@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 pv-geom = { workspace = true }
+pv-standards = { workspace = true }
 pv-model = { workspace = true }
 pv-kernel = { workspace = true }
 pv-viewport = { workspace = true }

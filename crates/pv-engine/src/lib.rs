@@ -3,6 +3,8 @@
 //! 所有来自 GUI Ribbon、三段式弹窗、左侧树右键、命令面板 (`S`) 及未来 CLI/MCP/Server 的操作
 //! 均通过 `EngineCommand` 进入单一事务通道，自动获得无限步 Undo/Redo、检查点与日志审计。
 
+#![allow(clippy::collapsible_if)]
+
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,

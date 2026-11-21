@@ -6,6 +6,8 @@
 //! 3. 按核准国标公式精确计算单件与整机重量、体积、内外表面积、三态重量及 XYZ 重心；
 //! 4. 提供 Möller–Trumbore 射线拾取（支持爆炸偏移与剖切面剔除）与包围盒安全净距检查。
 
+#![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::formulas;
 use pv_geom::{Aabb, CadMesh, InstanceRaw, MeshVertex, PhysicalProps};
