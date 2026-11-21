@@ -139,6 +139,22 @@ impl BomBuilder {
                         None,
                         None,
                     ),
+                    MainComponentKind::SphericalDishedHead { .. } => (
+                        BomCategory::Head,
+                        false,
+                        geom_props.weight_kg,
+                        WeightSource::GeometricFallback,
+                        None,
+                        None,
+                    ),
+                    MainComponentKind::ExpansionJoint { .. } => (
+                        BomCategory::SupportAndRing,
+                        true,
+                        geom_props.weight_kg,
+                        WeightSource::GeometricFallback,
+                        None,
+                        None,
+                    ),
                     MainComponentKind::EllipticalHead {
                         inner_diameter_mm,
                         blank_thickness_mm,
@@ -432,7 +448,11 @@ impl BomBuilder {
                         | AttachmentKind::StiffeningRing { .. }
                         | AttachmentKind::Platform { .. }
                         | AttachmentKind::Ladder { .. }
-                        | AttachmentKind::PreWeldClip { .. } => {
+                        | AttachmentKind::PreWeldClip { .. }
+                        | AttachmentKind::SupportLeg { .. }
+                        | AttachmentKind::LiftingLug { .. }
+                        | AttachmentKind::SightGlass { .. }
+                        | AttachmentKind::TowerInternal { .. } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),

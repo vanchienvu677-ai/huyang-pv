@@ -120,7 +120,12 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
             } else if let Some(att) = tab.doc.find_attachment(sel_id) {
                 let editable = matches!(
                     att.kind,
-                    pv_model::AttachmentKind::Nozzle { .. } | pv_model::AttachmentKind::Saddle { .. }
+                    pv_model::AttachmentKind::Nozzle { .. }
+                        | pv_model::AttachmentKind::Saddle { .. }
+                        | pv_model::AttachmentKind::SupportLeg { .. }
+                        | pv_model::AttachmentKind::LiftingLug { .. }
+                        | pv_model::AttachmentKind::SightGlass { .. }
+                        | pv_model::AttachmentKind::TowerInternal { .. }
                 );
                 (
                     att.name.clone(),

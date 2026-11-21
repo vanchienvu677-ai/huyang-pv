@@ -214,6 +214,45 @@ pub fn try_write_main_component_brep(
             *rise_height_mm,
             transform,
         )),
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let dome_h = pv_model::spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
+            Some(write_analytic_elliptical_head(
+                writer,
+                name,
+                ro,
+                *straight_flange_mm + (dome_h - ro * 0.5).max(0.0),
+                *flipped,
+                transform,
+            ))
+        }
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+            wave_height_mm,
+            ..
+        } => Some(write_analytic_solid_cylinder(
+            writer,
+            name,
+            inner_diameter_mm * 0.5 + thickness_mm + wave_height_mm,
+            *length_mm,
+            transform,
+        )),
     }
 }
 

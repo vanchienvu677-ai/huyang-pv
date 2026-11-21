@@ -463,6 +463,112 @@ pub enum MainComponentKind {
         /// 拱高或锥高（mm）
         rise_height_mm: f64,
     },
+    /// 球形 / 碟形 / 球冠形封头（GB/T 25198-2023）
+    SphericalDishedHead {
+        /// 封头型式（半球 / 碟形 / 球冠）
+        #[serde(default)]
+        head_kind: SphericalHeadKind,
+        /// 封头内径 Di（mm）
+        inner_diameter_mm: f64,
+        /// 名义壁厚 δn（mm）
+        thickness_mm: f64,
+        /// 球面内半径 Ri（mm，半球=Di/2，碟形常用 0.9*Di，球冠常用 Di）
+        crown_radius_mm: f64,
+        /// 过渡转角内半径 r（mm，碟形常用 0.1*Di~0.15*Di，半球/球冠为 0）
+        knuckle_radius_mm: f64,
+        /// 直边高度 h（mm）
+        straight_flange_mm: f64,
+        /// 是否翻转朝向（左/下封头为 true，右/上封头为 false）
+        flipped: bool,
+        /// 封头标准号
+        standard: String,
+    },
+    /// 金属波纹管膨胀节（GB/T 16749-2018）
+    ExpansionJoint {
+        /// 公称内径 Di（mm）
+        inner_diameter_mm: f64,
+        /// 接管名义壁厚 δn（mm）
+        thickness_mm: f64,
+        /// 膨胀节总长 L（mm）
+        length_mm: f64,
+        /// 波纹波数
+        wave_count: u32,
+        /// 波高（mm）
+        wave_height_mm: f64,
+        /// 波距（mm）
+        wave_pitch_mm: f64,
+        /// 波纹管层数
+        #[serde(default = "default_expansion_ply_count")]
+        ply_count: u32,
+        /// 执行标准
+        standard: String,
+    },
+}
+
+const fn default_expansion_ply_count() -> u32 {
+    1
+}
+
+/// 球形/碟形/球冠形封头型式（GB/T 25198）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum SphericalHeadKind {
+    /// 半球形封头（HHA）
+    #[default]
+    Hemispherical,
+    /// 碟形封头（THA，标准球面半径 Ri=0.9Di，转角 r=0.1Di）
+    Torispherical,
+    /// 球冠形封头（SDH，无折边球面）
+    SphericalCap,
+}
+
+impl SphericalHeadKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Hemispherical => "半球形封头",
+            Self::Torispherical => "碟形封头",
+            Self::SphericalCap => "球冠形封头",
+        }
+    }
+
+    /// GB/T 25198 代号
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Hemispherical => "HHA",
+            Self::Torispherical => "THA",
+            Self::SphericalCap => "SDH",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [Self::Hemispherical, Self::Torispherical, Self::SphericalCap];
+}
+
+/// 计算球形/碟形/球冠形封头的曲面净高（不含直边，mm）
+#[must_use]
+pub fn spherical_head_dome_height_mm(
+    head_kind: SphericalHeadKind,
+    di: f64,
+    crown_r: f64,
+    knuckle_r: f64,
+) -> f64 {
+    let half_d = (di * 0.5).max(1.0);
+    match head_kind {
+        SphericalHeadKind::Hemispherical => half_d,
+        SphericalHeadKind::Torispherical => {
+            let ri = crown_r.max(di * 0.8);
+            let r = knuckle_r.clamp(di * 0.06, half_d * 0.8);
+            let dx = (half_d - r).max(0.0);
+            let span = (ri - r).max(dx + 1.0);
+            (ri - (span * span - dx * dx).max(0.0).sqrt()).max(di * 0.16)
+        }
+        SphericalHeadKind::SphericalCap => {
+            let ri = crown_r.max(half_d + 1.0);
+            (ri - (ri * ri - half_d * half_d).max(0.0).sqrt()).max(di * 0.12)
+        }
+    }
 }
 
 /// 立式常压储罐顶盖形式
@@ -503,6 +609,8 @@ impl MainComponentKind {
             Self::TankBottom { .. } => "储罐罐底",
             Self::TankRoof { roof_kind: TankRoofKind::Dome, .. } => "储罐拱顶",
             Self::TankRoof { roof_kind: TankRoofKind::Cone, .. } => "储罐锥顶",
+            Self::SphericalDishedHead { head_kind, .. } => head_kind.label(),
+            Self::ExpansionJoint { .. } => "波纹膨胀节",
         }
     }
 
@@ -573,6 +681,26 @@ impl MainComponentKind {
                 roof_kind,
                 rise_height_mm,
             } => format!("{} Φ{diameter_mm:.0}×{thickness_mm:.0} 高{rise_height_mm:.0}", roof_kind.label()),
+            Self::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                thickness_mm,
+                crown_radius_mm,
+                ..
+            } => format!(
+                "{}{inner_diameter_mm:.0}×{thickness_mm:.0} Ri={crown_radius_mm:.0}",
+                head_kind.code()
+            ),
+            Self::ExpansionJoint {
+                inner_diameter_mm,
+                length_mm,
+                wave_count,
+                wave_height_mm,
+                ply_count,
+                ..
+            } => format!(
+                "膨胀节 DN{inner_diameter_mm:.0} {wave_count}波×{ply_count}层 H={wave_height_mm:.0} L={length_mm:.0}"
+            ),
         }
     }
 
@@ -580,12 +708,29 @@ impl MainComponentKind {
     #[must_use]
     pub fn axial_advance_mm(&self) -> f64 {
         match self {
-            Self::Cylinder { length_mm, .. } | Self::Cone { length_mm, .. } => *length_mm,
+            Self::Cylinder { length_mm, .. }
+            | Self::Cone { length_mm, .. }
+            | Self::ExpansionJoint { length_mm, .. } => *length_mm,
             Self::EllipticalHead {
                 inner_diameter_mm,
                 straight_flange_mm,
                 ..
             } => inner_diameter_mm * 0.25 + straight_flange_mm,
+            Self::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                ..
+            } => {
+                spherical_head_dome_height_mm(
+                    *head_kind,
+                    *inner_diameter_mm,
+                    *crown_radius_mm,
+                    *knuckle_radius_mm,
+                ) + *straight_flange_mm
+            }
             Self::EquipmentFlange { height_mm, .. } | Self::Skirt { height_mm, .. } => *height_mm,
             Self::Gasket { thickness_mm, .. }
             | Self::Tubesheet { thickness_mm, .. }
@@ -606,6 +751,12 @@ impl MainComponentKind {
                 inner_diameter_mm, ..
             }
             | Self::EllipticalHead {
+                inner_diameter_mm, ..
+            }
+            | Self::SphericalDishedHead {
+                inner_diameter_mm, ..
+            }
+            | Self::ExpansionJoint {
                 inner_diameter_mm, ..
             }
             | Self::EquipmentFlange {
@@ -776,6 +927,181 @@ pub enum AttachmentKind {
         /// 预焊件板高（mm）
         clip_height_mm: f64,
     },
+    /// 立式容器 A/C 型支腿（NB/T 47065.2，高惠 4.3g）
+    SupportLeg {
+        /// 支腿型式（A型角钢/钢管支腿 / C型槽钢重型支腿）
+        #[serde(default)]
+        leg_type: LegType,
+        /// 支腿数量（常用 3 / 4）
+        count: u32,
+        /// 支腿总高度（mm，底板到安装基准）
+        leg_height_mm: f64,
+        /// 型材规格尺寸（钢管外径或槽钢高度 mm，如 114 / 140 / 168）
+        section_size_mm: f64,
+        /// 轴向安装位置（mm）
+        axial_offset_mm: f64,
+        /// 起始方位角（度）
+        start_angle_deg: f64,
+        /// 是否带补强垫板
+        #[serde(default = "default_true")]
+        has_repad: bool,
+    },
+    /// 吊耳 / 轴耳 / 顶板吊耳（HG/T 21574，高惠 4.3i / 4.4c-d）
+    LiftingLug {
+        /// 吊耳型式（板式侧吊耳 / 轴耳 / 塔顶吊耳）
+        #[serde(default)]
+        lug_kind: LiftingLugKind,
+        /// 数量（通常 2 / 4）
+        count: u32,
+        /// 额定起重量（t）
+        rated_load_ton: f64,
+        /// 轴向安装位置（mm）
+        axial_offset_mm: f64,
+        /// 起始方位角（度）
+        start_angle_deg: f64,
+        /// 外伸长度（mm）
+        projection_mm: f64,
+    },
+    /// 视镜（圆形带颈 / 长圆形液位视镜，HG/T 21619~21620）
+    SightGlass {
+        /// 视镜型式
+        #[serde(default)]
+        glass_kind: SightGlassKind,
+        /// 公称通径 DN（mm，如 80 / 100 / 150）
+        dn_mm: f64,
+        /// 长圆形视窗有效长度（mm，圆形为 0）
+        slot_length_mm: f64,
+        /// 外伸高度（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 轴向偏移（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 公称压力（MPa）
+        pn_mpa: f64,
+    },
+    /// 塔盘 / 填料层 / 丝网除沫器（高惠 4.4e-g）
+    TowerInternal {
+        /// 塔内件类型
+        #[serde(default)]
+        internal_kind: TowerInternalKind,
+        /// 起始标高（mm，距父主构件起点）
+        axial_start_mm: f64,
+        /// 层数或段数
+        layer_count: u32,
+        /// 板间距或分段间距（mm）
+        tray_spacing_mm: f64,
+        /// 单层厚度或填料床层高度（mm）
+        layer_thickness_mm: f64,
+        /// 塔内件外径（mm）
+        diameter_mm: f64,
+    },
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// 支腿结构型式（NB/T 47065.2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum LegType {
+    /// A 型支腿（钢管/角钢轻中型支腿）
+    #[default]
+    TypeA,
+    /// C 型支腿（槽钢/工字钢重型支腿，带垫板）
+    TypeC,
+}
+
+impl LegType {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::TypeA => "A型支腿",
+            Self::TypeC => "C型支腿",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 2] = [Self::TypeA, Self::TypeC];
+}
+
+/// 吊耳 / 轴耳型式（HG/T 21574）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum LiftingLugKind {
+    /// 板式侧吊耳（SP/TP）
+    #[default]
+    PlateSide,
+    /// 轴式吊耳 / 吊轴（AX）
+    TrunnionShaft,
+    /// 塔顶板式吊耳
+    TopPlate,
+}
+
+impl LiftingLugKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PlateSide => "板式侧吊耳",
+            Self::TrunnionShaft => "轴耳(吊轴)",
+            Self::TopPlate => "顶板吊耳",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [Self::PlateSide, Self::TrunnionShaft, Self::TopPlate];
+}
+
+/// 视镜型式（HG/T 21619~21620）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum SightGlassKind {
+    /// 圆形带颈视镜
+    #[default]
+    Circular,
+    /// 长圆形视镜
+    Oblong,
+}
+
+impl SightGlassKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Circular => "圆形视镜",
+            Self::Oblong => "长圆形视镜",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 2] = [Self::Circular, Self::Oblong];
+}
+
+/// 塔内件类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum TowerInternalKind {
+    /// 筛板 / 浮阀塔盘
+    #[default]
+    SieveTray,
+    /// 规整 / 散堆填料层
+    StructuredPacking,
+    /// 丝网除沫器（HG/T 21618）
+    MeshDemister,
+}
+
+impl TowerInternalKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SieveTray => "塔盘",
+            Self::StructuredPacking => "填料层",
+            Self::MeshDemister => "丝网除沫器",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [Self::SieveTray, Self::StructuredPacking, Self::MeshDemister];
 }
 
 const fn default_baffle_cut_ratio() -> f64 {
@@ -861,6 +1187,10 @@ impl AttachmentKind {
             Self::Ladder { is_spiral: true, .. } => "螺旋盘梯",
             Self::Ladder { is_spiral: false, .. } => "直梯",
             Self::PreWeldClip { .. } => "预焊件组",
+            Self::SupportLeg { leg_type, .. } => leg_type.label(),
+            Self::LiftingLug { lug_kind, .. } => lug_kind.label(),
+            Self::SightGlass { glass_kind, .. } => glass_kind.label(),
+            Self::TowerInternal { internal_kind, .. } => internal_kind.label(),
         }
     }
 
@@ -935,6 +1265,47 @@ impl AttachmentKind {
                 clip_height_mm,
             } => format!(
                 "预焊件 {clip_width_mm:.0}×{clip_height_mm:.0} ×{count} @{latitude_deg:+.0}°"
+            ),
+            Self::SupportLeg {
+                leg_type,
+                count,
+                leg_height_mm,
+                section_size_mm,
+                ..
+            } => format!(
+                "{} ×{count} 规格{section_size_mm:.0} H={leg_height_mm:.0}",
+                leg_type.label()
+            ),
+            Self::LiftingLug {
+                lug_kind,
+                count,
+                rated_load_ton,
+                ..
+            } => format!("{} ×{count} Q={rated_load_ton:.1}t", lug_kind.label()),
+            Self::SightGlass {
+                glass_kind,
+                dn_mm,
+                slot_length_mm,
+                pn_mpa,
+                angle_deg,
+                ..
+            } => {
+                if *glass_kind == SightGlassKind::Oblong && *slot_length_mm > 0.0 {
+                    format!("长圆视镜 DN{dn_mm:.0}×L{slot_length_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                } else {
+                    format!("圆形视镜 DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                }
+            }
+            Self::TowerInternal {
+                internal_kind,
+                layer_count,
+                tray_spacing_mm,
+                layer_thickness_mm,
+                diameter_mm,
+                ..
+            } => format!(
+                "{} Φ{diameter_mm:.0} ×{layer_count}层 间距{tray_spacing_mm:.0} 厚{layer_thickness_mm:.0}",
+                internal_kind.label()
             ),
         }
     }

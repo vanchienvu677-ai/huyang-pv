@@ -532,6 +532,87 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
+                        AttachmentKind::SupportLeg {
+                            count,
+                            section_size_mm,
+                            ..
+                        } => {
+                            let weld_len = f64::from(*count) * (*section_size_mm * 5.0);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支腿E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 10.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::LiftingLug {
+                            count,
+                            projection_mm,
+                            ..
+                        } => {
+                            let weld_len = f64::from(*count) * (*projection_mm * 4.5);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 吊耳E类承重角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 12.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: true,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::SightGlass { dn_mm, .. } => {
+                            let weld_len = PI * (*dn_mm + 20.0);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("视镜 {} D类接管焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 10.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Gtaw,
+                                uses_gtaw_root: true,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::TowerInternal {
+                            layer_count,
+                            diameter_mm,
+                            ..
+                        } => {
+                            // 塔盘/填料支承圈内壁 E 类间断角焊缝
+                            let weld_len = f64::from(*layer_count) * PI * *diameter_mm * 0.4;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支承圈E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 6.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
                     }
                 }
             }
@@ -588,6 +669,8 @@ fn main_wall_thickness_mm(kind: &MainComponentKind) -> f64 {
     match kind {
         MainComponentKind::Cylinder { thickness_mm, .. }
         | MainComponentKind::EllipticalHead { thickness_mm, .. }
+        | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+        | MainComponentKind::ExpansionJoint { thickness_mm, .. }
         | MainComponentKind::Cone { thickness_mm, .. }
         | MainComponentKind::Gasket { thickness_mm, .. }
         | MainComponentKind::Tubesheet { thickness_mm, .. }

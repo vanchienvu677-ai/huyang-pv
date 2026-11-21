@@ -15,8 +15,9 @@ use heat_exchanger::{TubeBundleSpec, build_tube_bundle_assembly};
 use pv_geom::formulas;
 use pv_geom::{Aabb, CadMesh, InstanceRaw, MeshVertex, PhysicalProps};
 use pv_model::{
-    AssemblyPoint, Attachment, AttachmentKind, LiningKind, MainComponent, MainComponentKind,
-    MfgStage, NodeId, Orientation, PartVisual, PvDocument,
+    AssemblyPoint, Attachment, AttachmentKind, LegType, LiftingLugKind, LiningKind, MainComponent,
+    MainComponentKind, MfgStage, NodeId, Orientation, PartVisual, PvDocument, SightGlassKind,
+    SphericalHeadKind, TowerInternalKind, spherical_head_dome_height_mm,
 };
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -654,6 +655,99 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 cg_offset_mm: *rise_height_mm * 0.35,
                 cg_world_mm: [0.0; 3],
                 unfold_length_mm: PI * *diameter_mm,
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
+            let mesh = make_spherical_dished_head(
+                *head_kind,
+                (*inner_diameter_mm * 0.5) as f32,
+                *thickness_mm as f32,
+                dome_h as f32,
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+            );
+            let r_in_m = *inner_diameter_mm / 2000.0;
+            let r_out_m = r_in_m + *thickness_mm / 1000.0;
+            let h_m = dome_h / 1000.0;
+            let sf_m = *straight_flange_mm / 1000.0;
+            let inner_dome_area = PI * (r_in_m * r_in_m + h_m * h_m);
+            let outer_dome_area = PI * (r_out_m * r_out_m + (h_m + *thickness_mm / 1000.0).powi(2));
+            let inner_area = inner_dome_area + 2.0 * PI * r_in_m * sf_m;
+            let outer_area = outer_dome_area + 2.0 * PI * r_out_m * sf_m;
+            let solid_vol = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0);
+            let inner_vol =
+                (PI * h_m / 6.0) * (3.0 * r_in_m * r_in_m + h_m * h_m) + PI * r_in_m * r_in_m * sf_m;
+            let total_h = dome_h + *straight_flange_mm;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: total_h * 0.52,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: (2.0 * (r_in_m * r_in_m + h_m * h_m).sqrt() + 2.0 * sf_m) * 1000.0,
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+            wave_count,
+            wave_height_mm,
+            wave_pitch_mm,
+            ply_count,
+            ..
+        } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let t = (*thickness_mm as f32).max(2.0);
+            let len = (*length_mm as f32).max(120.0);
+            let waves = (*wave_count).clamp(1, 16);
+            let wh = (*wave_height_mm as f32).clamp(15.0, 180.0);
+            let wp = (*wave_pitch_mm as f32).max(20.0);
+            let mesh = make_expansion_joint_mesh(ri, t, len, waves, wh, wp, 44);
+            let bellows_thk_mm = (f64::from((*ply_count).max(1)) * 1.5).max(1.5);
+            let end_len_mm = (*length_mm - f64::from(waves) * *wave_pitch_mm).max(60.0);
+            let end_vol = formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, end_len_mm);
+            let developed_bellows_len_mm =
+                f64::from(waves) * (PI * *wave_height_mm + (*wave_pitch_mm * 0.5));
+            let d_mean_mm = *inner_diameter_mm + *wave_height_mm;
+            let bellows_vol =
+                PI * (d_mean_mm / 1000.0) * (bellows_thk_mm / 1000.0) * (developed_bellows_len_mm / 1000.0);
+            let solid_vol = end_vol + bellows_vol;
+            let inner_vol = formulas::cylinder_internal_volume_m3(*inner_diameter_mm, *length_mm);
+            let outer_area =
+                PI * ((d_mean_mm + *wave_height_mm) / 1000.0) * (developed_bellows_len_mm / 1000.0)
+                    + PI * ((*inner_diameter_mm + 2.0 * *thickness_mm) / 1000.0) * (end_len_mm / 1000.0);
+            let inner_area = PI * (*inner_diameter_mm / 1000.0) * (*length_mm / 1000.0);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *length_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * d_mean_mm,
             };
             (mesh, props, true)
         }
@@ -1464,6 +1558,382 @@ fn build_attachment(
                 nozzle_label: None,
             });
         }
+        AttachmentKind::SupportLeg {
+            leg_type,
+            count,
+            leg_height_mm,
+            section_size_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            has_repad,
+        } => {
+            let r = parent_radius_mm as f32;
+            let n = (*count).clamp(2, 8);
+            let h = (*leg_height_mm as f32).clamp(300.0, 4500.0);
+            let sec = (*section_size_mm as f32).clamp(60.0, 360.0);
+            let z_top = *axial_offset_mm as f32;
+            let z_bot = z_top - h;
+            let mut local_mesh = CadMesh::default();
+            for i in 0..n {
+                let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
+                let rot = Mat4::from_rotation_z(ang);
+                match leg_type {
+                    LegType::TypeA => {
+                        let col = make_solid_cylinder(sec * 0.5, h, 14);
+                        local_mesh.append_transformed(
+                            &col,
+                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.35, 0.0, z_bot)),
+                        );
+                        let foot = make_box(sec * 1.9, sec * 1.9, 20.0);
+                        local_mesh.append_transformed(
+                            &foot,
+                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.35, 0.0, z_bot + 10.0)),
+                        );
+                    }
+                    LegType::TypeC => {
+                        let web = make_box(sec, 14.0, h);
+                        local_mesh.append_transformed(
+                            &web,
+                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, 0.0, z_bot + h * 0.5)),
+                        );
+                        for dy in [-sec * 0.38, sec * 0.38] {
+                            let flange = make_box(sec * 0.92, 16.0, h);
+                            local_mesh.append_transformed(
+                                &flange,
+                                rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, dy, z_bot + h * 0.5)),
+                            );
+                        }
+                        let foot = make_box(sec * 2.1, sec * 1.8, 24.0);
+                        local_mesh.append_transformed(
+                            &foot,
+                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, 0.0, z_bot + 12.0)),
+                        );
+                    }
+                }
+                if *has_repad {
+                    let pad = make_box(16.0, sec * 1.6, (h * 0.32).clamp(180.0, 420.0));
+                    local_mesh.append_transformed(
+                        &pad,
+                        rot * Mat4::from_translation(Vec3::new(r + 6.0, 0.0, z_top - (h * 0.14).min(180.0))),
+                    );
+                }
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let unit_area_m2 = match leg_type {
+                LegType::TypeA => PI * (*section_size_mm / 1000.0) * 0.008,
+                LegType::TypeC => (*section_size_mm / 1000.0) * 0.022,
+            };
+            let solid_vol = f64::from(n) * (unit_area_m2 * (*leg_height_mm / 1000.0) + 0.0018);
+            let weight = solid_vol * rho;
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: f64::from(n) * (PI * (*section_size_mm / 1000.0) * (*leg_height_mm / 1000.0)),
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm - *leg_height_mm * 0.5,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *leg_height_mm,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + Vec3::new(0.0, 0.0, -320.0),
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
+        AttachmentKind::LiftingLug {
+            lug_kind,
+            count,
+            rated_load_ton,
+            axial_offset_mm,
+            start_angle_deg,
+            projection_mm,
+        } => {
+            let r = parent_radius_mm as f32;
+            let n = (*count).clamp(1, 4);
+            let proj = (*projection_mm as f32).clamp(100.0, 600.0);
+            let thk = (16.0 + (*rated_load_ton as f32) * 0.8).clamp(16.0, 48.0);
+            let z_pos = *axial_offset_mm as f32;
+            let mut local_mesh = CadMesh::default();
+            for i in 0..n {
+                let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
+                let rot = Mat4::from_rotation_z(ang);
+                match lug_kind {
+                    LiftingLugKind::PlateSide => {
+                        let pad = make_box(16.0, proj * 1.15, proj * 1.45);
+                        local_mesh.append_transformed(
+                            &pad,
+                            rot * Mat4::from_translation(Vec3::new(r + 6.0, 0.0, z_pos)),
+                        );
+                        let ear = make_box(proj, thk, proj * 1.1);
+                        local_mesh.append_transformed(
+                            &ear,
+                            rot * Mat4::from_translation(Vec3::new(r + proj * 0.5, 0.0, z_pos)),
+                        );
+                    }
+                    LiftingLugKind::TrunnionShaft => {
+                        let pad = make_box(20.0, proj * 1.1, proj * 1.1);
+                        local_mesh.append_transformed(
+                            &pad,
+                            rot * Mat4::from_translation(Vec3::new(r + 8.0, 0.0, z_pos)),
+                        );
+                        let shaft_r = (35.0 + (*rated_load_ton as f32) * 1.8).clamp(38.0, 120.0);
+                        let shaft = make_solid_cylinder(shaft_r, proj, 18);
+                        let to_radial = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
+                        local_mesh.append_transformed(
+                            &shaft,
+                            rot * Mat4::from_translation(Vec3::new(r, 0.0, z_pos)) * Mat4::from_quat(to_radial),
+                        );
+                        let keeper = make_solid_cylinder(shaft_r * 1.32, 18.0, 18);
+                        local_mesh.append_transformed(
+                            &keeper,
+                            rot * Mat4::from_translation(Vec3::new(r + proj, 0.0, z_pos)) * Mat4::from_quat(to_radial),
+                        );
+                    }
+                    LiftingLugKind::TopPlate => {
+                        let ear = make_box(proj * 0.9, thk, proj * 1.25);
+                        local_mesh.append_transformed(
+                            &ear,
+                            rot * Mat4::from_translation(Vec3::new(r * 0.55, 0.0, z_pos + proj * 0.6)),
+                        );
+                    }
+                }
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let one_vol = (f64::from(proj) * f64::from(proj) * f64::from(thk) * 1.45) / 1e9;
+            let solid_vol = f64::from(n) * one_vol;
+            let weight = solid_vol * rho;
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: f64::from(n) * (f64::from(proj) * f64::from(proj) * 3.0) / 1e6,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: f64::from(proj),
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
+        AttachmentKind::SightGlass {
+            glass_kind,
+            dn_mm,
+            slot_length_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            let r_in = (*dn_mm * 0.5).max(25.0) as f32;
+            let r_out = r_in + 10.0;
+            let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 95.0);
+            let start_r = (parent_radius_mm as f32 * 0.88).max(10.0);
+            let mut local_mesh = CadMesh::default();
+            match glass_kind {
+                SightGlassKind::Circular => {
+                    let neck = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 24.0, 28, true);
+                    local_mesh.append_transformed(&neck, Mat4::IDENTITY);
+                    let flg_ro = r_out + (r_out * 0.52).clamp(32.0, 75.0);
+                    let cover = make_hollow_frustum(r_in * 0.82, flg_ro, r_in * 0.82, flg_ro, proj - 24.0, proj, 32, true);
+                    local_mesh.append_transformed(&cover, Mat4::IDENTITY);
+                    let lens = make_solid_cylinder(r_in * 0.82, 12.0, 24);
+                    local_mesh.append_transformed(&lens, Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 16.0)));
+                }
+                SightGlassKind::Oblong => {
+                    let slot_l = (*slot_length_mm as f32).clamp(160.0, 800.0);
+                    let body_h = (proj - start_r).max(80.0);
+                    let body = make_box(slot_l, r_out * 2.2, body_h);
+                    local_mesh.append_transformed(
+                        &body,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, start_r + body_h * 0.5)),
+                    );
+                    let frame = make_box(slot_l + 60.0, r_out * 2.8, 28.0);
+                    local_mesh.append_transformed(
+                        &frame,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 14.0)),
+                    );
+                }
+            }
+            let ang = (*angle_deg as f32).to_radians();
+            let radial_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
+            let rot = Quat::from_rotation_arc(Vec3::Z, radial_dir);
+            let xform = parent_to_world
+                * Mat4::from_translation(Vec3::new(0.0, 0.0, *axial_offset_mm as f32))
+                * Mat4::from_quat(rot);
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, xform);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 75.0));
+            let solid_vol = match glass_kind {
+                SightGlassKind::Circular => {
+                    PI * ((*dn_mm / 1000.0).powi(2) * 0.08 + (*dn_mm / 1000.0) * 0.012)
+                }
+                SightGlassKind::Oblong => {
+                    ((*slot_length_mm / 1000.0) * (*dn_mm / 1000.0) * 0.14).max(0.004)
+                }
+            };
+            let weight = solid_vol * rho;
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: (solid_vol * 24.0).max(0.12),
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *dn_mm,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            let explode_dir =
+                xform.transform_vector3(Vec3::Z).normalize_or_zero() * 260.0 + parent_explode;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: explode_dir,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: Some((tip_world, att.name.clone())),
+            });
+        }
+        AttachmentKind::TowerInternal {
+            internal_kind,
+            axial_start_mm,
+            layer_count,
+            tray_spacing_mm,
+            layer_thickness_mm,
+            diameter_mm,
+        } => {
+            let r = ((*diameter_mm * 0.5) as f32).clamp(150.0, (parent_radius_mm as f32 - 8.0).max(160.0));
+            let layers = (*layer_count).clamp(1, 60);
+            let spacing = (*tray_spacing_mm as f32).max(120.0);
+            let thk = match internal_kind {
+                TowerInternalKind::SieveTray => (*layer_thickness_mm as f32).clamp(10.0, 60.0),
+                TowerInternalKind::StructuredPacking => (*layer_thickness_mm as f32).clamp(150.0, spacing),
+                TowerInternalKind::MeshDemister => (*layer_thickness_mm as f32).clamp(100.0, 300.0),
+            };
+            let mut local_mesh = CadMesh::default();
+            for i in 0..layers {
+                let z = *axial_start_mm as f32 + (i as f32) * spacing;
+                let disc = make_solid_cylinder(r, thk, 32);
+                local_mesh.append_transformed(&disc, Mat4::from_translation(Vec3::new(0.0, 0.0, z)));
+                if *internal_kind == TowerInternalKind::SieveTray {
+                    let side = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+                    let weir = make_box(24.0, r * 1.45, spacing * 0.72);
+                    local_mesh.append_transformed(
+                        &weir,
+                        Mat4::from_translation(Vec3::new(side * r * 0.65, 0.0, z - spacing * 0.36)),
+                    );
+                }
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let area_m2 = PI * (*diameter_mm / 2000.0).powi(2);
+            let weight = match internal_kind {
+                TowerInternalKind::SieveTray => f64::from(layers) * area_m2 * 48.0,
+                TowerInternalKind::StructuredPacking => {
+                    f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * 260.0
+                }
+                TowerInternalKind::MeshDemister => {
+                    f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * 160.0
+                }
+            };
+            let solid_vol = weight / rho.max(7850.0);
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: 0.0,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_start_mm + 0.5 * f64::from(layers) * *tray_spacing_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *diameter_mm,
+            };
+            *dry_weight += weight;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
     }
 }
 
@@ -1950,6 +2420,145 @@ fn make_box(sx: f32, sy: f32, sz: f32) -> CadMesh {
     mesh
 }
 
+/// 生成球形/碟形/球冠形封头回转壳体
+fn make_spherical_dished_head(
+    head_kind: SphericalHeadKind,
+    r_inner: f32,
+    thk: f32,
+    dome_h: f32,
+    straight_h: f32,
+    flipped: bool,
+    u_segs: usize,
+    v_segs: usize,
+) -> CadMesh {
+    let mut mesh = CadMesh::default();
+    let r_out = r_inner + thk;
+    let h = dome_h.max(r_out * 0.14);
+    let total_h = h + straight_h;
+
+    let mut profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
+    profile.push((r_out, 0.0));
+    if straight_h > 0.5 {
+        profile.push((r_out, straight_h));
+    }
+    for j in 1..=v_segs {
+        let t = j as f32 / v_segs as f32;
+        let (r, z_dome) = match head_kind {
+            SphericalHeadKind::Hemispherical => {
+                let phi = t * std::f32::consts::FRAC_PI_2;
+                (r_out * phi.cos(), h * phi.sin())
+            }
+            SphericalHeadKind::Torispherical => {
+                let phi = t * std::f32::consts::FRAC_PI_2;
+                let r = r_out * phi.cos().powf(0.88);
+                let z = h * phi.sin().powf(0.82);
+                (r, z)
+            }
+            SphericalHeadKind::SphericalCap => {
+                let r_cap = (r_out * r_out + h * h) / (2.0 * h);
+                let max_alpha = (r_out / r_cap).clamp(0.05, 1.0).asin();
+                let alpha = (1.0 - t) * max_alpha;
+                let r = r_cap * alpha.sin();
+                let z = h - (r_cap - r_cap * alpha.cos());
+                (r, z)
+            }
+        };
+        profile.push((r, straight_h + z_dome));
+    }
+
+    let map_z = |z: f32| if flipped { total_h - z } else { z };
+    for j in 0..(profile.len().saturating_sub(1)) {
+        let (r0, z0_raw) = profile[j];
+        let (r1, z1_raw) = profile[j + 1];
+        let z0 = map_z(z0_raw);
+        let z1 = map_z(z1_raw);
+        for i in 0..u_segs {
+            let a0 = (i as f32 / u_segs as f32) * TAU;
+            let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+            let (c0, s0) = (a0.cos(), a0.sin());
+            let (c1, s1) = (a1.cos(), a1.sin());
+            let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
+            let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
+            let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
+            let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
+            let face_n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
+            let n = if flipped { -face_n } else { face_n };
+            if flipped {
+                push_quad(&mut mesh, p00, p10, p11, p01, n, n, n, n);
+            } else {
+                push_quad(&mut mesh, p00, p01, p11, p10, n, n, n, n);
+            }
+            if j == 0 || j == 1 {
+                mesh.edge_positions
+                    .extend_from_slice(&[p00.to_array(), p01.to_array()]);
+            }
+        }
+    }
+    mesh
+}
+
+/// 生成金属波纹膨胀节回转网格（两端直管 + 多波正弦波纹）
+fn make_expansion_joint_mesh(
+    r_in: f32,
+    thk: f32,
+    total_len: f32,
+    wave_count: u32,
+    wave_height: f32,
+    wave_pitch: f32,
+    u_segs: usize,
+) -> CadMesh {
+    let mut mesh = CadMesh::default();
+    let r_out = r_in + thk;
+    let bellows_len = (wave_count as f32 * wave_pitch).min(total_len * 0.82);
+    let end_stub = ((total_len - bellows_len) * 0.5).max(15.0);
+
+    let stub_a = make_hollow_frustum(r_in, r_out, r_in, r_out, 0.0, end_stub, u_segs, true);
+    let stub_b = make_hollow_frustum(
+        r_in,
+        r_out,
+        r_in,
+        r_out,
+        total_len - end_stub,
+        total_len,
+        u_segs,
+        true,
+    );
+    mesh.append_transformed(&stub_a, Mat4::IDENTITY);
+    mesh.append_transformed(&stub_b, Mat4::IDENTITY);
+
+    let steps = (wave_count as usize * 8).clamp(8, 128);
+    let mut profile: Vec<(f32, f32)> = Vec::with_capacity(steps + 1);
+    for s in 0..=steps {
+        let t = s as f32 / steps as f32;
+        let z = end_stub + t * bellows_len;
+        let wave_phase = t * wave_count as f32 * TAU;
+        let r = r_out + wave_height * 0.5 * (1.0 - wave_phase.cos());
+        profile.push((r, z));
+    }
+    for j in 0..(profile.len().saturating_sub(1)) {
+        let (r0, z0) = profile[j];
+        let (r1, z1) = profile[j + 1];
+        let is_crest = j % 8 == 4;
+        for i in 0..u_segs {
+            let a0 = (i as f32 / u_segs as f32) * TAU;
+            let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+            let (c0, s0) = (a0.cos(), a0.sin());
+            let (c1, s1) = (a1.cos(), a1.sin());
+            let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
+            let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
+            let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
+            let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
+            let n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
+            push_quad(&mut mesh, p00, p01, p11, p10, n, n, n, n);
+            if is_crest {
+                mesh.edge_positions
+                    .extend_from_slice(&[p00.to_array(), p01.to_array()]);
+            }
+        }
+    }
+    mesh
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2000,5 +2609,121 @@ mod tests {
         }
         let scene = evaluate_document(&doc);
         assert!(scene.summary.instance_count >= 15_000);
+    }
+
+    #[test]
+    fn evaluate_batch3_standard_parts_builds_valid_meshes_and_weights() {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        let ap = &mut doc.assemblies[0];
+        ap.main_chain.push(MainComponent {
+            id: 9001,
+            name: "碟形封头1".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 1600.0,
+                thickness_mm: 14.0,
+                crown_radius_mm: 1440.0,
+                knuckle_radius_mm: 160.0,
+                straight_flange_mm: 40.0,
+                flipped: false,
+                standard: "GB/T 25198-2023".to_string(),
+            },
+            visual: PartVisual::default(),
+            mfg: Default::default(),
+            attachments: vec![],
+        });
+        ap.main_chain.push(MainComponent {
+            id: 9002,
+            name: "波纹膨胀节1".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: MainComponentKind::ExpansionJoint {
+                inner_diameter_mm: 1600.0,
+                thickness_mm: 10.0,
+                length_mm: 650.0,
+                wave_count: 4,
+                wave_height_mm: 55.0,
+                wave_pitch_mm: 70.0,
+                ply_count: 2,
+                standard: "GB/T 16749-2018".to_string(),
+            },
+            visual: PartVisual::default(),
+            mfg: Default::default(),
+            attachments: vec![
+                Attachment {
+                    id: 9003,
+                    name: "C型支腿1".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::SupportLeg {
+                        leg_type: LegType::TypeC,
+                        count: 4,
+                        leg_height_mm: 1200.0,
+                        section_size_mm: 140.0,
+                        axial_offset_mm: 100.0,
+                        start_angle_deg: 45.0,
+                        has_repad: true,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                },
+                Attachment {
+                    id: 9004,
+                    name: "轴耳1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::LiftingLug {
+                        lug_kind: LiftingLugKind::TrunnionShaft,
+                        count: 2,
+                        rated_load_ton: 15.0,
+                        axial_offset_mm: 300.0,
+                        start_angle_deg: 90.0,
+                        projection_mm: 240.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                },
+                Attachment {
+                    id: 9005,
+                    name: "SG1".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::SightGlass {
+                        glass_kind: SightGlassKind::Oblong,
+                        dn_mm: 100.0,
+                        slot_length_mm: 320.0,
+                        projection_mm: 980.0,
+                        axial_offset_mm: 220.0,
+                        angle_deg: 90.0,
+                        pn_mpa: 1.6,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                },
+                Attachment {
+                    id: 9006,
+                    name: "塔盘组1".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::TowerInternal {
+                        internal_kind: TowerInternalKind::SieveTray,
+                        axial_start_mm: 120.0,
+                        layer_count: 4,
+                        tray_spacing_mm: 450.0,
+                        layer_thickness_mm: 20.0,
+                        diameter_mm: 1560.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                },
+            ],
+        });
+        let scene = evaluate_document(&doc);
+        for id in [9001, 9002, 9003, 9004, 9005, 9006] {
+            let props = scene.props_by_id.get(&id);
+            assert!(props.is_some_and(|p| p.weight_kg > 1.0));
+        }
     }
 }

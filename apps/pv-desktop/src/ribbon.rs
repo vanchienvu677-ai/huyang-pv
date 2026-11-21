@@ -360,8 +360,11 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Cone, "锥壳", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_cone(di));
         }
-        if ribbon_large_btn(ui, CadIcon::SphereHead, "球形封头", false, Some("M1.2")).clicked() {
-            app.engine.status_message = "球形封头三段式弹窗排期在 M1.2（当前可用椭圆封头/球壳板）".to_string();
+        if ribbon_large_btn(ui, CadIcon::SphereHead, "球/碟封头", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_spherical_dished_head(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::StiffeningRing, "膨胀节", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_expansion_joint(di));
         }
     });
     ribbon_group(ui, "法兰与密封", |ui| {
@@ -472,9 +475,18 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
             }
         }
     });
-    ribbon_group(ui, "扩展附属件", |ui| {
-        if ribbon_large_btn(ui, CadIcon::PreWeld, "自定义件", false, Some("M1.4")).clicked() {
-            app.engine.status_message = "JSON 规则模板自定义附属件排期在 M1.4".to_string();
+    ribbon_group(ui, "支腿/吊耳/视镜/塔内件", |ui| {
+        if ribbon_large_btn(ui, CadIcon::SupportLug, "A/C支腿", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_support_leg());
+        }
+        if ribbon_large_btn(ui, CadIcon::PreWeld, "吊耳/轴耳", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_lifting_lug());
+        }
+        if ribbon_large_btn(ui, CadIcon::Nozzle, "视镜", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_sight_glass(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::TubeBundle, "塔盘/填料", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_tower_internal(di));
         }
     });
 }

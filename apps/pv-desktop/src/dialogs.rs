@@ -8,7 +8,9 @@ use pv_engine::{
 };
 use pv_geom::formulas;
 use pv_model::{
-    Attachment, AttachmentKind, MainComponent, MainComponentKind, NodeId, Orientation, PartVisual,
+    Attachment, AttachmentKind, LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId,
+    Orientation, PartVisual, SightGlassKind, SphericalHeadKind, TowerInternalKind,
+    spherical_head_dome_height_mm,
 };
 use pv_standards::{StandardsCatalog, VesselFlangeType};
 use pv_ui_kit::{diagrams, theme};
@@ -50,7 +52,7 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         length_mm: f64,
     },
-    /// 设备法兰对话框
+    /// 设备法兰对话框（支持配对法兰与螺柱总长/一侧露头自动算长，对齐高惠 4.3 节）
     EquipmentFlange {
         edit_id: Option<NodeId>,
         name: String,
@@ -61,6 +63,87 @@ pub enum ActiveDialog {
         bolt_count: u32,
         facing: String,
         pn_mpa: f64,
+        paired_with_gasket: bool,
+        gasket_thickness_mm: f64,
+        bolt_dia_mm: f64,
+    },
+    /// 球形 / 碟形 / 球冠形封头三段式参数对话框（GB/T 25198）
+    SphericalDishedHead {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        head_kind: SphericalHeadKind,
+        di_mm: f64,
+        thickness_mm: f64,
+        crown_radius_mm: f64,
+        knuckle_radius_mm: f64,
+        straight_flange_mm: f64,
+        flipped: bool,
+        standard: String,
+    },
+    /// 金属波纹管膨胀节三段式参数对话框（GB/T 16749）
+    ExpansionJoint {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        di_mm: f64,
+        thickness_mm: f64,
+        length_mm: f64,
+        wave_count: u32,
+        wave_height_mm: f64,
+        wave_pitch_mm: f64,
+        ply_count: u32,
+        standard: String,
+    },
+    /// A/C 型立式支腿参数对话框（NB/T 47065.2）
+    SupportLeg {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        leg_type: LegType,
+        count: u32,
+        leg_height_mm: f64,
+        section_size_mm: f64,
+        axial_offset_mm: f64,
+        start_angle_deg: f64,
+        has_repad: bool,
+    },
+    /// 吊耳 / 轴耳 / 顶板吊耳参数对话框（HG/T 21574）
+    LiftingLug {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        lug_kind: LiftingLugKind,
+        count: u32,
+        rated_load_ton: f64,
+        axial_offset_mm: f64,
+        start_angle_deg: f64,
+        projection_mm: f64,
+    },
+    /// 圆形 / 长圆形视镜参数对话框（HG/T 21619~21620）
+    SightGlass {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        glass_kind: SightGlassKind,
+        dn_mm: f64,
+        slot_length_mm: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        pn_mpa: f64,
+    },
+    /// 塔盘 / 填料层 / 丝网除沫器参数对话框
+    TowerInternal {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        internal_kind: TowerInternalKind,
+        axial_start_mm: f64,
+        layer_count: u32,
+        tray_spacing_mm: f64,
+        layer_thickness_mm: f64,
+        diameter_mm: f64,
     },
     /// 工艺接管 / 人孔对话框（支持新建挂载与二次编辑）
     Nozzle {
@@ -171,7 +254,7 @@ impl ActiveDialog {
         }
     }
 
-    /// 新建设备法兰弹窗
+    /// 新建设备法兰弹窗（默认支持配对法兰与螺柱自动算长）
     #[must_use]
     pub fn new_flange(di_mm: f64) -> Self {
         Self::EquipmentFlange {
@@ -184,6 +267,111 @@ impl ActiveDialog {
             bolt_count: 32,
             facing: "RF".to_string(),
             pn_mpa: 1.6,
+            paired_with_gasket: false,
+            gasket_thickness_mm: 4.5,
+            bolt_dia_mm: 24.0,
+        }
+    }
+
+    /// 新建球形/碟形/球冠形封头弹窗
+    #[must_use]
+    pub fn new_spherical_dished_head(di_mm: f64) -> Self {
+        Self::SphericalDishedHead {
+            edit_id: None,
+            name: "碟形封头".to_string(),
+            material: "Q345R".to_string(),
+            head_kind: SphericalHeadKind::Torispherical,
+            di_mm,
+            thickness_mm: 14.0,
+            crown_radius_mm: di_mm * 0.9,
+            knuckle_radius_mm: di_mm * 0.1,
+            straight_flange_mm: 40.0,
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        }
+    }
+
+    /// 新建波纹膨胀节弹窗
+    #[must_use]
+    pub fn new_expansion_joint(di_mm: f64) -> Self {
+        Self::ExpansionJoint {
+            edit_id: None,
+            name: "波纹膨胀节".to_string(),
+            material: "S30408".to_string(),
+            di_mm,
+            thickness_mm: 10.0,
+            length_mm: 650.0,
+            wave_count: 4,
+            wave_height_mm: 55.0,
+            wave_pitch_mm: 70.0,
+            ply_count: 2,
+            standard: "GB/T 16749-2018".to_string(),
+        }
+    }
+
+    /// 新建 A/C 型支腿弹窗
+    #[must_use]
+    pub fn new_support_leg() -> Self {
+        Self::SupportLeg {
+            edit_id: None,
+            name: "A型支腿×4".to_string(),
+            material: "Q235B".to_string(),
+            leg_type: LegType::TypeA,
+            count: 4,
+            leg_height_mm: 1200.0,
+            section_size_mm: 140.0,
+            axial_offset_mm: 200.0,
+            start_angle_deg: 45.0,
+            has_repad: true,
+        }
+    }
+
+    /// 新建吊耳/轴耳弹窗
+    #[must_use]
+    pub fn new_lifting_lug() -> Self {
+        Self::LiftingLug {
+            edit_id: None,
+            name: "侧吊耳×2".to_string(),
+            material: "Q345R".to_string(),
+            lug_kind: LiftingLugKind::PlateSide,
+            count: 2,
+            rated_load_ton: 10.0,
+            axial_offset_mm: 1200.0,
+            start_angle_deg: 90.0,
+            projection_mm: 220.0,
+        }
+    }
+
+    /// 新建视镜弹窗
+    #[must_use]
+    pub fn new_sight_glass(di_mm: f64) -> Self {
+        Self::SightGlass {
+            edit_id: None,
+            name: "SG1".to_string(),
+            material: "S30408".to_string(),
+            glass_kind: SightGlassKind::Circular,
+            dn_mm: 100.0,
+            slot_length_mm: 320.0,
+            projection_mm: (di_mm * 0.5 + 160.0).max(520.0),
+            axial_offset_mm: 800.0,
+            angle_deg: 90.0,
+            pn_mpa: 1.6,
+        }
+    }
+
+    /// 新建塔盘/填料/除沫器弹窗
+    #[must_use]
+    pub fn new_tower_internal(di_mm: f64) -> Self {
+        Self::TowerInternal {
+            edit_id: None,
+            name: "塔盘组".to_string(),
+            material: "S30408".to_string(),
+            internal_kind: TowerInternalKind::SieveTray,
+            axial_start_mm: 300.0,
+            layer_count: 6,
+            tray_spacing_mm: 450.0,
+            layer_thickness_mm: 20.0,
+            diameter_mm: (di_mm - 20.0).max(300.0),
         }
     }
 
@@ -306,6 +494,82 @@ impl ActiveDialog {
                 wrap_angle_deg: *wrap_angle_deg,
                 width_mm: *width_mm,
             }),
+            AttachmentKind::SupportLeg {
+                leg_type,
+                count,
+                leg_height_mm,
+                section_size_mm,
+                axial_offset_mm,
+                start_angle_deg,
+                has_repad,
+            } => Some(Self::SupportLeg {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                leg_type: *leg_type,
+                count: *count,
+                leg_height_mm: *leg_height_mm,
+                section_size_mm: *section_size_mm,
+                axial_offset_mm: *axial_offset_mm,
+                start_angle_deg: *start_angle_deg,
+                has_repad: *has_repad,
+            }),
+            AttachmentKind::LiftingLug {
+                lug_kind,
+                count,
+                rated_load_ton,
+                axial_offset_mm,
+                start_angle_deg,
+                projection_mm,
+            } => Some(Self::LiftingLug {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                lug_kind: *lug_kind,
+                count: *count,
+                rated_load_ton: *rated_load_ton,
+                axial_offset_mm: *axial_offset_mm,
+                start_angle_deg: *start_angle_deg,
+                projection_mm: *projection_mm,
+            }),
+            AttachmentKind::SightGlass {
+                glass_kind,
+                dn_mm,
+                slot_length_mm,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+                pn_mpa,
+            } => Some(Self::SightGlass {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                glass_kind: *glass_kind,
+                dn_mm: *dn_mm,
+                slot_length_mm: *slot_length_mm,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                pn_mpa: *pn_mpa,
+            }),
+            AttachmentKind::TowerInternal {
+                internal_kind,
+                axial_start_mm,
+                layer_count,
+                tray_spacing_mm,
+                layer_thickness_mm,
+                diameter_mm,
+            } => Some(Self::TowerInternal {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                internal_kind: *internal_kind,
+                axial_start_mm: *axial_start_mm,
+                layer_count: *layer_count,
+                tray_spacing_mm: *tray_spacing_mm,
+                layer_thickness_mm: *layer_thickness_mm,
+                diameter_mm: *diameter_mm,
+            }),
             _ => None,
         }
     }
@@ -378,6 +642,53 @@ impl ActiveDialog {
                 bolt_count: *bolt_count,
                 facing: facing.clone(),
                 pn_mpa: *pn_mpa,
+                paired_with_gasket: false,
+                gasket_thickness_mm: 4.5,
+                bolt_dia_mm: 24.0,
+            },
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                thickness_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                flipped,
+                standard,
+            } => Self::SphericalDishedHead {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                head_kind: *head_kind,
+                di_mm: *inner_diameter_mm,
+                thickness_mm: *thickness_mm,
+                crown_radius_mm: *crown_radius_mm,
+                knuckle_radius_mm: *knuckle_radius_mm,
+                straight_flange_mm: *straight_flange_mm,
+                flipped: *flipped,
+                standard: standard.clone(),
+            },
+            MainComponentKind::ExpansionJoint {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+                wave_count,
+                wave_height_mm,
+                wave_pitch_mm,
+                ply_count,
+                standard,
+            } => Self::ExpansionJoint {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                di_mm: *inner_diameter_mm,
+                thickness_mm: *thickness_mm,
+                length_mm: *length_mm,
+                wave_count: *wave_count,
+                wave_height_mm: *wave_height_mm,
+                wave_pitch_mm: *wave_pitch_mm,
+                ply_count: *ply_count,
+                standard: standard.clone(),
             },
             _ => Self::new_cylinder(mc.kind.end_diameter_mm()),
         }
@@ -392,6 +703,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
     let mut keep_open = true;
     let mut close_clicked = false;
     let mut submit_cmd: Option<EngineCommand> = None;
+    let mut extra_cmds: Vec<EngineCommand> = Vec::new();
     let mut apply_bg: Option<BackgroundConfig> = None;
 
     match &mut dlg {
@@ -748,17 +1060,40 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             bolt_count,
             facing,
             pn_mpa,
+            paired_with_gasket,
+            gasket_thickness_mm,
+            bolt_dia_mm,
         } => {
-            egui::Window::new("设备法兰 — NB/T 47021~47023 参数设置")
+            let lining_extra = app
+                .engine
+                .current()
+                .map(|t| {
+                    if t.doc.lining.extend_bolts && t.doc.lining.thickness_mm > 0.0 {
+                        t.doc.lining.thickness_mm * 2.0
+                    } else {
+                        0.0
+                    }
+                })
+                .unwrap_or(0.0);
+            egui::Window::new("设备法兰与配对螺柱算长 — NB/T 47021~47023")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([540.0, 325.0])
+                .fixed_size([575.0, 415.0])
                 .show(ctx, |ui| {
                     let pn_bar = (*pn_mpa * 10.0).round() as u32;
                     let dn_u32 = di_mm.round() as u32;
                     let std_vf = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, pn_bar, dn_u32)
                         .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_bar, dn_u32))
                         .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_bar, dn_u32));
+                    let ring_t = std_vf
+                        .map(|vf| vf.thickness_c)
+                        .unwrap_or((*height_mm * 0.45).max(24.0));
+                    // 高惠 4.3 节配对法兰螺柱自动算长：夹紧总厚 + 2×螺母高 + 垫圈 + 两侧余扣，按 5mm 圆整
+                    let grip_mm = 2.0 * ring_t + *gasket_thickness_mm + lining_extra;
+                    let raw_bolt_len = grip_mm + 2.0 * (*bolt_dia_mm * 0.9) + 8.0 + 2.0 * (*bolt_dia_mm * 0.32);
+                    let std_bolt_len = (raw_bolt_len / 5.0).ceil() * 5.0;
+                    let one_side_protrusion = (std_bolt_len - grip_mm) * 0.5;
+
                     ui.horizontal(|ui| {
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
@@ -767,33 +1102,54 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.label("材料:");
                             ui.text_edit_singleline(material);
                             ui.end_row();
-                            ui.label("内径 Di(mm):");
-                            ui.add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0));
+                            ui.label("内径 Di / PN:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0));
+                                ui.label("PN:");
+                                ui.add(egui::DragValue::new(pn_mpa).range(0.25..=10.0).speed(0.1));
+                            });
                             ui.end_row();
-                            ui.label("外径 Do(mm):");
-                            ui.add(egui::DragValue::new(do_mm).range(260.0..=6600.0).speed(10.0));
+                            ui.label("外径 Do / 总高 H:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(do_mm).range(260.0..=6600.0).speed(10.0));
+                                ui.label("H:");
+                                ui.add(egui::DragValue::new(height_mm).range(40.0..=400.0));
+                            });
                             ui.end_row();
-                            ui.label("总高 H(mm):");
-                            ui.add(egui::DragValue::new(height_mm).range(40.0..=400.0));
+                            ui.label("螺栓数 / 螺柱M:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(bolt_count).range(8..=64));
+                                ui.label("M");
+                                ui.add(egui::DragValue::new(bolt_dia_mm).range(12.0..=56.0).speed(1.0));
+                            });
                             ui.end_row();
-                            ui.label("螺栓数:");
-                            ui.add(egui::DragValue::new(bolt_count).range(8..=64));
+                            ui.label("密封面 / 垫片厚:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(facing).desired_width(48.0));
+                                ui.label("垫片:");
+                                ui.add(egui::DragValue::new(gasket_thickness_mm).range(1.5..=20.0).speed(0.5));
+                            });
                             ui.end_row();
-                            ui.label("密封面:");
-                            ui.text_edit_singleline(facing);
-                            ui.end_row();
+                            if edit_id.is_none() {
+                                ui.label("配对法兰组合:");
+                                ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」");
+                                ui.end_row();
+                            }
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 160.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(210.0, 170.0), egui::Sense::hover());
                         diagrams::draw_generic_part_diagram(
                             ui.painter(),
                             rect,
-                            "带螺栓设备法兰",
-                            &[format!("DN{di_mm:.0} PN{pn_mpa:.1} {facing}"), format!("外径 {do_mm:.0} / {bolt_count}孔")],
+                            "设备法兰与配对螺柱",
+                            &[
+                                format!("DN{di_mm:.0} PN{pn_mpa:.1} {facing}"),
+                                format!("{bolt_count}×M{bolt_dia_mm:.0}×{std_bolt_len:.0}"),
+                            ],
                         );
                     });
                     if let Some(vf) = std_vf {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("匹配 {}: D={:.0} H={:.0} {}孔", vf.standard, vf.flange_od, vf.total_height_h, vf.bolt_count)).size(11.0).color(theme::ACCENT_DARK));
+                            ui.label(RichText::new(format!("匹配 {}: D={:.0} C={:.0} H={:.0} {}孔", vf.standard, vf.flange_od, vf.thickness_c, vf.total_height_h, vf.bolt_count)).size(11.0).color(theme::ACCENT_DARK));
                             if ui.small_button("按国标填充").clicked() {
                                 *do_mm = vf.flange_od;
                                 *height_mm = vf.total_height_h;
@@ -801,11 +1157,38 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("配对螺柱自动算长（对齐高惠 4.3 节 · 自动联动内衬翻边）").size(11.0).strong());
+                            ui.horizontal(|ui| {
+                                ui.label(format!("双法兰+垫片夹紧厚: {grip_mm:.1} mm"));
+                                ui.separator();
+                                ui.label(RichText::new(format!("螺柱总长 L = {std_bolt_len:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                ui.separator();
+                                ui.label(format!("一侧露头长: {one_side_protrusion:.1} mm"));
+                            });
+                            if lining_extra > 0.0 {
+                                ui.label(RichText::new(format!("已自动叠加双侧翻边内衬厚度 +{lining_extra:.1} mm")).size(10.5).color(theme::WORKSHOP_GREEN));
+                            }
+                        });
+                    ui.add_space(6.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
                         }
-                        if ui.button("确定").clicked() {
+                        let btn_text = if edit_id.is_none() && *paired_with_gasket {
+                            "生成配对法兰+垫片组合"
+                        } else {
+                            "确定"
+                        };
+                        if ui
+                            .add(egui::Button::new(RichText::new(btn_text).color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                            .clicked()
+                        {
                             let kind = MainComponentKind::EquipmentFlange {
                                 inner_diameter_mm: *di_mm,
                                 outer_diameter_mm: *do_mm,
@@ -813,6 +1196,171 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 bolt_count: *bolt_count,
                                 facing: facing.clone(),
                                 pn_mpa: *pn_mpa,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateMainComponent {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else {
+                                submit_cmd = Some(EngineCommand::AppendMainComponent {
+                                    assembly_index: 0,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind: kind.clone(),
+                                    visual: PartVisual::rgb(132, 66, 206),
+                                });
+                                if *paired_with_gasket {
+                                    extra_cmds.push(EngineCommand::AppendMainComponent {
+                                        assembly_index: 0,
+                                        name: format!("{name}-垫片"),
+                                        material: "金属缠绕垫".to_string(),
+                                        kind: MainComponentKind::Gasket {
+                                            inner_diameter_mm: *di_mm,
+                                            outer_diameter_mm: (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                                            thickness_mm: *gasket_thickness_mm,
+                                        },
+                                        visual: PartVisual::rgb(228, 76, 112),
+                                    });
+                                    extra_cmds.push(EngineCommand::AppendMainComponent {
+                                        assembly_index: 0,
+                                        name: format!("{name}-配对"),
+                                        material: material.clone(),
+                                        kind,
+                                        visual: PartVisual::rgb(112, 82, 214),
+                                    });
+                                }
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::SphericalDishedHead {
+            edit_id,
+            name,
+            material,
+            head_kind,
+            di_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            standard,
+        } => {
+            egui::Window::new("球形 / 碟形 / 球冠形封头 — GB/T 25198")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([580.0, 395.0])
+                .show(ctx, |ui| {
+                    let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
+                    let r_m = *di_mm / 2000.0;
+                    let h_m = dome_h / 1000.0;
+                    let sf_m = *straight_flange_mm / 1000.0;
+                    let inner_area = std::f64::consts::PI * (r_m * r_m + h_m * h_m) + 2.0 * std::f64::consts::PI * r_m * sf_m;
+                    let vol_m3 = (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m) + std::f64::consts::PI * r_m * r_m * sf_m;
+                    let mass_kg = inner_area * (*thickness_mm / 1000.0) * 7850.0;
+                    ui.horizontal(|ui| {
+                        Grid::new("sdh_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                            ui.label("封头型式:");
+                            egui::ComboBox::from_id_salt("sdh_kind_combo")
+                                .width(150.0)
+                                .selected_text(head_kind.label())
+                                .show_ui(ui, |ui| {
+                                    for k in SphericalHeadKind::ALL {
+                                        if ui.selectable_value(head_kind, k, k.label()).clicked() {
+                                            match k {
+                                                SphericalHeadKind::Hemispherical => {
+                                                    *crown_radius_mm = *di_mm * 0.5;
+                                                    *knuckle_radius_mm = 0.0;
+                                                    *straight_flange_mm = 0.0;
+                                                }
+                                                SphericalHeadKind::Torispherical => {
+                                                    *crown_radius_mm = *di_mm * 0.9;
+                                                    *knuckle_radius_mm = *di_mm * 0.1;
+                                                    *straight_flange_mm = 40.0;
+                                                }
+                                                SphericalHeadKind::SphericalCap => {
+                                                    *crown_radius_mm = *di_mm;
+                                                    *knuckle_radius_mm = 0.0;
+                                                    *straight_flange_mm = 0.0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("名称 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(92.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(68.0));
+                            });
+                            ui.end_row();
+                            ui.label("内径 Di / 壁厚 δn:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(di_mm).range(200.0..=12000.0).speed(10.0));
+                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=160.0).speed(0.5));
+                            });
+                            ui.end_row();
+                            ui.label("球面半径 Ri(mm):");
+                            ui.add(egui::DragValue::new(crown_radius_mm).range(100.0..=15000.0).speed(10.0));
+                            ui.end_row();
+                            ui.label("转角半径 r(mm):");
+                            ui.add(egui::DragValue::new(knuckle_radius_mm).range(0.0..=2000.0).speed(5.0));
+                            ui.end_row();
+                            ui.label("直边高度 h(mm):");
+                            ui.add(egui::DragValue::new(straight_flange_mm).range(0.0..=100.0));
+                            ui.end_row();
+                            ui.label("朝向翻转:");
+                            ui.checkbox(flipped, "作为左/下封头");
+                            ui.end_row();
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
+                        diagrams::draw_generic_part_diagram(
+                            ui.painter(),
+                            rect,
+                            head_kind.label(),
+                            &[
+                                format!("{} Di={di_mm:.0}×{thickness_mm:.0}", head_kind.code()),
+                                format!("曲面高 {dome_h:.0}mm | 容积 {vol_m3:.3}m³"),
+                            ],
+                        );
+                    });
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("曲面净高: {dome_h:.1} mm"));
+                                ui.separator();
+                                ui.label(format!("内表面积: {inner_area:.3} m²"));
+                                ui.separator();
+                                ui.label(format!("估算单重: {mass_kg:.1} kg"));
+                            });
+                        });
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("确定").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                            .clicked()
+                        {
+                            let kind = MainComponentKind::SphericalDishedHead {
+                                head_kind: *head_kind,
+                                inner_diameter_mm: *di_mm,
+                                thickness_mm: *thickness_mm,
+                                crown_radius_mm: *crown_radius_mm,
+                                knuckle_radius_mm: *knuckle_radius_mm,
+                                straight_flange_mm: *straight_flange_mm,
+                                flipped: *flipped,
+                                standard: standard.clone(),
                             };
                             submit_cmd = Some(if let Some(id) = *edit_id {
                                 EngineCommand::UpdateMainComponent {
@@ -827,9 +1375,477 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     name: name.clone(),
                                     material: material.clone(),
                                     kind,
-                                    visual: PartVisual::rgb(132, 66, 206),
+                                    visual: PartVisual::rgb(78, 158, 224),
                                 }
                             });
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::ExpansionJoint {
+            edit_id,
+            name,
+            material,
+            di_mm,
+            thickness_mm,
+            length_mm,
+            wave_count,
+            wave_height_mm,
+            wave_pitch_mm,
+            ply_count,
+            standard,
+        } => {
+            egui::Window::new("金属波纹膨胀节 — GB/T 16749 参数设置")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([560.0, 355.0])
+                .show(ctx, |ui| {
+                    let bellows_len = f64::from(*wave_count) * *wave_pitch_mm;
+                    let developed_len = f64::from(*wave_count) * (std::f64::consts::PI * *wave_height_mm + *wave_pitch_mm * 0.5);
+                    ui.horizontal(|ui| {
+                        Grid::new("exp_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                            ui.label("名称 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(96.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(68.0));
+                            });
+                            ui.end_row();
+                            ui.label("公称内径 Di(mm):");
+                            ui.add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0));
+                            ui.end_row();
+                            ui.label("接管壁厚 / 总长 L:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=50.0).speed(0.5));
+                                ui.label("L:");
+                                ui.add(egui::DragValue::new(length_mm).range(200.0..=3000.0).speed(10.0));
+                            });
+                            ui.end_row();
+                            ui.label("波数 / 层数:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(wave_count).range(1..=16));
+                                ui.label("层数:");
+                                ui.add(egui::DragValue::new(ply_count).range(1..=4));
+                            });
+                            ui.end_row();
+                            ui.label("波高 / 波距 (mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(wave_height_mm).range(15.0..=160.0));
+                                ui.label("波距:");
+                                ui.add(egui::DragValue::new(wave_pitch_mm).range(20.0..=180.0));
+                            });
+                            ui.end_row();
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 165.0), egui::Sense::hover());
+                        diagrams::draw_generic_part_diagram(
+                            ui.painter(),
+                            rect,
+                            "波纹管膨胀节",
+                            &[
+                                format!("DN{di_mm:.0} {wave_count}波×{ply_count}层"),
+                                format!("波段长 {bellows_len:.0} | 展开 {developed_len:.0}"),
+                            ],
+                        );
+                    });
+                    ui.label(RichText::new(format!("依据 {standard}：波段总长 {bellows_len:.0} mm | 波纹展开长 {developed_len:.0} mm")).size(11.0).color(theme::ACCENT_DARK));
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("确定").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                            .clicked()
+                        {
+                            let kind = MainComponentKind::ExpansionJoint {
+                                inner_diameter_mm: *di_mm,
+                                thickness_mm: *thickness_mm,
+                                length_mm: *length_mm,
+                                wave_count: *wave_count,
+                                wave_height_mm: *wave_height_mm,
+                                wave_pitch_mm: *wave_pitch_mm,
+                                ply_count: *ply_count,
+                                standard: standard.clone(),
+                            };
+                            submit_cmd = Some(if let Some(id) = *edit_id {
+                                EngineCommand::UpdateMainComponent {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                }
+                            } else {
+                                EngineCommand::AppendMainComponent {
+                                    assembly_index: 0,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(228, 138, 42),
+                                }
+                            });
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::SupportLeg {
+            edit_id,
+            name,
+            material,
+            leg_type,
+            count,
+            leg_height_mm,
+            section_size_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            has_repad,
+        } => {
+            egui::Window::new("立式 A/C 型支腿 — NB/T 47065.2 参数设置")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([490.0, 315.0])
+                .show(ctx, |ui| {
+                    Grid::new("leg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("支腿型式:");
+                        ui.horizontal(|ui| {
+                            for lt in LegType::ALL {
+                                ui.radio_value(leg_type, lt, lt.label());
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                        });
+                        ui.end_row();
+                        ui.label("数量 / 起始角(°):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(count).range(2..=8));
+                            ui.label("方位:");
+                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                        ui.label("支腿高度 H(mm):");
+                        ui.add(egui::DragValue::new(leg_height_mm).range(300.0..=4500.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("型材规格(mm):");
+                        ui.add(egui::DragValue::new(section_size_mm).range(60.0..=360.0).speed(5.0));
+                        ui.end_row();
+                        ui.label("轴向安装高(mm):");
+                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=10000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("补强垫板:");
+                        ui.checkbox(has_repad, "附加支腿壳体补强垫板");
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::SupportLeg {
+                                leg_type: *leg_type,
+                                count: *count,
+                                leg_height_mm: *leg_height_mm,
+                                section_size_mm: *section_size_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                start_angle_deg: *start_angle_deg,
+                                has_repad: *has_repad,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(138, 178, 62),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::LiftingLug {
+            edit_id,
+            name,
+            material,
+            lug_kind,
+            count,
+            rated_load_ton,
+            axial_offset_mm,
+            start_angle_deg,
+            projection_mm,
+        } => {
+            egui::Window::new("吊耳 / 轴耳 / 顶板吊耳 — HG/T 21574")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([490.0, 295.0])
+                .show(ctx, |ui| {
+                    Grid::new("lift_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("吊耳型式:");
+                        ui.horizontal(|ui| {
+                            for lk in LiftingLugKind::ALL {
+                                ui.radio_value(lug_kind, lk, lk.label());
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                        });
+                        ui.end_row();
+                        ui.label("数量 / 起重量(t):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(count).range(1..=4));
+                            ui.label("Q(t):");
+                            ui.add(egui::DragValue::new(rated_load_ton).range(1.0..=200.0).speed(1.0));
+                        });
+                        ui.end_row();
+                        ui.label("轴向位置(mm):");
+                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("方位角 / 外伸长:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                            ui.label("外伸:");
+                            ui.add(egui::DragValue::new(projection_mm).range(100.0..=600.0).speed(10.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::LiftingLug {
+                                lug_kind: *lug_kind,
+                                count: *count,
+                                rated_load_ton: *rated_load_ton,
+                                axial_offset_mm: *axial_offset_mm,
+                                start_angle_deg: *start_angle_deg,
+                                projection_mm: *projection_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(232, 162, 42),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::SightGlass {
+            edit_id,
+            name,
+            material,
+            glass_kind,
+            dn_mm,
+            slot_length_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            pn_mpa,
+        } => {
+            egui::Window::new("视镜 — HG/T 21619~21620 参数设置")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([480.0, 305.0])
+                .show(ctx, |ui| {
+                    Grid::new("sg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("视镜型式:");
+                        ui.horizontal(|ui| {
+                            for gk in SightGlassKind::ALL {
+                                ui.radio_value(glass_kind, gk, gk.label());
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(90.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                        });
+                        ui.end_row();
+                        ui.label("通径 DN / PN:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(50.0..=300.0).speed(5.0));
+                            ui.label("PN:");
+                            ui.add(egui::DragValue::new(pn_mpa).range(0.25..=4.0).speed(0.1));
+                        });
+                        ui.end_row();
+                        if *glass_kind == SightGlassKind::Oblong {
+                            ui.label("长圆视窗长(mm):");
+                            ui.add(egui::DragValue::new(slot_length_mm).range(160.0..=800.0).speed(10.0));
+                            ui.end_row();
+                        }
+                        ui.label("外伸高度 H(mm):");
+                        ui.add(egui::DragValue::new(projection_mm).range(250.0..=4000.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("轴向距 / 方位角:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::SightGlass {
+                                glass_kind: *glass_kind,
+                                dn_mm: *dn_mm,
+                                slot_length_mm: *slot_length_mm,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                pn_mpa: *pn_mpa,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(52, 186, 212),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::TowerInternal {
+            edit_id,
+            name,
+            material,
+            internal_kind,
+            axial_start_mm,
+            layer_count,
+            tray_spacing_mm,
+            layer_thickness_mm,
+            diameter_mm,
+        } => {
+            egui::Window::new("塔盘 / 填料层 / 丝网除沫器 — 塔内件参数设置")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([495.0, 305.0])
+                .show(ctx, |ui| {
+                    Grid::new("ti_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("内件类型:");
+                        ui.horizontal(|ui| {
+                            for tk in TowerInternalKind::ALL {
+                                if ui.radio_value(internal_kind, tk, tk.label()).clicked() {
+                                    match tk {
+                                        TowerInternalKind::SieveTray => {
+                                            *tray_spacing_mm = 450.0;
+                                            *layer_thickness_mm = 20.0;
+                                        }
+                                        TowerInternalKind::StructuredPacking => {
+                                            *tray_spacing_mm = 1200.0;
+                                            *layer_thickness_mm = 900.0;
+                                        }
+                                        TowerInternalKind::MeshDemister => {
+                                            *layer_count = 1;
+                                            *layer_thickness_mm = 150.0;
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                        });
+                        ui.end_row();
+                        ui.label("起始标高(mm):");
+                        ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=25000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("层数 / 间距(mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(layer_count).range(1..=60));
+                            ui.label("间距:");
+                            ui.add(egui::DragValue::new(tray_spacing_mm).range(120.0..=4000.0).speed(20.0));
+                        });
+                        ui.end_row();
+                        ui.label("单层厚 / 外径(mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(layer_thickness_mm).range(10.0..=2500.0).speed(10.0));
+                            ui.label("Φ:");
+                            ui.add(egui::DragValue::new(diameter_mm).range(200.0..=10000.0).speed(10.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.label(RichText::new("提示：按 X 切换壳体半透明模式可清晰透视内部塔盘/填料床层分布").size(11.0).color(theme::TEXT_MUTED));
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::TowerInternal {
+                                internal_kind: *internal_kind,
+                                axial_start_mm: *axial_start_mm,
+                                layer_count: *layer_count,
+                                tray_spacing_mm: *tray_spacing_mm,
+                                layer_thickness_mm: *layer_thickness_mm,
+                                diameter_mm: *diameter_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(218, 178, 68),
+                                });
+                            }
                             close_clicked = true;
                         }
                     });
@@ -1402,9 +2418,31 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
     if let Some(cmd) = submit_cmd {
         app.engine.dispatch(cmd);
     }
+    for cmd in extra_cmds {
+        app.engine.dispatch(cmd);
+    }
     if keep_open && !close_clicked {
         app.active_dialog = Some(dlg);
     }
+}
+
+fn resolve_target_main_id(app: &HuyangPvApp) -> Option<NodeId> {
+    app.engine.current().and_then(|t| {
+        t.selected_node
+            .filter(|id| t.doc.find_main(*id).is_some())
+            .or_else(|| {
+                t.doc
+                    .assemblies
+                    .first()
+                    .and_then(|a| {
+                        a.main_chain
+                            .iter()
+                            .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+                    })
+                    .or_else(|| t.doc.assemblies.first().and_then(|a| a.main_chain.first()))
+                    .map(|m| m.id)
+            })
+    })
 }
 
 /// SolidCraft 风格快捷命令搜索面板（按 `S` 呼出，模糊搜索所有注册命令）

@@ -273,6 +273,64 @@ pub fn project_front_view(
                 let (p1x, p1y) = to_xy(cursor, ro);
                 sheet.add_polyline("PV_OUTLINE", vec![(p0x, p0y), (ptx, pty), (p1x, p1y)], false);
             }
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                thickness_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } => {
+                let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                let dome_h = pv_model::spherical_head_dome_height_mm(
+                    *head_kind,
+                    *inner_diameter_mm,
+                    *crown_radius_mm,
+                    *knuckle_radius_mm,
+                );
+                let sf = *straight_flange_mm;
+                let total_h = dome_h + sf;
+                let map_z = |local_z: f64| {
+                    if *flipped {
+                        cursor + (total_h - local_z)
+                    } else {
+                        cursor + local_z
+                    }
+                };
+                let mut pts = Vec::with_capacity(35);
+                pts.push(to_xy(map_z(0.0), -ro));
+                if sf > 0.5 {
+                    pts.push(to_xy(map_z(sf), -ro));
+                }
+                for i in 0..=32 {
+                    let theta = PI - (i as f64 / 32.0) * PI;
+                    pts.push(to_xy(map_z(sf + dome_h * theta.sin()), ro * theta.cos()));
+                }
+                pts.push(to_xy(map_z(0.0), ro));
+                sheet.add_polyline("PV_OUTLINE", pts, false);
+            }
+            MainComponentKind::ExpansionJoint {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+                wave_count,
+                wave_height_mm,
+                ..
+            } => {
+                let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                let r_peak = ro + wave_height_mm;
+                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + length_mm, ro, ro);
+                let n = (*wave_count).clamp(1, 16);
+                let seg_w = length_mm / f64::from(n + 2);
+                for w in 1..=n {
+                    let zw = cursor + seg_w * f64::from(w) + seg_w * 0.5;
+                    let (a0, b0) = to_xy(zw, -r_peak);
+                    let (a1, b1) = to_xy(zw, r_peak);
+                    sheet.add_line("PV_OUTLINE", a0, b0, a1, b1);
+                }
+            }
         }
 
         // 寄生附属件解析投影
@@ -395,7 +453,40 @@ pub fn project_front_view(
                     let (l1x, l1y) = to_xy(cursor + end_elevation_mm, r_l);
                     sheet.add_line("PV_HIDDEN", l0x, l0y, l1x, l1y);
                 }
+                AttachmentKind::SightGlass {
+                    dn_mm,
+                    projection_mm,
+                    axial_offset_mm,
+                    angle_deg,
+                    ..
+                } => {
+                    let z_sg = cursor + axial_offset_mm;
+                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let r1 = sign * projection_mm.max(parent_r + 90.0);
+                    let (p0x, p0y) = to_xy(z_sg, sign * parent_r);
+                    let (p1x, p1y) = to_xy(z_sg, r1);
+                    sheet.add_line("PV_OUTLINE", p0x, p0y, p1x, p1y);
+                    let (tx, ty) = to_xy(z_sg, r1 + sign * (text_h * 1.4));
+                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, format!("{}(DN{dn_mm:.0})", att.name));
+                }
+                AttachmentKind::TowerInternal {
+                    axial_start_mm,
+                    layer_count,
+                    tray_spacing_mm,
+                    diameter_mm,
+                    ..
+                } => {
+                    let r_int = (diameter_mm * 0.5).min(parent_r - 8.0);
+                    for i in 0..(*layer_count).min(30) {
+                        let z_t = cursor + axial_start_mm + f64::from(i) * tray_spacing_mm;
+                        let (a0, b0) = to_xy(z_t, -r_int);
+                        let (a1, b1) = to_xy(z_t, r_int);
+                        sheet.add_line("PV_HIDDEN", a0, b0, a1, b1);
+                    }
+                }
                 AttachmentKind::SupportLug { .. }
+                | AttachmentKind::SupportLeg { .. }
+                | AttachmentKind::LiftingLug { .. }
                 | AttachmentKind::SphereColumns { .. }
                 | AttachmentKind::PreWeldClip { .. } => {}
             }
@@ -627,11 +718,22 @@ fn main_outer_diameter_mm(kind: &MainComponentKind) -> f64 {
             thickness_mm,
             ..
         }
+        | MainComponentKind::SphericalDishedHead {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        }
         | MainComponentKind::SphereShell {
             inner_diameter_mm,
             thickness_mm,
             ..
         } => inner_diameter_mm + 2.0 * thickness_mm,
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            thickness_mm,
+            wave_height_mm,
+            ..
+        } => inner_diameter_mm + 2.0 * (thickness_mm + wave_height_mm),
         MainComponentKind::Cone {
             d1_mm,
             d2_mm,
