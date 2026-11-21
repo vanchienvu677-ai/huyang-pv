@@ -17,6 +17,7 @@ use pv_calc::{
     build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
     liquid_level_for_document,
 };
+pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
     DxfExportOptions, DxfTextEncoding, FeaExportOptions, PaperSize, PdmsExportOptions,
     StepExportMode, StepExportOptions,
@@ -688,6 +689,35 @@ impl DocumentTab {
     pub fn build_lining_card(&self) -> Option<LiningFabricationCard> {
         build_document_lining_card(&self.doc)
     }
+
+    /// 生成用于桌面端所见即所得 2D 图纸实时预览的矢量 `DrawingSheet`
+    pub fn build_dxf_preview_sheet(
+        &self,
+        options: &DxfExportOptions,
+    ) -> Result<DrawingSheet, String> {
+        let tsg = self.classify_tsg21(
+            self.doc.meta.design_pressure_a_mpa,
+            MediumHazardGroup::Group2General,
+            MediumPhase::GasOrLiquefiedGas,
+        );
+        let ptest = self.compute_pressure_test(0.0, 0.0);
+        let tech = ExportTechSummary {
+            tsg21_category: tsg.category_name,
+            requires_gov_inspection: tsg.requires_gov_inspection,
+            pressure_test_desc: ptest.describe(),
+            ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
+            extra_tech_notes: Vec::new(),
+        };
+        let bom = ExportBomTable::from_document_and_scene(&self.doc, &self.scene);
+        pv_export::dxf::layout::build_engineering_sheet(
+            &self.doc,
+            &self.scene,
+            &bom,
+            Some(&tech),
+            options,
+        )
+        .map_err(|e| e.to_string())
+    }
 }
 
 /// 全局应用引擎状态（多文档 + 外观刷剪贴板 + 通知流）
@@ -1006,6 +1036,13 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "在线配置图幅/比例/展开排板/配管提资精简模式并导出文件",
+            },
+            RegisteredCommand {
+                id: "export.dxf_preview",
+                title: "视图/输出：2D 工程施工图实时矢量预览窗格",
+                category: "输出",
+                shortcut: "",
+                description: "所见即所得预览主视图、管口方位图、展开排板与四大工程表，支持滚轮缩放与平移",
             },
         ]
     }

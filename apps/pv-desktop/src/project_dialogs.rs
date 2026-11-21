@@ -5,9 +5,9 @@
 use crate::HuyangPvApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, DxfExportOptions, DxfTextEncoding, EngineCommand, IssueSeverity,
-    MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine, StepExportMode, StepExportOptions,
-    StrengthReportEngine, WeldClass, WeightSource, round_cent,
+    CappEngine, DrawingSheet, DxfExportOptions, DxfTextEncoding, EngineCommand, Entity2D,
+    IssueSeverity, MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine, StepExportMode,
+    StepExportOptions, StrengthReportEngine, TextAlign, WeldClass, WeightSource, round_cent,
 };
 use pv_model::ProjectMeta;
 use pv_ui_kit::theme;
@@ -146,6 +146,19 @@ pub enum ProjectDialog {
         dxf_opts: DxfExportOptions,
         step_path: String,
         step_opts: StepExportOptions,
+    },
+    /// 本地 .pvdoc 项目文件保存与打开弹窗（含目录自动扫描）
+    ProjectFileIo {
+        save_path: String,
+        load_path: String,
+        scanned_files: Vec<String>,
+    },
+    /// 2D 工程施工图实时矢量预览弹窗（主视图 + 管口方位图 + 展开排板 + 四大工程表）
+    Drawing2DPreview {
+        opts: DxfExportOptions,
+        zoom: f32,
+        pan: egui::Vec2,
+        dark_cad_bg: bool,
     },
 }
 
@@ -1176,6 +1189,174 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         });
                 });
         }
+        ProjectDialog::ProjectFileIo {
+            save_path,
+            load_path,
+            scanned_files,
+        } => {
+            egui::Window::new("本地项目文件管理 (.pvdoc 保存 / 打开)")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([640.0, 400.0])
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("一、保存当前激活设备文档 (.pvdoc)")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("保存路径:");
+                                ui.add(egui::TextEdit::singleline(save_path).desired_width(380.0));
+                                if ui
+                                    .add(egui::Button::new(RichText::new("保存文档").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                    .clicked()
+                                {
+                                    cmds.push(EngineCommand::SaveDocument {
+                                        path: save_path.clone(),
+                                    });
+                                    *scanned_files = scan_local_pvdoc_files();
+                                }
+                            });
+                        });
+
+                    ui.add_space(8.0);
+
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("二、打开本地项目文件 (.pvdoc)")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(theme::ACCENT_DARK),
+                                );
+                                if ui.small_button("刷新本地目录").clicked() {
+                                    *scanned_files = scan_local_pvdoc_files();
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("打开路径:");
+                                ui.add(egui::TextEdit::singleline(load_path).desired_width(380.0));
+                                if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
+                                    cmds.push(EngineCommand::LoadDocument {
+                                        path: load_path.trim().to_string(),
+                                    });
+                                    close_clicked = true;
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("已发现 projects/ 与 output/ 下的 .pvdoc 文件（{} 个）：", scanned_files.len()))
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ScrollArea::vertical()
+                                .id_salt("pvdoc_files_scroll")
+                                .max_height(150.0)
+                                .show(ui, |ui| {
+                                    if scanned_files.is_empty() {
+                                        ui.label(RichText::new("暂无已保存的 .pvdoc 文件，点击上方「保存文档」即可创建。").size(11.0).color(theme::TEXT_MUTED));
+                                    } else {
+                                        for fpath in scanned_files.iter() {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(fpath).size(11.5));
+                                                if ui.small_button("打开").clicked() {
+                                                    cmds.push(EngineCommand::LoadDocument {
+                                                        path: fpath.clone(),
+                                                    });
+                                                    close_clicked = true;
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                        });
+                });
+        }
+        ProjectDialog::Drawing2DPreview {
+            opts,
+            zoom,
+            pan,
+            dark_cad_bg,
+        } => {
+            egui::Window::new("2D 工程施工图实时矢量预览（AC1009 / GB/T 14689-2008）")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([980.0, 640.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("图幅:");
+                        ui.selectable_value(&mut opts.paper_size, None, "自动");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
+                        ui.separator();
+                        ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
+                        ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
+                        ui.checkbox(dark_cad_bg, "CAD黑底");
+                        if ui.small_button("适应图幅").clicked() {
+                            *zoom = 1.0;
+                            *pan = egui::Vec2::ZERO;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new(RichText::new("导出当前 DXF").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                let tag = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.equipment_tag.clone())
+                                    .unwrap_or_else(|| "vessel".to_string());
+                                cmds.push(EngineCommand::ExportDxf {
+                                    path: format!("output/{tag}.dxf"),
+                                    options: opts.clone(),
+                                });
+                            }
+                        });
+                    });
+                    ui.separator();
+
+                    let preview_res = app
+                        .engine
+                        .current()
+                        .map(|t| t.build_dxf_preview_sheet(opts));
+                    match preview_res {
+                        Some(Ok(sheet)) => {
+                            ui.label(
+                                RichText::new(format!(
+                                    "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 滚轮缩放、左键拖曳平移",
+                                    sheet.paper_width_mm,
+                                    sheet.paper_height_mm,
+                                    sheet.scale,
+                                    sheet.entities.len()
+                                ))
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                            );
+                            render_2d_drawing_canvas(ui, &sheet, zoom, pan, *dark_cad_bg);
+                        }
+                        Some(Err(err)) => {
+                            ui.label(RichText::new(format!("无法生成 2D 预览：{err}")).color(Color32::from_rgb(206, 42, 42)));
+                        }
+                        None => {
+                            ui.label("当前无打开的设备文档");
+                        }
+                    }
+                });
+        }
     }
 
     for c in cmds {
@@ -1210,5 +1391,207 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     match std::fs::write(p, content.as_bytes()) {
         Ok(()) => format!("已导出文件至 {path}（{} 字节）", content.len()),
         Err(e) => format!("写出文件 {path} 失败：{e}"),
+    }
+}
+
+/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 项目文件
+pub fn scan_local_pvdoc_files() -> Vec<String> {
+    let mut found = Vec::new();
+    for dir in ["projects", "output"] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("pvdoc") {
+                    found.push(path.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// 所见即所得 2D CAD 工程图纸矢量画布渲染器（滚轮缩放 + 拖曳平移 + 图层配色）
+fn render_2d_drawing_canvas(
+    ui: &mut egui::Ui,
+    sheet: &DrawingSheet,
+    zoom: &mut f32,
+    pan: &mut egui::Vec2,
+    dark_cad_bg: bool,
+) {
+    let desired = egui::vec2(ui.available_width().max(320.0), (ui.available_height() - 6.0).max(380.0));
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
+    if resp.dragged() {
+        *pan += resp.drag_delta();
+    }
+    if resp.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll.abs() > 0.1 {
+            let factor = (1.0 + scroll * 0.0018).clamp(0.75, 1.35);
+            *zoom = (*zoom * factor).clamp(0.25, 18.0);
+        }
+    }
+
+    let bg = if dark_cad_bg {
+        Color32::from_rgb(20, 24, 30)
+    } else {
+        Color32::from_rgb(252, 253, 255)
+    };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(3), bg);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(3),
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+        egui::StrokeKind::Inside,
+    );
+
+    if !sheet.extents.is_valid() {
+        return;
+    }
+
+    let world_w = sheet.extents.width().max(1.0) as f32;
+    let world_h = sheet.extents.height().max(1.0) as f32;
+    let pad = 18.0_f32;
+    let base_scale = ((rect.width() - 2.0 * pad) / world_w)
+        .min((rect.height() - 2.0 * pad) / world_h)
+        .max(1e-5);
+    let px_per_mm = base_scale * (*zoom);
+
+    let world_cx = 0.5 * (sheet.extents.min_x + sheet.extents.max_x) as f32;
+    let world_cy = 0.5 * (sheet.extents.min_y + sheet.extents.max_y) as f32;
+    let center = rect.center() + *pan;
+
+    let to_screen = |wx: f64, wy: f64| -> egui::Pos2 {
+        egui::pos2(
+            center.x + ((wx as f32) - world_cx) * px_per_mm,
+            center.y - ((wy as f32) - world_cy) * px_per_mm,
+        )
+    };
+
+    let layer_color = |layer: &str| -> Color32 {
+        if dark_cad_bg {
+            match layer {
+                "PV_FRAME" => Color32::from_rgb(185, 200, 218),
+                "PV_OUTLINE" => Color32::from_rgb(245, 248, 252),
+                "PV_CENTER" => Color32::from_rgb(232, 92, 92),
+                "PV_DIM" => Color32::from_rgb(76, 212, 128),
+                "PV_TABLE" => Color32::from_rgb(138, 178, 224),
+                "PV_TEXT" => Color32::from_rgb(240, 224, 136),
+                "PV_LINING" => Color32::from_rgb(236, 128, 216),
+                "PV_WELD" => Color32::from_rgb(245, 166, 66),
+                _ => Color32::from_rgb(200, 210, 220),
+            }
+        } else {
+            match layer {
+                "PV_FRAME" => Color32::from_rgb(45, 58, 74),
+                "PV_OUTLINE" => Color32::from_rgb(18, 24, 34),
+                "PV_CENTER" => Color32::from_rgb(196, 42, 42),
+                "PV_DIM" => Color32::from_rgb(18, 138, 66),
+                "PV_TABLE" => Color32::from_rgb(48, 92, 152),
+                "PV_TEXT" => Color32::from_rgb(30, 40, 56),
+                "PV_LINING" => Color32::from_rgb(168, 36, 148),
+                "PV_WELD" => Color32::from_rgb(198, 108, 16),
+                _ => Color32::from_rgb(60, 72, 86),
+            }
+        }
+    };
+
+    for ent in &sheet.entities {
+        match ent {
+            Entity2D::Line {
+                layer,
+                x1,
+                y1,
+                x2,
+                y2,
+            } => {
+                let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
+                    1.35
+                } else {
+                    0.9
+                };
+                painter.line_segment(
+                    [to_screen(*x1, *y1), to_screen(*x2, *y2)],
+                    Stroke::new(width, layer_color(layer)),
+                );
+            }
+            Entity2D::Circle {
+                layer,
+                cx,
+                cy,
+                radius,
+            } => {
+                let r_px = (*radius as f32) * px_per_mm;
+                if r_px >= 0.6 {
+                    painter.circle_stroke(
+                        to_screen(*cx, *cy),
+                        r_px,
+                        Stroke::new(1.1, layer_color(layer)),
+                    );
+                }
+            }
+            Entity2D::Arc {
+                layer,
+                cx,
+                cy,
+                radius,
+                start_angle_deg,
+                end_angle_deg,
+            } => {
+                let mut span = end_angle_deg - start_angle_deg;
+                if span <= 0.0 {
+                    span += 360.0;
+                }
+                let segs = ((span / 8.0).ceil() as usize).clamp(6, 48);
+                let mut pts = Vec::with_capacity(segs + 1);
+                for i in 0..=segs {
+                    let ang = (start_angle_deg + span * (i as f64 / segs as f64)).to_radians();
+                    pts.push(to_screen(cx + radius * ang.cos(), cy + radius * ang.sin()));
+                }
+                painter.add(egui::Shape::line(pts, Stroke::new(1.1, layer_color(layer))));
+            }
+            Entity2D::Polyline {
+                layer,
+                points,
+                closed,
+            } => {
+                if points.len() >= 2 {
+                    let mut pts: Vec<egui::Pos2> =
+                        points.iter().map(|(x, y)| to_screen(*x, *y)).collect();
+                    if *closed
+                        && let Some(&first) = pts.first()
+                    {
+                        pts.push(first);
+                    }
+                    painter.add(egui::Shape::line(pts, Stroke::new(1.1, layer_color(layer))));
+                }
+            }
+            Entity2D::Text {
+                layer,
+                x,
+                y,
+                height,
+                align,
+                content,
+                ..
+            } => {
+                let font_px = ((*height as f32) * px_per_mm * 1.15).clamp(5.0, 26.0);
+                if font_px >= 5.5 {
+                    let anchor = match align {
+                        TextAlign::Left => egui::Align2::LEFT_BOTTOM,
+                        TextAlign::Center => egui::Align2::CENTER_BOTTOM,
+                        TextAlign::Right => egui::Align2::RIGHT_BOTTOM,
+                    };
+                    painter.text(
+                        to_screen(*x, *y),
+                        anchor,
+                        content,
+                        egui::FontId::proportional(font_px),
+                        layer_color(layer),
+                    );
+                }
+            }
+        }
     }
 }

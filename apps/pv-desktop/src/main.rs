@@ -151,6 +151,28 @@ impl HuyangPvApp {
         });
     }
 
+    pub fn open_project_file_io_dialog(&mut self) {
+        let tag = self
+            .engine
+            .current()
+            .map(|t| t.doc.meta.equipment_tag.clone())
+            .unwrap_or_else(|| "vessel".to_string());
+        self.project_dialog = Some(ProjectDialog::ProjectFileIo {
+            save_path: format!("projects/{tag}.pvdoc"),
+            load_path: format!("projects/{tag}.pvdoc"),
+            scanned_files: crate::project_dialogs::scan_local_pvdoc_files(),
+        });
+    }
+
+    pub fn open_dxf_preview_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::Drawing2DPreview {
+            opts: pv_engine::DxfExportOptions::default(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            dark_cad_bg: true,
+        });
+    }
+
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
     #[allow(deprecated)]
     fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
@@ -457,6 +479,8 @@ impl HuyangPvApp {
             "capp.open_dialog" => self.open_capp_dialog(),
             "calc.strength_report" => self.open_strength_calc_dialog(),
             "export.config_dialog" => self.open_export_config_dialog(),
+            "export.dxf_preview" => self.open_dxf_preview_dialog(),
+            "file.save" | "file.open" => self.open_project_file_io_dialog(),
             _ => {}
         }
     }

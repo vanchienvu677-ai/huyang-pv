@@ -59,6 +59,10 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                         ui.close();
                     }
                     ui.separator();
+                    if ui.button("保存 / 打开本地项目 (.pvdoc)...").clicked() {
+                        app.open_project_file_io_dialog();
+                        ui.close();
+                    }
                     if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
                         if let Some(tab) = app.engine.current()
                             && let Ok(s) = serde_json::to_string(&tab.doc)
@@ -866,6 +870,9 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 path: format!("output/{tag}.stp"),
                 options: pv_engine::StepExportOptions::default(),
             });
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D图预览", false, None).clicked() {
+            app.open_dxf_preview_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, None).clicked() {
             let tag = app
