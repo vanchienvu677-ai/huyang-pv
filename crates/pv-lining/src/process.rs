@@ -496,7 +496,6 @@ impl LiningProcessEngine {
         let Some(spec) = Self::build_spec(lining) else {
             return;
         };
-        let mut step_no = itp_steps.len() as u32 + 1;
 
         let vent_criteria = if lining.requires_vent_holes() {
             "压缩空气吹扫，保证通气小孔 100% 畅通且无金属毛刺焊渣堵塞".to_string()
@@ -587,7 +586,9 @@ impl LiningProcessEngine {
             ),
         ];
 
-        for (step_name, quality_level, standard_code, acceptance_criteria) in entries {
+        for (step_no, (step_name, quality_level, standard_code, acceptance_criteria)) in
+            (itp_steps.len() as u32 + 1..).zip(entries.into_iter())
+        {
             itp_steps.push(ItpStep {
                 step_no,
                 step_name,
@@ -595,7 +596,6 @@ impl LiningProcessEngine {
                 standard_code,
                 acceptance_criteria,
             });
-            step_no += 1;
         }
     }
 }

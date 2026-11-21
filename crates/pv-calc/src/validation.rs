@@ -206,8 +206,8 @@ impl DocumentValidator {
                     MainComponentKind::FlatCover {
                         outer_diameter_mm,
                         thickness_mm,
-                    } => {
-                        if doc.meta.design_pressure_a_mpa > 0.0 {
+                    }
+                        if doc.meta.design_pressure_a_mpa > 0.0 => {
                             // GB/T 150.3 第 7 章保守估算（按螺栓盲板 K=0.30，默认许用应力 150 MPa 提示）
                             let est_min = outer_diameter_mm
                                 * ((0.30 * doc.meta.design_pressure_a_mpa) / 150.0).sqrt()
@@ -223,7 +223,6 @@ impl DocumentValidator {
                                 });
                             }
                         }
-                    }
                     _ => {}
                 }
 
