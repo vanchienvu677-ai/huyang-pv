@@ -587,7 +587,7 @@ impl LiningProcessEngine {
         ];
 
         for (step_no, (step_name, quality_level, standard_code, acceptance_criteria)) in
-            (itp_steps.len() as u32 + 1..).zip(entries.into_iter())
+            (itp_steps.len() as u32 + 1..).zip(entries)
         {
             itp_steps.push(ItpStep {
                 step_no,
