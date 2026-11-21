@@ -1920,6 +1920,7 @@ name = "pv-engine"
 version = "0.1.0"
 dependencies = [
  "pv-calc",
+ "pv-fab-quote",
  "pv-geom",
  "pv-kernel",
  "pv-lining",
@@ -1928,6 +1929,22 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pv-fab-quote"
+version = "0.1.0"
+dependencies = [
+ "pv-calc",
+ "pv-geom",
+ "pv-kernel",
+ "pv-lining",
+ "pv-model",
+ "pv-standards",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

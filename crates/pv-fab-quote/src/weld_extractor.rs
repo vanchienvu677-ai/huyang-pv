@@ -1,0 +1,534 @@
+//! 压力容器焊缝自动推导提取器（A/B/C/D/E 类及换热器管头胀焊）
+//!
+//! 严格遵循设计文档 1.3.1 自动推导规则：
+//! - A 类纵缝：筒节按钢板定尺有效宽度分段并计算纵缝条数；大直径封头拼缝；球壳瓜瓣纵环缝
+//! - B 类环缝：主构件链相邻承压件交界面中径周长 + 筒节内部分段环缝
+//! - C 类焊缝：平盖、管板、设备法兰与筒体的对接/角接环缝周长
+//! - D 类焊缝：接管外径与父壳体相贯周长（`π * do`），带补强圈时叠加内外两圈角焊缝
+//! - E 类及管头焊缝：鞍座、耳座、加强圈角焊缝，以及换热管束管头焊缝（直接读取 `EvaluatedScene.instanced_batches` 的真实管数）
+
+use crate::error::FabQuoteError;
+use crate::groove::GrooveType;
+use crate::material::{MaterialGroup, parse_material};
+use pv_kernel::EvaluatedScene;
+use pv_model::{AttachmentKind, MainComponentKind, PvDocument, TubeBundleKind};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+
+/// GB/T 150.1 焊接接头类别
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum WeldClass {
+    /// A 类：圆筒纵向接头、球壳/封头拼缝
+    ClassA,
+    /// B 类：壳体环向接头、封头与筒体/锥壳连接环缝
+    ClassB,
+    /// C 类：平盖、管板、设备法兰与壳体连接接头
+    ClassC,
+    /// D 类：接管、人孔、补强圈与壳体连接接头
+    ClassD,
+    /// E 类：非受压件（鞍座、耳座、加强圈等）与受压件连接角焊缝
+    ClassE,
+    /// 换热管与管板连接焊缝（强度焊/密封焊）
+    TubeToTubesheet,
+}
+
+impl WeldClass {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ClassA => "A类纵缝",
+            Self::ClassB => "B类环缝",
+            Self::ClassC => "C类法兰/管板缝",
+            Self::ClassD => "D类接管/补强圈缝",
+            Self::ClassE => "E类非受压附件缝",
+            Self::TubeToTubesheet => "管头与管板焊缝",
+        }
+    }
+}
+
+/// 焊接方法分类
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum WeldProcess {
+    /// 焊条电弧焊
+    Smaw,
+    /// 钨极氩弧焊
+    Gtaw,
+    /// 实芯焊丝气保焊
+    Gmaw,
+    /// 药芯焊丝气保焊
+    Fcaw,
+    /// 埋弧焊
+    Saw,
+}
+
+impl WeldProcess {
+    /// 英文标准代号
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Smaw => "SMAW",
+            Self::Gtaw => "GTAW",
+            Self::Gmaw => "GMAW",
+            Self::Fcaw => "FCAW",
+            Self::Saw => "SAW",
+        }
+    }
+}
+
+/// 单条焊缝提取记录
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WeldSeamRecord {
+    pub id: String,
+    pub name: String,
+    pub weld_class: WeldClass,
+    pub material: String,
+    pub material_group: MaterialGroup,
+    pub thickness_mm: f64,
+    pub length_mm: f64,
+    pub groove_type: GrooveType,
+    pub primary_process: WeldProcess,
+    /// 是否采用 GTAW 打底（不锈钢与重要受压对接缝默认开启）
+    pub uses_gtaw_root: bool,
+    /// 是否需要背面充氩保护（不锈钢单面焊打底）
+    pub requires_back_purge: bool,
+}
+
+/// 焊缝提取配置参数（钢板定尺宽度/长度，用于推导筒节分段与 A/B 类焊缝条数）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WeldExtractionConfig {
+    /// 钢板定尺有效幅宽（mm，如 2000.0；未指定时默认 2000.0）
+    pub plate_effective_width_mm: f64,
+    /// 钢板最大定尺长度（mm，如 6000.0；展开周长超过该值拆分为多条 A 类纵缝）
+    pub plate_max_length_mm: f64,
+    /// 封头整板压制最大直径上限（mm，超过此直径计 1 条 A 类拼缝）
+    pub head_single_plate_max_di_mm: f64,
+}
+
+impl Default for WeldExtractionConfig {
+    fn default() -> Self {
+        Self {
+            plate_effective_width_mm: 2000.0,
+            plate_max_length_mm: 6000.0,
+            head_single_plate_max_di_mm: 2800.0,
+        }
+    }
+}
+
+/// 焊缝自动推导引擎
+pub struct WeldExtractor;
+
+impl WeldExtractor {
+    /// 从 `PvDocument` 与 `EvaluatedScene` 自动推导全部 A/B/C/D/E 类及管头焊缝清单
+    pub fn extract(
+        doc: &PvDocument,
+        scene: &EvaluatedScene,
+        config: &WeldExtractionConfig,
+    ) -> Result<Vec<WeldSeamRecord>, FabQuoteError> {
+        if config.plate_effective_width_mm <= 0.0 || config.plate_max_length_mm <= 0.0 {
+            return Err(FabQuoteError::InvalidParameter(
+                "钢板定尺宽/长度必须大于 0".to_string(),
+            ));
+        }
+
+        let mut seams = Vec::new();
+        let mut seq = 1_u32;
+
+        for ap in &doc.assemblies {
+            let chain = &ap.main_chain;
+            for (idx, mc) in chain.iter().enumerate() {
+                let mat_cls = parse_material(&mc.material, None).unwrap_or(
+                    crate::material::MaterialClassification {
+                        normalized_grade: mc.material.clone(),
+                        group: MaterialGroup::CarbonSteel,
+                        weld_metal_density_kg_m3: mc.density_kg_m3.max(7850.0),
+                    },
+                );
+                if mat_cls.group == MaterialGroup::NonWeldable {
+                    continue;
+                }
+
+                // 1. 构件本体 A 类纵缝与分段 B 类环缝
+                match &mc.kind {
+                    MainComponentKind::Cylinder {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        length_mm,
+                    } => {
+                        let courses = ((*length_mm / config.plate_effective_width_mm).ceil() as u32)
+                            .max(1);
+                        let unfold_len = PI * (*inner_diameter_mm + *thickness_mm);
+                        let long_seams_per_course =
+                            ((unfold_len / config.plate_max_length_mm).ceil() as u32).max(1);
+                        let total_long_len = (*length_mm) * f64::from(long_seams_per_course);
+
+                        seams.push(make_butt_seam(
+                            &mut seq,
+                            format!("{} A类纵缝({}节×{}纵)", mc.name, courses, long_seams_per_course),
+                            WeldClass::ClassA,
+                            &mat_cls.normalized_grade,
+                            mat_cls.group.clone(),
+                            *thickness_mm,
+                            total_long_len,
+                        ));
+
+                        // 筒节内部分段 B 类环缝
+                        if courses > 1 {
+                            let internal_circ_len = unfold_len * f64::from(courses - 1);
+                            seams.push(make_butt_seam(
+                                &mut seq,
+                                format!("{} 分段B类环缝({}条)", mc.name, courses - 1),
+                                WeldClass::ClassB,
+                                &mat_cls.normalized_grade,
+                                mat_cls.group.clone(),
+                                *thickness_mm,
+                                internal_circ_len,
+                            ));
+                        }
+                    }
+                    MainComponentKind::Cone {
+                        d1_mm,
+                        d2_mm,
+                        thickness_mm,
+                        length_mm,
+                    } => {
+                        let r_diff = (*d1_mm - *d2_mm).abs() * 0.5;
+                        let slant = (length_mm * length_mm + r_diff * r_diff).sqrt();
+                        seams.push(make_butt_seam(
+                            &mut seq,
+                            format!("{} A类母线纵缝", mc.name),
+                            WeldClass::ClassA,
+                            &mat_cls.normalized_grade,
+                            mat_cls.group.clone(),
+                            *thickness_mm,
+                            slant,
+                        ));
+                    }
+                    MainComponentKind::EllipticalHead {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        ..
+                    } => {
+                        if *inner_diameter_mm > config.head_single_plate_max_di_mm {
+                            // 拼板封头 A 类拼缝近似为 1.15 * Di
+                            seams.push(make_butt_seam(
+                                &mut seq,
+                                format!("{} A类拼板焊缝", mc.name),
+                                WeldClass::ClassA,
+                                &mat_cls.normalized_grade,
+                                mat_cls.group.clone(),
+                                *thickness_mm,
+                                *inner_diameter_mm * 1.15,
+                            ));
+                        }
+                    }
+                    MainComponentKind::SphereShell {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        petal_bands,
+                    } => {
+                        let bands = (*petal_bands).max(2);
+                        let circ = PI * (*inner_diameter_mm + *thickness_mm);
+                        // 近似瓜瓣纬缝 + 经缝总长
+                        let total_len = circ * f64::from(bands) + circ * 2.0;
+                        seams.push(make_butt_seam(
+                            &mut seq,
+                            format!("{} 球壳瓜瓣A类拼缝({}带)", mc.name, bands),
+                            WeldClass::ClassA,
+                            &mat_cls.normalized_grade,
+                            mat_cls.group.clone(),
+                            *thickness_mm,
+                            total_len,
+                        ));
+                    }
+                    _ => {}
+                }
+
+                // 2. 主构件链相邻交界面的 B 类 / C 类环缝
+                if idx + 1 < chain.len() {
+                    let next = &chain[idx + 1];
+                    let next_cls = parse_material(&next.material, None).ok();
+                    let next_weldable = next_cls
+                        .as_ref()
+                        .is_none_or(|c| c.group != MaterialGroup::NonWeldable);
+
+                    if next_weldable {
+                        let is_c_class = matches!(
+                            mc.kind,
+                            MainComponentKind::EquipmentFlange { .. }
+                                | MainComponentKind::Tubesheet { .. }
+                                | MainComponentKind::FlatCover { .. }
+                        ) || matches!(
+                            next.kind,
+                            MainComponentKind::EquipmentFlange { .. }
+                                | MainComponentKind::Tubesheet { .. }
+                                | MainComponentKind::FlatCover { .. }
+                        );
+                        let dia = mc.kind.end_diameter_mm().min(next.kind.end_diameter_mm());
+                        let thk = main_wall_thickness_mm(&mc.kind)
+                            .min(main_wall_thickness_mm(&next.kind))
+                            .max(6.0);
+                        let circ = PI * (dia + thk);
+                        if circ > 1.0 {
+                            let wclass = if is_c_class {
+                                WeldClass::ClassC
+                            } else {
+                                WeldClass::ClassB
+                            };
+                            seams.push(make_butt_seam(
+                                &mut seq,
+                                format!("{}-{} 环缝", mc.name, next.name),
+                                wclass,
+                                &mat_cls.normalized_grade,
+                                mat_cls.group.clone(),
+                                thk,
+                                circ,
+                            ));
+                        }
+                    }
+                }
+
+                // 3. 附属件 D 类、E 类及管头焊缝
+                let parent_di = mc.kind.end_diameter_mm();
+                let parent_thk = main_wall_thickness_mm(&mc.kind);
+                for att in &mc.attachments {
+                    let att_cls = parse_material(&att.material, None).unwrap_or(
+                        crate::material::MaterialClassification {
+                            normalized_grade: att.material.clone(),
+                            group: MaterialGroup::CarbonSteel,
+                            weld_metal_density_kg_m3: att.density_kg_m3.max(7850.0),
+                        },
+                    );
+                    match &att.kind {
+                        AttachmentKind::Nozzle {
+                            dn_mm,
+                            wall_thickness_mm,
+                            has_repad,
+                            ..
+                        } => {
+                            let pipe_od = dn_mm + 2.0 * wall_thickness_mm;
+                            let noz_circ = PI * pipe_od;
+                            let is_ss = att_cls.group == MaterialGroup::StainlessSteel
+                                || att_cls.group.is_clad();
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("接管 {} D类主焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade.clone(),
+                                material_group: att_cls.group.clone(),
+                                thickness_mm: (*wall_thickness_mm).max(parent_thk * 0.7),
+                                length_mm: noz_circ,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: if is_ss {
+                                    WeldProcess::Gtaw
+                                } else {
+                                    WeldProcess::Smaw
+                                },
+                                uses_gtaw_root: true,
+                                requires_back_purge: is_ss,
+                            });
+                            seq += 1;
+
+                            if *has_repad {
+                                // 补强圈内外两圈角焊缝（内圈 π·do + 外圈 π·(1.55·do)）
+                                let repad_len = PI * pipe_od + PI * (pipe_od * 1.55);
+                                seams.push(WeldSeamRecord {
+                                    id: format!("W-{seq:03}"),
+                                    name: format!("接管 {} 补强圈内外角焊缝", att.name),
+                                    weld_class: WeldClass::ClassD,
+                                    material: att_cls.normalized_grade,
+                                    material_group: att_cls.group,
+                                    thickness_mm: parent_thk.min(16.0),
+                                    length_mm: repad_len,
+                                    groove_type: GrooveType::FilletSingle,
+                                    primary_process: WeldProcess::Smaw,
+                                    uses_gtaw_root: false,
+                                    requires_back_purge: false,
+                                });
+                                seq += 1;
+                            }
+                        }
+                        AttachmentKind::Saddle {
+                            wrap_angle_deg,
+                            width_mm,
+                            ..
+                        } => {
+                            // 垫板周圈 + 腹板筋板角焊缝估算
+                            let arc_len =
+                                (parent_di * 0.5) * wrap_angle_deg.to_radians();
+                            let weld_len = 2.0 * (arc_len + *width_mm) + arc_len * 2.0;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 垫板及腹板E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 10.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::SupportLug { count, .. } => {
+                            // 单个耳座底板与双筋板焊缝约 1200mm
+                            let weld_len = f64::from(*count) * 1200.0;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} E类支座角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 10.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::StiffeningRing { thickness_mm, .. } => {
+                            let ring_circ = PI * (parent_di + 2.0 * parent_thk);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} E类双面角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: *thickness_mm,
+                                length_mm: ring_circ,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::TubeBundle {
+                            bundle_kind,
+                            tube_od_mm,
+                            ..
+                        } => {
+                            // 直接读取 M1.3 生成的 InstancedTubeBatch.instances.len() 真实直管腿数
+                            let leg_count = scene
+                                .instanced_batches
+                                .iter()
+                                .find(|b| b.node_id == att.id)
+                                .map(|b| b.instances.len())
+                                .unwrap_or(0);
+                            if leg_count > 0 {
+                                // 固定管板：每根管双端焊（×2）；U形管：每根管腿单端焊于管板（×1）
+                                let ends_per_leg = match bundle_kind {
+                                    TubeBundleKind::FixedTubesheet => 2.0,
+                                    TubeBundleKind::UTube => 1.0,
+                                };
+                                let total_tube_weld_len =
+                                    (leg_count as f64) * ends_per_leg * PI * *tube_od_mm;
+                                seams.push(WeldSeamRecord {
+                                    id: format!("W-{seq:03}"),
+                                    name: format!(
+                                        "{} 管头焊缝({}腿×{:.0}端)",
+                                        att.name, leg_count, ends_per_leg
+                                    ),
+                                    weld_class: WeldClass::TubeToTubesheet,
+                                    material: att_cls.normalized_grade,
+                                    material_group: att_cls.group,
+                                    thickness_mm: 3.0,
+                                    length_mm: total_tube_weld_len,
+                                    groove_type: GrooveType::FilletSingle,
+                                    primary_process: WeldProcess::Gtaw,
+                                    uses_gtaw_root: true,
+                                    requires_back_purge: false,
+                                });
+                                seq += 1;
+                            }
+                        }
+                        AttachmentKind::SphereColumns {
+                            count,
+                            column_od_mm,
+                            ..
+                        } => {
+                            let weld_len = f64::from(*count) * PI * *column_od_mm;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支柱E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 14.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(seams)
+    }
+}
+
+fn make_butt_seam(
+    seq: &mut u32,
+    name: String,
+    weld_class: WeldClass,
+    material: &str,
+    material_group: MaterialGroup,
+    thickness_mm: f64,
+    length_mm: f64,
+) -> WeldSeamRecord {
+    let id = format!("W-{:03}", *seq);
+    *seq += 1;
+    let groove_type = if thickness_mm <= 6.0 {
+        GrooveType::SquareI
+    } else if thickness_mm <= 24.0 {
+        GrooveType::SingleV
+    } else if thickness_mm <= 50.0 {
+        GrooveType::DoubleX
+    } else {
+        GrooveType::DoubleU
+    };
+    let is_ss_or_clad =
+        material_group == MaterialGroup::StainlessSteel || material_group.is_clad();
+    let primary_process = if thickness_mm >= 10.0 && matches!(weld_class, WeldClass::ClassA | WeldClass::ClassB) {
+        WeldProcess::Saw
+    } else {
+        WeldProcess::Smaw
+    };
+    WeldSeamRecord {
+        id,
+        name,
+        weld_class,
+        material: material.to_string(),
+        material_group,
+        thickness_mm,
+        length_mm,
+        groove_type,
+        primary_process,
+        uses_gtaw_root: is_ss_or_clad || thickness_mm >= 12.0,
+        requires_back_purge: material_group == MaterialGroup::StainlessSteel,
+    }
+}
+
+fn main_wall_thickness_mm(kind: &MainComponentKind) -> f64 {
+    match kind {
+        MainComponentKind::Cylinder { thickness_mm, .. }
+        | MainComponentKind::EllipticalHead { thickness_mm, .. }
+        | MainComponentKind::Cone { thickness_mm, .. }
+        | MainComponentKind::Gasket { thickness_mm, .. }
+        | MainComponentKind::Tubesheet { thickness_mm, .. }
+        | MainComponentKind::SphereShell { thickness_mm, .. }
+        | MainComponentKind::FlatCover { thickness_mm, .. }
+        | MainComponentKind::Skirt { thickness_mm, .. } => *thickness_mm,
+        MainComponentKind::EquipmentFlange { height_mm, .. } => (*height_mm * 0.25).clamp(12.0, 40.0),
+    }
+}

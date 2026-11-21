@@ -159,6 +159,20 @@ impl HuyangPvApp {
                 }
                 self.active_dialog = Some(ActiveDialog::ClashReport);
             }
+            "quote.compute" => {
+                self.inspector_tab = InspectorTab::LiningQuote;
+                self.engine.dispatch(EngineCommand::ComputeQuote {
+                    profile_override: None,
+                });
+            }
+            "quote.update_profile" => {
+                self.inspector_tab = InspectorTab::LiningQuote;
+                self.engine.status_message =
+                    "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
+            }
+            "quote.inspect_welds" => {
+                self.engine.dispatch(EngineCommand::InspectWeldSummary);
+            }
             _ => {}
         }
     }
@@ -236,17 +250,35 @@ impl eframe::App for HuyangPvApp {
                             .size(11.5)
                             .color(theme::TEXT_PRIMARY),
                     );
+                    let mut trigger_quote = false;
                     if let Some(tab) = self.engine.current() {
                         let s = &tab.scene.summary;
+                        let quote_label = if let Some(q) = &tab.quote_cache {
+                            let total_cny = q.columns.col14_display_cents();
+                            if q.missing_tbd_fields.is_empty() {
+                                format!("14列含税总价: ¥{total_cny:.2}")
+                            } else {
+                                format!(
+                                    "14列含税总价: ¥{total_cny:.2} ({}项TBD)",
+                                    q.missing_tbd_fields.len()
+                                )
+                            }
+                        } else {
+                            format!("湖阳含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
+                        };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("核算报价")
+                                .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
+                                .clicked()
+                            {
+                                trigger_quote = true;
+                            }
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "湖阳含税估价: ¥{:.1}万",
-                                    s.estimated_quote_cny / 10_000.0
-                                ))
-                                .size(11.5)
-                                .strong()
-                                .color(theme::ACCENT_DARK),
+                                egui::RichText::new(quote_label)
+                                    .size(11.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
                             );
                             ui.separator();
                             ui.label(
@@ -266,6 +298,11 @@ impl eframe::App for HuyangPvApp {
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                             );
+                        });
+                    }
+                    if trigger_quote {
+                        self.engine.dispatch(EngineCommand::ComputeQuote {
+                            profile_override: None,
                         });
                     }
                 });

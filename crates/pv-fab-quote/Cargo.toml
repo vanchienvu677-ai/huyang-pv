@@ -1,0 +1,21 @@
+[package]
+name = "pv-fab-quote"
+description = "L3 湖阳工业压力容器焊材定额（GB/T 985）与 14 列报价核算引擎"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pv-geom = { workspace = true }
+pv-standards = { workspace = true }
+pv-model = { workspace = true }
+pv-lining = { workspace = true }
+pv-kernel = { workspace = true }
+pv-calc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = { workspace = true }

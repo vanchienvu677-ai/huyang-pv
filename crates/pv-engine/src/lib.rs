@@ -11,6 +11,7 @@ use pv_calc::{
     build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
     liquid_level_for_document,
 };
+use pv_fab_quote::{FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
@@ -221,13 +222,25 @@ pub enum EngineCommand {
     },
     /// 一键随机高亮区分配色（GHPV V1.7 自动设置颜色）
     AutoAssignColors,
+    /// 计算湖阳 14 列报价与焊材定额并写入文档报价缓存
+    ComputeQuote {
+        /// 可选临时覆写报价单价配置表（为空时使用文档当前配置表）
+        profile_override: Option<PricingProfile>,
+    },
+    /// 更新文档当前生效的湖阳报价与焊材定额配置表
+    UpdatePricingProfile {
+        /// 新的厂内价格与焊材定额配置表
+        profile: PricingProfile,
+    },
+    /// 检查并摘要汇报当前设备的 A/B/C/D/E 类焊缝总长与焊材消耗
+    InspectWeldSummary,
     /// 撤销
     Undo,
     /// 重做
     Redo,
 }
 
-/// 单个打开的文档会话（文档 + 缓存 3D 场景 + 视口状态 + 独立 Undo/Redo 栈）
+/// 单个打开的文档会话（文档 + 缓存 3D 场景 + 报价缓存 + 视口状态 + 独立 Undo/Redo 栈）
 #[derive(Debug, Clone)]
 pub struct DocumentTab {
     /// 核心设备文档
@@ -238,6 +251,10 @@ pub struct DocumentTab {
     pub viewport: ViewportState,
     /// 当前选中节点 ID（树 ↔ 3D ↔ 右栏三向联动真源）
     pub selected_node: Option<NodeId>,
+    /// 湖阳报价与焊材定额配置表（厂内单价默认 None+TBD，由用户或配置文件注入）
+    pub pricing_profile: PricingProfile,
+    /// 最近一次 14 列报价核算缓存（模型变更后自动失效，避免展示过期报价）
+    pub quote_cache: Option<Arc<QuoteReport>>,
     /// 撤销栈
     undo_stack: Vec<PvDocument>,
     /// 重做栈
@@ -267,14 +284,28 @@ impl DocumentTab {
             scene,
             viewport,
             selected_node: first_node,
+            pricing_profile: PricingProfile::default(),
+            quote_cache: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
     }
 
-    /// 重新求值几何与重量统计
+    /// 重新求值几何与重量统计（同时令旧报价缓存失效）
     pub fn rebuild_scene(&mut self) {
         self.scene = Arc::new(evaluate_document(&self.doc));
+        self.quote_cache = None;
+    }
+
+    /// 按当前或覆写的报价配置表重算湖阳 14 列报价并刷新 `quote_cache`
+    pub fn recompute_quote(
+        &mut self,
+        profile_override: Option<&PricingProfile>,
+    ) -> Result<Arc<QuoteReport>, FabQuoteError> {
+        let profile = profile_override.unwrap_or(&self.pricing_profile);
+        let report = Arc::new(QuoteEngine::evaluate(&self.doc, &self.scene, profile)?);
+        self.quote_cache = Some(Arc::clone(&report));
+        Ok(report)
     }
 
     /// 记录撤销点
@@ -515,6 +546,27 @@ impl PvEngine {
                 category: "检验",
                 shortcut: "",
                 description: "检查管口与鞍座硬碰撞及安全净距告警",
+            },
+            RegisteredCommand {
+                id: "quote.compute",
+                title: "报价：核算湖阳 14 列设备报价与焊材定额",
+                category: "内衬/报价",
+                shortcut: "",
+                description: "提取 BOM、焊缝与 NDT/PWHT 指标，核算 14 列报价并刷新状态栏",
+            },
+            RegisteredCommand {
+                id: "quote.update_profile",
+                title: "报价：更新厂内单价与焊材定额配置表",
+                category: "内衬/报价",
+                shortcut: "",
+                description: "更新 PricingProfile（支持 JSON 导入厂内单价与熔敷定额）",
+            },
+            RegisteredCommand {
+                id: "quote.inspect_welds",
+                title: "焊接：检视 A/B/C/D/E 类焊缝总长与焊材定额",
+                category: "内衬/报价",
+                shortcut: "",
+                description: "按 GB/T 150.4 分类汇总整机焊缝总长、焊材消耗与燃弧工时",
             },
         ]
     }
@@ -938,6 +990,75 @@ impl PvEngine {
                     }
                     tab.rebuild_scene();
                     self.status_message = "已一键自动配色全部构件".to_string();
+                }
+            }
+            EngineCommand::ComputeQuote { profile_override } => {
+                if let Some(tab) = self.current_mut() {
+                    match tab.recompute_quote(profile_override.as_ref()) {
+                        Ok(report) => {
+                            let total_cny = report.columns.col14_display_cents();
+                            let tbd_cnt = report.missing_tbd_fields.len();
+                            let seam_cnt = report.welds.seams.len();
+                            let weld_m = report.welds.total_weld_length_m;
+                            self.status_message = if tbd_cnt > 0 {
+                                format!(
+                                    "报价核算完成：含税总价 ¥{total_cny:.2}（{tbd_cnt} 项厂内单价/定额待录入 TBD）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m"
+                                )
+                            } else {
+                                format!(
+                                    "报价核算完成：含税总价 ¥{total_cny:.2}（成本 ¥{:.2}）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m",
+                                    report.columns.col12_total_cost
+                                )
+                            };
+                        }
+                        Err(err) => {
+                            self.status_message = format!("报价核算失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::UpdatePricingProfile { profile } => {
+                if let Some(tab) = self.current_mut() {
+                    let name = profile.profile_name.clone();
+                    tab.pricing_profile = profile;
+                    tab.quote_cache = None;
+                    self.status_message = format!("已更新报价配置表「{name}」，请重新核算报价");
+                }
+            }
+            EngineCommand::InspectWeldSummary => {
+                if let Some(tab) = self.current() {
+                    match WeldConsumableEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile) {
+                        Ok(summary) => {
+                            let mut len_a = 0.0;
+                            let mut len_b = 0.0;
+                            let mut len_c = 0.0;
+                            let mut len_d = 0.0;
+                            let mut len_e = 0.0;
+                            let mut len_tube = 0.0;
+                            for s in &summary.seams {
+                                let m = s.length_mm / 1000.0;
+                                match s.weld_class {
+                                    pv_fab_quote::WeldClass::ClassA => len_a += m,
+                                    pv_fab_quote::WeldClass::ClassB => len_b += m,
+                                    pv_fab_quote::WeldClass::ClassC => len_c += m,
+                                    pv_fab_quote::WeldClass::ClassD => len_d += m,
+                                    pv_fab_quote::WeldClass::ClassE => len_e += m,
+                                    pv_fab_quote::WeldClass::TubeToTubesheet => len_tube += m,
+                                }
+                            }
+                            let total_consumable_kg = summary.carbon_consumable_kg
+                                + summary.stainless_consumable_kg
+                                + summary.transition_consumable_kg;
+                            self.status_message = format!(
+                                "焊缝汇总：共 {} 条，总长 {:.2} m（A:{len_a:.1}m B:{len_b:.1}m C:{len_c:.1}m D:{len_d:.1}m E:{len_e:.1}m 管头:{len_tube:.1}m）| 焊材 {total_consumable_kg:.1} kg",
+                                summary.seams.len(),
+                                summary.total_weld_length_m,
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("焊缝汇总失败：{err}");
+                        }
+                    }
                 }
             }
             EngineCommand::Undo => {

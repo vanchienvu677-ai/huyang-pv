@@ -1,0 +1,568 @@
+//! 湖阳工业 14 列报价总引擎与审计汇总校验
+//!
+//! 严格审计不变量：
+//! - `col12_total_cost == sum(col01..col11)`
+//! - `tax_excluded_total == col12_total_cost + col13_profit`
+//! - `col14_tax_inclusive_total == (col12_total_cost + col13_profit) * (1 + vat_rate)`
+//! - 展示层按分（0.01 元）圆整并记录分位差额 `cent_rounding_diff_cny`
+
+use crate::bom::{BomBuilder, BomSummary};
+use crate::consumable::{ConsumableCalculator, WeldConsumableSummary};
+use crate::error::FabQuoteError;
+use crate::ndt_pwht::{NdtPwhtEngine, NdtPwhtReport};
+use crate::pricing::PricingProfile;
+use crate::weld_extractor::{WeldExtractionConfig, WeldExtractor};
+use pv_calc::{
+    MediumHazardGroup, MediumPhase, Tsg21Classifier, evaluate_document_lining_area,
+};
+use pv_kernel::EvaluatedScene;
+use pv_model::{LiningKind, PvDocument};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// 湖阳 14 列报价金额汇总表（单位：元 CNY）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Quote14Columns {
+    /// 第 1 列：主材费
+    pub col01_main_material: f64,
+    /// 第 2 列：外购标准件及附件费
+    pub col02_standard_parts: f64,
+    /// 第 3 列：湖阳特种防腐内衬费
+    pub col03_lining_cost: f64,
+    /// 第 4 列：焊材与保护气费
+    pub col04_welding_consumables: f64,
+    /// 第 5 列：冷作与机加工费
+    pub col05_cold_machining: f64,
+    /// 第 6 列：焊接人工费
+    pub col06_welding_labor: f64,
+    /// 第 7 列：无损检测与检验试验费
+    pub col07_ndt_inspection: f64,
+    /// 第 8 列：焊后热处理（PWHT）费
+    pub col08_pwht: f64,
+    /// 第 9 列：表面处理与涂装费
+    pub col09_surface_coating: f64,
+    /// 第 10 列：包装与运输吊装费
+    pub col10_packing_transport: f64,
+    /// 第 11 列：设计、监检与管理费
+    pub col11_design_mgmt: f64,
+    /// 第 12 列：制造成本小计（不含税）= sum(col01..col11)
+    pub col12_total_cost: f64,
+    /// 第 13 列：预期利润
+    pub col13_profit: f64,
+    /// 第 14 列：含税总报价（含增值税）= (col12 + col13) * (1 + vat_rate)
+    pub col14_tax_inclusive_total: f64,
+
+    // --- 审计与衍生指标 ---
+    /// 不含税总报价 = col12 + col13
+    pub tax_excluded_total: f64,
+    /// 增值税额 = tax_excluded_total * vat_rate
+    pub vat_amount: f64,
+    /// 采用的增值税率
+    pub vat_rate: f64,
+    /// 单吨制造成本（元/吨）
+    pub unit_cost_cny_per_ton: f64,
+    /// 分位圆整差额：`round_cent(col12) - sum(round_cent(col01..col11))`
+    pub cent_rounding_diff_cny: f64,
+}
+
+impl Quote14Columns {
+    /// 校验原始浮点精度下 14 列核心会计恒等式
+    #[must_use]
+    pub fn audit_invariants_ok(&self) -> bool {
+        let sum_1_11 = self.col01_main_material
+            + self.col02_standard_parts
+            + self.col03_lining_cost
+            + self.col04_welding_consumables
+            + self.col05_cold_machining
+            + self.col06_welding_labor
+            + self.col07_ndt_inspection
+            + self.col08_pwht
+            + self.col09_surface_coating
+            + self.col10_packing_transport
+            + self.col11_design_mgmt;
+        let expected_14 = (self.col12_total_cost + self.col13_profit) * (1.0 + self.vat_rate);
+        (self.col12_total_cost - sum_1_11).abs() < 1e-6
+            && (self.col14_tax_inclusive_total - expected_14).abs() < 1e-6
+    }
+
+    /// 返回按分（0.01 元）圆整后的展示版含税总价
+    #[must_use]
+    pub fn col14_display_cents(&self) -> f64 {
+        round_cent(self.col14_tax_inclusive_total)
+    }
+}
+
+/// 完整 14 列报价与焊材定额审计报告
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QuoteReport {
+    pub equipment_tag: String,
+    pub equipment_name: String,
+    pub profile_name: String,
+    pub tsg21_category: String,
+    pub requires_gov_inspection: bool,
+    pub lining_net_area_m2: f64,
+    pub lining_gross_area_m2: f64,
+    pub oversize_transport: bool,
+    pub bom: BomSummary,
+    pub welds: WeldConsumableSummary,
+    pub ndt_pwht: NdtPwhtReport,
+    pub columns: Quote14Columns,
+    pub missing_tbd_fields: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// 按分（0.01 元）四舍五入
+#[must_use]
+pub fn round_cent(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn lining_price_key(kind: LiningKind) -> Option<&'static str> {
+    match kind {
+        LiningKind::None => None,
+        LiningKind::Ptfe => Some("PTFE"),
+        LiningKind::Pfa => Some("PFA"),
+        LiningKind::Fep => Some("FEP"),
+        LiningKind::Po => Some("PO"),
+        LiningKind::PpPe => Some("PP/PE"),
+        LiningKind::Rubber => Some("Rubber"),
+        LiningKind::ButylRubber => Some("ButylRubber"),
+        LiningKind::GlassFlake => Some("GlassFlake"),
+    }
+}
+
+/// 湖阳 14 列报价总计算引擎
+pub struct Quote14Engine;
+
+impl Quote14Engine {
+    /// 执行整机 BOM 归集、焊缝提取、焊材定额、NDT/PWHT 判定与 14 列报价核算
+    pub fn evaluate(
+        doc: &PvDocument,
+        scene: &EvaluatedScene,
+        profile: &PricingProfile,
+    ) -> Result<QuoteReport, FabQuoteError> {
+        if !profile.vat_rate.is_finite() || profile.vat_rate < 0.0 {
+            return Err(FabQuoteError::InvalidParameter(format!(
+                "增值税率非法: {}",
+                profile.vat_rate
+            )));
+        }
+
+        let mut warnings = Vec::new();
+        let missing_tbd_fields: Vec<String> = profile
+            .missing_tbd_fields()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        // 1. 标准化 BOM 聚合（含 pv-standards 官标溯源与内衬加长螺栓）
+        let bom = BomBuilder::build(doc, scene, profile.saddle_use_solid_weight_override)?;
+        warnings.extend(bom.warnings.iter().cloned());
+
+        // 2. 自动提取 A/B/C/D/E 类及管头焊缝并计算焊材消耗
+        let seams = WeldExtractor::extract(doc, scene, &WeldExtractionConfig::default())?;
+        let welds = ConsumableCalculator::calculate(&seams, profile)?;
+        warnings.extend(welds.warnings.iter().cloned());
+
+        // 3. TSG 21 划类（常规第二组介质，若介质含剧毒/易爆关键字切第一组）
+        let med_l = doc.meta.medium.to_lowercase();
+        let hazard = if med_l.contains("液氨")
+            || med_l.contains("氯")
+            || med_l.contains("h2s")
+            || med_l.contains("氢")
+        {
+            MediumHazardGroup::Group1ToxicOrExplosive
+        } else {
+            MediumHazardGroup::Group2General
+        };
+        let tsg21 = Tsg21Classifier::classify_document(
+            doc,
+            doc.meta.design_pressure_a_mpa,
+            hazard,
+            MediumPhase::GasOrLiquefiedGas,
+        );
+
+        // 4. 湖阳特种内衬面积核算
+        let lining_summary = evaluate_document_lining_area(doc);
+        let lining_net_area_m2 = if doc.lining.kind == LiningKind::None {
+            0.0
+        } else {
+            lining_summary.total_net_area_m2
+        };
+        let lining_gross_area_m2 = if doc.lining.kind == LiningKind::None {
+            0.0
+        } else {
+            lining_summary.total_gross_area_m2
+        };
+
+        // 5. NDT 与 PWHT 核算（遵守玻璃鳞片免负压试验红线）
+        let ndt_pwht = NdtPwhtEngine::evaluate(
+            doc,
+            &tsg21,
+            &seams,
+            bom.total_net_weight_kg,
+            lining_net_area_m2,
+            profile,
+        );
+        warnings.extend(ndt_pwht.warnings.iter().cloned());
+
+        // --- 逐列核算湖阳 14 列报价 ---
+
+        // 第 1 列：主材费 = Σ(各材质净重 / 利用率 * 材质单价)
+        let util = match profile.material_utilization_ratio {
+            Some(u) if u > 0.0 && u <= 1.0 => u,
+            Some(u) => {
+                return Err(FabQuoteError::InvalidParameter(format!(
+                    "材料利用率必须在 (0, 1] 之间: {u}"
+                )));
+            }
+            None => 1.0,
+        };
+        let col01_main_material = (bom.carbon_steel_weight_kg / util)
+            * profile.carbon_steel_price_cny_per_kg.unwrap_or(0.0).max(0.0)
+            + (bom.stainless_steel_weight_kg / util)
+                * profile
+                    .stainless_steel_price_cny_per_kg
+                    .unwrap_or(0.0)
+                    .max(0.0)
+            + (bom.clad_plate_weight_kg / util)
+                * profile.clad_plate_price_cny_per_kg.unwrap_or(0.0).max(0.0);
+
+        // 第 2 列：外购标准件及附件费
+        let col02_standard_parts = bom.standard_parts_weight_kg
+            * profile
+                .standard_part_price_cny_per_kg
+                .unwrap_or(0.0)
+                .max(0.0)
+            + f64::from(bom.total_bolts) * profile.bolt_set_price_cny_each.unwrap_or(0.0).max(0.0);
+
+        // 第 3 列：特种防腐内衬费（按 PricingProfile 配置单价表，不硬编码编造）
+        let col03_lining_cost = if let Some(key) = lining_price_key(doc.lining.kind) {
+            let unit_price = profile
+                .lining_price_cny_per_m2
+                .get(key)
+                .copied()
+                .unwrap_or(0.0)
+                .max(0.0);
+            if !profile.lining_price_cny_per_m2.contains_key(key) {
+                warnings.push(format!(
+                    "当前设备配置内衬「{key}」，但 PricingProfile.lining_price_cny_per_m2 未录入该体系单价 (TBD)"
+                ));
+            }
+            let surcharge = profile
+                .lining_nozzle_surcharge_factor
+                .unwrap_or(1.0)
+                .max(1.0);
+            lining_gross_area_m2 * unit_price * surcharge
+        } else {
+            0.0
+        };
+
+        // 第 4 列：焊材与保护气费
+        let col04_welding_consumables = welds.carbon_consumable_kg
+            * profile
+                .carbon_weld_consumable_cny_per_kg
+                .unwrap_or(0.0)
+                .max(0.0)
+            + welds.stainless_consumable_kg
+                * profile
+                    .stainless_weld_consumable_cny_per_kg
+                    .unwrap_or(0.0)
+                    .max(0.0)
+            + welds.transition_consumable_kg
+                * profile
+                    .transition_weld_consumable_cny_per_kg
+                    .unwrap_or(0.0)
+                    .max(0.0)
+            + welds.saw_flux_kg * profile.saw_flux_cny_per_kg.unwrap_or(0.0).max(0.0)
+            + welds.shielding_gas_cylinders
+                * profile
+                    .shielding_gas_cny_per_cylinder
+                    .unwrap_or(0.0)
+                    .max(0.0);
+
+        // 第 5 列：冷作与机加工费（吨冷作加工费 + 管板钻孔费）
+        let total_tons = bom.total_net_weight_kg / 1000.0;
+        let col05_cold_machining = total_tons * profile.cold_work_cny_per_ton.unwrap_or(0.0).max(0.0)
+            + f64::from(bom.total_tubesheet_holes)
+                * profile.tubesheet_drill_cny_per_hole.unwrap_or(0.0).max(0.0);
+
+        // 第 6 列：焊接人工费（燃弧工时 / 暂载率 × 焊工工时费率）
+        let duty = match profile.welding_duty_cycle {
+            Some(d) if d > 0.0 && d <= 1.0 => d,
+            Some(d) => {
+                return Err(FabQuoteError::InvalidParameter(format!(
+                    "焊接暂载率必须在 (0, 1] 之间: {d}"
+                )));
+            }
+            None => 1.0,
+        };
+        let col06_welding_labor = (welds.total_arc_hours / duty)
+            * profile.welding_labor_cny_per_hr.unwrap_or(0.0).max(0.0);
+
+        // 第 7 列：无损检测与检验试验费
+        let col07_ndt_inspection = ndt_pwht.ndt_total_cny;
+
+        // 第 8 列：焊后热处理（PWHT）费
+        let col08_pwht = ndt_pwht.pwht_total_cny;
+
+        // 第 9 列：表面处理与涂装费（碳钢外表面油漆 + 不锈钢酸洗钝化，不与第 3 列内衬内表面重复计费）
+        let col09_surface_coating = bom.carbon_outer_area_m2
+            * profile.carbon_paint_cny_per_m2.unwrap_or(0.0).max(0.0)
+            + bom.stainless_surface_area_m2
+                * profile
+                    .stainless_pickling_cny_per_m2
+                    .unwrap_or(0.0)
+                    .max(0.0);
+
+        // 第 10 列：包装与运输吊装费（基于 total_aabb 判定公路超限：宽 > 2550mm 或 高 > 4000mm 或 长 > 18100mm）
+        let oversize_transport = if scene.total_aabb.is_valid() {
+            let dx = f64::from(scene.total_aabb.max[0] - scene.total_aabb.min[0]);
+            let dy = f64::from(scene.total_aabb.max[1] - scene.total_aabb.min[1]);
+            let dz = f64::from(scene.total_aabb.max[2] - scene.total_aabb.min[2]);
+            let mut dims = [dx, dy, dz];
+            dims.sort_by(f64::total_cmp);
+            // 最小外廓（宽）> 2550mm 或 中间外廓 > 3500mm 或 最大长 > 18100mm
+            dims[0] > 2550.0 || dims[1] > 3500.0 || dims[2] > 18_100.0
+        } else {
+            false
+        };
+        let ship_tons = (bom.total_net_weight_kg + lining_summary.lining_weight_kg) / 1000.0;
+        let oversize_factor = if oversize_transport {
+            profile.oversize_transport_factor.unwrap_or(1.0).max(1.0)
+        } else {
+            1.0
+        };
+        let col10_packing_transport = profile.packing_lifting_base_cny.unwrap_or(0.0).max(0.0)
+            + ship_tons
+                * profile.transport_distance_km.unwrap_or(0.0).max(0.0)
+                * profile.transport_cny_per_ton_km.unwrap_or(0.0).max(0.0)
+                * oversize_factor;
+
+        // 第 11 列：设计、监检与管理费
+        let direct_cost_1_10 = col01_main_material
+            + col02_standard_parts
+            + col03_lining_cost
+            + col04_welding_consumables
+            + col05_cold_machining
+            + col06_welding_labor
+            + col07_ndt_inspection
+            + col08_pwht
+            + col09_surface_coating
+            + col10_packing_transport;
+        let gov_fee = if tsg21.requires_gov_inspection {
+            profile.gov_inspection_cny.unwrap_or(0.0).max(0.0)
+        } else {
+            0.0
+        };
+        let col11_design_mgmt = profile.design_engineering_cny.unwrap_or(0.0).max(0.0)
+            + gov_fee
+            + direct_cost_1_10 * profile.overhead_rate.unwrap_or(0.0).max(0.0);
+
+        // 第 12 列：制造成本小计（不含税）
+        let col12_total_cost = direct_cost_1_10 + col11_design_mgmt;
+
+        // 第 13 列：预期利润
+        let col13_profit = col12_total_cost * profile.profit_rate.unwrap_or(0.0).max(0.0);
+
+        // 第 14 列：含税总报价
+        let tax_excluded_total = col12_total_cost + col13_profit;
+        let vat_amount = tax_excluded_total * profile.vat_rate;
+        let col14_tax_inclusive_total = tax_excluded_total * (1.0 + profile.vat_rate);
+
+        let unit_cost_cny_per_ton = if total_tons > 1e-6 {
+            col12_total_cost / total_tons
+        } else {
+            0.0
+        };
+
+        let sum_rounded_1_11 = round_cent(col01_main_material)
+            + round_cent(col02_standard_parts)
+            + round_cent(col03_lining_cost)
+            + round_cent(col04_welding_consumables)
+            + round_cent(col05_cold_machining)
+            + round_cent(col06_welding_labor)
+            + round_cent(col07_ndt_inspection)
+            + round_cent(col08_pwht)
+            + round_cent(col09_surface_coating)
+            + round_cent(col10_packing_transport)
+            + round_cent(col11_design_mgmt);
+        let cent_rounding_diff_cny = round_cent(round_cent(col12_total_cost) - sum_rounded_1_11);
+
+        let columns = Quote14Columns {
+            col01_main_material,
+            col02_standard_parts,
+            col03_lining_cost,
+            col04_welding_consumables,
+            col05_cold_machining,
+            col06_welding_labor,
+            col07_ndt_inspection,
+            col08_pwht,
+            col09_surface_coating,
+            col10_packing_transport,
+            col11_design_mgmt,
+            col12_total_cost,
+            col13_profit,
+            col14_tax_inclusive_total,
+            tax_excluded_total,
+            vat_amount,
+            vat_rate: profile.vat_rate,
+            unit_cost_cny_per_ton,
+            cent_rounding_diff_cny,
+        };
+
+        Ok(QuoteReport {
+            equipment_tag: doc.meta.equipment_tag.clone(),
+            equipment_name: doc.meta.equipment_name.clone(),
+            profile_name: profile.profile_name.clone(),
+            tsg21_category: tsg21.category_name,
+            requires_gov_inspection: tsg21.requires_gov_inspection,
+            lining_net_area_m2,
+            lining_gross_area_m2,
+            oversize_transport,
+            bom,
+            welds,
+            ndt_pwht,
+            columns,
+            missing_tbd_fields,
+            warnings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pricing::{GrooveTemplateProfile, SingleProcessQuota, WeldProcessQuotaTable};
+    use pv_kernel::evaluate_document;
+    use pv_model::{LiningSpec, presets};
+
+    /// 构造单元测试专用报价夹具（仅用于单元测试验证会计恒等式与分支逻辑，非厂内真实定额）
+    fn test_fixture_profile() -> PricingProfile {
+        let mut lining_prices = std::collections::BTreeMap::new();
+        lining_prices.insert("PTFE".to_string(), 400.0);
+        lining_prices.insert("GlassFlake".to_string(), 200.0);
+
+        PricingProfile {
+            profile_name: "单元测试夹具表".to_string(),
+            carbon_steel_price_cny_per_kg: Some(6.5),
+            stainless_steel_price_cny_per_kg: Some(18.0),
+            clad_plate_price_cny_per_kg: Some(14.0),
+            material_utilization_ratio: Some(0.85),
+            standard_part_price_cny_per_kg: Some(15.0),
+            bolt_set_price_cny_each: Some(25.0),
+            lining_price_cny_per_m2: lining_prices,
+            lining_nozzle_surcharge_factor: Some(1.1),
+            carbon_weld_consumable_cny_per_kg: Some(12.0),
+            stainless_weld_consumable_cny_per_kg: Some(45.0),
+            transition_weld_consumable_cny_per_kg: Some(60.0),
+            saw_flux_cny_per_kg: Some(8.0),
+            shielding_gas_cny_per_cylinder: Some(180.0),
+            cold_work_cny_per_ton: Some(4000.0),
+            tubesheet_drill_cny_per_hole: Some(18.0),
+            welding_labor_cny_per_hr: Some(85.0),
+            welding_duty_cycle: Some(0.45),
+            rt_film_cny_each: Some(45.0),
+            pt_mt_cny_per_m: Some(30.0),
+            pressure_test_base_cny: Some(1800.0),
+            spark_test_cny_per_m2: Some(15.0),
+            vacuum_test_cny: Some(3200.0),
+            pwht_cny_per_ton: Some(900.0),
+            pwht_min_furnace_cny: Some(4500.0),
+            carbon_paint_cny_per_m2: Some(55.0),
+            stainless_pickling_cny_per_m2: Some(40.0),
+            transport_distance_km: Some(300.0),
+            transport_cny_per_ton_km: Some(0.8),
+            oversize_transport_factor: Some(1.3),
+            packing_lifting_base_cny: Some(1500.0),
+            design_engineering_cny: Some(3000.0),
+            gov_inspection_cny: Some(2800.0),
+            overhead_rate: Some(0.12),
+            profit_rate: Some(0.10),
+            vat_rate: 0.13,
+            saddle_use_solid_weight_override: false,
+            weld_quotas: WeldProcessQuotaTable {
+                smaw: SingleProcessQuota {
+                    deposition_efficiency: Some(0.60),
+                    deposition_rate_kg_per_hr: Some(1.4),
+                    flux_to_wire_ratio: None,
+                    gas_flow_l_per_min: None,
+                    gas_extra_factor: None,
+                },
+                gtaw: SingleProcessQuota {
+                    deposition_efficiency: Some(0.92),
+                    deposition_rate_kg_per_hr: Some(0.8),
+                    flux_to_wire_ratio: None,
+                    gas_flow_l_per_min: Some(12.0),
+                    gas_extra_factor: Some(1.15),
+                },
+                gmaw: SingleProcessQuota::default(),
+                fcaw: SingleProcessQuota::default(),
+                saw: SingleProcessQuota {
+                    deposition_efficiency: Some(0.95),
+                    deposition_rate_kg_per_hr: Some(4.5),
+                    flux_to_wire_ratio: Some(1.2),
+                    gas_flow_l_per_min: None,
+                    gas_extra_factor: None,
+                },
+                gtaw_root_height_mm: Some(3.0),
+                clad_transition_thickness_mm: Some(2.0),
+                back_purge_gas_l_per_m: Some(25.0),
+                cylinder_gas_volume_l: Some(6000.0),
+            },
+            groove_profile: GrooveTemplateProfile {
+                root_gap_mm: Some(2.0),
+                root_face_mm: Some(2.0),
+                v_groove_angle_deg: Some(60.0),
+                u_groove_angle_deg: Some(20.0),
+                u_root_radius_mm: Some(6.0),
+                cap_height_mm: Some(2.0),
+                cap_extra_width_per_side_mm: Some(1.5),
+                fillet_convexity_factor: Some(1.05),
+            },
+        }
+    }
+
+    #[test]
+    fn quote14_audit_invariants_hold_on_3e_128_with_instanced_tubes() -> Result<(), FabQuoteError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(report.columns.audit_invariants_ok());
+        assert!(report.columns.col01_main_material > 0.0);
+        assert!(report.columns.col04_welding_consumables > 0.0);
+        assert!(report.columns.col14_tax_inclusive_total > report.columns.col12_total_cost);
+        // 管头焊缝必须成功读取 InstancedTubeBatch.instances.len()
+        assert!(report
+            .welds
+            .seams
+            .iter()
+            .any(|s| s.weld_class == crate::weld_extractor::WeldClass::TubeToTubesheet));
+        Ok(())
+    }
+
+    #[test]
+    fn glass_flake_vessel_exempts_vacuum_test_fee_and_keeps_vent_hole_false()
+    -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.lining = LiningSpec {
+            kind: LiningKind::GlassFlake,
+            thickness_mm: 2.5,
+            spark_test_kv: 10.0,
+            vent_hole: false,
+            extend_bolts: false,
+        };
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(!doc.lining.vent_hole);
+        assert!(!report.ndt_pwht.requires_vacuum_test);
+        assert_eq!(report.ndt_pwht.vacuum_test_fee_cny, 0.0);
+        assert!(report.ndt_pwht.requires_spark_test);
+        assert!(report.columns.audit_invariants_ok());
+        Ok(())
+    }
+}

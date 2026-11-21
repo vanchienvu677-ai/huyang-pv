@@ -318,6 +318,9 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "快速报价", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
+            app.engine.dispatch(EngineCommand::ComputeQuote {
+                profile_override: None,
+            });
         }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "容器划类", false, None).clicked() {
             if let Some(tab) = app.engine.current() {
@@ -590,6 +593,9 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "湖阳报价单", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
+            app.engine.dispatch(EngineCommand::ComputeQuote {
+                profile_override: None,
+            });
         }
         if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, Some("P2")).clicked() {
             app.engine.status_message = "规则驱动 CAPP 工艺过程卡排期在 Phase 2".to_string();
