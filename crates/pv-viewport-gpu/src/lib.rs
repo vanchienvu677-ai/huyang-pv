@@ -93,6 +93,7 @@ pub struct GpuCadResources {
     bg_pipeline: wgpu::RenderPipeline,
     solid_opaque_pipeline: wgpu::RenderPipeline,
     solid_alpha_pipeline: wgpu::RenderPipeline,
+    hidden_depth_pipeline: wgpu::RenderPipeline,
     instanced_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
@@ -261,10 +262,27 @@ impl GpuCadResources {
             ],
         };
 
-        let solid_opaque_pipeline =
-            create_solid_pipeline(device, &shader, &cad_layout, mesh_vbuf_layout.clone(), false);
-        let solid_alpha_pipeline =
-            create_solid_pipeline(device, &shader, &cad_layout, mesh_vbuf_layout.clone(), true);
+        let solid_opaque_pipeline = create_solid_pipeline(
+            device,
+            &shader,
+            &cad_layout,
+            mesh_vbuf_layout.clone(),
+            SolidPassKind::Opaque,
+        );
+        let solid_alpha_pipeline = create_solid_pipeline(
+            device,
+            &shader,
+            &cad_layout,
+            mesh_vbuf_layout.clone(),
+            SolidPassKind::Alpha,
+        );
+        let hidden_depth_pipeline = create_solid_pipeline(
+            device,
+            &shader,
+            &cad_layout,
+            mesh_vbuf_layout.clone(),
+            SolidPassKind::HiddenDepthOnly,
+        );
 
         let instanced_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("instanced_pipeline"),
@@ -375,6 +393,7 @@ impl GpuCadResources {
             bg_pipeline,
             solid_opaque_pipeline,
             solid_alpha_pipeline,
+            hidden_depth_pipeline,
             instanced_pipeline,
             edge_pipeline,
             blit_pipeline,
@@ -679,10 +698,14 @@ impl GpuCadResources {
             queue.write_buffer(&batch.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
         }
 
+        let draw_hidden_line = vp_state.display_mode == DisplayMode::HiddenLine;
         let draw_wireframe_only = vp_state.display_mode == DisplayMode::Wireframe;
         let draw_edges = matches!(
             vp_state.display_mode,
-            DisplayMode::ShadedWithEdges | DisplayMode::Wireframe | DisplayMode::XrayShell
+            DisplayMode::ShadedWithEdges
+                | DisplayMode::Wireframe
+                | DisplayMode::HiddenLine
+                | DisplayMode::XrayShell
         );
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -718,7 +741,18 @@ impl GpuCadResources {
         pass.draw(0..3, 0..1);
         draw_calls += 1;
 
-        if !draw_wireframe_only {
+        if draw_hidden_line {
+            // 消隐线框模式：先向深度缓冲写入全部不透明实体深度，再由 Pass 5 过滤被遮挡背面轮廓线
+            pass.set_pipeline(&self.hidden_depth_pipeline);
+            pass.set_bind_group(0, &self.frame_bg, &[]);
+            for part in &self.cached_parts {
+                pass.set_bind_group(1, &part.part_bg, &[]);
+                pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.index_count, 0, 0..1);
+                draw_calls += 1;
+            }
+        } else if !draw_wireframe_only {
             // Pass 2: GPU Instancing 万管阵列（每批次单次 DrawCall，支持 2 万+ 换热管 60fps 抽芯）
             pass.set_pipeline(&self.instanced_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
@@ -833,19 +867,49 @@ impl egui_wgpu::CallbackTrait for CadViewportCallback {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SolidPassKind {
+    Opaque,
+    Alpha,
+    HiddenDepthOnly,
+}
+
 fn create_solid_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     vbuf_layout: wgpu::VertexBufferLayout<'_>,
-    transparent: bool,
+    kind: SolidPassKind,
 ) -> wgpu::RenderPipeline {
+    let (label, blend, write_mask, depth_write, bias) = match kind {
+        SolidPassKind::Opaque => (
+            "solid_opaque_pipeline",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::ColorWrites::ALL,
+            true,
+            wgpu::DepthBiasState::default(),
+        ),
+        SolidPassKind::Alpha => (
+            "solid_alpha_pipeline",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::ColorWrites::ALL,
+            false,
+            wgpu::DepthBiasState::default(),
+        ),
+        SolidPassKind::HiddenDepthOnly => (
+            "hidden_depth_pipeline",
+            None,
+            wgpu::ColorWrites::empty(),
+            true,
+            wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.5,
+                clamp: 0.0,
+            },
+        ),
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(if transparent {
-            "solid_alpha_pipeline"
-        } else {
-            "solid_opaque_pipeline"
-        }),
+        label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
@@ -859,8 +923,8 @@ fn create_solid_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: OFFSCREEN_COLOR_FORMAT,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
+                blend,
+                write_mask,
             })],
         }),
         primitive: wgpu::PrimitiveState {
@@ -870,10 +934,10 @@ fn create_solid_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: OFFSCREEN_DEPTH_FORMAT,
-            depth_write_enabled: Some(!transparent),
+            depth_write_enabled: Some(depth_write),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
+            bias,
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,

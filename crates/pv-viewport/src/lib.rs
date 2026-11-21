@@ -56,8 +56,10 @@ pub enum DisplayMode {
     ShadedWithEdges,
     /// 纯实体着色
     Shaded,
-    /// 线框模式
+    /// 线框模式（显示全部内部结构线）
     Wireframe,
+    /// 投影消隐线框模式（被实体遮挡的背面轮廓线不可见，对齐手册 §3.5）
+    HiddenLine,
     /// 壳体一键半透明（透视内部管束/内件）
     XrayShell,
 }
@@ -405,8 +407,12 @@ pub struct ViewportState {
     pub show_nozzle_labels: bool,
     /// 是否显示整机重心坐标球
     pub show_cg_marker: bool,
-    /// 是否显示装配起始原点坐标轴
+    /// 是否显示左下角固定三轴坐标指示器
     pub show_origin_axis: bool,
+    /// 是否显示 3D 空间贯穿三轴基准线与起始原点标记（对齐高惠手册第 8 页）
+    pub show_world_axes: bool,
+    /// 管口位号标注样式：`false` 为高惠 V2.1 无框黑体大字，`true` 为胶囊标牌
+    pub nozzle_label_pill: bool,
     /// 是否处于两点表面测量模式
     pub measure_mode: bool,
     /// 待定测量起点
@@ -432,6 +438,8 @@ impl Default for ViewportState {
             show_nozzle_labels: true,
             show_cg_marker: false,
             show_origin_axis: true,
+            show_world_axes: true,
+            nozzle_label_pill: false,
             measure_mode: false,
             pending_measure_start: None,
             measurements: Vec::new(),

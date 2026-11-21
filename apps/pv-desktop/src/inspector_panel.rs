@@ -31,7 +31,7 @@ impl InspectorTab {
 
 /// 渲染右侧模型数据面板
 pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 顶部标题栏
+    // 顶部标题栏（含一键收起按钮）
     Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(10, 6))
@@ -43,33 +43,53 @@ pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                         .strong()
                         .color(theme::TEXT_PRIMARY),
                 );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×").size(13.0).color(theme::TEXT_MUTED),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("收起属性栏")
+                        .clicked()
+                    {
+                        app.show_inspector_panel = false;
+                    }
+                });
             });
         });
 
     // 1. 当前选择构件头区（颜色拾取 + Alpha 透明度滑杆 + 外观刷，对齐 GHPV View & V2.1）
     show_selection_header(app, ui);
 
-    // 2. 四联页签切换条
+    // 2. 四联页签切换条（对齐 GHPV View 洁白底 + 2px 蓝色下划线风格）
     Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .inner_margin(Margin::symmetric(6, 4))
+        .fill(theme::SURFACE_WHITE)
+        .inner_margin(Margin::symmetric(8, 3))
         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 for (tab, label) in InspectorTab::ALL {
                     let active = app.inspector_tab == tab;
-                    if ui
-                        .selectable_label(
-                            active,
-                            RichText::new(label).size(11.5).color(if active {
-                                theme::ACCENT_DARK
-                            } else {
-                                theme::TEXT_SECONDARY
-                            }),
-                        )
-                        .clicked()
-                    {
+                    let txt = if active {
+                        RichText::new(label).size(11.8).strong().color(theme::ACCENT_BLUE)
+                    } else {
+                        RichText::new(label).size(11.8).color(theme::TEXT_SECONDARY)
+                    };
+                    let resp = ui.add(egui::Button::new(txt).frame(false));
+                    if active {
+                        let r = resp.rect;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(r.left(), r.bottom() + 2.0),
+                                egui::pos2(r.right(), r.bottom() + 2.0),
+                            ],
+                            Stroke::new(2.0, theme::ACCENT_BLUE),
+                        );
+                    }
+                    if resp.clicked() {
                         app.inspector_tab = tab;
                     }
                 }
@@ -271,43 +291,123 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.label(
-        RichText::new("整机工程参数（对齐 GHPV View）")
-            .size(11.5)
-            .strong()
-            .color(theme::TEXT_PRIMARY),
-    );
+    let mut open_tech_spec = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("整机工程参数（可直接修改）")
+                .size(11.5)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("完整特性表...").clicked() {
+                open_tech_spec = true;
+            }
+        });
+    });
     ui.add_space(4.0);
 
-    let m = &tab.doc.meta;
-    let s = &tab.scene.summary;
+    let mut meta = tab.doc.meta.clone();
+    let mut meta_changed = false;
+    let s = tab.scene.summary.clone();
     Grid::new("ghpv_doc_meta_grid")
         .num_columns(2)
         .striped(true)
-        .spacing([12.0, 4.0])
-        .min_col_width(110.0)
+        .spacing([10.0, 4.0])
+        .min_col_width(105.0)
         .show(ui, |ui| {
-            prop_row(ui, "设备位号", &m.equipment_tag);
-            prop_row(ui, "设备名称", &m.equipment_name);
-            prop_row(ui, "建设单位", &m.client);
-            prop_row(ui, "设计规范", &m.design_code);
-            prop_row(ui, "设计寿命", &format!("{} 年", m.design_life_years));
-            prop_row(
-                ui,
-                "壳/管设计压力",
-                &format!("{:.2} / {:.2} MPa", m.design_pressure_a_mpa, m.design_pressure_b_mpa),
-            );
-            prop_row(
-                ui,
-                "壳/管设计温度",
-                &format!("{:.0} / {:.0} ℃", m.design_temp_a_c, m.design_temp_b_c),
-            );
-            prop_row(
-                ui,
-                "腐蚀裕量",
-                &format!("{:.1} / {:.1} mm", m.corr_allow_a_mm, m.corr_allow_b_mm),
-            );
-            prop_row(ui, "工作介质", &m.medium);
+            ui.label(RichText::new("设备位号").size(12.0).color(theme::TEXT_SECONDARY));
+            if ui
+                .add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(145.0))
+                .changed()
+            {
+                meta_changed = true;
+            }
+            ui.end_row();
+
+            ui.label(RichText::new("设备名称").size(12.0).color(theme::TEXT_SECONDARY));
+            if ui
+                .add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(145.0))
+                .changed()
+            {
+                meta_changed = true;
+            }
+            ui.end_row();
+
+            ui.label(RichText::new("建设单位").size(12.0).color(theme::TEXT_SECONDARY));
+            if ui
+                .add(egui::TextEdit::singleline(&mut meta.client).desired_width(145.0))
+                .changed()
+            {
+                meta_changed = true;
+            }
+            ui.end_row();
+
+            prop_row(ui, "设计规范", &meta.design_code);
+
+            ui.label(RichText::new("壳/管压力(MPa)").size(12.0).color(theme::TEXT_SECONDARY));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::DragValue::new(&mut meta.design_pressure_a_mpa).range(-0.1..=40.0).speed(0.05))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+                ui.label("/");
+                if ui
+                    .add(egui::DragValue::new(&mut meta.design_pressure_b_mpa).range(-0.1..=40.0).speed(0.05))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("壳/管温度(℃)").size(12.0).color(theme::TEXT_SECONDARY));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::DragValue::new(&mut meta.design_temp_a_c).range(-196.0..=650.0).speed(2.0))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+                ui.label("/");
+                if ui
+                    .add(egui::DragValue::new(&mut meta.design_temp_b_c).range(-196.0..=650.0).speed(2.0))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("腐蚀裕量(mm)").size(12.0).color(theme::TEXT_SECONDARY));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::DragValue::new(&mut meta.corr_allow_a_mm).range(0.0..=12.0).speed(0.5))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+                ui.label("/");
+                if ui
+                    .add(egui::DragValue::new(&mut meta.corr_allow_b_mm).range(0.0..=12.0).speed(0.5))
+                    .changed()
+                {
+                    meta_changed = true;
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new("工作介质").size(12.0).color(theme::TEXT_SECONDARY));
+            if ui
+                .add(egui::TextEdit::singleline(&mut meta.medium).desired_width(145.0))
+                .changed()
+            {
+                meta_changed = true;
+            }
+            ui.end_row();
+
             prop_row(ui, "金属总净重", &format!("{:.1} kg", s.dry_weight_kg));
             prop_row(ui, "操作总重", &format!("{:.1} kg", s.operating_weight_kg));
             prop_row(ui, "充水试压重", &format!("{:.1} kg", s.hydro_test_weight_kg));
@@ -322,8 +422,13 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
             );
         });
 
+    if meta_changed {
+        app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+    }
     if open_edit {
         app.open_edit_dialog_for_selected();
+    } else if open_tech_spec {
+        app.open_tech_spec_dialog();
     }
 }
 
@@ -400,20 +505,35 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
         app.engine.dispatch(EngineCommand::UpdateLining { lining });
     }
 
+    let cached_quote = app.engine.current().and_then(|t| t.quote_cache.clone());
+    let mut trigger_quote = false;
+
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.label(
-        RichText::new("湖阳 14 列快速联动报价（随三维模型实时重算）")
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(if cached_quote.is_some() {
+                "湖阳 14 列精确联动报价"
+            } else {
+                "湖阳快速参考估价（未核算14列）"
+            })
             .size(12.0)
             .strong()
-            .color(theme::TEXT_PRIMARY),
-    );
+            .color(if cached_quote.is_some() {
+                theme::ACCENT_DARK
+            } else {
+                theme::TEXT_PRIMARY
+            }),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("核算14列").clicked() {
+                trigger_quote = true;
+            }
+        });
+    });
     ui.add_space(4.0);
 
-    let steel_cost = (s.dry_weight_kg / 0.85) * 6.8;
-    let lining_cost = s.total_inner_area_m2 * orig.kind.default_price_cny_m2();
-    let paint_cost = s.total_outer_area_m2 * 50.0;
     Grid::new("quote_summary_grid")
         .num_columns(2)
         .striped(true)
@@ -424,25 +544,51 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
             prop_row(ui, "内衬总面积", &format!("{:.2} m²", s.total_inner_area_m2));
             prop_row(ui, "内衬估算重", &format!("{:.1} kg", s.lining_weight_kg));
             prop_row(ui, "外壁涂装面积", &format!("{:.2} m²", s.total_outer_area_m2));
-            prop_row(ui, "M列 主材费估算", &format!("¥{steel_cost:.0}"));
-            prop_row(ui, "O列 特种防腐费", &format!("¥{lining_cost:.0}"));
-            prop_row(ui, "P列 外壁油漆费", &format!("¥{paint_cost:.0}"));
-            prop_row(
-                ui,
-                "W列 含税出厂估价",
-                &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
-            );
+            if let Some(q) = &cached_quote {
+                let c = &q.columns;
+                prop_row(ui, "01列 主材费", &format!("¥{:.2}", c.col01_main_material));
+                prop_row(ui, "03列 特种防腐费", &format!("¥{:.2}", c.col03_lining_cost));
+                prop_row(ui, "09列 表面涂装费", &format!("¥{:.2}", c.col09_surface_coating));
+                prop_row(ui, "12列 不含税成本", &format!("¥{:.2}", c.col12_total_cost));
+                prop_row(
+                    ui,
+                    "14列 含税总报价",
+                    &format!(
+                        "¥{:.2} ({:.2} 万元)",
+                        c.col14_display_cents(),
+                        c.col14_display_cents() / 10_000.0
+                    ),
+                );
+            } else {
+                let steel_cost = (s.dry_weight_kg / 0.85) * 6.8;
+                let lining_cost = s.total_inner_area_m2 * orig.kind.default_price_cny_m2();
+                let paint_cost = s.total_outer_area_m2 * 50.0;
+                prop_row(ui, "主材费参考估算", &format!("¥{steel_cost:.0}"));
+                prop_row(ui, "防腐费参考估算", &format!("¥{lining_cost:.0}"));
+                prop_row(ui, "涂装费参考估算", &format!("¥{paint_cost:.0}"));
+                prop_row(
+                    ui,
+                    "参考含税估价",
+                    &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
+                );
+            }
         });
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui.button("打开 14 列报价单 & 单价表...").clicked() {
+        if ui.button("14 列报价单 & 单价表...").clicked() {
             app.open_quote14_dialog();
         }
-        if ui.button("BOM 溯源表...").clicked() {
+        if ui.button("高惠 BOM 表...").clicked() {
             app.open_bom_dialog();
         }
     });
+
+    if trigger_quote {
+        app.engine.dispatch(EngineCommand::ComputeQuote {
+            profile_override: None,
+        });
+    }
 }
 
 /// GHPV View 智能车间制造报工面板

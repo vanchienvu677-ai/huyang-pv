@@ -46,6 +46,12 @@ pub struct HuyangPvApp {
     pub note_draft: String,
     /// 检查点名称草稿
     pub checkpoint_draft: String,
+    /// 左侧元件树面板显隐开关
+    pub show_tree_panel: bool,
+    /// 右侧属性与数据面板显隐开关
+    pub show_inspector_panel: bool,
+    /// 左侧元件树一键全部展开/收起单帧指令（对齐 GHPV View）
+    pub tree_expand_override: Option<bool>,
 }
 
 impl HuyangPvApp {
@@ -74,6 +80,9 @@ impl HuyangPvApp {
             palette_query: String::new(),
             note_draft: String::new(),
             checkpoint_draft: "报价方案V1".to_string(),
+            show_tree_panel: true,
+            show_inspector_panel: true,
+            tree_expand_override: None,
         }
     }
 
@@ -622,44 +631,57 @@ impl eframe::App for HuyangPvApp {
                 });
             });
 
-        // 3. 左侧：元件树面板（+ 加装配点、搜索计数、多级树与右键菜单）
-        egui::Panel::left("ghpv_tree_panel")
-            .resizable(true)
-            .default_size(255.0)
-            .size_range(190.0..=380.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::SURFACE_WHITE)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
-            )
-            .show(ui, |ui| {
-                show_tree_panel(self, ui);
-            });
+        // 3. 左侧：元件树面板（+ 加装配点、搜索计数、多级树与右键菜单，支持一键折叠）
+        if self.show_tree_panel {
+            egui::Panel::left("ghpv_tree_panel")
+                .resizable(true)
+                .default_size(255.0)
+                .size_range(190.0..=380.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_WHITE)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
+                )
+                .show(ui, |ui| {
+                    show_tree_panel(self, ui);
+                });
+        }
 
-        // 4. 右侧：模型数据与属性栏（头区颜色/透明度 + Property/Value + 内衬报价 + 报工 + 批注）
-        egui::Panel::right("ghpv_inspector_panel")
-            .resizable(true)
-            .default_size(305.0)
-            .size_range(240.0..=440.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::SURFACE_WHITE)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
-            )
-            .show(ui, |ui| {
-                show_inspector_panel(self, ui);
-            });
+        // 4. 右侧：模型数据与属性栏（头区颜色/透明度 + Property/Value + 内衬报价 + 报工 + 批注，支持一键折叠）
+        if self.show_inspector_panel {
+            egui::Panel::right("ghpv_inspector_panel")
+                .resizable(true)
+                .default_size(305.0)
+                .size_range(240.0..=440.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_WHITE)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
+                )
+                .show(ui, |ui| {
+                    show_inspector_panel(self, ui);
+                });
+        }
 
         // 5. 中央主区：多文档标签栏 + 原生 wgpu 3D 视口
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::SURFACE_TOP))
             .show(ui, |ui| {
-                // 5.1 多文档标签页条（1:1 复刻 GHPV V2.1 `未命名 1* | 球形储罐.ghpv | 3E-128.ghpv`）
+                // 5.1 多文档标签页条（1:1 复刻 GHPV V2.1 `未命名 1* | 球形储罐.ghpv | 3E-128.ghpv` 扁平化标签）
                 egui::Frame::new()
                     .fill(theme::SURFACE_SUBHEADER)
-                    .inner_margin(egui::Margin::symmetric(6, 3))
+                    .inner_margin(egui::Margin::symmetric(6, 2))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            if !self.show_tree_panel
+                                && ui
+                                    .small_button("» 元件树")
+                                    .on_hover_text("展开左侧元件树面板")
+                                    .clicked()
+                            {
+                                self.show_tree_panel = true;
+                            }
+
                             let mut switch_to = None;
                             let mut close_idx = None;
                             let total_tabs = self.engine.tabs.len();
@@ -668,23 +690,23 @@ impl eframe::App for HuyangPvApp {
                                 let frame_fill = if active {
                                     theme::SURFACE_WHITE
                                 } else {
-                                    egui::Color32::from_rgb(228, 235, 244)
+                                    egui::Color32::from_rgb(232, 238, 246)
                                 };
                                 let frame_stroke = if active {
-                                    egui::Stroke::new(1.0, theme::ACCENT_BLUE)
-                                } else {
                                     egui::Stroke::new(1.0, theme::BORDER_LIGHT)
+                                } else {
+                                    egui::Stroke::new(0.6, egui::Color32::from_rgb(220, 227, 236))
                                 };
-                                egui::Frame::new()
+                                let tab_resp = egui::Frame::new()
                                     .fill(frame_fill)
                                     .stroke(frame_stroke)
                                     .corner_radius(egui::CornerRadius {
-                                        nw: 4,
-                                        ne: 4,
+                                        nw: 3,
+                                        ne: 3,
                                         sw: 0,
                                         se: 0,
                                     })
-                                    .inner_margin(egui::Margin::symmetric(8, 3))
+                                    .inner_margin(egui::Margin::symmetric(9, 3))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 5.0;
@@ -720,6 +742,17 @@ impl eframe::App for HuyangPvApp {
                                             }
                                         });
                                     });
+                                // 激活标签顶部绘制 2px 蓝色高亮条（高惠 V2.1 扁平选项卡风格）
+                                if active {
+                                    let r = tab_resp.response.rect;
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(r.left() + 1.0, r.top() + 1.0),
+                                            egui::pos2(r.right() - 1.0, r.top() + 1.0),
+                                        ],
+                                        egui::Stroke::new(2.0, theme::ACCENT_BLUE),
+                                    );
+                                }
                             }
                             if ui
                                 .button(egui::RichText::new("＋").size(12.5))
@@ -733,6 +766,18 @@ impl eframe::App for HuyangPvApp {
                             }
                             if let Some(i) = close_idx {
                                 self.engine.close_tab(i);
+                            }
+
+                            if !self.show_inspector_panel {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .small_button("属性 «")
+                                        .on_hover_text("展开右侧属性与数据面板")
+                                        .clicked()
+                                    {
+                                        self.show_inspector_panel = true;
+                                    }
+                                });
                             }
                         });
                     });
@@ -778,7 +823,11 @@ impl eframe::App for HuyangPvApp {
                 if let Some(toast) = events.measure_toast {
                     self.engine.status_message = toast;
                 }
-                if let Some(sv) = events.view_cube_clicked {
+                if events.home_clicked {
+                    self.engine
+                        .apply_standard_view(pv_viewport::StandardView::Isometric);
+                    self.engine.fit_current_view();
+                } else if let Some(sv) = events.view_cube_clicked {
                     self.engine.apply_standard_view(sv);
                 }
             });

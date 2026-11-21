@@ -32,6 +32,10 @@ pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(30, 41, 59);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(71, 85, 105);
 /// 弱提示色
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(122, 136, 154);
+/// GHPV View 管口淡黄圆角标牌底色
+pub const NOZZLE_PILL_FILL: Color32 = Color32::from_rgba_premultiplied(255, 250, 214, 240);
+/// GHPV View 管口淡黄标牌边框色
+pub const NOZZLE_PILL_BORDER: Color32 = Color32::from_rgb(198, 174, 96);
 
 /// 应用 1:1 GHPV 亮色浅蓝主题并加载系统中文字体
 pub fn apply_ghpv_light_theme(ctx: &Context) {

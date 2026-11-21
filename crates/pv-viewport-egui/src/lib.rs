@@ -31,6 +31,8 @@ pub struct ViewportEvents {
     pub measure_toast: Option<String>,
     /// 用户点击了中文 ViewCube 的某一个面
     pub view_cube_clicked: Option<StandardView>,
+    /// 用户点击了 ViewCube 主页（小房子）复位按钮
+    pub home_clicked: bool,
 }
 
 /// 在 `egui::Ui` 中绘制完整 3D CAD 视口及全部叠层标注
@@ -46,14 +48,18 @@ pub fn show_cad_viewport(
     let avail = ui.available_size().max(Vec2::new(240.0, 200.0));
     let (rect, response) = ui.allocate_exact_size(avail, Sense::click_and_drag());
 
-    // 1. 排定右上角 3D 中文 ViewCube 区域，避免点击 ViewCube 时触发底图射线拾取
+    // 1. 排定右上角 3D 中文 ViewCube 与主页按钮区域，避免点击时触发底图射线拾取
     let cube_rect = Rect::from_min_size(
         pos2(rect.right() - 104.0, rect.top() + 12.0),
         Vec2::splat(88.0),
     );
+    let home_rect = Rect::from_min_size(
+        pos2(cube_rect.left() - 22.0, cube_rect.top() + 4.0),
+        Vec2::splat(20.0),
+    );
     let pointer_in_cube = response
         .hover_pos()
-        .is_some_and(|p| cube_rect.contains(p));
+        .is_some_and(|p| cube_rect.contains(p) || home_rect.contains(p));
 
     // 2. 高惠原版鼠标手势控制（左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放）
     let shift_down = ui.input(|i| i.modifiers.shift);
@@ -168,7 +174,12 @@ pub fn show_cad_viewport(
     let vp_origin = [rect.left(), rect.top()];
     let vp_size = [rect.width(), rect.height()];
 
-    // 4. 绘制 3D 管口位号浮标（1:1 复刻 GHPV V2.1 / View 的 V1/D1/C1/L1A 标牌）
+    // 3.5 绘制 3D 空间贯穿三轴基准线与起始原点标记（对齐高惠手册第 8 页 & V2.1 截图）
+    if vp_state.show_world_axes {
+        draw_world_axes_overlay(&painter, &scene, vp_state, vp_origin, vp_size, rect);
+    }
+
+    // 4. 绘制 3D 管口位号浮标（默认高惠 V2.1 无框黑字描边，可选胶囊标牌）
     if vp_state.show_nozzle_labels {
         for part in &scene.parts {
             if !part.visual.visible {
@@ -182,30 +193,41 @@ pub fn show_cad_viewport(
                     && rect.contains(pos2(sx, sy))
                 {
                     let is_sel = selected == Some(part.node_id);
-                    let galley = painter.layout_no_wrap(
-                        label.clone(),
-                        FontId::proportional(11.5),
-                        if is_sel { Color32::WHITE } else { theme::TEXT_PRIMARY },
-                    );
-                    let tag_rect = Rect::from_center_size(
-                        pos2(sx, sy),
-                        galley.size() + Vec2::new(10.0, 4.0),
-                    );
-                    let fill = if is_sel {
-                        theme::ACCENT_BLUE
+                    if vp_state.nozzle_label_pill || is_sel {
+                        let galley = painter.layout_no_wrap(
+                            label.clone(),
+                            FontId::proportional(11.5),
+                            if is_sel { Color32::WHITE } else { Color32::from_rgb(32, 38, 48) },
+                        );
+                        let tag_rect = Rect::from_center_size(
+                            pos2(sx, sy),
+                            galley.size() + Vec2::new(10.0, 4.0),
+                        );
+                        let fill = if is_sel {
+                            theme::ACCENT_BLUE
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 250, 214, 240)
+                        };
+                        let stroke = Stroke::new(
+                            1.0,
+                            if is_sel { theme::ACCENT_DARK } else { theme::NOZZLE_PILL_BORDER },
+                        );
+                        painter.rect(tag_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                        painter.galley(
+                            pos2(tag_rect.left() + 5.0, tag_rect.top() + 2.0),
+                            galley,
+                            Color32::BLACK,
+                        );
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 224)
-                    };
-                    let stroke = Stroke::new(
-                        1.0,
-                        if is_sel { theme::ACCENT_DARK } else { Color32::from_rgb(138, 154, 174) },
-                    );
-                    painter.rect(tag_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
-                    painter.galley(
-                        pos2(tag_rect.left() + 5.0, tag_rect.top() + 2.0),
-                        galley,
-                        Color32::BLACK,
-                    );
+                        // 高惠 V2.1 无框粗体位号：四向浅白描边防背景干扰 + 深黑主体字
+                        let center = pos2(sx, sy);
+                        let font = FontId::proportional(13.0);
+                        let halo = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
+                        for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                            painter.text(pos2(center.x + ox, center.y + oy), Align2::CENTER_CENTER, label, font.clone(), halo);
+                        }
+                        painter.text(center, Align2::CENTER_CENTER, label, font, Color32::from_rgb(16, 22, 30));
+                    }
                 }
             }
         }
@@ -279,17 +301,128 @@ pub fn show_cad_viewport(
         );
     }
 
-    // 8. 右上角可点击 3D 中文 ViewCube（同步主相机旋转矩阵）
+    // 8. 右上角可点击 3D 中文 ViewCube（顶/底/前/后/左/右 + 紧贴三轴 + 主页复位按钮）
     if let Some(view) = draw_interactive_view_cube(ui, &painter, cube_rect, vp_state) {
         events.view_cube_clicked = Some(view);
+    }
+    let home_resp = ui
+        .interact(home_rect, ui.scope_id().with("view_cube_home"), Sense::click())
+        .on_hover_text("主页视角：重置为等轴测并缩放适配全机");
+    let home_fill = if home_resp.hovered() {
+        Color32::from_rgb(208, 232, 252)
+    } else {
+        Color32::from_rgba_unmultiplied(244, 248, 252, 230)
+    };
+    painter.rect(
+        home_rect,
+        CornerRadius::same(3),
+        home_fill,
+        Stroke::new(1.0, Color32::from_rgb(122, 148, 178)),
+        egui::StrokeKind::Inside,
+    );
+    pv_ui_kit::icons::paint_icon(&painter, home_rect.shrink(2.0), pv_ui_kit::icons::CadIcon::HomeView, false);
+    if home_resp.clicked() {
+        events.home_clicked = true;
     }
 
     // 9. 左下角 XYZ 三轴坐标指示器（对齐 GHPV V2.1 & View）
     if vp_state.show_origin_axis {
-        draw_origin_triad(&painter, pos2(rect.left() + 42.0, rect.bottom() - 40.0), vp_state);
+        draw_origin_triad(&painter, pos2(rect.left() + 42.0, rect.bottom() - 40.0), vp_state, 26.0);
     }
 
     events
+}
+
+/// 在 3D 视口内绘制贯穿空间红/绿/蓝三轴基准线与起始原点标记（含近平面裁剪防飞线）
+fn draw_world_axes_overlay(
+    painter: &egui::Painter,
+    scene: &EvaluatedScene,
+    vp_state: &ViewportState,
+    vp_origin: [f32; 2],
+    vp_size: [f32; 2],
+    clip_rect: Rect,
+) {
+    let extent = if scene.total_aabb.is_valid() {
+        let min = Vec3::from(scene.total_aabb.min);
+        let max = Vec3::from(scene.total_aabb.max);
+        (max.distance(min) * 1.35).max(3200.0)
+    } else {
+        4000.0
+    };
+
+    let axes = [
+        (Vec3::X, Color32::from_rgb(218, 52, 52), Color32::from_rgba_unmultiplied(218, 52, 52, 110)),
+        (Vec3::Y, Color32::from_rgb(38, 168, 72), Color32::from_rgba_unmultiplied(38, 168, 72, 110)),
+        (Vec3::Z, Color32::from_rgb(36, 118, 224), Color32::from_rgba_unmultiplied(36, 118, 224, 110)),
+    ];
+
+    for (dir, pos_col, neg_col) in axes {
+        if let Some((p0, p1)) =
+            project_clipped_segment_3d(-dir * extent, Vec3::ZERO, &vp_state.camera, vp_origin, vp_size)
+        {
+            painter.line_segment([p0, p1], Stroke::new(1.0, neg_col));
+        }
+        if let Some((p0, p1)) =
+            project_clipped_segment_3d(Vec3::ZERO, dir * extent, &vp_state.camera, vp_origin, vp_size)
+        {
+            painter.line_segment([p0, p1], Stroke::new(1.4, pos_col));
+        }
+    }
+
+    if let Some([ox, oy]) = vp_state.camera.project_to_screen(Vec3::ZERO, vp_origin, vp_size)
+        && clip_rect.contains(pos2(ox, oy))
+    {
+        let op = pos2(ox, oy);
+        painter.circle_filled(op, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+        painter.circle_stroke(op, 4.0, Stroke::new(1.5, theme::ACCENT_DARK));
+    }
+}
+
+/// 相机观察空间近平面裁剪后投影 3D 线段至屏幕坐标，彻底杜绝相机身后顶点引起的反向飞线
+fn project_clipped_segment_3d(
+    p0: Vec3,
+    p1: Vec3,
+    camera: &pv_viewport::OrbitCamera,
+    vp_origin: [f32; 2],
+    vp_size: [f32; 2],
+) -> Option<(Pos2, Pos2)> {
+    let view = camera.view_matrix();
+    let aspect = vp_size[0] / vp_size[1].max(1.0);
+    let proj = camera.proj_matrix(aspect);
+
+    let mut v0 = view.transform_point3(p0);
+    let mut v1 = view.transform_point3(p1);
+
+    if !camera.orthographic {
+        let near = (camera.distance * 0.01).max(10.0);
+        let z_cut = -near;
+        if v0.z > z_cut && v1.z > z_cut {
+            return None;
+        }
+        if v0.z > z_cut {
+            let t = (z_cut - v0.z) / (v1.z - v0.z);
+            v0 = v0.lerp(v1, t);
+        } else if v1.z > z_cut {
+            let t = (z_cut - v1.z) / (v0.z - v1.z);
+            v1 = v1.lerp(v0, t);
+        }
+    }
+
+    let c0 = proj * v0.extend(1.0);
+    let c1 = proj * v1.extend(1.0);
+    if c0.w.abs() < 1e-4 || c1.w.abs() < 1e-4 {
+        return None;
+    }
+    let n0 = c0.truncate() / c0.w;
+    let n1 = c1.truncate() / c1.w;
+
+    let to_screen = |ndc: Vec3| {
+        pos2(
+            vp_origin[0] + (ndc.x * 0.5 + 0.5) * vp_size[0],
+            vp_origin[1] + (0.5 - ndc.y * 0.5) * vp_size[1],
+        )
+    };
+    Some((to_screen(n0), to_screen(n1)))
 }
 
 /// 绘制右上角 3D 中文 ViewCube（严格与主相机旋转同步，支持点击 6 个面切视角）
@@ -357,7 +490,7 @@ fn draw_interactive_view_cube(
                 Vec3::new(-1.0, 1.0, 1.0),
             ],
             Vec3::Z,
-            "上",
+            "顶",
             StandardView::Top,
         ),
         (
@@ -368,7 +501,7 @@ fn draw_interactive_view_cube(
                 Vec3::new(-1.0, -1.0, -1.0),
             ],
             -Vec3::Z,
-            "下",
+            "底",
             StandardView::Bottom,
         ),
     ];
@@ -399,14 +532,14 @@ fn draw_interactive_view_cube(
     for (_z, pts, fc, label, sv) in &visible_faces {
         let is_hover = hover_pos.is_some_and(|hp| point_in_convex_quad(hp, pts));
         let fill = if is_hover {
-            Color32::from_rgb(198, 228, 252)
+            Color32::from_rgba_unmultiplied(186, 222, 252, 245)
         } else {
-            Color32::from_rgba_unmultiplied(238, 245, 252, 232)
+            Color32::from_rgba_unmultiplied(240, 247, 254, 224)
         };
         painter.add(egui::Shape::convex_polygon(
             pts.clone(),
             fill,
-            Stroke::new(1.1, Color32::from_rgb(108, 134, 166)),
+            Stroke::new(1.1, Color32::from_rgb(96, 128, 166)),
         ));
         painter.text(
             *fc,
@@ -419,6 +552,14 @@ fn draw_interactive_view_cube(
             clicked_view = Some(*sv);
         }
     }
+
+    // ViewCube 左下角紧贴迷你三轴指示器（红 X / 绿 Y / 蓝 Z）
+    draw_origin_triad(
+        painter,
+        pos2(cube_rect.left() + 8.0, cube_rect.bottom() - 8.0),
+        vp_state,
+        18.0,
+    );
 
     if resp.double_clicked() {
         return Some(StandardView::Isometric);
@@ -446,10 +587,9 @@ fn point_in_convex_quad(p: Pos2, pts: &[Pos2]) -> bool {
     pos == 0 || neg == 0
 }
 
-/// 左下角三轴坐标系（红 X / 绿 Y / 蓝 Z）
-fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportState) {
+/// 三轴坐标系指示器（红 X / 绿 Y / 蓝 Z）
+fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportState, len: f32) {
     let view = vp_state.camera.view_matrix();
-    let len = 26.0_f32;
     let axes = [
         (Vec3::X, Color32::from_rgb(218, 52, 52), "X"),
         (Vec3::Y, Color32::from_rgb(38, 168, 72), "Y"),
@@ -458,12 +598,12 @@ fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportS
     for (dir, col, label) in axes {
         let d = view.transform_vector3(dir);
         let tip = pos2(origin.x + d.x * len, origin.y - d.y * len);
-        painter.line_segment([origin, tip], Stroke::new(2.0, col));
+        painter.line_segment([origin, tip], Stroke::new(if len < 22.0 { 1.6 } else { 2.0 }, col));
         painter.text(
-            pos2(tip.x + d.x * 8.0, tip.y - d.y * 8.0),
+            pos2(tip.x + d.x * 7.0, tip.y - d.y * 7.0),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            FontId::proportional(if len < 22.0 { 10.0 } else { 11.0 }),
             col,
         );
     }

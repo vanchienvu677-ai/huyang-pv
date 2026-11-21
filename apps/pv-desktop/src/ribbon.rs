@@ -153,33 +153,6 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                     }
                 });
 
-                ui.separator();
-                // 快速访问图标栏（对齐 GHPV V2.1 第二行左）
-                if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建文档 (Ctrl+N)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::NewEmptyDocument);
-                }
-                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::Undo);
-                }
-                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::Redo);
-                }
-                if toolbar_icon_btn(ui, CadIcon::Checkpoint, "保存命名检查点 (SolidCraft Checkpoint)", false)
-                    .clicked()
-                {
-                    app.trigger_registered_command("edit.checkpoint");
-                }
-                if toolbar_icon_btn(
-                    ui,
-                    CadIcon::CommandSearch,
-                    "快捷命令面板 (按 S 搜索所有命令)",
-                    app.show_palette,
-                )
-                .clicked()
-                {
-                    app.show_palette = !app.show_palette;
-                }
-
                 // 右侧：当前文件名 + GHPV V2.1 / GHPV View 模式切换胶囊
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cur_mode = app
@@ -227,14 +200,71 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                         ui.label(
                             RichText::new(format!("{} — HuyangPV V2.1", tab.doc.title))
                                 .size(11.5)
-                                .color(theme::TEXT_MUTED),
+                                .strong()
+                                .color(theme::TEXT_SECONDARY),
                         );
                     }
                 });
             });
         });
 
-    // 第 2 行：9 大 GHPV V2.1 Ribbon 页签条（开始 | 主构件 | 附属件 | 换热器 | 梯子平台 | 料仓 | 储罐 | 球罐 | 输出）
+    // 第 2 行：独立快速访问图标栏（严格对齐 GHPV V2.1 截图第二行，解决菜单栏拥挤）
+    Frame::new()
+        .fill(theme::SURFACE_WHITE)
+        .inner_margin(Margin::symmetric(8, 2))
+        .stroke(Stroke::new(0.6, theme::BORDER_LIGHT))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
+                    app.engine.dispatch(EngineCommand::NewEmptyDocument);
+                }
+                if toolbar_icon_btn(ui, CadIcon::ServerSync, "保存 / 打开本地项目 (.pvdoc, Ctrl+S/O)", false)
+                    .clicked()
+                {
+                    app.open_project_file_io_dialog();
+                }
+                ui.separator();
+                if toolbar_icon_btn(ui, CadIcon::BomExcel, "高惠风格 BOM 零部件明细与采购汇总表", false)
+                    .clicked()
+                {
+                    app.open_bom_dialog();
+                }
+                if toolbar_icon_btn(ui, CadIcon::QuotePrice, "湖阳 14 列设备报价单", false).clicked() {
+                    app.open_quote14_dialog();
+                }
+                if toolbar_icon_btn(ui, CadIcon::ExportDxf, "2D 施工图实时矢量预览", false).clicked() {
+                    app.open_dxf_preview_dialog();
+                }
+                if toolbar_icon_btn(ui, CadIcon::CalcTool, "GB/T 150-2024 强度校核与计算书", false)
+                    .clicked()
+                {
+                    app.open_strength_calc_dialog();
+                }
+                ui.separator();
+                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
+                    app.engine.dispatch(EngineCommand::Undo);
+                }
+                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
+                    app.engine.dispatch(EngineCommand::Redo);
+                }
+                if toolbar_icon_btn(ui, CadIcon::Checkpoint, "保存命名检查点快照", false).clicked() {
+                    app.trigger_registered_command("edit.checkpoint");
+                }
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::CommandSearch,
+                    "快捷命令面板 (按 S 搜索所有命令)",
+                    app.show_palette,
+                )
+                .clicked()
+                {
+                    app.show_palette = !app.show_palette;
+                }
+            });
+        });
+
+    // 第 3 行：9 大 GHPV V2.1 Ribbon 页签条（开始 | 主构件 | 附属件 | 换热器 | 梯子平台 | 料仓 | 储罐 | 球罐 | 输出）
     Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(8, 2))
@@ -942,220 +972,273 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-/// 绘制第 4 行：视口快捷工具条（1:1 复刻 GHPV V2.1 + GHPV View 的视角/显示/剖切/爆炸/测距/标注行）
+/// 绘制第 5 行：视口快捷工具条（1:1 复刻 GHPV V2.1 紧凑纯图标行 + 3D 方块视角 + 消隐线框 + 横向防裁切滚动）
 pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+            egui::ScrollArea::horizontal()
+                .id_salt("viewport_toolbar_scroll")
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
 
-                // 缩放适配 + 7 视角
-                if toolbar_icon_btn(ui, CadIcon::ZoomFit, "缩放适配全机 (F)", false).clicked() {
-                    app.engine.fit_current_view();
-                }
-                for (short, sv) in [
-                    ("前", StandardView::Front),
-                    ("后", StandardView::Back),
-                    ("左", StandardView::Left),
-                    ("右", StandardView::Right),
-                    ("上", StandardView::Top),
-                    ("下", StandardView::Bottom),
-                    ("轴", StandardView::Isometric),
-                ] {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(short).size(11.0))
-                                .min_size(egui::vec2(22.0, 22.0)),
-                        )
-                        .on_hover_text(sv.label())
-                        .clicked()
-                    {
-                        app.engine.apply_standard_view(sv);
-                    }
-                }
-
-                ui.separator();
-
-                if let Some(tab) = app.engine.current_mut() {
-                    // 透视/正交
-                    let ortho_lbl = if tab.viewport.camera.orthographic {
-                        "正交"
-                    } else {
-                        "透视"
-                    };
-                    if ui
-                        .selectable_label(tab.viewport.camera.orthographic, RichText::new(ortho_lbl).size(11.5))
-                        .on_hover_text("切换正交投影 / 透视投影")
-                        .clicked()
-                    {
-                        tab.viewport.camera.orthographic = !tab.viewport.camera.orthographic;
-                    }
-
-                    // 显示模式：实体边线 / 线框 / 壳体半透明
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::Shaded,
-                        "实体 + 黑色工程边线",
-                        tab.viewport.display_mode == DisplayMode::ShadedWithEdges,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.display_mode = DisplayMode::ShadedWithEdges;
-                    }
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::Wireframe,
-                        "线框轮廓模式",
-                        tab.viewport.display_mode == DisplayMode::Wireframe,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.display_mode = DisplayMode::Wireframe;
-                    }
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::Xray,
-                        "壳体半透明透视 (X)",
-                        tab.viewport.display_mode == DisplayMode::XrayShell,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.display_mode = if tab.viewport.display_mode == DisplayMode::XrayShell {
-                            DisplayMode::ShadedWithEdges
-                        } else {
-                            DisplayMode::XrayShell
-                        };
-                    }
-
-                    ui.separator();
-
-                    // 爆炸图滑杆（对齐 GHPV View `爆炸图`）
-                    ui.label(RichText::new("爆炸:").size(11.5).color(theme::TEXT_SECONDARY));
-                    ui.add(
-                        egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
-                            .show_value(false)
-                            .max_decimals(2),
-                    )
-                    .on_hover_text("拖动查看整机封头与构件分离爆炸图");
-                    ui.label(
-                        RichText::new(format!("{:.0}%", tab.viewport.explode_factor * 100.0))
-                            .size(11.0)
-                            .color(theme::TEXT_MUTED),
-                    );
-
-                    // 换热器管束独立抽芯滑杆（60fps GPU Uniform 驱动，零缓冲重建）
-                    ui.label(RichText::new("抽芯:").size(11.5).color(theme::TEXT_SECONDARY));
-                    ui.add(
-                        egui::Slider::new(&mut tab.viewport.bundle_pull_factor, 0.0..=1.0)
-                            .show_value(false)
-                            .max_decimals(2),
-                    )
-                    .on_hover_text("拖动仅沿轴向抽出换热管束、弓形折流板、拉杆与U形弯管");
-                    ui.label(
-                        RichText::new(format!("{:.0}%", tab.viewport.bundle_pull_factor * 100.0))
-                            .size(11.0)
-                            .color(theme::TEXT_MUTED),
-                    );
-
-                    ui.separator();
-
-                    // 剖切选择 + 滑杆 + X/Y/Z 独立三向正反向剖切弹窗（对齐高惠手册第 8 页）
-                    let mut open_tri_clip = false;
-                    ui.label(RichText::new("剖切:").size(11.5).color(theme::TEXT_SECONDARY));
-                    egui::ComboBox::from_id_salt("clip_axis_combo")
-                        .width(62.0)
-                        .selected_text(tab.viewport.clip_axis.label())
-                        .show_ui(ui, |ui| {
-                            for axis in [ClipAxis::Off, ClipAxis::X, ClipAxis::Y, ClipAxis::Z] {
-                                ui.selectable_value(&mut tab.viewport.clip_axis, axis, axis.label());
+                        // 缩放适配 + 7 个 3D 立方体视角图标（对齐高惠手册 §3.5）
+                        if toolbar_icon_btn(ui, CadIcon::ZoomFit, "缩放适配全机 (F)", false)
+                            .clicked()
+                        {
+                            app.engine.fit_current_view();
+                        }
+                        for (icon, sv) in [
+                            (CadIcon::ViewFront, StandardView::Front),
+                            (CadIcon::ViewTop, StandardView::Top),
+                            (CadIcon::ViewLeft, StandardView::Left),
+                            (CadIcon::ViewBack, StandardView::Back),
+                            (CadIcon::ViewRight, StandardView::Right),
+                            (CadIcon::ViewBottom, StandardView::Bottom),
+                            (CadIcon::ViewIso, StandardView::Isometric),
+                        ] {
+                            if toolbar_icon_btn(ui, icon, sv.label(), false).clicked() {
+                                app.engine.apply_standard_view(sv);
                             }
-                        });
-                    if tab.viewport.clip_axis != ClipAxis::Off {
-                        ui.add(
-                            egui::Slider::new(&mut tab.viewport.clip_ratio, 0.05..=0.98)
-                                .show_value(false),
-                        );
-                    }
-                    let tri_cnt = tab.viewport.tri_clip.enabled_count();
-                    let tri_label = if tri_cnt > 0 {
-                        format!("三向剖切({tri_cnt})")
-                    } else {
-                        "三向剖切".to_string()
-                    };
-                    if ui
-                        .selectable_label(
-                            tri_cnt > 0,
-                            RichText::new(tri_label).size(11.5).color(if tri_cnt > 0 {
-                                theme::ACCENT_DARK
+                        }
+
+                        ui.separator();
+
+                        if let Some(tab) = app.engine.current_mut() {
+                            // 透视/正交
+                            let ortho_lbl = if tab.viewport.camera.orthographic {
+                                "正交"
                             } else {
-                                theme::TEXT_SECONDARY
-                            }),
-                        )
-                        .on_hover_text("打开 X/Y/Z 独立三向正反向联合剖切控制面板")
-                        .clicked()
-                    {
-                        open_tri_clip = true;
-                    }
-                    if open_tri_clip {
-                        app.active_dialog = Some(ActiveDialog::TriClip);
-                    }
+                                "透视"
+                            };
+                            if ui
+                                .selectable_label(
+                                    tab.viewport.camera.orthographic,
+                                    RichText::new(ortho_lbl).size(11.5),
+                                )
+                                .on_hover_text("切换正交投影 / 透视投影")
+                                .clicked()
+                            {
+                                tab.viewport.camera.orthographic =
+                                    !tab.viewport.camera.orthographic;
+                            }
 
-                    ui.separator();
+                            // 呈现模式：实体边线 / 线框 / 投影消隐线框 / 壳体半透明
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Shaded,
+                                "实体着色 + 黑色工程边线",
+                                tab.viewport.display_mode == DisplayMode::ShadedWithEdges,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.display_mode = DisplayMode::ShadedWithEdges;
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Wireframe,
+                                "线框模式（透视全部结构线）",
+                                tab.viewport.display_mode == DisplayMode::Wireframe,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.display_mode = DisplayMode::Wireframe;
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::HiddenLine,
+                                "投影消隐线框模式（被遮挡的背面线条不可见）",
+                                tab.viewport.display_mode == DisplayMode::HiddenLine,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.display_mode = DisplayMode::HiddenLine;
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Xray,
+                                "壳体半透明透视 (X)",
+                                tab.viewport.display_mode == DisplayMode::XrayShell,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.display_mode =
+                                    if tab.viewport.display_mode == DisplayMode::XrayShell {
+                                        DisplayMode::ShadedWithEdges
+                                    } else {
+                                        DisplayMode::XrayShell
+                                    };
+                            }
 
-                    // 测量 / 清除测距 / 管口位号(T) / 重心 / 显示全部 / 干涉自检 / 背景设置
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::Measure,
-                        "两点表面精准测量（点击模型两处表面）",
-                        tab.viewport.measure_mode,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.measure_mode = !tab.viewport.measure_mode;
-                        tab.viewport.pending_measure_start = None;
-                    }
-                    if !tab.viewport.measurements.is_empty()
-                        && ui.small_button("清测距").clicked()
-                    {
-                        tab.viewport.measurements.clear();
-                        tab.viewport.pending_measure_start = None;
-                    }
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::NozzleText,
-                        "管口位号标注显示开关 (TEXT)",
-                        tab.viewport.show_nozzle_labels,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.show_nozzle_labels = !tab.viewport.show_nozzle_labels;
-                    }
-                    if toolbar_icon_btn(
-                        ui,
-                        CadIcon::CenterMass,
-                        "显示整机三维重心 (CG)",
-                        tab.viewport.show_cg_marker,
-                    )
-                    .clicked()
-                    {
-                        tab.viewport.show_cg_marker = !tab.viewport.show_cg_marker;
-                    }
-                    if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false).clicked() {
-                        app.engine.dispatch(EngineCommand::ShowAllParts);
-                    }
-                    if toolbar_icon_btn(ui, CadIcon::AutoColor, "一键自动配色", false).clicked() {
-                        app.engine.dispatch(EngineCommand::AutoAssignColors);
-                    }
-                    if toolbar_icon_btn(ui, CadIcon::Settings, "视口背景颜色设置 (Dlg_Config)", false)
-                        .clicked()
-                    {
-                        app.trigger_registered_command("view.config_bg");
-                    }
-                }
-            });
+                            ui.separator();
+
+                            // 剖视图图标按钮（弹窗控制 X/Y/Z 独立三向正反向剖切）
+                            let tri_cnt = tab.viewport.tri_clip.enabled_count();
+                            let clip_active =
+                                tri_cnt > 0 || tab.viewport.clip_axis != pv_viewport::ClipAxis::Off;
+                            let mut open_tri_clip = false;
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Clip,
+                                "剖视图控制 (X/Y/Z 独立三向正反向剖切)",
+                                clip_active,
+                            )
+                            .clicked()
+                            {
+                                open_tri_clip = true;
+                            }
+                            if tri_cnt > 0 {
+                                ui.label(
+                                    RichText::new(format!("×{tri_cnt}"))
+                                        .size(10.5)
+                                        .color(theme::ACCENT_DARK),
+                                );
+                            }
+                            if open_tri_clip {
+                                app.active_dialog = Some(ActiveDialog::TriClip);
+                            }
+
+                            // 爆炸与管束抽芯：收纳进紧凑下拉面板，释放工具条横向空间
+                            let exp_lbl = if tab.viewport.explode_factor > 0.01 {
+                                format!("爆炸 {:.0}%", tab.viewport.explode_factor * 100.0)
+                            } else {
+                                "爆炸".to_string()
+                            };
+                            ui.menu_button(RichText::new(exp_lbl).size(11.5), |ui| {
+                                ui.label(
+                                    RichText::new("整机封头/构件分离爆炸图")
+                                        .size(11.5)
+                                        .strong(),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
+                                        .text("展开度"),
+                                );
+                                if ui.small_button("归零复位").clicked() {
+                                    tab.viewport.explode_factor = 0.0;
+                                }
+                            });
+
+                            let pull_lbl = if tab.viewport.bundle_pull_factor > 0.01 {
+                                format!("抽芯 {:.0}%", tab.viewport.bundle_pull_factor * 100.0)
+                            } else {
+                                "抽芯".to_string()
+                            };
+                            ui.menu_button(RichText::new(pull_lbl).size(11.5), |ui| {
+                                ui.label(
+                                    RichText::new("换热器管束/折流板独立抽芯")
+                                        .size(11.5)
+                                        .strong(),
+                                );
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut tab.viewport.bundle_pull_factor,
+                                        0.0..=1.0,
+                                    )
+                                    .text("抽出度"),
+                                );
+                                if ui.small_button("推回复位").clicked() {
+                                    tab.viewport.bundle_pull_factor = 0.0;
+                                }
+                            });
+
+                            ui.separator();
+
+                            // 测量 / 空间三轴基准线 / 管口位号(TEXT) / 重心(CG) / 显示全部 / 一键配色 / 背景设置
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Measure,
+                                "两点表面精准测量（点击模型两处表面）",
+                                tab.viewport.measure_mode,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.measure_mode = !tab.viewport.measure_mode;
+                                tab.viewport.pending_measure_start = None;
+                            }
+                            if !tab.viewport.measurements.is_empty()
+                                && ui.small_button("清测距").clicked()
+                            {
+                                tab.viewport.measurements.clear();
+                                tab.viewport.pending_measure_start = None;
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::OriginAxis,
+                                "显示/隐藏 3D 空间三轴基准线与起始原点",
+                                tab.viewport.show_world_axes,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.show_world_axes = !tab.viewport.show_world_axes;
+                            }
+                            let text_resp = toolbar_icon_btn(
+                                ui,
+                                CadIcon::NozzleText,
+                                "管口位号标注显示开关 (左键开关 / 右键切换无框或胶囊样式)",
+                                tab.viewport.show_nozzle_labels,
+                            );
+                            if text_resp.clicked() {
+                                tab.viewport.show_nozzle_labels = !tab.viewport.show_nozzle_labels;
+                            }
+                            text_resp.context_menu(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        !tab.viewport.nozzle_label_pill,
+                                        "无框黑字 (高惠 V2.1 样式)",
+                                    )
+                                    .clicked()
+                                {
+                                    tab.viewport.nozzle_label_pill = false;
+                                    ui.close();
+                                }
+                                if ui
+                                    .selectable_label(
+                                        tab.viewport.nozzle_label_pill,
+                                        "淡黄圆角标牌 (GHPV View 样式)",
+                                    )
+                                    .clicked()
+                                {
+                                    tab.viewport.nozzle_label_pill = true;
+                                    ui.close();
+                                }
+                            });
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::CenterMass,
+                                "显示整机三维重心 (CG)",
+                                tab.viewport.show_cg_marker,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.show_cg_marker = !tab.viewport.show_cg_marker;
+                            }
+                            if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
+                                .clicked()
+                            {
+                                app.engine.dispatch(EngineCommand::ShowAllParts);
+                            }
+                            if toolbar_icon_btn(ui, CadIcon::AutoColor, "一键自动配色", false)
+                                .clicked()
+                            {
+                                app.engine.dispatch(EngineCommand::AutoAssignColors);
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Settings,
+                                "视口背景颜色设置 (Dlg_Config)",
+                                false,
+                            )
+                            .clicked()
+                            {
+                                app.trigger_registered_command("view.config_bg");
+                            }
+                        }
+                    });
+                });
         });
 }
 

@@ -8,7 +8,7 @@ use pv_ui_kit::theme;
 
 /// 绘制左侧元件树面板
 pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 面板标题栏
+    // 面板标题栏（含一键收起按钮）
     Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(10, 6))
@@ -20,15 +20,28 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                         .strong()
                         .color(theme::TEXT_PRIMARY),
                 );
-                if let Some(tab) = app.engine.current() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let node_cnt = app.engine.current().map(|t| t.doc.total_node_count());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×").size(13.0).color(theme::TEXT_MUTED),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("收起元件树")
+                        .clicked()
+                    {
+                        app.show_tree_panel = false;
+                    }
+                    if let Some(cnt) = node_cnt {
                         ui.label(
-                            RichText::new(format!("{} 项", tab.doc.total_node_count()))
+                            RichText::new(format!("{cnt} 项"))
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                         );
-                    });
-                }
+                    }
+                });
             });
         });
 
@@ -61,13 +74,28 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    let extra = if app.tree_search.is_empty() { 72.0 } else { 94.0 };
                     ui.add(
                         egui::TextEdit::singleline(&mut app.tree_search)
                             .hint_text("按名称/规格搜索...")
-                            .desired_width(ui.available_width() - 26.0),
+                            .desired_width((ui.available_width() - extra).max(90.0)),
                     );
                     if !app.tree_search.is_empty() && ui.small_button("×").clicked() {
                         app.tree_search.clear();
+                    }
+                    if ui
+                        .small_button("展开")
+                        .on_hover_text("全部展开元件树节点（对齐 GHPV View）")
+                        .clicked()
+                    {
+                        app.tree_expand_override = Some(true);
+                    }
+                    if ui
+                        .small_button("收起")
+                        .on_hover_text("全部收起元件树节点")
+                        .clicked()
+                    {
+                        app.tree_expand_override = Some(false);
                     }
                 });
             });
@@ -86,6 +114,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
 
     let query = app.tree_search.trim().to_lowercase();
     let copied_available = app.engine.copied_visual.is_some();
+    let expand_override = app.tree_expand_override.take();
 
     ScrollArea::vertical()
         .id_salt("ghpv_tree_scroll")
@@ -97,7 +126,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
             let selected = tab.selected_node;
             let work_mode = tab.doc.work_mode;
 
-            // 根节点：GHPV Document
+            // 根节点：HuyangPV Document
             egui::CollapsingHeader::new(
                 RichText::new(format!("■ HuyangPV Document ({})", tab.doc.meta.equipment_tag))
                     .size(12.0)
@@ -105,6 +134,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                     .color(theme::ACCENT_DARK),
             )
             .default_open(true)
+            .open(expand_override)
             .show(ui, |ui| {
                 for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
                     let ap_title = ap.display_title();
@@ -115,6 +145,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                     )
                     .id_salt(("ap", ap.id))
                     .default_open(true)
+                    .open(expand_override)
                     .show(ui, |ui| {
                         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
                             let mc_matches = query.is_empty()
@@ -130,7 +161,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
 
                             let is_sel = selected == Some(mc.id);
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.spacing_mut().item_spacing.x = 5.0;
                                 let swatch = if work_mode == WorkMode::Workshop
                                     && mc.mfg.stage == MfgStage::Completed
                                 {
@@ -138,25 +169,20 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                 } else {
                                     Color32::from_rgb(mc.visual.r, mc.visual.g, mc.visual.b)
                                 };
-                                let (sw_r, _) =
-                                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                ui.painter().rect_filled(sw_r, 2.0, swatch);
-
-                                let eye_txt = if mc.visual.visible { "●" } else { "○" };
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(eye_txt).size(10.5).color(if mc.visual.visible {
-                                                theme::ACCENT_BLUE
-                                            } else {
-                                                theme::TEXT_MUTED
-                                            }),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .on_hover_text("显示/隐藏该构件")
-                                    .clicked()
-                                {
+                                // 精简二合一色块显隐开关（实心=显示，空心边框=隐藏，去除冗余圆点噪声）
+                                let (sw_r, sw_resp) =
+                                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::click());
+                                if mc.visual.visible {
+                                    ui.painter().rect_filled(sw_r, 2.0, swatch);
+                                } else {
+                                    ui.painter().rect_stroke(
+                                        sw_r,
+                                        2.0,
+                                        egui::Stroke::new(1.2, theme::TEXT_MUTED),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                if sw_resp.on_hover_text("点击切换显示/隐藏该构件").clicked() {
                                     let mut vis = mc.visual;
                                     vis.visible = !vis.visible;
                                     pending_cmds.push(EngineCommand::SetPartVisual {
@@ -270,7 +296,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                         }
                                         let att_sel = selected == Some(att.id);
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            ui.spacing_mut().item_spacing.x = 5.0;
                                             let swatch = if work_mode == WorkMode::Workshop
                                                 && att.mfg.stage == MfgStage::Completed
                                             {
@@ -278,26 +304,20 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                             } else {
                                                 Color32::from_rgb(att.visual.r, att.visual.g, att.visual.b)
                                             };
-                                            let (sw_r, _) = ui.allocate_exact_size(
-                                                egui::vec2(8.0, 8.0),
-                                                egui::Sense::hover(),
+                                            let (sw_r, sw_resp) = ui.allocate_exact_size(
+                                                egui::vec2(9.0, 9.0),
+                                                egui::Sense::click(),
                                             );
-                                            ui.painter().circle_filled(sw_r.center(), 4.0, swatch);
-
-                                            let eye = if att.visual.visible { "●" } else { "○" };
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(RichText::new(eye).size(10.0).color(
-                                                        if att.visual.visible {
-                                                            theme::GH_TEAL
-                                                        } else {
-                                                            theme::TEXT_MUTED
-                                                        },
-                                                    ))
-                                                    .frame(false),
-                                                )
-                                                .clicked()
-                                            {
+                                            if att.visual.visible {
+                                                ui.painter().circle_filled(sw_r.center(), 4.0, swatch);
+                                            } else {
+                                                ui.painter().circle_stroke(
+                                                    sw_r.center(),
+                                                    3.8,
+                                                    egui::Stroke::new(1.1, theme::TEXT_MUTED),
+                                                );
+                                            }
+                                            if sw_resp.on_hover_text("点击切换显示/隐藏该附属件").clicked() {
                                                 let mut vis = att.visual;
                                                 vis.visible = !vis.visible;
                                                 pending_cmds.push(EngineCommand::SetPartVisual {
