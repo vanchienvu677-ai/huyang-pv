@@ -313,17 +313,14 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "规范与湖阳业务", |ui| {
-        if ribbon_large_btn(ui, CadIcon::TechTable, "工程参数", false, None).clicked() {
-            app.inspector_tab = InspectorTab::Properties;
+        if ribbon_large_btn(ui, CadIcon::TechTable, "技术特性表", false, None).clicked() {
+            app.open_tech_spec_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
         }
-        if ribbon_large_btn(ui, CadIcon::QuotePrice, "快速报价", false, None).clicked() {
-            app.inspector_tab = InspectorTab::LiningQuote;
-            app.engine.dispatch(EngineCommand::ComputeQuote {
-                profile_override: None,
-            });
+        if ribbon_large_btn(ui, CadIcon::QuotePrice, "14列报价", false, None).clicked() {
+            app.open_quote14_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "容器划类", false, None).clicked() {
             if let Some(tab) = app.engine.current() {
@@ -871,24 +868,13 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
     ribbon_group(ui, "清单、报价与工艺", |ui| {
         if ribbon_large_btn(ui, CadIcon::BomExcel, "材料BOM", false, None).clicked() {
-            app.inspector_tab = InspectorTab::LiningQuote;
-            app.engine.status_message = "已在右侧展示整机精确重量、表面积与湖阳 14 列快速报价明细".to_string();
+            app.open_bom_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "湖阳报价单", false, None).clicked() {
-            app.inspector_tab = InspectorTab::LiningQuote;
-            app.engine.dispatch(EngineCommand::ComputeQuote {
-                profile_override: None,
-            });
+            app.open_quote14_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
-            let tag = app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.equipment_tag.clone())
-                .unwrap_or_else(|| "vessel".to_string());
-            app.engine.dispatch(EngineCommand::GenerateCappCard {
-                output_md_path: Some(format!("output/{tag}_CAPP.md")),
-            });
+            app.open_capp_dialog();
         }
     });
     ribbon_group(ui, "配管接口与检验", |ui| {

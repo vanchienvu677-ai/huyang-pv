@@ -1,0 +1,733 @@
+//! 项目工况技术特性表、GB/T 150 材料库选择器、14 列报价与单价配置、BOM 明细与 CAPP 工艺过程卡可视弹窗
+//!
+//! 对齐高惠说明书 4.1 节（技术特性表 + 材料库）与湖阳工业 14 列报价、BOM 溯源及 CAPP 制造工艺卡全流程闭环。
+
+use crate::HuyangPvApp;
+use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
+use pv_engine::{
+    CappEngine, EngineCommand, PricingProfile, QuoteEngine, WeldClass, WeightSource, round_cent,
+};
+use pv_model::ProjectMeta;
+use pv_ui_kit::theme;
+use std::fmt::Write as _;
+
+/// GB/T 150 常用受压元件材料目录条目（供材料库选择器快速检索与一键应用）
+#[derive(Debug, Clone, Copy)]
+struct MaterialCatalogItem {
+    grade: &'static str,
+    standard: &'static str,
+    category: &'static str,
+    density_kg_m3: f64,
+    notes: &'static str,
+}
+
+const GB150_MATERIAL_CATALOG: &[MaterialCatalogItem] = &[
+    MaterialCatalogItem {
+        grade: "Q345R",
+        standard: "GB/T 713-2023",
+        category: "碳素/低合金钢板",
+        density_kg_m3: 7850.0,
+        notes: "最常用中低压容器壳体与封头钢板（-20~475℃）",
+    },
+    MaterialCatalogItem {
+        grade: "Q245R",
+        standard: "GB/T 713-2023",
+        category: "碳素钢板",
+        density_kg_m3: 7850.0,
+        notes: "低压容器与衬胶/衬塑碳钢基体常用钢板",
+    },
+    MaterialCatalogItem {
+        grade: "16MnDR",
+        standard: "GB/T 713-2023",
+        category: "低温压力容器板",
+        density_kg_m3: 7850.0,
+        notes: "低温压力容器用钢板（-40℃ 冲击韧性）",
+    },
+    MaterialCatalogItem {
+        grade: "09MnNiDR",
+        standard: "GB/T 713-2023",
+        category: "深冷低温钢板",
+        density_kg_m3: 7850.0,
+        notes: "低温甲醇洗/液化烃深冷容器（-70℃）",
+    },
+    MaterialCatalogItem {
+        grade: "Q370R",
+        standard: "GB/T 713-2023",
+        category: "高强低合金板",
+        density_kg_m3: 7850.0,
+        notes: "大型液氨/液化气球罐主力球壳钢板",
+    },
+    MaterialCatalogItem {
+        grade: "16MnII",
+        standard: "NB/T 47008",
+        category: "压力容器锻件",
+        density_kg_m3: 7850.0,
+        notes: "设备法兰、平盖与承压接管 II 级锻件",
+    },
+    MaterialCatalogItem {
+        grade: "16MnIII",
+        standard: "NB/T 47008",
+        category: "压力容器锻件",
+        density_kg_m3: 7850.0,
+        notes: "换热器管板、高压法兰 III 级锻件",
+    },
+    MaterialCatalogItem {
+        grade: "20#",
+        standard: "GB/T 9948",
+        category: "承压无缝钢管",
+        density_kg_m3: 7850.0,
+        notes: "石油裂化与压力容器接管用无缝钢管",
+    },
+    MaterialCatalogItem {
+        grade: "S30408",
+        standard: "GB/T 24511",
+        category: "奥氏体不锈钢",
+        density_kg_m3: 7930.0,
+        notes: "304 承压不锈钢，耐一般腐蚀与低温工况",
+    },
+    MaterialCatalogItem {
+        grade: "S31603",
+        standard: "GB/T 24511",
+        category: "奥氏体不锈钢",
+        density_kg_m3: 7980.0,
+        notes: "316L 超低碳含钼不锈钢，耐氯离子点蚀",
+    },
+    MaterialCatalogItem {
+        grade: "S32168",
+        standard: "GB/T 24511",
+        category: "奥氏体不锈钢",
+        density_kg_m3: 7930.0,
+        notes: "321 含钛稳定化不锈钢，抗晶间腐蚀",
+    },
+    MaterialCatalogItem {
+        grade: "Q345R+S31603",
+        standard: "NB/T 47002.1",
+        category: "不锈钢复合板",
+        density_kg_m3: 7870.0,
+        notes: "基层 Q345R + 复层 316L 爆炸复合板",
+    },
+    MaterialCatalogItem {
+        grade: "Q235B",
+        standard: "GB/T 3274",
+        category: "非受压结构钢",
+        density_kg_m3: 7850.0,
+        notes: "鞍座、耳座、梯子平台与常压储罐结构用钢",
+    },
+];
+
+/// 第二批可视化业务与工程弹窗
+#[derive(Debug, Clone)]
+pub enum ProjectDialog {
+    /// 可编辑技术特性表 + GB/T 150 材料库选择器
+    TechSpecAndMaterial {
+        meta: ProjectMeta,
+        mat_query: String,
+    },
+    /// 湖阳 14 列报价单 + PricingProfile 在线配置弹窗
+    Quote14 {
+        profile: PricingProfile,
+        show_profile_editor: bool,
+    },
+    /// 标准化 BOM 物料明细与重量溯源表弹窗
+    BomTable,
+    /// 规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总弹窗
+    CappAndWelds,
+}
+
+/// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
+pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
+    let Some(mut dlg) = app.project_dialog.take() else {
+        return;
+    };
+    let mut keep_open = true;
+    let mut close_clicked = false;
+    let mut cmds: Vec<EngineCommand> = Vec::new();
+    let mut toast_msg: Option<String> = None;
+
+    match &mut dlg {
+        ProjectDialog::TechSpecAndMaterial { meta, mat_query } => {
+            egui::Window::new("技术特性表编辑 & GB/T 150 材料库选择器")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([820.0, 520.0])
+                .show(ctx, |ui| {
+                    ui.columns(2, |cols| {
+                        // 左栏：可编辑技术特性表
+                        cols[0].label(
+                            RichText::new("一、设备技术特性表（直接编辑保存）")
+                                .size(12.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        );
+                        cols[0].add_space(4.0);
+                        ScrollArea::vertical()
+                            .id_salt("tech_spec_scroll")
+                            .max_height(390.0)
+                            .show(&mut cols[0], |ui| {
+                                Grid::new("tech_spec_grid")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("设备位号:");
+                                        ui.text_edit_singleline(&mut meta.equipment_tag);
+                                        ui.end_row();
+                                        ui.label("设备名称:");
+                                        ui.text_edit_singleline(&mut meta.equipment_name);
+                                        ui.end_row();
+                                        ui.label("建设单位:");
+                                        ui.text_edit_singleline(&mut meta.client);
+                                        ui.end_row();
+                                        ui.label("设计单位:");
+                                        ui.text_edit_singleline(&mut meta.company_name);
+                                        ui.end_row();
+                                        ui.label("设计规范:");
+                                        ui.text_edit_singleline(&mut meta.design_code);
+                                        ui.end_row();
+                                        ui.label("设备类型:");
+                                        ui.text_edit_singleline(&mut meta.equipment_type);
+                                        ui.end_row();
+                                        ui.label("设计寿命 (年):");
+                                        ui.add(egui::DragValue::new(&mut meta.design_life_years).range(1..=50));
+                                        ui.end_row();
+                                        ui.label("壳/主腔压力 (MPa):");
+                                        ui.add(egui::DragValue::new(&mut meta.design_pressure_a_mpa).range(-0.1..=40.0).speed(0.05));
+                                        ui.end_row();
+                                        ui.label("管/夹套压力 (MPa):");
+                                        ui.add(egui::DragValue::new(&mut meta.design_pressure_b_mpa).range(-0.1..=40.0).speed(0.05));
+                                        ui.end_row();
+                                        ui.label("壳/主腔温度 (℃):");
+                                        ui.add(egui::DragValue::new(&mut meta.design_temp_a_c).range(-196.0..=650.0).speed(5.0));
+                                        ui.end_row();
+                                        ui.label("管/夹套温度 (℃):");
+                                        ui.add(egui::DragValue::new(&mut meta.design_temp_b_c).range(-196.0..=650.0).speed(5.0));
+                                        ui.end_row();
+                                        ui.label("腐蚀裕量 A/B (mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(&mut meta.corr_allow_a_mm).range(0.0..=12.0).speed(0.5));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(&mut meta.corr_allow_b_mm).range(0.0..=12.0).speed(0.5));
+                                        });
+                                        ui.end_row();
+                                        ui.label("介质名称:");
+                                        ui.text_edit_singleline(&mut meta.medium);
+                                        ui.end_row();
+                                        ui.label("介质密度 (kg/m³):");
+                                        ui.add(egui::DragValue::new(&mut meta.fluid_density_kg_m3).range(1.0..=5000.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label("焊接接头系数 φ:");
+                                        ui.add(egui::DragValue::new(&mut meta.weld_joint_efficiency).range(0.6..=1.0).speed(0.05));
+                                        ui.end_row();
+                                    });
+                            });
+
+                        // 右栏：GB/T 150 材料库选择器
+                        cols[1].label(
+                            RichText::new("二、GB/T 150 材料库（一键应用至选中件/全机主壳体）")
+                                .size(12.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        );
+                        cols[1].add_space(4.0);
+                        cols[1].add(
+                            egui::TextEdit::singleline(mat_query)
+                                .hint_text("搜索牌号/标准/用途（如 Q345R、316、低温、复合板）...")
+                                .desired_width(cols[1].available_width()),
+                        );
+                        cols[1].add_space(4.0);
+                        let q = mat_query.trim().to_lowercase();
+                        let sel_id = app.engine.current().and_then(|t| t.selected_node);
+                        ScrollArea::vertical()
+                            .id_salt("mat_catalog_scroll")
+                            .max_height(360.0)
+                            .show(&mut cols[1], |ui| {
+                                for item in GB150_MATERIAL_CATALOG {
+                                    if !q.is_empty()
+                                        && !item.grade.to_lowercase().contains(&q)
+                                        && !item.standard.to_lowercase().contains(&q)
+                                        && !item.category.to_lowercase().contains(&q)
+                                        && !item.notes.to_lowercase().contains(&q)
+                                    {
+                                        continue;
+                                    }
+                                    Frame::new()
+                                        .fill(theme::SURFACE_TOP)
+                                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                                        .corner_radius(CornerRadius::same(4))
+                                        .inner_margin(Margin::same(6))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(item.grade)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(theme::ACCENT_DARK),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} | {} | {:.0} kg/m³",
+                                                        item.standard, item.category, item.density_kg_m3
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(theme::TEXT_MUTED),
+                                                );
+                                            });
+                                            ui.label(RichText::new(item.notes).size(11.0).color(theme::TEXT_SECONDARY));
+                                            ui.horizontal(|ui| {
+                                                if let Some(nid) = sel_id
+                                                    && ui.small_button("应用至选中构件").clicked()
+                                                {
+                                                    cmds.push(EngineCommand::ApplyMaterialToNode {
+                                                        node_id: nid,
+                                                        material: item.grade.to_string(),
+                                                        density_kg_m3: item.density_kg_m3,
+                                                    });
+                                                }
+                                                if ui.small_button("一键应用至全机主壳体").clicked() {
+                                                    cmds.push(EngineCommand::ApplyMaterialToAllShells {
+                                                        material: item.grade.to_string(),
+                                                        density_kg_m3: item.density_kg_m3,
+                                                    });
+                                                }
+                                            });
+                                        });
+                                    ui.add_space(3.0);
+                                }
+                            });
+                    });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("导出技术特性表 CSV").clicked() {
+                            let path = format!("output/{}_技术特性表.csv", meta.equipment_tag);
+                            let csv = format!(
+                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n",
+                                meta.equipment_tag,
+                                meta.equipment_name,
+                                meta.client,
+                                meta.company_name,
+                                meta.design_code,
+                                meta.equipment_type,
+                                meta.design_life_years,
+                                meta.design_pressure_a_mpa,
+                                meta.design_pressure_b_mpa,
+                                meta.design_temp_a_c,
+                                meta.design_temp_b_c,
+                                meta.corr_allow_a_mm,
+                                meta.corr_allow_b_mm,
+                                meta.medium,
+                                meta.fluid_density_kg_m3,
+                                meta.weld_joint_efficiency,
+                            );
+                            toast_msg = Some(write_utf8_csv(&path, &csv));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("取消").clicked() {
+                                close_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new(RichText::new("保存技术特性表").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                cmds.push(EngineCommand::UpdateProjectMeta { meta: meta.clone() });
+                                close_clicked = true;
+                            }
+                        });
+                    });
+                });
+        }
+        ProjectDialog::Quote14 {
+            profile,
+            show_profile_editor,
+        } => {
+            egui::Window::new("湖阳工业 14 列设备报价单 & 单价配置表 (PricingProfile)")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([840.0, 560.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("配置表名称:").size(11.5));
+                        ui.add(egui::TextEdit::singleline(&mut profile.profile_name).desired_width(180.0));
+                        ui.checkbox(show_profile_editor, "展开厂内单价与费率配置面板");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new(RichText::new("应用单价并重算14列报价").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                cmds.push(EngineCommand::UpdatePricingProfile {
+                                    profile: profile.clone(),
+                                });
+                                cmds.push(EngineCommand::ComputeQuote {
+                                    profile_override: Some(profile.clone()),
+                                });
+                            }
+                        });
+                    });
+
+                    if *show_profile_editor {
+                        ui.add_space(4.0);
+                        Frame::new()
+                            .fill(theme::SURFACE_TOP)
+                            .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("厂内单价与定额（填 0 表示未配置/TBD，绝不硬编码编造单价）")
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.add_space(4.0);
+                                Grid::new("pricing_edit_grid")
+                                    .num_columns(6)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        opt_f64_cell(ui, "碳钢板(元/kg)", &mut profile.carbon_steel_price_cny_per_kg, 0.5);
+                                        opt_f64_cell(ui, "不锈钢(元/kg)", &mut profile.stainless_steel_price_cny_per_kg, 0.5);
+                                        opt_f64_cell(ui, "利用率(0~1)", &mut profile.material_utilization_ratio, 0.05);
+                                        ui.end_row();
+
+                                        opt_f64_cell(ui, "标准件(元/kg)", &mut profile.standard_part_price_cny_per_kg, 0.5);
+                                        opt_f64_cell(ui, "冷作费(元/吨)", &mut profile.cold_work_cny_per_ton, 100.0);
+                                        opt_f64_cell(ui, "管板钻孔(元/孔)", &mut profile.tubesheet_drill_cny_per_hole, 1.0);
+                                        ui.end_row();
+
+                                        opt_f64_cell(ui, "焊工费(元/h)", &mut profile.welding_labor_cny_per_hr, 5.0);
+                                        opt_f64_cell(ui, "RT拍片(元/张)", &mut profile.rt_film_cny_each, 5.0);
+                                        opt_f64_cell(ui, "油漆(元/m²)", &mut profile.carbon_paint_cny_per_m2, 5.0);
+                                        ui.end_row();
+
+                                        opt_f64_cell(ui, "管理费率(0~1)", &mut profile.overhead_rate, 0.01);
+                                        opt_f64_cell(ui, "利润率(0~1)", &mut profile.profit_rate, 0.01);
+                                        ui.label("增值税率:");
+                                        ui.add(egui::DragValue::new(&mut profile.vat_rate).range(0.0..=0.25).speed(0.01));
+                                        ui.end_row();
+                                    });
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut profile.saddle_use_solid_weight_override, "鞍座改用 3D 实体重覆盖官标重（高惠红线）");
+                                    if ui.small_button("保存单价表 JSON").clicked() {
+                                        let path = "output/pricing_profile.json";
+                                        match serde_json::to_string_pretty(profile) {
+                                            Ok(json) => toast_msg = Some(write_utf8_csv(path, &json)),
+                                            Err(e) => toast_msg = Some(format!("序列化失败: {e}")),
+                                        }
+                                    }
+                                    if ui.small_button("加载单价表 JSON").clicked() {
+                                        match std::fs::read_to_string("output/pricing_profile.json")
+                                            .and_then(|s| {
+                                                serde_json::from_str::<PricingProfile>(&s)
+                                                    .map_err(std::io::Error::other)
+                                            }) {
+                                            Ok(loaded) => {
+                                                *profile = loaded;
+                                                toast_msg = Some("已从 output/pricing_profile.json 加载单价配置表".to_string());
+                                            }
+                                            Err(e) => {
+                                                toast_msg = Some(format!("加载 output/pricing_profile.json 失败: {e}"));
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                    }
+
+                    ui.separator();
+                    // 实时计算或读取 quote_cache 展示完整 14 列
+                    let live_report = app.engine.current().and_then(|tab| {
+                        QuoteEngine::evaluate(&tab.doc, &tab.scene, profile).ok()
+                    });
+                    if let Some(rep) = live_report {
+                        if !rep.missing_tbd_fields.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "⚠ 尚有 {} 项核心厂内单价/费率待录入 (TBD)：{}",
+                                    rep.missing_tbd_fields.len(),
+                                    rep.missing_tbd_fields.join(", ")
+                                ))
+                                .size(11.0)
+                                .color(Color32::from_rgb(186, 102, 16)),
+                            );
+                        }
+                        let c = &rep.columns;
+                        let rows = [
+                            ("第01列", "主材费（碳钢/不锈钢/复合板）", c.col01_main_material),
+                            ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts),
+                            ("第03列", "湖阳特种防腐内衬费", c.col03_lining_cost),
+                            ("第04列", "焊材与保护气费", c.col04_welding_consumables),
+                            ("第05列", "冷作与机加工费（含管板钻孔）", c.col05_cold_machining),
+                            ("第06列", "焊接人工费", c.col06_welding_labor),
+                            ("第07列", "无损检测与检验试验费（RT/PT/水压/电火花）", c.col07_ndt_inspection),
+                            ("第08列", "焊后热处理 (PWHT) 费", c.col08_pwht),
+                            ("第09列", "表面处理与涂装费（油漆/酸洗钝化）", c.col09_surface_coating),
+                            ("第10列", "包装与运输吊装费", c.col10_packing_transport),
+                            ("第11列", "设计、监检与工厂管理费", c.col11_design_mgmt),
+                            ("第12列", "制造成本小计（不含税）= sum(01..11)", c.col12_total_cost),
+                            ("第13列", "预期利润", c.col13_profit),
+                            ("第14列", "含税出厂总报价（含增值税）", c.col14_tax_inclusive_total),
+                        ];
+                        ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            Grid::new("quote14_table")
+                                .striped(true)
+                                .num_columns(3)
+                                .spacing([16.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("列号").strong());
+                                    ui.label(RichText::new("湖阳 14 列费用项目").strong());
+                                    ui.label(RichText::new("金额（元 CNY，按分圆整）").strong());
+                                    ui.end_row();
+                                    for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
+                                        let highlight = idx == 11 || idx == 13;
+                                        let txt_col = if idx == 13 {
+                                            theme::ACCENT_DARK
+                                        } else {
+                                            theme::TEXT_PRIMARY
+                                        };
+                                        ui.label(RichText::new(*col_no).color(txt_col).strong());
+                                        if highlight {
+                                            ui.label(RichText::new(*desc).color(txt_col).strong());
+                                            ui.label(RichText::new(format!("¥{:.2}", round_cent(*val))).color(txt_col).strong());
+                                        } else {
+                                            ui.label(*desc);
+                                            ui.label(format!("¥{:.2}", round_cent(*val)));
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "划类: {} | 单吨成本: ¥{:.0}/t | 焊缝: {:.2}m | 审计校验: {}",
+                                rep.tsg21_category,
+                                c.unit_cost_cny_per_ton,
+                                rep.welds.total_weld_length_m,
+                                if c.audit_invariants_ok() { "通过" } else { "异常" }
+                            ));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("导出 14 列报价单 CSV").clicked() {
+                                    let path = format!("output/{}_14列报价单.csv", rep.equipment_tag);
+                                    let mut csv = String::from("列号,费用项目,金额(元)\n");
+                                    for (col_no, desc, val) in rows {
+                                        let _ = writeln!(csv, "{col_no},{desc},{:.2}", round_cent(val));
+                                    }
+                                    toast_msg = Some(write_utf8_csv(&path, &csv));
+                                }
+                            });
+                        });
+                    }
+                });
+        }
+        ProjectDialog::BomTable => {
+            egui::Window::new("标准化材料 BOM 明细与重量溯源表")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([860.0, 500.0])
+                .show(ctx, |ui| {
+                    let report = app.engine.current().and_then(|tab| {
+                        QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()
+                    });
+                    if let Some(rep) = report {
+                        let bom = &rep.bom;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "净重合计：{:.1} kg | 碳钢：{:.1} kg | 不锈钢：{:.1} kg | 外购标准件：{:.1} kg | 螺栓总数：{} 套",
+                                    bom.total_net_weight_kg,
+                                    bom.carbon_steel_weight_kg,
+                                    bom.stainless_steel_weight_kg,
+                                    bom.standard_parts_weight_kg,
+                                    bom.total_bolts,
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                            );
+                        });
+                        ui.separator();
+                        ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                            Grid::new("bom_detail_grid")
+                                .striped(true)
+                                .num_columns(8)
+                                .spacing([10.0, 4.0])
+                                .show(ui, |ui| {
+                                    for h in ["序号", "名称", "材料", "规格描述", "数量", "单重(kg)", "总重(kg)", "重量溯源"] {
+                                        ui.label(RichText::new(h).strong());
+                                    }
+                                    ui.end_row();
+                                    for (idx, item) in bom.items.iter().enumerate() {
+                                        ui.label(format!("{}", idx + 1));
+                                        ui.label(&item.name);
+                                        ui.label(&item.material);
+                                        ui.label(&item.spec);
+                                        ui.label(format!("{}", item.quantity));
+                                        ui.label(format!("{:.2}", item.unit_weight_kg));
+                                        ui.label(format!("{:.2}", item.total_weight_kg));
+                                        match &item.weight_source {
+                                            WeightSource::StandardTable { standard } => {
+                                                ui.label(RichText::new(format!("官标: {standard}")).color(Color32::from_rgb(16, 132, 58)));
+                                            }
+                                            WeightSource::GeometricFallback => {
+                                                ui.label(RichText::new("3D实体解析重").color(theme::TEXT_MUTED));
+                                            }
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                        ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("导出 BOM 明细表 CSV").clicked() {
+                                let path = format!("output/{}_BOM明细表.csv", rep.equipment_tag);
+                                let mut csv = String::from("序号,名称,材料,规格描述,数量,单重(kg),总重(kg),外表面积(m2),重量来源\n");
+                                for (idx, item) in bom.items.iter().enumerate() {
+                                    let src = match &item.weight_source {
+                                        WeightSource::StandardTable { standard } => standard.as_str(),
+                                        WeightSource::GeometricFallback => "3D实体解析重",
+                                    };
+                                    let _ = writeln!(
+                                        csv,
+                                        "{},{},{},{},{},{:.2},{:.2},{:.3},{}",
+                                        idx + 1,
+                                        item.name,
+                                        item.material,
+                                        item.spec,
+                                        item.quantity,
+                                        item.unit_weight_kg,
+                                        item.total_weight_kg,
+                                        item.outer_area_m2,
+                                        src
+                                    );
+                                }
+                                toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                        });
+                    }
+                });
+        }
+        ProjectDialog::CappAndWelds => {
+            egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([880.0, 520.0])
+                .show(ctx, |ui| {
+                    let data = app.engine.current().and_then(|tab| {
+                        let card = CappEngine::generate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()?;
+                        let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()?;
+                        Some((card, rep))
+                    });
+                    if let Some((card, rep)) = data {
+                        let (mut a, mut b, mut c, mut d, mut e, mut tube) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        for s in &rep.welds.seams {
+                            let m = s.length_mm / 1000.0;
+                            match s.weld_class {
+                                WeldClass::ClassA => a += m,
+                                WeldClass::ClassB => b += m,
+                                WeldClass::ClassC => c += m,
+                                WeldClass::ClassD => d += m,
+                                WeldClass::ClassE => e += m,
+                                WeldClass::TubeToTubesheet => tube += m,
+                            }
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "{} ({}) | 工序 {} 道 | PWHT: {} | 焊缝总长 {:.2}m（A:{a:.1} B:{b:.1} C:{c:.1} D:{d:.1} E:{e:.1} 管头:{tube:.1}m）",
+                                card.equipment_tag,
+                                card.equipment_name,
+                                card.steps.len(),
+                                if card.requires_pwht { "需要" } else { "免除" },
+                                card.total_weld_length_m,
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                        );
+                        ui.separator();
+                        ScrollArea::vertical().max_height(390.0).show(ui, |ui| {
+                            Grid::new("capp_steps_grid")
+                                .striped(true)
+                                .num_columns(6)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    for h in ["工序号", "工序名称", "承制车间", "质控点", "依据标准", "工艺参数与检验要点"] {
+                                        ui.label(RichText::new(h).strong());
+                                    }
+                                    ui.end_row();
+                                    for step in &card.steps {
+                                        ui.label(format!("{:02}", step.step_no));
+                                        ui.label(RichText::new(&step.operation_name).strong());
+                                        ui.label(&step.workshop);
+                                        let qc_col = match step.qc_point.code() {
+                                            "H" => Color32::from_rgb(206, 42, 42),
+                                            "W" => Color32::from_rgb(212, 128, 22),
+                                            _ => theme::ACCENT_DARK,
+                                        };
+                                        ui.label(RichText::new(step.qc_point.code()).strong().color(qc_col));
+                                        ui.label(&step.standard_ref);
+                                        ui.label(&step.key_requirements);
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                        ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("导出 CAPP 工艺卡 Markdown").clicked() {
+                                let path = format!("output/{}_CAPP.md", card.equipment_tag);
+                                let md = CappEngine::to_markdown(&card);
+                                toast_msg = Some(write_utf8_csv(&path, &md));
+                            }
+                            if ui.button("导出 CAPP 工艺卡 CSV").clicked() {
+                                let path = format!("output/{}_CAPP.csv", card.equipment_tag);
+                                let mut csv = String::from("工序号,工序名称,承制车间,质控点,依据标准,工艺要点\n");
+                                for s in &card.steps {
+                                    let _ = writeln!(
+                                        csv,
+                                        "{},{},{},{},{},\"{}\"",
+                                        s.step_no,
+                                        s.operation_name,
+                                        s.workshop,
+                                        s.qc_point.code(),
+                                        s.standard_ref,
+                                        s.key_requirements.replace('"', "\"\"")
+                                    );
+                                }
+                                toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                        });
+                    }
+                });
+        }
+    }
+
+    for c in cmds {
+        app.engine.dispatch(c);
+    }
+    if let Some(msg) = toast_msg {
+        app.engine.status_message = msg;
+    }
+    if keep_open && !close_clicked {
+        app.project_dialog = Some(dlg);
+    }
+}
+
+fn opt_f64_cell(ui: &mut egui::Ui, label: &str, field: &mut Option<f64>, speed: f64) {
+    ui.label(RichText::new(label).size(11.0));
+    let mut val = field.unwrap_or(0.0);
+    if ui
+        .add(egui::DragValue::new(&mut val).range(0.0..=1_000_000.0).speed(speed))
+        .changed()
+    {
+        *field = if val > 0.0 { Some(val) } else { None };
+    }
+}
+
+fn write_utf8_csv(path: &str, content: &str) -> String {
+    let p = std::path::Path::new(path);
+    if let Some(parent) = p.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(p, content.as_bytes()) {
+        Ok(()) => format!("已导出文件至 {path}（{} 字节）", content.len()),
+        Err(e) => format!("写出文件 {path} 失败：{e}"),
+    }
+}

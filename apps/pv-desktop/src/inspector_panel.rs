@@ -427,6 +427,16 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                 &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
             );
         });
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui.button("打开 14 列报价单 & 单价表...").clicked() {
+            app.open_quote14_dialog();
+        }
+        if ui.button("BOM 溯源表...").clicked() {
+            app.open_bom_dialog();
+        }
+    });
 }
 
 /// GHPV View 智能车间制造报工面板

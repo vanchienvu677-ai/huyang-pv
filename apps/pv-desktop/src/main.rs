@@ -4,12 +4,14 @@
 
 mod dialogs;
 mod inspector_panel;
+mod project_dialogs;
 mod ribbon;
 mod tree_panel;
 
 use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;
 use inspector_panel::{InspectorTab, show_inspector_panel};
+use project_dialogs::{ProjectDialog, show_project_dialog};
 use pv_engine::{EngineCommand, PvEngine, RibbonTab};
 use pv_model::WorkMode;
 use pv_ui_kit::theme;
@@ -31,6 +33,8 @@ pub struct HuyangPvApp {
     pub inspector_tab: InspectorTab,
     /// 当前打开的三段式参数弹窗
     pub active_dialog: Option<ActiveDialog>,
+    /// 当前打开的项目/报价/BOM/CAPP 业务弹窗
+    pub project_dialog: Option<ProjectDialog>,
     /// 3D 视口短右键弹出的上下文菜单状态（命中构件 ID + 屏幕坐标）
     pub viewport_context_menu: Option<(Option<pv_model::NodeId>, egui::Pos2)>,
     /// SolidCraft 风格快捷命令面板开关（按 S 呼出）
@@ -63,6 +67,7 @@ impl HuyangPvApp {
             tree_search: String::new(),
             inspector_tab: InspectorTab::Properties,
             active_dialog: None,
+            project_dialog: None,
             viewport_context_menu: None,
             show_palette: false,
             palette_query: String::new(),
@@ -89,6 +94,36 @@ impl HuyangPvApp {
                 self.engine.status_message = "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
             }
         }
+    }
+
+    /// 打开可编辑技术特性表 & GB/T 150 材料库弹窗
+    pub fn open_tech_spec_dialog(&mut self) {
+        if let Some(tab) = self.engine.current() {
+            self.project_dialog = Some(ProjectDialog::TechSpecAndMaterial {
+                meta: tab.doc.meta.clone(),
+                mat_query: String::new(),
+            });
+        }
+    }
+
+    /// 打开完整 14 列报价单 & PricingProfile 在线配置弹窗
+    pub fn open_quote14_dialog(&mut self) {
+        if let Some(tab) = self.engine.current() {
+            self.project_dialog = Some(ProjectDialog::Quote14 {
+                profile: tab.pricing_profile.clone(),
+                show_profile_editor: tab.pricing_profile.missing_tbd_fields().len() > 2,
+            });
+        }
+    }
+
+    /// 打开标准化 BOM 明细与重量溯源表弹窗
+    pub fn open_bom_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::BomTable);
+    }
+
+    /// 打开 CAPP 制造工艺过程卡 & 焊缝汇总弹窗
+    pub fn open_capp_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::CappAndWelds);
     }
 
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
@@ -390,6 +425,10 @@ impl HuyangPvApp {
                     offset_mm: [0.0, 0.0, 2600.0],
                 });
             }
+            "project.edit_meta" => self.open_tech_spec_dialog(),
+            "quote.open_dialog" => self.open_quote14_dialog(),
+            "bom.open_dialog" => self.open_bom_dialog(),
+            "capp.open_dialog" => self.open_capp_dialog(),
             _ => {}
         }
     }
@@ -686,9 +725,10 @@ impl eframe::App for HuyangPvApp {
                 }
             });
 
-        // 6. 浮层：3D 视口短右键上下文菜单、三段式参数对话框 & SolidCraft 快捷命令面板 (S)
+        // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗 & 命令面板 (S)
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx);
+        show_project_dialog(self, &ctx);
         show_command_palette(self, &ctx);
     }
 }

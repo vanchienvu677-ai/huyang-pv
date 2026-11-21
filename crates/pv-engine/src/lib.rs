@@ -20,9 +20,10 @@ use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
     export_pdms_macro_to_file, export_step_ap214,
 };
-use pv_fab_quote::{
-    CappEngine, FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine,
+pub use pv_fab_quote::{
+    CappEngine, PricingProfile, QuoteEngine, WeldClass, WeightSource, round_cent,
 };
+use pv_fab_quote::{FabQuoteError, QuoteReport, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
@@ -513,6 +514,27 @@ pub enum EngineCommand {
         /// 向导参数
         spec: EquipmentWizardSpec,
     },
+    /// 更新整机技术特性表与工况参数（对齐高惠 4.1 节）
+    UpdateProjectMeta {
+        /// 更新后的工程参数
+        meta: ProjectMeta,
+    },
+    /// 将材料库选定牌号与密度应用至单个主构件或附属件
+    ApplyMaterialToNode {
+        /// 目标节点 ID
+        node_id: NodeId,
+        /// 材料牌号
+        material: String,
+        /// 密度（kg/m³）
+        density_kg_m3: f64,
+    },
+    /// 将材料库选定牌号与密度一键应用至全机所有主承压壳体
+    ApplyMaterialToAllShells {
+        /// 材料牌号
+        material: String,
+        /// 密度（kg/m³）
+        density_kg_m3: f64,
+    },
     /// 撤销
     Undo,
     /// 重做
@@ -937,6 +959,34 @@ impl PvEngine {
                 category: "组合件",
                 shortcut: "",
                 description: "复制整条装配点链并沿空间偏移，快速搭建组合设备",
+            },
+            RegisteredCommand {
+                id: "project.edit_meta",
+                title: "项目：编辑技术特性表 & GB/T 150 材料库",
+                category: "项目/规范",
+                shortcut: "",
+                description: "在线修改温压/腐蚀裕量/介质并从 GB/T 150 材料库一键换材",
+            },
+            RegisteredCommand {
+                id: "quote.open_dialog",
+                title: "报价：打开 14 列报价单与单价配置表 (PricingProfile)",
+                category: "内衬/报价",
+                shortcut: "",
+                description: "可视化查看 14 列成本明细、在线配置厂内单价并导出 CSV",
+            },
+            RegisteredCommand {
+                id: "bom.open_dialog",
+                title: "清单：打开标准化 BOM 物料与重量溯源表",
+                category: "输出",
+                shortcut: "",
+                description: "核对每件材料、官标/实体重溯源与螺栓统计并导出 CSV",
+            },
+            RegisteredCommand {
+                id: "capp.open_dialog",
+                title: "工艺：打开 CAPP 制造工艺过程卡与焊缝汇总",
+                category: "工艺/输出",
+                shortcut: "",
+                description: "查看全流程 H/W/R 质控工艺路线、A~E 焊缝长度并导出 MD/CSV",
             },
         ]
     }
@@ -2060,6 +2110,67 @@ impl PvEngine {
                     spec.inner_diameter_mm,
                     spec.shell_length_mm
                 );
+            }
+            EngineCommand::UpdateProjectMeta { meta } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let tag = meta.equipment_tag.clone();
+                    tab.doc.meta = meta;
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    self.status_message = format!("已更新「{tag}」技术特性表并同步重算三态重量与划类");
+                }
+            }
+            EngineCommand::ApplyMaterialToNode {
+                node_id,
+                material,
+                density_kg_m3,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let mut updated = None;
+                    if let Some(mc) = tab.doc.find_main_mut(node_id) {
+                        mc.material = material.clone();
+                        mc.density_kg_m3 = density_kg_m3;
+                        updated = Some(mc.name.clone());
+                    } else if let Some(att) = tab.doc.find_attachment_mut(node_id) {
+                        att.material = material.clone();
+                        att.density_kg_m3 = density_kg_m3;
+                        updated = Some(att.name.clone());
+                    }
+                    if let Some(name) = updated {
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = format!("已将「{name}」材料更新为 {material}（ρ={density_kg_m3:.0}）");
+                    }
+                }
+            }
+            EngineCommand::ApplyMaterialToAllShells {
+                material,
+                density_kg_m3,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let mut count = 0_usize;
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            if matches!(
+                                mc.kind,
+                                MainComponentKind::Cylinder { .. }
+                                    | MainComponentKind::EllipticalHead { .. }
+                                    | MainComponentKind::Cone { .. }
+                                    | MainComponentKind::SphereShell { .. }
+                            ) {
+                                mc.material = material.clone();
+                                mc.density_kg_m3 = density_kg_m3;
+                                count += 1;
+                            }
+                        }
+                    }
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    self.status_message = format!("已将全机 {count} 件主承压壳体统一换材为 {material}（ρ={density_kg_m3:.0}）");
+                }
             }
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()
