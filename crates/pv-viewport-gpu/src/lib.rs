@@ -24,7 +24,8 @@ const OFFSCREEN_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
     camera_pos: [f32; 4],
-    clip_info: [f32; 4],
+    clip_cuts: [f32; 4],
+    clip_modes: [f32; 4],
     bg_top: [f32; 4],
     bg_bottom: [f32; 4],
 }
@@ -178,7 +179,8 @@ impl GpuCadResources {
             contents: bytemuck::bytes_of(&FrameUniforms {
                 view_proj: Mat4::IDENTITY.to_cols_array_2d(),
                 camera_pos: [0.0; 4],
-                clip_info: [0.0, 0.0, 0.0, -1.0],
+                clip_cuts: [0.0; 4],
+                clip_modes: [0.0; 4],
                 bg_top: [1.0, 1.0, 1.0, 1.0],
                 bg_bottom: [56.0 / 255.0, 200.0 / 255.0, 205.0 / 255.0, 1.0],
             }),
@@ -597,20 +599,22 @@ impl GpuCadResources {
         };
 
         let aspect = target.size[0] as f32 / target.size[1].max(1) as f32;
-        let clip_info = if let Some((axis, cut_val)) = vp_state.active_clip_plane(&scene.total_aabb) {
-            let mut v = [0.0_f32; 4];
-            v[axis] = cut_val;
-            v[3] = axis as f32;
-            v
-        } else {
-            [0.0, 0.0, 0.0, -1.0]
-        };
+        let clip_planes = vp_state.active_clip_planes(&scene.total_aabb);
+        let mut clip_cuts = [0.0_f32; 4];
+        let mut clip_modes = [0.0_f32; 4];
+        for (axis, plane) in clip_planes.iter().enumerate() {
+            if let Some((cut_val, invert)) = *plane {
+                clip_cuts[axis] = cut_val;
+                clip_modes[axis] = if invert { -1.0 } else { 1.0 };
+            }
+        }
 
         let eye = vp_state.camera.eye();
         let uniforms = FrameUniforms {
             view_proj: vp_state.camera.view_proj(aspect).to_cols_array_2d(),
             camera_pos: [eye.x, eye.y, eye.z, 1.0],
-            clip_info,
+            clip_cuts,
+            clip_modes,
             bg_top: [
                 f32::from(vp_state.background.top_rgb[0]) / 255.0,
                 f32::from(vp_state.background.top_rgb[1]) / 255.0,
@@ -881,7 +885,8 @@ const CAD_WGSL: &str = r#"
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
-    clip_info: vec4<f32>,
+    clip_cuts: vec4<f32>,
+    clip_modes: vec4<f32>,
     bg_top: vec4<f32>,
     bg_bottom: vec4<f32>,
 };
@@ -969,10 +974,12 @@ fn vs_instanced(in: InstIn) -> SolidOut {
 }
 
 fn check_clip(wp: vec3<f32>) -> bool {
-    let axis = i32(round(frame.clip_info.w));
-    if (axis == 0 && wp.x > frame.clip_info.x) { return true; }
-    if (axis == 1 && wp.y > frame.clip_info.y) { return true; }
-    if (axis == 2 && wp.z > frame.clip_info.z) { return true; }
+    if (frame.clip_modes.x > 0.5 && wp.x > frame.clip_cuts.x) { return true; }
+    if (frame.clip_modes.x < -0.5 && wp.x < frame.clip_cuts.x) { return true; }
+    if (frame.clip_modes.y > 0.5 && wp.y > frame.clip_cuts.y) { return true; }
+    if (frame.clip_modes.y < -0.5 && wp.y < frame.clip_cuts.y) { return true; }
+    if (frame.clip_modes.z > 0.5 && wp.z > frame.clip_cuts.z) { return true; }
+    if (frame.clip_modes.z < -0.5 && wp.z < frame.clip_cuts.z) { return true; }
     return false;
 }
 

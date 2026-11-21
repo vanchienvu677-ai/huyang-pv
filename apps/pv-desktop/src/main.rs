@@ -7,6 +7,7 @@ mod inspector_panel;
 mod project_dialogs;
 mod ribbon;
 mod tree_panel;
+mod tube_layout_dialog;
 
 use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;

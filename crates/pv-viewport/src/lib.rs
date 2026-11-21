@@ -100,6 +100,57 @@ impl ClipAxis {
     }
 }
 
+/// 单轴剖切面参数（支持独立开关、归一化位置与正向/反向翻转，对齐高惠手册第 8 页）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AxisClipPlane {
+    /// 是否启用该轴剖切
+    pub enabled: bool,
+    /// 归一化剖切位置 `0.0..=1.0`（对应整机 AABB 最小值到最大值）
+    pub ratio: f32,
+    /// 是否反向剖切（`false` 剔除大于剖切面一侧，`true` 剔除小于剖切面一侧）
+    pub invert: bool,
+}
+
+impl Default for AxisClipPlane {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ratio: 0.5,
+            invert: false,
+        }
+    }
+}
+
+/// X/Y/Z 独立三向联合剖切配置
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct TriClipConfig {
+    /// X 轴剖切面
+    pub x: AxisClipPlane,
+    /// Y 轴剖切面
+    pub y: AxisClipPlane,
+    /// Z 轴剖切面
+    pub z: AxisClipPlane,
+}
+
+impl TriClipConfig {
+    /// 是否存在任一启用的剖切面
+    #[must_use]
+    pub const fn any_enabled(&self) -> bool {
+        self.x.enabled || self.y.enabled || self.z.enabled
+    }
+
+    /// 已启用剖切面数量（0..=3）
+    #[must_use]
+    pub const fn enabled_count(&self) -> usize {
+        (self.x.enabled as usize) + (self.y.enabled as usize) + (self.z.enabled as usize)
+    }
+
+    /// 一键复位关闭全部三向剖切
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// 视口背景配置（1:1 对齐 GHPV `Dlg_Config`：默认 `#FFFFFF` -> `#38C8CD` 青蓝渐变）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundConfig {
@@ -338,10 +389,12 @@ pub struct ViewportState {
     pub display_mode: DisplayMode,
     /// 背景配置
     pub background: BackgroundConfig,
-    /// 剖切轴向
+    /// 兼容旧版单轴快捷剖切轴向
     pub clip_axis: ClipAxis,
-    /// 归一化剖切位置 `0.0..=1.0`
+    /// 兼容旧版单轴归一化剖切位置 `0.0..=1.0`
     pub clip_ratio: f32,
+    /// X/Y/Z 独立三向正反向联合剖切配置（启用任一轴时优先于旧版单轴）
+    pub tri_clip: TriClipConfig,
     /// 爆炸图展开因子 `0.0..=1.0`
     pub explode_factor: f32,
     /// 换热器管束独立抽芯因子 `0.0..=1.0`（仅平滑抽出管束/折流板/拉杆/U形弯管）
@@ -372,6 +425,7 @@ impl Default for ViewportState {
             background: BackgroundConfig::default(),
             clip_axis: ClipAxis::Off,
             clip_ratio: 0.5,
+            tri_clip: TriClipConfig::default(),
             explode_factor: 0.0,
             bundle_pull_factor: 0.0,
             liquid_level: 0.0,
@@ -387,7 +441,7 @@ impl Default for ViewportState {
 }
 
 impl ViewportState {
-    /// 计算当前剖切面在世界坐标系中的截断值 `(axis, world_cut_mm)`
+    /// 计算兼容旧版单轴剖切面在世界坐标系中的截断值 `(axis, world_cut_mm)`
     #[must_use]
     pub fn active_clip_plane(&self, aabb: &Aabb) -> Option<(usize, f32)> {
         let axis = self.clip_axis.axis_index()?;
@@ -398,6 +452,34 @@ impl ViewportState {
         let hi = aabb.max[axis];
         let val = lo + (hi - lo) * self.clip_ratio.clamp(0.0, 1.0);
         Some((axis, val))
+    }
+
+    /// 计算 X/Y/Z 三个独立剖切面的世界坐标截断值与正反向标记 `[Option<(world_cut_mm, invert)>; 3]`
+    ///
+    /// 若 `tri_clip` 启用了任一轴，按 `tri_clip` 输出；否则自动兼容回退至旧版单轴 `clip_axis`。
+    #[must_use]
+    pub fn active_clip_planes(&self, aabb: &Aabb) -> [Option<(f32, bool)>; 3] {
+        if !aabb.is_valid() {
+            return [None; 3];
+        }
+        if self.tri_clip.any_enabled() {
+            let planes = [self.tri_clip.x, self.tri_clip.y, self.tri_clip.z];
+            let mut out = [None; 3];
+            for (axis, p) in planes.iter().enumerate() {
+                if p.enabled {
+                    let lo = aabb.min[axis];
+                    let hi = aabb.max[axis];
+                    let cut_val = lo + (hi - lo) * p.ratio.clamp(0.0, 1.0);
+                    out[axis] = Some((cut_val, p.invert));
+                }
+            }
+            return out;
+        }
+        let mut out = [None; 3];
+        if let Some((axis, cut_val)) = self.active_clip_plane(aabb) {
+            out[axis] = Some((cut_val, false));
+        }
+        out
     }
 }
 
@@ -475,7 +557,7 @@ pub fn render_headless_image(
     let aspect = w as f32 / h as f32;
     let vp = state.camera.view_proj(aspect);
     let light_dir = Vec3::new(0.45, -0.55, 0.72).normalize();
-    let clip = state.active_clip_plane(&scene.total_aabb);
+    let clip_planes = state.active_clip_planes(&scene.total_aabb);
 
     // 2. 光栅化所有不透明构件（简化 CPU 渲染路径）
     for part in &scene.parts {
@@ -507,11 +589,14 @@ pub fn render_headless_image(
             let p1 = Vec3::from(v1.position) + offset;
             let p2 = Vec3::from(v2.position) + offset;
 
-            if let Some((axis, cut_val)) = clip {
-                let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
-                if c > cut_val {
-                    continue;
-                }
+            let clipped = clip_planes.iter().enumerate().any(|(axis, plane)| {
+                plane.is_some_and(|(cut_val, invert)| {
+                    let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
+                    if invert { c < cut_val } else { c > cut_val }
+                })
+            });
+            if clipped {
+                continue;
             }
 
             let n = (Vec3::from(v0.normal) + Vec3::from(v1.normal) + Vec3::from(v2.normal))
@@ -645,5 +730,51 @@ mod tests {
         state.camera.fit_aabb(&scene.total_aabb);
         let img = render_headless_image(&scene, &state, WorkMode::Design, None, 160, 120);
         assert_eq!(img.dimensions(), (160, 120));
+    }
+
+    #[test]
+    fn tri_clip_computes_independent_xyz_planes_with_invert_and_legacy_fallback() {
+        let aabb = Aabb {
+            min: [0.0, -500.0, -1000.0],
+            max: [2000.0, 500.0, 1000.0],
+        };
+        let mut state = ViewportState::default();
+        // 1. 默认关闭
+        assert_eq!(state.active_clip_planes(&aabb), [None, None, None]);
+
+        // 2. 兼容旧版单轴回退
+        state.clip_axis = ClipAxis::X;
+        state.clip_ratio = 0.25;
+        let legacy = state.active_clip_planes(&aabb);
+        assert_eq!(legacy, [Some((500.0, false)), None, None]);
+
+        // 3. 启用三向独立正反向剖切后优先使用 tri_clip
+        state.tri_clip.x = AxisClipPlane {
+            enabled: true,
+            ratio: 0.75,
+            invert: false,
+        };
+        state.tri_clip.y = AxisClipPlane {
+            enabled: true,
+            ratio: 0.5,
+            invert: true,
+        };
+        state.tri_clip.z = AxisClipPlane {
+            enabled: true,
+            ratio: 0.2,
+            invert: true,
+        };
+        let tri = state.active_clip_planes(&aabb);
+        assert_eq!(
+            tri,
+            [
+                Some((1500.0, false)),
+                Some((0.0, true)),
+                Some((-600.0, true)),
+            ]
+        );
+        assert_eq!(state.tri_clip.enabled_count(), 3);
+        state.tri_clip.reset();
+        assert!(!state.tri_clip.any_enabled());
     }
 }

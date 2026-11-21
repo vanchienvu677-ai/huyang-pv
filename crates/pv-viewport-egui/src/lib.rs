@@ -11,7 +11,7 @@
 
 use egui::{Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2};
 use glam::Vec3;
-use pv_kernel::{EvaluatedScene, pick_ray};
+use pv_kernel::{EvaluatedScene, pick_ray_multi_clip};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
 use pv_viewport::{MeasurementPair, StandardView, ViewportState};
@@ -82,7 +82,7 @@ pub fn show_cad_viewport(
         }
 
         let pick_camera = vp_state.camera;
-        let pick_clip = vp_state.active_clip_plane(&scene.total_aabb);
+        let pick_clips = vp_state.active_clip_planes(&scene.total_aabb);
         let pick_explode = vp_state.explode_factor;
         let pick_bundle_pull = vp_state.bundle_pull_factor;
 
@@ -91,13 +91,13 @@ pub fn show_cad_viewport(
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
             let aspect = rect.width() / rect.height().max(1.0);
             let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
-            pick_ray(
+            pick_ray_multi_clip(
                 &scene,
                 ray_o,
                 ray_d,
                 pick_explode,
                 pick_bundle_pull,
-                pick_clip,
+                pick_clips,
             )
         };
 

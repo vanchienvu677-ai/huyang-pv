@@ -2,6 +2,7 @@
 //! 以及 SolidCraft 风格快捷命令面板（按 S 呼出）
 
 use crate::HuyangPvApp;
+use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::{
     BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, WizardEquipmentType,
@@ -186,6 +187,10 @@ pub enum ActiveDialog {
     },
     /// 1:1 复刻高惠手册第 7 页 `Dlg_Config` 视口背景设置弹窗
     ViewportConfig(BackgroundConfig),
+    /// 1:1 复刻高惠手册第 8 页：X/Y/Z 独立三向正反向剖视图控制弹窗
+    TriClip,
+    /// 1:1 复刻高惠手册第 25 页：换热器 2D 交互式布管画布弹窗
+    TubeLayout(Box<TubeLayoutDialogState>),
     /// 3D 干涉与 50mm 安全净距检查报告
     ClashReport,
 }
@@ -454,7 +459,13 @@ impl ActiveDialog {
         }
     }
 
-    /// 从已有附属件打开二次编辑弹窗（支持接管/人孔/鞍座）
+    /// 新建换热器 2D 交互式布管画布弹窗
+    #[must_use]
+    pub fn new_tube_layout(shell_di_mm: f64) -> Self {
+        Self::TubeLayout(Box::new(TubeLayoutDialogState::new_default(shell_di_mm)))
+    }
+
+    /// 从已有附属件打开二次编辑弹窗（支持接管/人孔/鞍座/支腿/吊耳/视镜/塔内件/换热管束）
     #[must_use]
     pub fn from_attachment(att: &Attachment) -> Option<Self> {
         match &att.kind {
@@ -570,6 +581,9 @@ impl ActiveDialog {
                 layer_thickness_mm: *layer_thickness_mm,
                 diameter_mm: *diameter_mm,
             }),
+            AttachmentKind::TubeBundle { .. } => {
+                TubeLayoutDialogState::from_attachment(att).map(|s| Self::TubeLayout(Box::new(s)))
+            }
             _ => None,
         }
     }
@@ -2442,6 +2456,82 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
                     apply_bg = Some(*cfg);
                 });
+        }
+        ActiveDialog::TriClip => {
+            egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切（高惠手册第 8 页）")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([430.0, 235.0])
+                .show(ctx, |ui| {
+                    if let Some(tab) = app.engine.current_mut() {
+                        let aabb = tab.scene.total_aabb;
+                        let tri = &mut tab.viewport.tri_clip;
+                        Grid::new("tri_clip_grid")
+                            .num_columns(4)
+                            .spacing([8.0, 8.0])
+                            .show(ui, |ui| {
+                                let rows: [(&str, usize, &mut pv_viewport::AxisClipPlane); 3] = [
+                                    ("X 平面", 0, &mut tri.x),
+                                    ("Y 平面", 1, &mut tri.y),
+                                    ("Z 平面", 2, &mut tri.z),
+                                ];
+                                for (label, axis, plane) in rows {
+                                    ui.checkbox(&mut plane.enabled, label);
+                                    let lo = if aabb.is_valid() { aabb.min[axis] } else { 0.0 };
+                                    let hi = if aabb.is_valid() { aabb.max[axis] } else { 1000.0 };
+                                    let world_mm = lo + (hi - lo) * plane.ratio.clamp(0.0, 1.0);
+                                    ui.add_enabled(
+                                        plane.enabled,
+                                        egui::Slider::new(&mut plane.ratio, 0.02..=0.98)
+                                            .show_value(false),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{world_mm:.0} mm"))
+                                            .size(11.0)
+                                            .color(if plane.enabled {
+                                                theme::ACCENT_DARK
+                                            } else {
+                                                theme::TEXT_MUTED
+                                            }),
+                                    );
+                                    ui.add_enabled(
+                                        plane.enabled,
+                                        egui::Checkbox::new(&mut plane.invert, "反向"),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("支持 X/Y/Z 任意组合同时剖切（GPU 实时 60fps 裁剪 + 射线拾取同步过滤）")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.small_button("1/4 经典剖切 (X+Y)").clicked() {
+                                tri.x = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                                tri.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                                tri.z.enabled = false;
+                            }
+                            if ui.small_button("纵剖半剖 (Y=50%)").clicked() {
+                                tri.reset();
+                                tri.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                            }
+                            if ui.small_button("全部复位").clicked() {
+                                tri.reset();
+                                tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                            }
+                        });
+                    }
+                });
+        }
+        ActiveDialog::TubeLayout(state) => {
+            let (still_open, cmd) = show_tube_layout_window(app, ctx, state);
+            if !still_open {
+                close_clicked = true;
+            }
+            submit_cmd = cmd;
         }
         ActiveDialog::ClashReport => {
             egui::Window::new("3D 干涉与 50mm 安全净距检查报告")

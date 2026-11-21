@@ -63,12 +63,27 @@ pub struct BomItem {
     pub material: String,
     pub material_group: MaterialGroup,
     pub spec: String,
+    /// 工艺下料尺寸（对齐高惠手册第 14/23 页，如 `3204×3000×10`、`Φ1520×14`）
+    #[serde(default)]
+    pub cutting_size: String,
     pub quantity: u32,
+    /// 备件数量（默认 0，便于采购清单区分单台用量与备件）
+    #[serde(default)]
+    pub spare_quantity: u32,
     pub unit_weight_kg: f64,
     pub total_weight_kg: f64,
     pub weight_source: WeightSource,
     pub outer_area_m2: f64,
     pub inner_area_m2: f64,
+    /// 构件内容积（m³，用于设备总容积汇总与水压试验注水核算）
+    #[serde(default)]
+    pub internal_volume_m3: f64,
+    /// 制造工艺路线简码（如 `下料→卷圆→纵缝焊→校圆`、`外购入库→复验`）
+    #[serde(default)]
+    pub process_route: String,
+    /// 管口分组位号（对齐高惠手册第 14 页 N1/N2/N3 按管口分组，非管口件为 None）
+    #[serde(default)]
+    pub nozzle_group: Option<String>,
     /// 是否归入第 2 列外购标准件及附件费（否则归入第 1 列主材费）
     pub is_standard_purchased: bool,
     /// 关联螺栓数量（法兰类）
@@ -88,6 +103,15 @@ pub struct BomSummary {
     pub standard_parts_weight_kg: f64,
     pub carbon_outer_area_m2: f64,
     pub stainless_surface_area_m2: f64,
+    /// 设备内表面积总计（m²，用于衬里/酸洗核算，对齐高惠手册第 14 页）
+    #[serde(default)]
+    pub total_lining_inner_area_m2: f64,
+    /// 设备外表面积总计（m²，用于油漆/保温核算，对齐高惠手册第 14 页）
+    #[serde(default)]
+    pub total_paint_outer_area_m2: f64,
+    /// 设备内容积总计（m³，用于 TSG 21 划类与水压试验核算）
+    #[serde(default)]
+    pub total_internal_volume_m3: f64,
     pub total_tubesheet_holes: u32,
     pub total_bolts: u32,
     pub warnings: Vec<String>,
@@ -277,12 +301,17 @@ impl BomBuilder {
                     material: mat_cls.normalized_grade.clone(),
                     material_group: mat_cls.group.clone(),
                     spec: mc.kind.spec_description(),
+                    cutting_size: main_component_cutting_size(&mc.kind, geom_props.unfold_length_mm),
                     quantity: 1,
+                    spare_quantity: 0,
                     unit_weight_kg: unit_wt,
                     total_weight_kg: unit_wt,
                     weight_source: wt_src,
                     outer_area_m2: geom_props.outer_area_m2,
                     inner_area_m2: geom_props.inner_area_m2,
+                    internal_volume_m3: geom_props.internal_volume_m3,
+                    process_route: main_component_process_route(&mc.kind).to_string(),
+                    nozzle_group: None,
                     is_standard_purchased: is_std,
                     bolt_count: bolts,
                     extended_bolt_length_mm: ext_bolt_len,
@@ -308,7 +337,11 @@ impl BomBuilder {
 
                     match &att.kind {
                         AttachmentKind::Nozzle {
-                            dn_mm, pn_mpa, ..
+                            dn_mm,
+                            projection_mm,
+                            wall_thickness_mm,
+                            pn_mpa,
+                            ..
                         } => {
                             let pn_bar = (pn_mpa * 10.0).round();
                             let (flange_wt, src, n_bolts, ext_len) = if let Some(frec) =
@@ -353,6 +386,7 @@ impl BomBuilder {
                                 )
                             };
 
+                            let grp_tag = Some(att.name.clone());
                             // 若官标查到法兰重且小于整套接管+法兰几何重，则分别拆分接管与外购法兰
                             if matches!(src, WeightSource::StandardTable { .. })
                                 && att_props.weight_kg > flange_wt
@@ -365,12 +399,17 @@ impl BomBuilder {
                                     material: att_cls.normalized_grade.clone(),
                                     material_group: att_cls.group.clone(),
                                     spec: att.kind.spec_description(),
+                                    cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}"),
                                     quantity: 1,
+                                    spare_quantity: 0,
                                     unit_weight_kg: pipe_wt,
                                     total_weight_kg: pipe_wt,
                                     weight_source: WeightSource::GeometricFallback,
                                     outer_area_m2: att_props.outer_area_m2,
                                     inner_area_m2: att_props.inner_area_m2,
+                                    internal_volume_m3: att_props.internal_volume_m3,
+                                    process_route: "切管→坡口→组焊".to_string(),
+                                    nozzle_group: grp_tag.clone(),
                                     is_standard_purchased: false,
                                     bolt_count: None,
                                     extended_bolt_length_mm: None,
@@ -382,12 +421,17 @@ impl BomBuilder {
                                     material: att_cls.normalized_grade,
                                     material_group: att_cls.group,
                                     spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
+                                    cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购标准件"),
                                     quantity: 1,
+                                    spare_quantity: 0,
                                     unit_weight_kg: flange_wt,
                                     total_weight_kg: flange_wt,
                                     weight_source: src,
                                     outer_area_m2: 0.0,
                                     inner_area_m2: 0.0,
+                                    internal_volume_m3: 0.0,
+                                    process_route: "外购入库→复验".to_string(),
+                                    nozzle_group: grp_tag,
                                     is_standard_purchased: true,
                                     bolt_count: n_bolts,
                                     extended_bolt_length_mm: ext_len,
@@ -400,19 +444,29 @@ impl BomBuilder {
                                     material: att_cls.normalized_grade,
                                     material_group: att_cls.group,
                                     spec: att.kind.spec_description(),
+                                    cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} L={projection_mm:.0}"),
                                     quantity: 1,
+                                    spare_quantity: 0,
                                     unit_weight_kg: flange_wt,
                                     total_weight_kg: flange_wt,
                                     weight_source: src,
                                     outer_area_m2: att_props.outer_area_m2,
                                     inner_area_m2: att_props.inner_area_m2,
+                                    internal_volume_m3: att_props.internal_volume_m3,
+                                    process_route: "外购法兰+切管组焊".to_string(),
+                                    nozzle_group: grp_tag,
                                     is_standard_purchased: true,
                                     bolt_count: n_bolts,
                                     extended_bolt_length_mm: ext_len,
                                 });
                             }
                         }
-                        AttachmentKind::Saddle { wrap_angle_deg, .. } => {
+                        AttachmentKind::Saddle {
+                            wrap_angle_deg,
+                            center_height_mm,
+                            width_mm,
+                            ..
+                        } => {
                             let angle = wrap_angle_deg.round().max(0.0) as u32;
                             let (wt, src) = if !saddle_use_solid_weight_override
                                 && let Some(srec) = StandardsCatalog::find_saddle("BI", angle, parent_dn)
@@ -435,18 +489,28 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→组焊→消应力".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::TubeBundle { .. } => {
+                        AttachmentKind::TubeBundle {
+                            tube_od_mm,
+                            length_mm,
+                            baffle_count,
+                            ..
+                        } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -454,7 +518,9 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("Φ{tube_od_mm:.0} L={length_mm:.0} ({baffle_count}折流板)"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: WeightSource::StandardTable {
@@ -462,6 +528,9 @@ impl BomBuilder {
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: att_props.inner_area_m2,
+                                internal_volume_m3: att_props.internal_volume_m3,
+                                process_route: "切管→穿管→胀焊→试压".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
@@ -485,18 +554,29 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("耳座组件 ×{count}"),
                                 quantity: *count,
+                                spare_quantity: 0,
                                 unit_weight_kg: wt / f64::from((*count).max(1)),
                                 total_weight_kg: wt,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→组焊→涂装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::SupportLeg { leg_type, count, section_size_mm, .. } => {
+                        AttachmentKind::SupportLeg {
+                            leg_type,
+                            count,
+                            section_size_mm,
+                            leg_height_mm,
+                            ..
+                        } => {
                             let grp = match leg_type {
                                 LegType::TypeA => "A",
                                 LegType::TypeC => "C",
@@ -518,18 +598,29 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("型材{section_size_mm:.0} L={leg_height_mm:.0}"),
                                 quantity: *count,
+                                spare_quantity: 0,
                                 unit_weight_kg: wt / f64::from((*count).max(1)),
                                 total_weight_kg: wt,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "型材下料→组焊→涂装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::LiftingLug { lug_kind, count, rated_load_ton, .. } => {
+                        AttachmentKind::LiftingLug {
+                            lug_kind,
+                            count,
+                            rated_load_ton,
+                            projection_mm,
+                            ..
+                        } => {
                             let code = match lug_kind {
                                 LiftingLugKind::PlateSide => "SP",
                                 LiftingLugKind::TrunnionShaft => "AX",
@@ -552,12 +643,17 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("{code}-{rated_load_ton:.0}t 外伸{projection_mm:.0}"),
                                 quantity: *count,
+                                spare_quantity: 0,
                                 unit_weight_kg: wt / f64::from((*count).max(1)),
                                 total_weight_kg: wt,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→机加孔→组焊".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
@@ -586,18 +682,28 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购成套"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购入库→复验".to_string(),
+                                nozzle_group: Some(att.name.clone()),
                                 is_standard_purchased: true,
                                 bolt_count: n_bolts,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::TowerInternal { internal_kind, .. } => {
+                        AttachmentKind::TowerInternal {
+                            internal_kind,
+                            diameter_mm,
+                            layer_count,
+                            ..
+                        } => {
                             let src = if *internal_kind == TowerInternalKind::MeshDemister {
                                 if let Some(rec) = StandardsCatalog::find_demister("SP") {
                                     WeightSource::StandardTable {
@@ -616,18 +722,27 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("Φ{diameter_mm:.0} ×{layer_count}层"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "预制/外购→塔内安装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: *internal_kind == TowerInternalKind::MeshDemister,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::Platform { .. } => {
+                        AttachmentKind::Platform {
+                            width_mm,
+                            sweep_angle_deg,
+                            ..
+                        } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -635,7 +750,9 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("格栅宽{width_mm:.0} 包角{sweep_angle_deg:.0}°"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: WeightSource::StandardTable {
@@ -643,12 +760,21 @@ impl BomBuilder {
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "型材下料→组焊→镀锌/涂装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
                             });
                         }
-                        AttachmentKind::Ladder { .. } => {
+                        AttachmentKind::Ladder {
+                            start_elevation_mm,
+                            end_elevation_mm,
+                            width_mm,
+                            ..
+                        } => {
+                            let span = (end_elevation_mm - start_elevation_mm).abs();
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -656,7 +782,9 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: format!("梯宽{width_mm:.0} 梯高{span:.0}"),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: WeightSource::StandardTable {
@@ -664,6 +792,9 @@ impl BomBuilder {
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "型材下料→组焊→镀锌/涂装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
@@ -679,12 +810,17 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
+                                cutting_size: att.kind.spec_description(),
                                 quantity: 1,
+                                spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: WeightSource::GeometricFallback,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→组焊→涂装".to_string(),
+                                nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
@@ -702,9 +838,15 @@ impl BomBuilder {
         let mut standard_parts_weight_kg = 0.0;
         let mut carbon_outer_area_m2 = 0.0;
         let mut stainless_surface_area_m2 = 0.0;
+        let mut total_lining_inner_area_m2 = 0.0;
+        let mut total_paint_outer_area_m2 = 0.0;
+        let mut total_internal_volume_m3 = 0.0;
 
         for item in &items {
             total_net_weight_kg += item.total_weight_kg;
+            total_lining_inner_area_m2 += item.inner_area_m2;
+            total_paint_outer_area_m2 += item.outer_area_m2;
+            total_internal_volume_m3 += item.internal_volume_m3;
             if item.is_standard_purchased {
                 standard_parts_weight_kg += item.total_weight_kg;
             } else {
@@ -740,9 +882,163 @@ impl BomBuilder {
             standard_parts_weight_kg,
             carbon_outer_area_m2,
             stainless_surface_area_m2,
+            total_lining_inner_area_m2,
+            total_paint_outer_area_m2,
+            total_internal_volume_m3,
             total_tubesheet_holes,
             total_bolts,
             warnings,
         })
+    }
+}
+
+/// 根据主构件几何类型与展开长计算工艺下料尺寸文本（对齐高惠手册第 14/23 页）
+fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> String {
+    match kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let unfold = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                std::f64::consts::PI * (inner_diameter_mm + thickness_mm)
+            };
+            format!("{unfold:.0}×{length_mm:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            blank_thickness_mm,
+            straight_flange_mm,
+            ..
+        } => {
+            let dm = inner_diameter_mm + thickness_mm;
+            let d0 = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                (1.38 * dm * dm + 4.0 * dm * straight_flange_mm).sqrt()
+            };
+            format!("Φ{d0:.0}×{blank_thickness_mm:.0}")
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let slant = ((0.5 * (d2_mm - d1_mm)).powi(2) + length_mm * length_mm).sqrt();
+            let avg_unfold = std::f64::consts::PI * (0.5 * (d1_mm + d2_mm) + thickness_mm);
+            format!("展开{avg_unfold:.0}×斜长{slant:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::SphericalDishedHead {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => {
+            let d0 = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                inner_diameter_mm * 1.25
+            };
+            format!("Φ{d0:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            thickness_mm,
+        } => format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0}"),
+        MainComponentKind::Tubesheet {
+            outer_diameter_mm,
+            thickness_mm,
+            ..
+        } => format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0} (管板坯料)"),
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+        } => {
+            let avg_u = std::f64::consts::PI * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
+            format!("{avg_u:.0}×{height_mm:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            petal_bands,
+        } => format!("瓜瓣{petal_bands}带 Φ{inner_diameter_mm:.0}×{thickness_mm:.0}"),
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => format!("Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"),
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            ..
+        } => format!("Φ{diameter_mm:.0}×{thickness_mm:.0} (排板下料)"),
+        MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            ..
+        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{height_mm:.0}"),
+        MainComponentKind::Gasket {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            thickness_mm,
+        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            length_mm,
+            wave_count,
+            ..
+        } => format!("DN{inner_diameter_mm:.0} {wave_count}波 L={length_mm:.0}"),
+    }
+}
+
+/// 根据主构件类型生成制造工艺路线简码
+const fn main_component_process_route(kind: &MainComponentKind) -> &'static str {
+    match kind {
+        MainComponentKind::Cylinder { .. } | MainComponentKind::Skirt { .. } => {
+            "下料→卷圆→纵缝焊→校圆"
+        }
+        MainComponentKind::Cone { .. } => "展开下料→卷锥→纵缝焊→校圆",
+        MainComponentKind::EllipticalHead { .. }
+        | MainComponentKind::SphericalDishedHead { .. } => "下料→压制成形→坡口→检验",
+        MainComponentKind::SphereShell { .. } => "瓜瓣下料→压制→坡口→预组装",
+        MainComponentKind::FlatCover { .. } => "下料→机加工→坡口",
+        MainComponentKind::Tubesheet { .. } => "锻坯/下料→车削→数控钻孔",
+        MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+            "排板下料→坡口→现场组焊"
+        }
+        MainComponentKind::EquipmentFlange { .. } => "锻件外购→复验→组焊",
+        MainComponentKind::Gasket { .. } | MainComponentKind::ExpansionJoint { .. } => {
+            "外购入库→复验"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_kernel::evaluate_document;
+    use pv_model::presets::preset_3e_128_kettle_exchanger;
+
+    #[test]
+    fn bom_includes_cutting_size_nozzle_group_and_lining_paint_volume_totals() {
+        let doc = preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let res = BomBuilder::build(&doc, &scene, false);
+        assert!(res.is_ok());
+        if let Ok(bom) = res {
+            assert!(!bom.items.is_empty());
+            assert!(bom.total_lining_inner_area_m2 > 0.0);
+            assert!(bom.total_paint_outer_area_m2 > 0.0);
+            assert!(bom.total_internal_volume_m3 > 0.0);
+            assert!(bom.items.iter().all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty()));
+            assert!(bom.items.iter().any(|it| it.nozzle_group.is_some()));
+        }
     }
 }

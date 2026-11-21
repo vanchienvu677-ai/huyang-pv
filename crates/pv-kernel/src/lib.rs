@@ -1983,7 +1983,7 @@ fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> {
     alerts
 }
 
-/// CPU 射线拾取（支持爆炸偏移、管束独立抽芯与 X/Y/Z 剖切面剔除）
+/// CPU 射线拾取（支持爆炸偏移、管束独立抽芯与单轴剖切面剔除）
 #[must_use]
 pub fn pick_ray(
     scene: &EvaluatedScene,
@@ -1992,6 +1992,36 @@ pub fn pick_ray(
     explode_factor: f32,
     bundle_pull_factor: f32,
     clip_plane: Option<(usize, f32)>,
+) -> Option<RayHit> {
+    let mut planes = [None; 3];
+    if let Some((axis, cut_val)) = clip_plane
+        && axis < 3
+    {
+        planes[axis] = Some((cut_val, false));
+    }
+    pick_ray_multi_clip(
+        scene,
+        ray_origin,
+        ray_dir,
+        explode_factor,
+        bundle_pull_factor,
+        planes,
+    )
+}
+
+/// CPU 射线拾取（支持爆炸偏移、管束独立抽芯与 X/Y/Z 独立三向正反向剖切剔除）
+///
+/// `clip_planes[axis] = Some((cut_val, invert))`：
+/// - `invert == false`：剔除 `coord > cut_val`
+/// - `invert == true`：剔除 `coord < cut_val`
+#[must_use]
+pub fn pick_ray_multi_clip(
+    scene: &EvaluatedScene,
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    explode_factor: f32,
+    bundle_pull_factor: f32,
+    clip_planes: [Option<(f32, bool)>; 3],
 ) -> Option<RayHit> {
     let dir = ray_dir.normalize_or_zero();
     if dir.length_squared() < 1e-8 {
@@ -2036,15 +2066,22 @@ pub fn pick_ray(
 
             if let Some(t) = ray_triangle_intersect(ray_origin, dir, p0, p1, p2) {
                 let hit_pt = ray_origin + dir * t;
-                if let Some((axis, cut_val)) = clip_plane {
-                    let coord = match axis {
-                        0 => hit_pt.x,
-                        1 => hit_pt.y,
-                        _ => hit_pt.z,
-                    };
-                    if coord > cut_val {
-                        continue;
-                    }
+                let clipped = clip_planes.iter().enumerate().any(|(axis, plane)| {
+                    plane.is_some_and(|(cut_val, invert)| {
+                        let coord = match axis {
+                            0 => hit_pt.x,
+                            1 => hit_pt.y,
+                            _ => hit_pt.z,
+                        };
+                        if invert {
+                            coord < cut_val
+                        } else {
+                            coord > cut_val
+                        }
+                    })
+                });
+                if clipped {
+                    continue;
                 }
                 let is_closer = best.is_none_or(|b| t < b.distance_mm);
                 if is_closer {

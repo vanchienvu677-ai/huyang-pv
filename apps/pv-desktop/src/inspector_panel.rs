@@ -126,6 +126,7 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
                         | pv_model::AttachmentKind::LiftingLug { .. }
                         | pv_model::AttachmentKind::SightGlass { .. }
                         | pv_model::AttachmentKind::TowerInternal { .. }
+                        | pv_model::AttachmentKind::TubeBundle { .. }
                 );
                 (
                     att.name.clone(),

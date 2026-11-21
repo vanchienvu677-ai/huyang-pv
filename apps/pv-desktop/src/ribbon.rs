@@ -493,6 +493,25 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
 
 fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "管壳换热器核心", |ui| {
+        if ribbon_large_btn(ui, CadIcon::Tubesheet, "2D交互布管", false, None).clicked() {
+            let existing = app.engine.current().and_then(|tab| {
+                tab.selected_node
+                    .and_then(|id| tab.doc.find_attachment(id))
+                    .filter(|att| matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. }))
+                    .or_else(|| {
+                        tab.doc
+                            .assemblies
+                            .iter()
+                            .flat_map(|a| a.main_chain.iter())
+                            .flat_map(|m| m.attachments.iter())
+                            .find(|att| matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. }))
+                    })
+                    .and_then(ActiveDialog::from_attachment)
+            });
+            app.active_dialog = Some(existing.unwrap_or_else(|| {
+                ActiveDialog::new_tube_layout(app.suggested_diameter_mm())
+            }));
+        }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "3E-128示例", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "3e128".to_string(),
@@ -1027,7 +1046,8 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
 
                     ui.separator();
 
-                    // 剖切选择 + 滑杆（对齐 GHPV View `剖切`）
+                    // 剖切选择 + 滑杆 + X/Y/Z 独立三向正反向剖切弹窗（对齐高惠手册第 8 页）
+                    let mut open_tri_clip = false;
                     ui.label(RichText::new("剖切:").size(11.5).color(theme::TEXT_SECONDARY));
                     egui::ComboBox::from_id_salt("clip_axis_combo")
                         .width(62.0)
@@ -1042,6 +1062,29 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                             egui::Slider::new(&mut tab.viewport.clip_ratio, 0.05..=0.98)
                                 .show_value(false),
                         );
+                    }
+                    let tri_cnt = tab.viewport.tri_clip.enabled_count();
+                    let tri_label = if tri_cnt > 0 {
+                        format!("三向剖切({tri_cnt})")
+                    } else {
+                        "三向剖切".to_string()
+                    };
+                    if ui
+                        .selectable_label(
+                            tri_cnt > 0,
+                            RichText::new(tri_label).size(11.5).color(if tri_cnt > 0 {
+                                theme::ACCENT_DARK
+                            } else {
+                                theme::TEXT_SECONDARY
+                            }),
+                        )
+                        .on_hover_text("打开 X/Y/Z 独立三向正反向联合剖切控制面板")
+                        .clicked()
+                    {
+                        open_tri_clip = true;
+                    }
+                    if open_tri_clip {
+                        app.active_dialog = Some(ActiveDialog::TriClip);
                     }
 
                     ui.separator();
