@@ -46,8 +46,6 @@ pub struct HuyangPvApp {
     pub note_draft: String,
     /// 检查点名称草稿
     pub checkpoint_draft: String,
-    /// 上次提交的接管参数记忆（供接管弹窗“沿用上次数据”一键复用）
-    pub last_nozzle_defaults: Option<dialogs::LastNozzleDefaults>,
 }
 
 impl HuyangPvApp {
@@ -76,7 +74,6 @@ impl HuyangPvApp {
             palette_query: String::new(),
             note_draft: String::new(),
             checkpoint_draft: "报价方案V1".to_string(),
-            last_nozzle_defaults: None,
         }
     }
 
@@ -160,7 +157,7 @@ impl HuyangPvApp {
         self.project_dialog = Some(ProjectDialog::ProjectFileIo {
             save_path: format!("projects/{tag}.pvdoc"),
             load_path: format!("projects/{tag}.pvdoc"),
-            scanned_files: crate::project_dialogs::scan_local_pvdoc_files(),
+            scanned_files: project_dialogs::scan_local_pvdoc_files(),
         });
     }
 
