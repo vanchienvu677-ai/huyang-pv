@@ -322,15 +322,8 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "14列报价", false, None).clicked() {
             app.open_quote14_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "容器划类", false, None).clicked() {
-            if let Some(tab) = app.engine.current() {
-                app.engine.status_message = format!(
-                    "TSG 21 划类速算：P={:.2} MPa, V={:.2} m³ → {}",
-                    tab.doc.meta.design_pressure_a_mpa,
-                    tab.scene.summary.total_internal_vol_m3,
-                    tab.scene.summary.tsg21_category
-                );
-            }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "强度计算书", false, None).clicked() {
+            app.open_strength_calc_dialog();
         }
     });
     ribbon_group(ui, "效率与协同", |ui| {
@@ -906,6 +899,9 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
             app.open_capp_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "强度计算书", false, None).clicked() {
+            app.open_strength_calc_dialog();
         }
     });
     ribbon_group(ui, "配管接口与检验", |ui| {

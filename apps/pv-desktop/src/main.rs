@@ -46,6 +46,8 @@ pub struct HuyangPvApp {
     pub note_draft: String,
     /// 检查点名称草稿
     pub checkpoint_draft: String,
+    /// 上次提交的接管参数记忆（供接管弹窗“沿用上次数据”一键复用）
+    pub last_nozzle_defaults: Option<dialogs::LastNozzleDefaults>,
 }
 
 impl HuyangPvApp {
@@ -74,6 +76,7 @@ impl HuyangPvApp {
             palette_query: String::new(),
             note_draft: String::new(),
             checkpoint_draft: "报价方案V1".to_string(),
+            last_nozzle_defaults: None,
         }
     }
 
@@ -125,6 +128,13 @@ impl HuyangPvApp {
     /// 打开 CAPP 制造工艺过程卡 & 焊缝汇总弹窗
     pub fn open_capp_dialog(&mut self) {
         self.project_dialog = Some(ProjectDialog::CappAndWelds);
+    }
+
+    pub fn open_strength_calc_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::StrengthCalc {
+            hazard_group: pv_engine::MediumHazardGroup::Group2General,
+            check_full_vacuum: false,
+        });
     }
 
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
@@ -431,6 +441,7 @@ impl HuyangPvApp {
             "quote.open_dialog" => self.open_quote14_dialog(),
             "bom.open_dialog" => self.open_bom_dialog(),
             "capp.open_dialog" => self.open_capp_dialog(),
+            "calc.strength_report" => self.open_strength_calc_dialog(),
             _ => {}
         }
     }

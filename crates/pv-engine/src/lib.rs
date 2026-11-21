@@ -5,10 +5,14 @@
 
 #![allow(clippy::collapsible_if)]
 
+pub use pv_calc::{
+    ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase, StrengthCalcReport,
+    StrengthReportEngine,
+};
 use pv_calc::{
-    DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, MediumHazardGroup, MediumPhase,
-    PressureTestEngine, PressureTestResult, SiloDesignInput, SiloEngine, SphericalTankEngine,
-    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, TowerPlatformBatchConfig,
+    DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,
+    PressureTestResult, SiloDesignInput, SiloEngine, SphericalTankEngine, SphericalTankInput,
+    StorageTankDesignInput, StorageTankEngine, TowerPlatformBatchConfig,
     Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue, WoundTubeEngine, WoundTubeInput,
     build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
     liquid_level_for_document,
@@ -987,6 +991,13 @@ impl PvEngine {
                 category: "工艺/输出",
                 shortcut: "",
                 description: "查看全流程 H/W/R 质控工艺路线、A~E 焊缝长度并导出 MD/CSV",
+            },
+            RegisteredCommand {
+                id: "calc.strength_report",
+                title: "校核：打开 GB/T 150-2024 强度校核与设计计算书",
+                category: "项目/规范",
+                shortcut: "",
+                description: "逐件校核壁厚与 MAWP、TSG 21 划类、耐压试验并导出计算书 MD/CSV",
             },
         ]
     }
@@ -2222,9 +2233,9 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             equipment_name: spec.equipment_name.clone(),
             equipment_type: spec.equipment_type.label().to_string(),
             design_code: if is_hx {
-                "GB/T 150 / GB/T 151".to_string()
+                "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string()
             } else {
-                "GB/T 150".to_string()
+                "GB/T 150.1~150.4-2024 《压力容器》".to_string()
             },
             design_pressure_a_mpa: spec.design_pressure_mpa,
             design_pressure_b_mpa: if is_hx { spec.design_pressure_mpa } else { 0.0 },
@@ -2276,7 +2287,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             min_formed_thickness_mm: thk * 0.85,
             straight_flange_mm: if di >= 2000.0 { 40.0 } else { 25.0 },
             flipped: true,
-            standard: "GB/T 25198-2023".to_string(),
+            standard: "GB/T 25198-2023 《压力容器封头》".to_string(),
         },
         visual: PartVisual::rgb(78, 152, 218),
         mfg: MfgStatus::default(),
@@ -2459,7 +2470,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             min_formed_thickness_mm: thk * 0.85,
             straight_flange_mm: if di >= 2000.0 { 40.0 } else { 25.0 },
             flipped: false,
-            standard: "GB/T 25198-2023".to_string(),
+            standard: "GB/T 25198-2023 《压力容器封头》".to_string(),
         },
         visual: PartVisual::rgb(78, 152, 218),
         mfg: MfgStatus::default(),

@@ -12,6 +12,7 @@ pub mod liquid;
 pub mod silo;
 pub mod spherical_tank;
 pub mod storage_tank;
+pub mod strength_report;
 pub mod validation;
 pub mod wound_tube;
 
@@ -46,6 +47,7 @@ pub use storage_tank::{
     StorageTankCalcResult, StorageTankDesignInput, StorageTankEngine, StorageTankRoofType,
     TankBottomLayoutCalc, TankRoofCalc, TankShellCourseCalc,
 };
+pub use strength_report::{ComponentStrengthCheck, StrengthCalcReport, StrengthReportEngine};
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
 pub use wound_tube::{WoundLayerSpec, WoundTubeCalcResult, WoundTubeEngine, WoundTubeInput};
 

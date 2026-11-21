@@ -5,7 +5,8 @@
 use crate::HuyangPvApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, EngineCommand, PricingProfile, QuoteEngine, WeldClass, WeightSource, round_cent,
+    CappEngine, EngineCommand, IssueSeverity, MediumHazardGroup, PricingProfile, QuoteEngine,
+    StrengthReportEngine, WeldClass, WeightSource, round_cent,
 };
 use pv_model::ProjectMeta;
 use pv_ui_kit::theme;
@@ -133,6 +134,11 @@ pub enum ProjectDialog {
     BomTable,
     /// 规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总弹窗
     CappAndWelds,
+    /// GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书弹窗
+    StrengthCalc {
+        hazard_group: MediumHazardGroup,
+        check_full_vacuum: bool,
+    },
 }
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
@@ -817,6 +823,171 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                         s.key_requirements.replace('"', "\"\"")
                                     );
                                 }
+                                toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                        });
+                    }
+                });
+        }
+        ProjectDialog::StrengthCalc {
+            hazard_group,
+            check_full_vacuum,
+        } => {
+            egui::Window::new("GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([920.0, 560.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("TSG 21-2016 介质分组:").size(11.5).strong());
+                        ui.radio_value(
+                            hazard_group,
+                            MediumHazardGroup::Group2General,
+                            "第二组（一般介质，图 A-2）",
+                        );
+                        ui.radio_value(
+                            hazard_group,
+                            MediumHazardGroup::Group1ToxicOrExplosive,
+                            "第一组（极度/高度危害或易爆，图 A-1）",
+                        );
+                        ui.separator();
+                        ui.checkbox(check_full_vacuum, "附加全负压 (-0.1 MPa) 外压稳定性校核");
+                    });
+                    ui.separator();
+
+                    if let Some(tab) = app.engine.current() {
+                        let rep = StrengthReportEngine::evaluate(
+                            &tab.doc,
+                            *hazard_group,
+                            *check_full_vacuum,
+                        );
+                        let status_col = if rep.all_passed {
+                            Color32::from_rgb(16, 132, 58)
+                        } else {
+                            Color32::from_rgb(206, 42, 42)
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{} ({}) | {} | {} | 监检: {} | 推荐无损检测: {:.0}% | 整机结论: {}",
+                                rep.equipment_tag,
+                                rep.equipment_name,
+                                rep.tsg21.category_name,
+                                rep.tsg21.min_license_level,
+                                if rep.tsg21.requires_gov_inspection { "需要" } else { "免监检" },
+                                rep.tsg21.recommended_ndt_ratio_pct,
+                                if rep.all_passed { "全部合格" } else { "存在不合格项" },
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(status_col),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "设计规范: {} | 耐压试验 (GB/T 150.1-2024): {}",
+                                rep.design_code,
+                                rep.pressure_test.describe()
+                            ))
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                        );
+                        if let Some(vac) = &rep.vacuum_check {
+                            let vcol = if vac.is_stable {
+                                Color32::from_rgb(16, 132, 58)
+                            } else {
+                                Color32::from_rgb(206, 42, 42)
+                            };
+                            ui.label(RichText::new(&vac.recommendation).size(11.0).color(vcol));
+                        }
+                        ui.separator();
+
+                        ScrollArea::vertical()
+                            .id_salt("strength_calc_scroll")
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                Grid::new("strength_calc_grid")
+                                    .striped(true)
+                                    .num_columns(10)
+                                    .spacing([10.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for h in [
+                                            "构件名称",
+                                            "类型",
+                                            "材料",
+                                            "直径(mm)",
+                                            "[σ]^t(MPa)",
+                                            "计算δ(mm)",
+                                            "名义δn(mm)",
+                                            "推荐δn(mm)",
+                                            "MAWP(MPa)",
+                                            "结论",
+                                        ] {
+                                            ui.label(RichText::new(h).strong());
+                                        }
+                                        ui.end_row();
+                                        for c in &rep.components {
+                                            ui.label(RichText::new(&c.name).strong());
+                                            ui.label(&c.component_type);
+                                            ui.label(&c.material)
+                                                .on_hover_text(&c.material_standard);
+                                            ui.label(format!("{:.0}", c.calc_diameter_mm));
+                                            ui.label(format!("{:.1}", c.allowable_stress_mpa));
+                                            ui.label(format!("{:.2}", c.calculated_thickness_mm));
+                                            ui.label(format!("{:.1}", c.nominal_thickness_mm));
+                                            ui.label(format!("{:.0}", c.recommended_nominal_mm));
+                                            ui.label(format!("{:.3}", c.mawp_mpa));
+                                            let (lbl, col) = if c.passed {
+                                                ("合格", Color32::from_rgb(16, 132, 58))
+                                            } else {
+                                                ("壁厚不足", Color32::from_rgb(206, 42, 42))
+                                            };
+                                            ui.label(RichText::new(lbl).strong().color(col))
+                                                .on_hover_text(format!("{}\n{}", c.standard_basis, c.formula_note));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+
+                        if !rep.validation_issues.is_empty() {
+                            ui.add_space(4.0);
+                            egui::CollapsingHeader::new(
+                                RichText::new(format!(
+                                    "工程与内衬制造门禁告警（{} 项）",
+                                    rep.validation_issues.len()
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::from_rgb(186, 102, 16)),
+                            )
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                for issue in &rep.validation_issues {
+                                    let ic = match issue.severity {
+                                        IssueSeverity::Error => Color32::from_rgb(206, 42, 42),
+                                        IssueSeverity::Warning => Color32::from_rgb(186, 102, 16),
+                                        IssueSeverity::Info => theme::TEXT_SECONDARY,
+                                    };
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "• [{}] {}：{}",
+                                            issue.component_tag, issue.title, issue.message
+                                        ))
+                                        .size(11.0)
+                                        .color(ic),
+                                    );
+                                }
+                            });
+                        }
+
+                        ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("导出强度计算书 Markdown").clicked() {
+                                let path = format!("output/{}_GB150强度计算书.md", rep.equipment_tag);
+                                let md = StrengthReportEngine::to_markdown(&rep);
+                                toast_msg = Some(write_utf8_csv(&path, &md));
+                            }
+                            if ui.button("导出校核汇总 CSV").clicked() {
+                                let path = format!("output/{}_强度校核汇总.csv", rep.equipment_tag);
+                                let csv = StrengthReportEngine::to_csv(&rep);
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
                         });
