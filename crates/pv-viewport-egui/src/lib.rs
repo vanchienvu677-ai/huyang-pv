@@ -33,6 +33,12 @@ pub struct ViewportEvents {
     pub view_cube_clicked: Option<StandardView>,
     /// 用户点击了 ViewCube 主页（小房子）复位按钮
     pub home_clicked: bool,
+    /// 用户点击了 GHPV View 浮动胶囊的「适配全机」
+    pub fit_clicked: bool,
+    /// 用户点击了 GHPV View 浮动胶囊的「三向剖切」
+    pub open_tri_clip: bool,
+    /// 用户点击了 GHPV View 浮动胶囊的「显示全部」
+    pub show_all_clicked: bool,
 }
 
 /// 在 `egui::Ui` 中绘制完整 3D CAD 视口及全部叠层标注
@@ -57,9 +63,20 @@ pub fn show_cad_viewport(
         pos2(cube_rect.left() - 22.0, cube_rect.top() + 4.0),
         Vec2::splat(20.0),
     );
-    let pointer_in_cube = response
-        .hover_pos()
-        .is_some_and(|p| cube_rect.contains(p) || home_rect.contains(p));
+    let view_dock_rect = if work_mode == WorkMode::Workshop {
+        let w = 486.0_f32.min((rect.width() - 24.0).max(200.0));
+        Some(Rect::from_center_size(
+            pos2(rect.center().x, rect.bottom() - 26.0),
+            Vec2::new(w, 30.0),
+        ))
+    } else {
+        None
+    };
+    let pointer_in_cube = response.hover_pos().is_some_and(|p| {
+        cube_rect.contains(p)
+            || home_rect.contains(p)
+            || view_dock_rect.is_some_and(|dr| dr.contains(p))
+    });
 
     // 2. 高惠原版鼠标手势控制（左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放）
     let shift_down = ui.input(|i| i.modifiers.shift);
@@ -328,6 +345,60 @@ pub fn show_cad_viewport(
     // 9. 左下角 XYZ 三轴坐标指示器（对齐 GHPV V2.1 & View）
     if vp_state.show_origin_axis {
         draw_origin_triad(&painter, pos2(rect.left() + 42.0, rect.bottom() - 40.0), vp_state, 26.0);
+    }
+
+    // 10. GHPV View 模式底部居中轻量化浮动工具胶囊（对齐高惠 View 数字化交付浏览体验）
+    if let Some(dock_rect) = view_dock_rect {
+        painter.rect(
+            dock_rect,
+            CornerRadius::same(15),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 238),
+            Stroke::new(1.0, theme::BORDER_LIGHT),
+            egui::StrokeKind::Inside,
+        );
+        let mut dock_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(dock_rect.shrink2(Vec2::new(10.0, 3.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        dock_ui.spacing_mut().item_spacing.x = 6.0;
+        if dock_ui.small_button("适配全机").clicked() {
+            events.fit_clicked = true;
+        }
+        if dock_ui.small_button("轴测").clicked() {
+            events.view_cube_clicked = Some(StandardView::Isometric);
+        }
+        let is_xray = vp_state.display_mode == pv_viewport::DisplayMode::XrayShell;
+        if dock_ui.selectable_label(is_xray, "透视").clicked() {
+            vp_state.display_mode = if is_xray {
+                pv_viewport::DisplayMode::ShadedWithEdges
+            } else {
+                pv_viewport::DisplayMode::XrayShell
+            };
+        }
+        let is_exp = vp_state.explode_factor > 0.05;
+        if dock_ui.selectable_label(is_exp, "爆炸图").clicked() {
+            vp_state.explode_factor = if is_exp { 0.0 } else { 0.45 };
+        }
+        let tri_active = vp_state.tri_clip.enabled_count() > 0;
+        if dock_ui.selectable_label(tri_active, "三向剖切").clicked() {
+            events.open_tri_clip = true;
+        }
+        if dock_ui.selectable_label(vp_state.measure_mode, "测距").clicked() {
+            vp_state.measure_mode = !vp_state.measure_mode;
+            vp_state.pending_measure_start = None;
+        }
+        if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口黄牌").clicked() {
+            if vp_state.show_nozzle_labels && vp_state.nozzle_label_pill {
+                vp_state.show_nozzle_labels = false;
+            } else {
+                vp_state.show_nozzle_labels = true;
+                vp_state.nozzle_label_pill = true;
+            }
+        }
+        if dock_ui.small_button("显示全部").clicked() {
+            events.show_all_clicked = true;
+        }
     }
 
     events

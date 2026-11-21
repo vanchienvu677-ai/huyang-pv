@@ -108,6 +108,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut pending_select: Option<NodeId> = None;
     let mut open_edit_node: Option<NodeId> = None;
     let mut open_insert_before: Option<(usize, usize, f64)> = None;
+    let mut open_attach_dialog: Option<(NodeId, crate::dialogs::ActiveDialog)> = None;
     let mut open_ap_editor: Option<usize> = None;
     let mut copy_visual_node: Option<NodeId> = None;
     let mut paste_visual_node: Option<NodeId> = None;
@@ -212,6 +213,42 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                         open_edit_node = Some(mc.id);
                                         ui.close();
                                     }
+                                    let mc_di = mc.kind.end_diameter_mm().max(300.0);
+                                    ui.menu_button("在此构件上添加附属件", |ui| {
+                                        if ui.button("工艺接管...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_nozzle(false)));
+                                            ui.close();
+                                        }
+                                        if ui.button("法兰人孔...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_nozzle(true)));
+                                            ui.close();
+                                        }
+                                        if ui.button("批量管口表...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_batch_nozzles(mc_di)));
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui.button("卧式鞍座...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_saddle(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("A/C 型支腿...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_support_leg()));
+                                            ui.close();
+                                        }
+                                        if ui.button("吊耳/轴耳...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_lifting_lug()));
+                                            ui.close();
+                                        }
+                                        if ui.button("视镜...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_sight_glass(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("塔盘/填料...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_tower_internal(mc_di)));
+                                            ui.close();
+                                        }
+                                    });
                                     if ui.button("在此之前插入筒节...").clicked() {
                                         open_insert_before = Some((
                                             ap_idx,
@@ -435,7 +472,12 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
     for cmd in pending_cmds {
         app.engine.dispatch(cmd);
     }
-    if let Some((ap_idx, ins_idx, di)) = open_insert_before {
+    if let Some((parent_id, dlg)) = open_attach_dialog {
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(parent_id);
+        }
+        app.active_dialog = Some(dlg);
+    } else if let Some((ap_idx, ins_idx, di)) = open_insert_before {
         app.active_dialog = Some(crate::dialogs::ActiveDialog::new_cylinder_insert_before(
             di, ap_idx, ins_idx,
         ));

@@ -594,6 +594,7 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 /// GHPV View 智能车间制造报工面板
 fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut stage_cmd: Option<(u64, MfgStage)> = None;
+    let mut mfg_update: Option<(u64, pv_model::MfgStatus)> = None;
     let mut toggle_mode = false;
 
     if let Some(tab) = app.engine.current() {
@@ -662,11 +663,55 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                     stage_cmd = Some((sel_id, MfgStage::Completed));
                 }
                 ui.add_space(6.0);
-                Grid::new("mfg_meta_grid").num_columns(2).striped(true).show(ui, |ui| {
-                    prop_row(ui, "负责班组", if mfg.operator.is_empty() { "待派工" } else { &mfg.operator });
-                    prop_row(ui, "炉批号追溯", if mfg.heat_no.is_empty() { "待录入" } else { &mfg.heat_no });
-                    prop_row(ui, "检验备注", if mfg.remark.is_empty() { "无" } else { &mfg.remark });
-                });
+                let mut edit_mfg = mfg;
+                let mut mfg_changed = false;
+                Grid::new("mfg_meta_grid")
+                    .num_columns(2)
+                    .striped(true)
+                    .spacing([10.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("负责班组").size(12.0).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut edit_mfg.operator)
+                                    .hint_text("输入班组/焊工号...")
+                                    .desired_width(150.0),
+                            )
+                            .changed()
+                        {
+                            mfg_changed = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(RichText::new("炉批号追溯").size(12.0).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut edit_mfg.heat_no)
+                                    .hint_text("输入钢板/锻件炉批号...")
+                                    .desired_width(150.0),
+                            )
+                            .changed()
+                        {
+                            mfg_changed = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(RichText::new("检验备注").size(12.0).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut edit_mfg.remark)
+                                    .hint_text("RT/PT/水压检验记录...")
+                                    .desired_width(150.0),
+                            )
+                            .changed()
+                        {
+                            mfg_changed = true;
+                        }
+                        ui.end_row();
+                    });
+                if mfg_changed {
+                    mfg_update = Some((sel_id, edit_mfg));
+                }
             }
         } else {
             ui.label(
@@ -684,6 +729,9 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     }
     if let Some((id, stage)) = stage_cmd {
         app.engine.dispatch(EngineCommand::SetMfgStage { node_id: id, stage });
+    }
+    if let Some((id, mfg)) = mfg_update {
+        app.engine.dispatch(EngineCommand::UpdateMfgStatus { node_id: id, mfg });
     }
 }
 

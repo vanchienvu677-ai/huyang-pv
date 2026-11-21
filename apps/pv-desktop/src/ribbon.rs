@@ -1,4 +1,4 @@
-//! 1:1 GHPV V2.1 顶栏：菜单栏 + 快速访问栏 + 模式切换胶囊 + 完整 9 大 Ribbon 页签 + 视口快捷工具条
+//! 1:1 GHPV V2.1 顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 完整 9 大 Ribbon 页签 + 纯图标视口快捷工具条
 
 use crate::HuyangPvApp;
 use crate::dialogs::ActiveDialog;
@@ -8,12 +8,18 @@ use pv_engine::{EngineCommand, RibbonTab};
 use pv_model::WorkMode;
 use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{ribbon_group, ribbon_large_btn, theme, toolbar_icon_btn};
-use pv_viewport::{ClipAxis, DisplayMode, StandardView};
+use pv_viewport::{DisplayMode, StandardView};
 
-/// 绘制顶部菜单栏 + 快速访问栏 + 9 大 Ribbon 页签与按钮区
+/// 绘制顶部菜单栏 + 独立快速访问栏 + 9 大 Ribbon 页签与按钮区
 pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 第 1 行：GH 徽标 + 文件/编辑/视图/设置/帮助 菜单 + 居中标题 + 右侧模式切换胶囊
-    Frame::new()
+    // 第 1 行：GH 徽标 + 文件/编辑/视图/设置/帮助 菜单 + 居中标题 + 右侧模式切换胶囊 & 面板快捷显隐
+    let doc_title = app
+        .engine
+        .current()
+        .map(|t| t.doc.title.clone())
+        .unwrap_or_else(|| "未命名".to_string());
+    let mut left_end_x = 0.0_f32;
+    let row1 = Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
@@ -153,8 +159,32 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                     }
                 });
 
-                // 右侧：当前文件名 + GHPV V2.1 / GHPV View 模式切换胶囊
+                left_end_x = ui.next_widget_position().x;
+
+                // 右侧：GHPV V2.1 / GHPV View 模式切换胶囊 + 左右面板快捷显隐开关
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if toolbar_icon_btn(
+                        ui,
+                        CadIcon::PanelRight,
+                        "显示/收起右侧属性栏",
+                        app.show_inspector_panel,
+                    )
+                    .clicked()
+                    {
+                        app.show_inspector_panel = !app.show_inspector_panel;
+                    }
+                    if toolbar_icon_btn(
+                        ui,
+                        CadIcon::PanelLeft,
+                        "显示/收起左侧元件树",
+                        app.show_tree_panel,
+                    )
+                    .clicked()
+                    {
+                        app.show_tree_panel = !app.show_tree_panel;
+                    }
+                    ui.separator();
+
                     let cur_mode = app
                         .engine
                         .current()
@@ -195,35 +225,116 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                             mode: WorkMode::Design,
                         });
                     }
-                    ui.separator();
-                    if let Some(tab) = app.engine.current() {
-                        ui.label(
-                            RichText::new(format!("{} — HuyangPV V2.1", tab.doc.title))
-                                .size(11.5)
-                                .strong()
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                    }
                 });
             });
         });
 
-    // 第 2 行：独立快速访问图标栏（严格对齐 GHPV V2.1 截图第二行，解决菜单栏拥挤）
+    // 在第 1 行正中居中绘制当前文档标题（对齐 GHPV V2.1 `3E-128.ghpv - GHPV V2.1`）
+    let row1_rect = row1.response.rect;
+    if row1_rect.width() > 900.0 && row1_rect.center().x > left_end_x + 110.0 {
+        ui.painter().text(
+            row1_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{doc_title} — HuyangPV V2.1"),
+            egui::FontId::proportional(11.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+
+    // 第 2 行：独立快速访问图标栏 QAT（1:1 对齐 GHPV V2.1 截图第二行纯图标行）
     Frame::new()
-        .fill(theme::SURFACE_WHITE)
+        .fill(Color32::from_rgb(248, 250, 253))
         .inner_margin(Margin::symmetric(8, 2))
         .stroke(Stroke::new(0.6, theme::BORDER_LIGHT))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 3.0;
                 if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
                     app.engine.dispatch(EngineCommand::NewEmptyDocument);
                 }
-                if toolbar_icon_btn(ui, CadIcon::ServerSync, "保存 / 打开本地项目 (.pvdoc, Ctrl+S/O)", false)
+                if toolbar_icon_btn(ui, CadIcon::OpenDoc, "打开本地项目 (.pvdoc, Ctrl+O)", false)
                     .clicked()
                 {
                     app.open_project_file_io_dialog();
                 }
+                if toolbar_icon_btn(ui, CadIcon::SaveDoc, "保存本地项目 (.pvdoc, Ctrl+S)", false)
+                    .clicked()
+                {
+                    app.open_project_file_io_dialog();
+                }
+                if toolbar_icon_btn(ui, CadIcon::SaveAs, "另存/导出工程文件 (DXF / STEP)", false)
+                    .clicked()
+                {
+                    app.open_export_config_dialog();
+                }
+
+                ui.separator();
+
+                if toolbar_icon_btn(ui, CadIcon::EyeHide, "隐藏当前选中构件", false).clicked() {
+                    let hide_cmd = app.engine.current().and_then(|t| {
+                        let id = t.selected_node?;
+                        let mut vis = t.doc.get_visual(id)?;
+                        vis.visible = false;
+                        Some(EngineCommand::SetPartVisual {
+                            node_id: id,
+                            visual: vis,
+                        })
+                    });
+                    if let Some(cmd) = hide_cmd {
+                        app.engine.dispatch(cmd);
+                    } else {
+                        app.engine.status_message = "请先在元件树或视口中选中要隐藏的构件".to_string();
+                    }
+                }
+                if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false).clicked() {
+                    app.engine.dispatch(EngineCommand::ShowAllParts);
+                }
+
+                ui.separator();
+
+                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
+                    app.engine.dispatch(EngineCommand::Undo);
+                }
+                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
+                    app.engine.dispatch(EngineCommand::Redo);
+                }
+
+                ui.separator();
+
+                if toolbar_icon_btn(ui, CadIcon::OrientationFlip, "立式 / 卧式姿态转换", false)
+                    .clicked()
+                {
+                    app.engine
+                        .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
+                }
+                if toolbar_icon_btn(ui, CadIcon::Delete, "删除当前选中构件", false).clicked() {
+                    let del_id = app.engine.current().and_then(|t| t.selected_node);
+                    if let Some(node_id) = del_id {
+                        app.engine.dispatch(EngineCommand::DeleteNode { node_id });
+                    } else {
+                        app.engine.status_message = "请先选中需要删除的构件".to_string();
+                    }
+                }
+                if toolbar_icon_btn(ui, CadIcon::Refresh, "刷新并缩放适配全机 (F)", false).clicked() {
+                    app.engine.fit_current_view();
+                }
+
+                ui.separator();
+
+                if toolbar_icon_btn(ui, CadIcon::Checkpoint, "保存命名检查点快照", false).clicked() {
+                    app.trigger_registered_command("edit.checkpoint");
+                }
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::CommandSearch,
+                    "快捷命令面板 (按 S 搜索所有命令)",
+                    app.show_palette,
+                )
+                .clicked()
+                {
+                    app.show_palette = !app.show_palette;
+                }
+
                 ui.separator();
                 if toolbar_icon_btn(ui, CadIcon::BomExcel, "高惠风格 BOM 零部件明细与采购汇总表", false)
                     .clicked()
@@ -241,28 +352,17 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                 {
                     app.open_strength_calc_dialog();
                 }
-                ui.separator();
-                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::Undo);
-                }
-                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::Redo);
-                }
-                if toolbar_icon_btn(ui, CadIcon::Checkpoint, "保存命名检查点快照", false).clicked() {
-                    app.trigger_registered_command("edit.checkpoint");
-                }
-                if toolbar_icon_btn(
-                    ui,
-                    CadIcon::CommandSearch,
-                    "快捷命令面板 (按 S 搜索所有命令)",
-                    app.show_palette,
-                )
-                .clicked()
-                {
-                    app.show_palette = !app.show_palette;
-                }
             });
         });
+
+    // GHPV View 车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度，对齐高惠 View 沉浸浏览）
+    let is_workshop_view = app
+        .engine
+        .current()
+        .is_some_and(|t| t.doc.work_mode == WorkMode::Workshop);
+    if is_workshop_view {
+        return;
+    }
 
     // 第 3 行：9 大 GHPV V2.1 Ribbon 页签条（开始 | 主构件 | 附属件 | 换热器 | 梯子平台 | 料仓 | 储罐 | 球罐 | 输出）
     Frame::new()
@@ -305,7 +405,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
             });
         });
 
-    // 第 3 行：当前页签对应的 Ribbon 大图标按钮分组区（严格 1:1 对齐 GHPV V2.1 高度 76px）
+    // 第 4 行：当前页签对应的 Ribbon 大图标按钮分组区（严格 1:1 对齐 GHPV V2.1 高度 76px）
     Frame::new()
         .fill(theme::SURFACE_WHITE)
         .inner_margin(Margin::symmetric(6, 3))

@@ -129,7 +129,7 @@ impl HuyangPvApp {
     /// 打开高惠风格 BOM 零部件明细、材料汇总与管口成套弹窗
     pub fn open_bom_dialog(&mut self) {
         self.project_dialog = Some(ProjectDialog::BomTable {
-            active_tab: crate::project_dialogs::BomViewTab::DetailBySection,
+            active_tab: project_dialogs::BomViewTab::DetailBySection,
             filter_text: String::new(),
         });
     }
@@ -192,6 +192,7 @@ impl HuyangPvApp {
         let mut pending_cmd: Option<EngineCommand> = None;
         let mut open_edit = false;
         let mut open_insert: Option<(usize, usize, f64)> = None;
+        let mut open_attach: Option<(pv_model::NodeId, ActiveDialog)> = None;
         let mut fit_view = false;
 
         let area_resp = egui::Area::new(egui::Id::new("ghpv_3d_context_menu"))
@@ -199,7 +200,7 @@ impl HuyangPvApp {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(168.0);
+                    ui.set_min_width(172.0);
                     if let Some(id) = hit_id {
                         let (title, is_head, main_pos) = self
                             .engine
@@ -230,6 +231,52 @@ impl HuyangPvApp {
                         if ui.button("编辑详细参数...").clicked() {
                             open_edit = true;
                             close_menu = true;
+                        }
+                        if let Some((_, _, di)) = main_pos {
+                            let mc_di = di.max(300.0);
+                            ui.menu_button("在此构件上添加附属件", |ui| {
+                                if ui.button("工艺接管...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_nozzle(false)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("法兰人孔...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_nozzle(true)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("批量管口表...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_batch_nozzles(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("卧式鞍座...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_saddle(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("A/C 型支腿...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_support_leg()));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("吊耳/轴耳...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_lifting_lug()));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("视镜...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_sight_glass(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("塔盘/填料...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_tower_internal(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                            });
                         }
                         if let Some(loc) = main_pos
                             && ui.button("在此之前插入筒节...").clicked()
@@ -293,7 +340,12 @@ impl HuyangPvApp {
         if fit_view {
             self.engine.fit_current_view();
         }
-        if let Some((ai, mi, di)) = open_insert {
+        if let Some((parent_id, dlg)) = open_attach {
+            if let Some(tab) = self.engine.current_mut() {
+                tab.selected_node = Some(parent_id);
+            }
+            self.active_dialog = Some(dlg);
+        } else if let Some((ai, mi, di)) = open_insert {
             self.active_dialog = Some(ActiveDialog::new_cylinder_insert_before(di, ai, mi));
         } else if open_edit {
             self.open_edit_dialog_for_selected();
@@ -829,6 +881,15 @@ impl eframe::App for HuyangPvApp {
                     self.engine.fit_current_view();
                 } else if let Some(sv) = events.view_cube_clicked {
                     self.engine.apply_standard_view(sv);
+                }
+                if events.fit_clicked {
+                    self.engine.fit_current_view();
+                }
+                if events.open_tri_clip {
+                    self.active_dialog = Some(ActiveDialog::TriClip);
+                }
+                if events.show_all_clicked {
+                    self.engine.dispatch(EngineCommand::ShowAllParts);
                 }
             });
 

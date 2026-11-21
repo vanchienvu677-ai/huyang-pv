@@ -303,6 +303,13 @@ pub enum EngineCommand {
         /// 新工序状态
         stage: MfgStage,
     },
+    /// 更新构件完整制造报工与质量追溯信息（工序/班组/炉批号/检验备注）
+    UpdateMfgStatus {
+        /// 节点 ID
+        node_id: NodeId,
+        /// 新制造报工记录
+        mfg: MfgStatus,
+    },
     /// 切换工作模式（设计 ↔ 智能车间制造）
     SetWorkMode {
         /// 目标工作模式
@@ -1301,13 +1308,33 @@ impl PvEngine {
                     }
                 }
             }
+            EngineCommand::UpdateMfgStatus { node_id, mfg } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let mut updated = false;
+                    if let Some(mc) = tab.doc.find_main_mut(node_id) {
+                        mc.mfg = mfg;
+                        updated = true;
+                    } else if let Some(att) = tab.doc.find_attachment_mut(node_id) {
+                        att.mfg = mfg;
+                        updated = true;
+                    }
+                    if updated {
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = "已更新构件制造班组/炉批号与检验追溯信息".to_string();
+                    }
+                }
+            }
             EngineCommand::SetWorkMode { mode } => {
                 if let Some(tab) = self.current_mut() {
                     tab.doc.work_mode = mode;
+                    // 联动高惠双端风格：GHPV View 启用淡黄管口标牌，V2.1 恢复无框粗黑位号
+                    tab.viewport.nozzle_label_pill = mode == WorkMode::Workshop;
                     self.status_message = match mode {
                         WorkMode::Design => "已切换至「建模设计模式 (GHPV V2.1)」".to_string(),
                         WorkMode::Workshop => {
-                            "已切换至「智能车间制造模式 (GHPV View)」：完工构件呈翠绿色".to_string()
+                            "已切换至「智能车间制造看板 (GHPV View)」：已折叠建模功能区，完工构件呈翠绿色".to_string()
                         }
                     };
                 }
