@@ -310,15 +310,16 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut meta = tab.doc.meta.clone();
     let mut meta_changed = false;
     let s = tab.scene.summary.clone();
+    let input_w = (ui.available_width() - 120.0).clamp(96.0, 260.0);
     Grid::new("ghpv_doc_meta_grid")
         .num_columns(2)
         .striped(true)
         .spacing([10.0, 4.0])
-        .min_col_width(105.0)
+        .min_col_width(102.0)
         .show(ui, |ui| {
             ui.label(RichText::new("设备位号").size(12.0).color(theme::TEXT_SECONDARY));
             if ui
-                .add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(145.0))
+                .add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(input_w))
                 .changed()
             {
                 meta_changed = true;
@@ -327,7 +328,7 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 
             ui.label(RichText::new("设备名称").size(12.0).color(theme::TEXT_SECONDARY));
             if ui
-                .add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(145.0))
+                .add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(input_w))
                 .changed()
             {
                 meta_changed = true;
@@ -336,7 +337,7 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 
             ui.label(RichText::new("建设单位").size(12.0).color(theme::TEXT_SECONDARY));
             if ui
-                .add(egui::TextEdit::singleline(&mut meta.client).desired_width(145.0))
+                .add(egui::TextEdit::singleline(&mut meta.client).desired_width(input_w))
                 .changed()
             {
                 meta_changed = true;
@@ -401,7 +402,7 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 
             ui.label(RichText::new("工作介质").size(12.0).color(theme::TEXT_SECONDARY));
             if ui
-                .add(egui::TextEdit::singleline(&mut meta.medium).desired_width(145.0))
+                .add(egui::TextEdit::singleline(&mut meta.medium).desired_width(input_w))
                 .changed()
             {
                 meta_changed = true;
@@ -665,6 +666,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                 ui.add_space(6.0);
                 let mut edit_mfg = mfg;
                 let mut mfg_changed = false;
+                let mfg_w = (ui.available_width() - 102.0).clamp(96.0, 260.0);
                 Grid::new("mfg_meta_grid")
                     .num_columns(2)
                     .striped(true)
@@ -675,7 +677,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.operator)
                                     .hint_text("输入班组/焊工号...")
-                                    .desired_width(150.0),
+                                    .desired_width(mfg_w),
                             )
                             .changed()
                         {
@@ -688,7 +690,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.heat_no)
                                     .hint_text("输入钢板/锻件炉批号...")
-                                    .desired_width(150.0),
+                                    .desired_width(mfg_w),
                             )
                             .changed()
                         {
@@ -701,7 +703,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.remark)
                                     .hint_text("RT/PT/水压检验记录...")
-                                    .desired_width(150.0),
+                                    .desired_width(mfg_w),
                             )
                             .changed()
                         {

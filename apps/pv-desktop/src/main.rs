@@ -638,12 +638,17 @@ impl eframe::App for HuyangPvApp {
                     .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
             )
             .show(ui, |ui| {
+                let status_w = ui.available_width();
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(&self.engine.status_message)
-                            .size(11.5)
-                            .color(theme::TEXT_PRIMARY),
-                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&self.engine.status_message)
+                                .size(11.5)
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&self.engine.status_message);
                     let mut trigger_quote = false;
                     if let Some(tab) = self.engine.current() {
                         let s = &tab.scene.summary;
@@ -675,23 +680,30 @@ impl eframe::App for HuyangPvApp {
                                     .color(theme::ACCENT_DARK),
                             );
                             ui.separator();
-                            ui.label(
-                                egui::RichText::new(format!(
+                            let wt_txt = if status_w < 1220.0 {
+                                format!("净重: {:.0}kg", s.dry_weight_kg)
+                            } else {
+                                format!(
                                     "净重: {:.0}kg | 操作重: {:.0}kg | 试压重: {:.0}kg",
                                     s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
-                                ))
-                                .size(11.5)
-                                .color(theme::TEXT_SECONDARY),
-                            );
-                            ui.separator();
+                                )
+                            };
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "面数: {} | 实例管: {} | {}",
-                                    s.triangle_count, s.instance_count, s.tsg21_category
-                                ))
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
+                                egui::RichText::new(wt_txt)
+                                    .size(11.5)
+                                    .color(theme::TEXT_SECONDARY),
                             );
+                            if status_w >= 1340.0 {
+                                ui.separator();
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "面数: {} | 实例管: {} | {}",
+                                        s.triangle_count, s.instance_count, s.tsg21_category
+                                    ))
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                                );
+                            }
                         });
                     }
                     if trigger_quote {
@@ -756,6 +768,10 @@ impl eframe::App for HuyangPvApp {
                             let mut switch_to = None;
                             let mut close_idx = None;
                             let total_tabs = self.engine.tabs.len();
+                            egui::ScrollArea::horizontal()
+                                .id_salt("doc_tabs_scroll")
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
                             for (i, tab) in self.engine.tabs.iter().enumerate() {
                                 let active = i == self.engine.active_tab;
                                 let frame_fill = if active {
@@ -832,6 +848,8 @@ impl eframe::App for HuyangPvApp {
                             {
                                 self.engine.dispatch(EngineCommand::NewEmptyDocument);
                             }
+                                    });
+                                });
                             if let Some(i) = switch_to {
                                 self.engine.active_tab = i;
                             }

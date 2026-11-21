@@ -187,12 +187,20 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
     let mut cmds: Vec<EngineCommand> = Vec::new();
     let mut toast_msg: Option<String> = None;
 
+    let screen = ctx.content_rect().size();
+    let clamp_sz = |w: f32, h: f32| -> [f32; 2] {
+        [
+            w.min((screen.x - 28.0).max(480.0)),
+            h.min((screen.y - 56.0).max(340.0)),
+        ]
+    };
+
     match &mut dlg {
         ProjectDialog::TechSpecAndMaterial { meta, mat_query } => {
             egui::Window::new("技术特性表编辑 & GB/T 150 材料库选择器")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([820.0, 520.0])
+                .default_size(clamp_sz(820.0, 520.0))
                 .show(ctx, |ui| {
                     ui.columns(2, |cols| {
                         // 左栏：可编辑技术特性表
@@ -440,7 +448,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("湖阳工业 14 列设备报价单 & 单价配置表 (PricingProfile)")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([840.0, 560.0])
+                .default_size(clamp_sz(840.0, 560.0))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("配置表名称:").size(11.5));
@@ -621,7 +629,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("高惠风格 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([1140.0, 580.0])
+                .default_size(clamp_sz(1140.0, 580.0))
                 .show(ctx, |ui| {
                     let report = app.engine.current().and_then(|tab| {
                         let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()?;
@@ -941,7 +949,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([880.0, 520.0])
+                .default_size(clamp_sz(880.0, 520.0))
                 .show(ctx, |ui| {
                     let data = app.engine.current().and_then(|tab| {
                         let card = CappEngine::generate(&tab.doc, &tab.scene, &tab.pricing_profile).ok()?;
@@ -1036,7 +1044,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([920.0, 560.0])
+                .default_size(clamp_sz(920.0, 560.0))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("TSG 21-2016 介质分组:").size(11.5).strong());
@@ -1472,7 +1480,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("2D 工程施工图实时矢量预览（AC1009 / GB/T 14689-2008）")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([980.0, 640.0])
+                .default_size(clamp_sz(980.0, 640.0))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("图幅:");

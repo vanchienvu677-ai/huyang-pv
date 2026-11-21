@@ -322,9 +322,9 @@ pub fn show_cad_viewport(
         {
             let short_txt: String = note.content.chars().take(12).collect();
             let badge_txt = if note.resolved {
-                format!("✓ #{} {}", note.id, short_txt)
+                format!("√ #{} {}", note.id, short_txt)
             } else {
-                format!("💬 #{} {}", note.id, short_txt)
+                format!("[#{}] {}", note.id, short_txt)
             };
             let galley = painter.layout_no_wrap(
                 badge_txt,

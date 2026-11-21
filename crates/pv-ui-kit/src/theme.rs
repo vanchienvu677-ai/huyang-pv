@@ -80,16 +80,38 @@ pub fn apply_ghpv_light_theme(ctx: &Context) {
     style.spacing.item_spacing = egui::vec2(6.0, 4.0);
     style.spacing.button_padding = egui::vec2(7.0, 3.0);
     style.spacing.scroll.bar_width = 7.0;
+    // 统一工业 CAD 中文排版字号阶梯（适配 macOS Retina / Windows 100%~150% DPI）
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        egui::FontId::new(11.0, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::new(12.5, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Button,
+        egui::FontId::new(12.0, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Heading,
+        egui::FontId::new(15.0, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Monospace,
+        egui::FontId::new(12.0, FontFamily::Monospace),
+    );
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-/// 跨平台探测并注入系统中文字体（macOS / Windows / Linux），保证中文零乱码
+/// 跨平台探测并注入系统中文字体（优先 macOS 苹方 PingFang SC / Windows 微软雅黑 / Linux Noto CJK）
 fn install_cjk_fonts(ctx: &Context) {
     let candidates = [
-        // macOS 系统高品质中文黑体
+        // macOS 现代 UI 首选：苹方（字形清晰、标点与数字比例极佳）
+        "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Light.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         // Windows 系统字体
         "C:\\Windows\\Fonts\\msyh.ttc",

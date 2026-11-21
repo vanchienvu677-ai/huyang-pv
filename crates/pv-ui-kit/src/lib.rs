@@ -21,7 +21,17 @@ pub fn ribbon_large_btn(
     active: bool,
     planned_badge: Option<&str>,
 ) -> Response {
-    let desired = Vec2::new(62.0, 56.0);
+    // 根据中文短标实际宽度自适应扩展（最小 62px，防止 5~7 字按钮文字裁切或挤压）
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_string(),
+            egui::FontId::proportional(11.0),
+            theme::TEXT_PRIMARY,
+        )
+        .size()
+        .x;
+    let desired = Vec2::new((text_w + 12.0).max(62.0), 56.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
