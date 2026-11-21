@@ -188,6 +188,8 @@ mod tests {
         assert!(dxf.contains("PV_LINING"));
         assert!(dxf.contains("展开"));
         assert!(dxf.contains("下料"));
+        assert!(dxf.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
+        assert!(dxf.contains("GB/T 25198-2023 《压力容器封头》"));
         Ok(())
     }
 }

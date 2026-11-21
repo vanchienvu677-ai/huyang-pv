@@ -283,7 +283,8 @@ pub fn project_front_view(
                 flipped,
                 ..
             } => {
-                let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                let ri = inner_diameter_mm * 0.5;
+                let ro = ri + thickness_mm;
                 let dome_h = pv_model::spherical_head_dome_height_mm(
                     *head_kind,
                     *inner_diameter_mm,
@@ -310,6 +311,30 @@ pub fn project_front_view(
                 }
                 pts.push(to_xy(map_z(0.0), ro));
                 sheet.add_polyline("PV_OUTLINE", pts, false);
+
+                // 内壁虚线轮廓与切线 TL 标记
+                let inner_dome_h = (dome_h - thickness_mm).max(dome_h * 0.85);
+                let mut ipts = Vec::with_capacity(21);
+                for i in 0..=20 {
+                    let theta = PI - (i as f64 / 20.0) * PI;
+                    ipts.push(to_xy(map_z(sf + inner_dome_h * theta.sin()), ri * theta.cos()));
+                }
+                sheet.add_polyline("PV_HIDDEN", ipts, false);
+                if sf > 0.5 {
+                    let (tl0x, tl0y) = to_xy(map_z(sf), -ro - 30.0);
+                    let (tl1x, tl1y) = to_xy(map_z(sf), ro + 30.0);
+                    sheet.add_line("PV_CENTER", tl0x, tl0y, tl1x, tl1y);
+                }
+                if has_lining {
+                    let rl = (ri - doc.lining.thickness_mm).max(ri * 0.9);
+                    let dl = (inner_dome_h - doc.lining.thickness_mm).max(inner_dome_h * 0.85);
+                    let mut lpts = Vec::with_capacity(19);
+                    for i in 0..=16 {
+                        let theta = PI - (i as f64 / 16.0) * PI;
+                        lpts.push(to_xy(map_z(sf + dl * theta.sin()), rl * theta.cos()));
+                    }
+                    sheet.add_polyline("PV_LINING", lpts, false);
+                }
             }
             MainComponentKind::ExpansionJoint {
                 inner_diameter_mm,
@@ -319,16 +344,31 @@ pub fn project_front_view(
                 wave_height_mm,
                 ..
             } => {
-                let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                let ri = inner_diameter_mm * 0.5;
+                let ro = ri + thickness_mm;
                 let r_peak = ro + wave_height_mm;
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + length_mm, ro, ro);
                 let n = (*wave_count).clamp(1, 16);
-                let seg_w = length_mm / f64::from(n + 2);
-                for w in 1..=n {
-                    let zw = cursor + seg_w * f64::from(w) + seg_w * 0.5;
-                    let (a0, b0) = to_xy(zw, -r_peak);
-                    let (a1, b1) = to_xy(zw, r_peak);
-                    sheet.add_line("PV_OUTLINE", a0, b0, a1, b1);
+                let end_stub = (length_mm * 0.16).min(120.0);
+                let z_b0 = cursor + end_stub;
+                let z_b1 = cursor + length_mm - end_stub;
+                let pitch = ((z_b1 - z_b0).max(20.0)) / f64::from(n);
+
+                // 左右两端短接管与内壁虚线
+                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, z_b0, ro, ro);
+                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, z_b1, cursor + length_mm, ro, ro);
+                draw_symmetric_segment(sheet, "PV_HIDDEN", &to_xy, cursor, cursor + length_mm, ri, ri);
+
+                // 上下两侧 U 形波纹轮廓多段线（GB/T 16749-2018）
+                for side in [-1.0_f64, 1.0_f64] {
+                    let mut wpts = Vec::with_capacity((n as usize) * 4 + 2);
+                    wpts.push(to_xy(z_b0, side * ro));
+                    for w in 0..n {
+                        let zw0 = z_b0 + f64::from(w) * pitch;
+                        wpts.push(to_xy(zw0 + pitch * 0.22, side * r_peak));
+                        wpts.push(to_xy(zw0 + pitch * 0.78, side * r_peak));
+                        wpts.push(to_xy(zw0 + pitch, side * ro));
+                    }
+                    sheet.add_polyline("PV_OUTLINE", wpts, false);
                 }
             }
         }
@@ -455,6 +495,7 @@ pub fn project_front_view(
                 }
                 AttachmentKind::SightGlass {
                     dn_mm,
+                    slot_length_mm,
                     projection_mm,
                     axial_offset_mm,
                     angle_deg,
@@ -462,17 +503,43 @@ pub fn project_front_view(
                 } => {
                     let z_sg = cursor + axial_offset_mm;
                     let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let half_span = if *slot_length_mm > 1.0 {
+                        slot_length_mm * 0.5
+                    } else {
+                        (dn_mm * 0.5).max(30.0)
+                    };
+                    let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 90.0);
-                    let (p0x, p0y) = to_xy(z_sg, sign * parent_r);
-                    let (p1x, p1y) = to_xy(z_sg, r1);
-                    sheet.add_line("PV_OUTLINE", p0x, p0y, p1x, p1y);
-                    let (tx, ty) = to_xy(z_sg, r1 + sign * (text_h * 1.4));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, format!("{}(DN{dn_mm:.0})", att.name));
+                    let (a0x, a0y) = to_xy(z_sg - half_span, r0);
+                    let (a1x, a1y) = to_xy(z_sg - half_span, r1);
+                    let (b0x, b0y) = to_xy(z_sg + half_span, r0);
+                    let (b1x, b1y) = to_xy(z_sg + half_span, r1);
+                    sheet.add_line("PV_OUTLINE", a0x, a0y, a1x, a1y);
+                    sheet.add_line("PV_OUTLINE", b0x, b0y, b1x, b1y);
+                    // 视镜压盖法兰盘
+                    let flg_span = half_span * 1.35;
+                    let (f0x, f0y) = to_xy(z_sg - flg_span, r1);
+                    let (f1x, f1y) = to_xy(z_sg + flg_span, r1);
+                    sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                    let (c0x, c0y) = to_xy(z_sg, r0 * 0.9);
+                    let (c1x, c1y) = to_xy(z_sg, r1 + sign * 35.0);
+                    sheet.add_line("PV_CENTER", c0x, c0y, c1x, c1y);
+                    let (tx, ty) = to_xy(z_sg, r1 + sign * (text_h * 1.5));
+                    sheet.add_text(
+                        "PV_NOZZLE_TAG",
+                        tx,
+                        ty,
+                        text_h * 0.9,
+                        0.0,
+                        TextAlign::Center,
+                        format!("{}(DN{dn_mm:.0})", att.name),
+                    );
                 }
                 AttachmentKind::TowerInternal {
                     axial_start_mm,
                     layer_count,
                     tray_spacing_mm,
+                    layer_thickness_mm,
                     diameter_mm,
                     ..
                 } => {
@@ -482,13 +549,127 @@ pub fn project_front_view(
                         let (a0, b0) = to_xy(z_t, -r_int);
                         let (a1, b1) = to_xy(z_t, r_int);
                         sheet.add_line("PV_HIDDEN", a0, b0, a1, b1);
+                        if *layer_thickness_mm >= 40.0 {
+                            let (c0, d0) = to_xy(z_t + layer_thickness_mm, -r_int);
+                            let (c1, d1) = to_xy(z_t + layer_thickness_mm, r_int);
+                            sheet.add_line("PV_HIDDEN", c0, d0, c1, d1);
+                            // 填料/除沫器交叉对角示意线
+                            sheet.add_line("PV_HATCH", a0, b0, c1, d1);
+                            sheet.add_line("PV_HATCH", a1, b1, c0, d0);
+                        }
                     }
                 }
-                AttachmentKind::SupportLug { .. }
-                | AttachmentKind::SupportLeg { .. }
-                | AttachmentKind::LiftingLug { .. }
-                | AttachmentKind::SphereColumns { .. }
-                | AttachmentKind::PreWeldClip { .. } => {}
+                AttachmentKind::SupportLug {
+                    axial_offset_mm,
+                    ..
+                } => {
+                    // NB/T 47065.3-2018 对称耳式支座投影（立筋+底板）
+                    let z_lug = cursor + axial_offset_mm;
+                    let lug_out = 160.0;
+                    let lug_h = 240.0;
+                    for side in [-1.0_f64, 1.0_f64] {
+                        let r0 = side * parent_r;
+                        let r1 = side * (parent_r + lug_out);
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![
+                                to_xy(z_lug + lug_h, r0),
+                                to_xy(z_lug + lug_h * 0.15, r1),
+                                to_xy(z_lug, r1),
+                                to_xy(z_lug, r0),
+                            ],
+                            false,
+                        );
+                    }
+                }
+                AttachmentKind::SupportLeg {
+                    leg_height_mm,
+                    section_size_mm,
+                    axial_offset_mm,
+                    has_repad,
+                    ..
+                } => {
+                    // NB/T 47065.2-2018 对称 A/C 型支腿投影（立柱+地脚底板+可选垫板）
+                    let z_top = cursor + axial_offset_mm;
+                    let z_bot = z_top - leg_height_mm;
+                    let w_leg = section_size_mm.clamp(60.0, 260.0);
+                    let r_mid = parent_r + w_leg * 0.35;
+                    for side in [-1.0_f64, 1.0_f64] {
+                        let r_in = side * (r_mid - w_leg * 0.5);
+                        let r_out = side * (r_mid + w_leg * 0.5);
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![
+                                to_xy(z_top, r_in),
+                                to_xy(z_bot, r_in),
+                                to_xy(z_bot, r_out),
+                                to_xy(z_top, r_out),
+                            ],
+                            false,
+                        );
+                        // 地脚底板
+                        let bp_in = side * (r_mid - w_leg * 0.9);
+                        let bp_out = side * (r_mid + w_leg * 0.9);
+                        let (p0x, p0y) = to_xy(z_bot, bp_in);
+                        let (p1x, p1y) = to_xy(z_bot, bp_out);
+                        sheet.add_line("PV_OUTLINE", p0x, p0y, p1x, p1y);
+                        if *has_repad {
+                            let (rp0x, rp0y) = to_xy(z_top + 60.0, side * parent_r);
+                            let (rp1x, rp1y) = to_xy(z_top - 180.0, side * parent_r);
+                            sheet.add_line("PV_HATCH", rp0x, rp0y, rp1x, rp1y);
+                        }
+                    }
+                }
+                AttachmentKind::LiftingLug {
+                    axial_offset_mm,
+                    projection_mm,
+                    ..
+                } => {
+                    // HG/T 21574-2018 对称吊耳/轴耳投影（耳板+销孔中心线）
+                    let z_lift = cursor + axial_offset_mm;
+                    let proj = projection_mm.clamp(110.0, 450.0);
+                    let half_h = (proj * 0.42).clamp(50.0, 140.0);
+                    for side in [-1.0_f64, 1.0_f64] {
+                        let r0 = side * parent_r;
+                        let r1 = side * (parent_r + proj);
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![
+                                to_xy(z_lift - half_h, r0),
+                                to_xy(z_lift - half_h * 0.7, r1),
+                                to_xy(z_lift + half_h * 0.7, r1),
+                                to_xy(z_lift + half_h, r0),
+                            ],
+                            false,
+                        );
+                        let (hcx, hcy) = to_xy(z_lift, side * (parent_r + proj * 0.65));
+                        sheet.add_circle("PV_OUTLINE", hcx, hcy, (half_h * 0.28).max(12.0));
+                    }
+                }
+                AttachmentKind::SphereColumns {
+                    column_od_mm,
+                    drop_height_mm,
+                    ..
+                } => {
+                    // GB/T 12337-2014 球罐赤道支柱主视图投影
+                    let z_eq = cursor + parent_r;
+                    let z_bot = z_eq - drop_height_mm;
+                    let hw = (column_od_mm * 0.5).clamp(80.0, 350.0);
+                    for side in [-1.0_f64, 1.0_f64] {
+                        let r_c = side * (parent_r - hw * 0.3);
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![
+                                to_xy(z_eq, r_c - hw),
+                                to_xy(z_bot, r_c - hw),
+                                to_xy(z_bot, r_c + hw),
+                                to_xy(z_eq, r_c + hw),
+                            ],
+                            false,
+                        );
+                    }
+                }
+                AttachmentKind::PreWeldClip { .. } => {}
             }
         }
 
@@ -570,10 +751,12 @@ pub fn project_nozzle_orientation_view(
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             for att in &mc.attachments {
-                if let AttachmentKind::Nozzle {
-                    angle_deg, dn_mm, ..
-                } = att.kind
-                {
+                let radial_item = match att.kind {
+                    AttachmentKind::Nozzle { angle_deg, dn_mm, .. }
+                    | AttachmentKind::SightGlass { angle_deg, dn_mm, .. } => Some((angle_deg, dn_mm)),
+                    _ => None,
+                };
+                if let Some((angle_deg, dn_mm)) = radial_item {
                     // 0° 为正上方(+Y)，顺时针旋转
                     let rad = (90.0 - angle_deg).to_radians();
                     let dx = rad.cos();
