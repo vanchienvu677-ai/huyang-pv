@@ -317,11 +317,8 @@ impl GpuCadResources {
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: -2,
-                    slope_scale: -1.0,
-                    clamp: 0.0,
-                },
+                // wgpu 规范禁止非三角形拓扑携带 depth bias（见 vs_edge 内的顶点拉近替代）
+                bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
@@ -963,8 +960,12 @@ struct EdgeOut {
 @vertex
 fn vs_edge(@location(0) position: vec3<f32>) -> EdgeOut {
     let wp = position + part.explode_offset.xyz;
+    // LineList 拓扑不允许 depth bias：把边顶点沿视线往相机拉近少量距离
+    // （随视距缩放，0.05mm 下限），避免与共用同一坐标的实体面 z-fighting
+    let to_cam = normalize(frame.camera_pos.xyz - wp);
+    let pulled = wp + to_cam * max(0.05, distance(frame.camera_pos.xyz, wp) * 0.0005);
     var out: EdgeOut;
-    out.clip_pos = frame.view_proj * vec4<f32>(wp, 1.0);
+    out.clip_pos = frame.view_proj * vec4<f32>(pulled, 1.0);
     out.world_pos = wp;
     return out;
 }
