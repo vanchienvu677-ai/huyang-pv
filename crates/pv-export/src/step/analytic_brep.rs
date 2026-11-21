@@ -191,6 +191,29 @@ pub fn try_write_main_component_brep(
             *flipped,
             transform,
         )),
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            ..
+        } => Some(write_analytic_solid_cylinder(
+            writer,
+            name,
+            diameter_mm * 0.5,
+            *plate_thickness_mm,
+            transform,
+        )),
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            rise_height_mm,
+            ..
+        } => Some(write_analytic_cone(
+            writer,
+            name,
+            diameter_mm * 0.5,
+            10.0,
+            *rise_height_mm,
+            transform,
+        )),
     }
 }
 

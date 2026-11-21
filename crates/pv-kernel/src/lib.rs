@@ -609,6 +609,54 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             };
             (mesh, props, false)
         }
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => {
+            let r = (*diameter_mm * 0.5) as f32;
+            let t = (*plate_thickness_mm).max(*annular_ring_thickness_mm) as f32;
+            let mesh = make_solid_cylinder(r, t.max(6.0), 48);
+            let area_m2 = PI * (*diameter_mm / 2000.0).powi(2);
+            let avg_t_m = 0.5 * (*plate_thickness_mm + *annular_ring_thickness_mm) / 1000.0;
+            let solid_vol = area_m2 * avg_t_m;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: area_m2,
+                inner_area_m2: area_m2,
+                cg_offset_mm: *plate_thickness_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => {
+            let r_base = (*diameter_mm * 0.5) as f32;
+            let h = (*rise_height_mm as f32).max(100.0);
+            let t = (*thickness_mm as f32).max(5.0);
+            let mesh = make_hollow_frustum(r_base - t, r_base, 12.0, 12.0 + t, 0.0, h, 48, true);
+            let (solid_vol, inner_vol, outer_area, inner_area) =
+                formulas::cone_props(*diameter_mm, 24.0, *thickness_mm, *rise_height_mm);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *rise_height_mm * 0.35,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * *diameter_mm,
+            };
+            (mesh, props, true)
+        }
     }
 }
 
@@ -1146,6 +1194,198 @@ fn build_attachment(
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: Vec3::new(0.0, 0.0, -600.0),
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
+        AttachmentKind::Platform {
+            elevation_mm,
+            start_angle_deg,
+            sweep_angle_deg,
+            width_mm,
+            guardrail_height_mm,
+            ..
+        } => {
+            let r_in = parent_radius_mm as f32 + 25.0;
+            let r_out = r_in + (*width_mm as f32).max(500.0);
+            let elev = *elevation_mm as f32;
+            let rail_h = (*guardrail_height_mm as f32).max(900.0);
+            let segs = ((*sweep_angle_deg / 12.0).ceil() as usize).clamp(4, 36);
+            let start_rad = (*start_angle_deg as f32).to_radians();
+            let sweep_rad = (*sweep_angle_deg as f32).to_radians();
+            let mut local_mesh = CadMesh::default();
+            let deck_bar_w = (r_out - r_in).max(200.0);
+            let r_mid = 0.5 * (r_in + r_out);
+            for i in 0..segs {
+                let a0 = start_rad + sweep_rad * (i as f32 / segs as f32);
+                let a1 = start_rad + sweep_rad * ((i + 1) as f32 / segs as f32);
+                let am = 0.5 * (a0 + a1);
+                let chord = (r_mid * (a1 - a0).abs()).max(80.0);
+                let seg_box = make_box(deck_bar_w, chord * 1.05, 45.0);
+                let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, elev))
+                    * Mat4::from_rotation_z(am)
+                    * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0));
+                local_mesh.append_transformed(&seg_box, xf);
+                let post = make_box(42.0, 42.0, rail_h);
+                let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
+                    * Mat4::from_rotation_z(a0)
+                    * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
+                local_mesh.append_transformed(&post, xf_p);
+                let top_rail = make_box(42.0, chord * 1.06, 42.0);
+                let xf_r = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
+                    * Mat4::from_rotation_z(am)
+                    * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
+                local_mesh.append_transformed(&top_rail, xf_r);
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let arc_len_m = (f64::from(r_mid) * f64::from(sweep_rad)) / 1000.0;
+            let deck_area = arc_len_m * (*width_mm / 1000.0);
+            let weight = (deck_area * 85.0).max(45.0);
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: weight / rho.max(7850.0),
+                internal_volume_m3: 0.0,
+                outer_area_m2: deck_area * 2.2,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *elevation_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: arc_len_m * 1000.0,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
+        AttachmentKind::Ladder {
+            start_elevation_mm,
+            end_elevation_mm,
+            angle_deg,
+            width_mm,
+            is_spiral,
+            has_safety_cage,
+        } => {
+            let z0 = *start_elevation_mm as f32;
+            let z1 = (*end_elevation_mm as f32).max(z0 + 500.0);
+            let height = z1 - z0;
+            let r_base = parent_radius_mm as f32 + 180.0;
+            let w = (*width_mm as f32).clamp(350.0, 1000.0);
+            let start_ang = (*angle_deg as f32).to_radians();
+            let mut local_mesh = CadMesh::default();
+            if *is_spiral {
+                let steps = ((height / 220.0).ceil() as usize).clamp(4, 120);
+                let total_arc_rad = (height / (r_base.max(500.0) * 0.84)).min(TAU * 1.5);
+                for i in 0..steps {
+                    let t = i as f32 / steps as f32;
+                    let ang = start_ang + total_arc_rad * t;
+                    let z = z0 + height * t;
+                    let tread = make_box(w, 260.0, 35.0);
+                    let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z))
+                        * Mat4::from_rotation_z(ang)
+                        * Mat4::from_translation(Vec3::new(r_base + w * 0.5, 0.0, 0.0));
+                    local_mesh.append_transformed(&tread, xf);
+                    if i % 3 == 0 {
+                        let post = make_box(36.0, 36.0, 1050.0);
+                        let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, z + 525.0))
+                            * Mat4::from_rotation_z(ang)
+                            * Mat4::from_translation(Vec3::new(r_base + w, 0.0, 0.0));
+                        local_mesh.append_transformed(&post, xf_p);
+                    }
+                }
+            } else {
+                let rot = Mat4::from_rotation_z(start_ang);
+                for side in [-0.5_f32, 0.5] {
+                    let rail = make_box(48.0, 28.0, height);
+                    local_mesh.append_transformed(
+                        &rail,
+                        rot * Mat4::from_translation(Vec3::new(r_base, side * w, z0 + height * 0.5)),
+                    );
+                }
+                let rungs = ((height / 300.0).floor() as usize).clamp(2, 80);
+                for i in 0..=rungs {
+                    let z = z0 + (i as f32) * (height / rungs as f32);
+                    let rung = make_box(24.0, w, 24.0);
+                    local_mesh.append_transformed(
+                        &rung,
+                        rot * Mat4::from_translation(Vec3::new(r_base, 0.0, z)),
+                    );
+                }
+                if *has_safety_cage && height > 2200.0 {
+                    let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
+                    for i in 0..=hoops {
+                        let z = z0 + 2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32);
+                        let hoop = make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
+                        local_mesh.append_transformed(
+                            &hoop,
+                            rot * Mat4::from_translation(Vec3::new(r_base + 320.0, 0.0, z)),
+                        );
+                    }
+                }
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let h_m = f64::from(height) / 1000.0;
+            let unit_kg_m = if *is_spiral {
+                62.0
+            } else if *has_safety_cage {
+                34.0
+            } else {
+                22.0
+            };
+            let weight = (h_m * unit_kg_m).max(20.0);
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: weight / rho.max(7850.0),
+                internal_volume_m3: 0.0,
+                outer_area_m2: h_m * 1.4,
+                inner_area_m2: 0.0,
+                cg_offset_mm: 0.5 * (*start_elevation_mm + *end_elevation_mm),
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: f64::from(height),
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
                 bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,

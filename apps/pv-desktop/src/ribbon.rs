@@ -511,10 +511,88 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
-    ribbon_group(ui, "塔器与卧式梯子平台（Phase 2）", |ui| {
-        for label in ["塔器平台", "卧式平台", "直梯", "盘梯", "支耳连接", "批量20层"] {
-            if ribbon_large_btn(ui, CadIcon::LadderPlatform, label, false, Some("P2")).clicked() {
-                app.engine.status_message = format!("「{label}」属于 Phase 2（HG/T 21543 10秒20层平台专项）");
+    ribbon_group(ui, "塔器与卧式梯子平台 (HG/T 21543)", |ui| {
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "塔器平台", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "塔器操作平台".to_string(),
+                    material: "Q235B".to_string(),
+                    kind: pv_model::AttachmentKind::Platform {
+                        elevation_mm: 2400.0,
+                        start_angle_deg: 0.0,
+                        sweep_angle_deg: 150.0,
+                        width_mm: 900.0,
+                        guardrail_height_mm: 1050.0,
+                        is_horizontal_vessel: false,
+                    },
+                    visual: pv_model::PartVisual::rgb(172, 198, 56),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "卧式平台", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "卧式顶部平台".to_string(),
+                    material: "Q235B".to_string(),
+                    kind: pv_model::AttachmentKind::Platform {
+                        elevation_mm: 1200.0,
+                        start_angle_deg: 330.0,
+                        sweep_angle_deg: 60.0,
+                        width_mm: 850.0,
+                        guardrail_height_mm: 1050.0,
+                        is_horizontal_vessel: true,
+                    },
+                    visual: pv_model::PartVisual::rgb(152, 194, 72),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "直梯", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "钢直梯(带护笼)".to_string(),
+                    material: "Q235B".to_string(),
+                    kind: pv_model::AttachmentKind::Ladder {
+                        start_elevation_mm: 0.0,
+                        end_elevation_mm: 4200.0,
+                        angle_deg: 45.0,
+                        width_mm: 450.0,
+                        is_spiral: false,
+                        has_safety_cage: true,
+                    },
+                    visual: pv_model::PartVisual::rgb(232, 178, 48),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "盘梯", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "外沿螺旋盘梯".to_string(),
+                    material: "Q235B".to_string(),
+                    kind: pv_model::AttachmentKind::Ladder {
+                        start_elevation_mm: 0.0,
+                        end_elevation_mm: 6000.0,
+                        angle_deg: 180.0,
+                        width_mm: 750.0,
+                        is_spiral: true,
+                        has_safety_cage: false,
+                    },
+                    visual: pv_model::PartVisual::rgb(228, 162, 52),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "批量20层", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
+                    parent_main_id: pid,
+                    levels: 20,
+                    start_elevation_mm: 3200.0,
+                    spacing_mm: 4000.0,
+                    width_mm: 900.0,
+                });
             }
         }
     });
@@ -536,17 +614,59 @@ fn render_tab_silo(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
-    ribbon_group(ui, "立式常压储罐（Phase 2）", |ui| {
-        for (icon, label) in [
-            (CadIcon::StorageTank, "罐底排版"),
-            (CadIcon::Cylinder, "罐壁圈板"),
-            (CadIcon::Cone, "拱顶/锥顶"),
-            (CadIcon::LadderPlatform, "储罐盘梯"),
-            (CadIcon::CalcTool, "GB50341计算"),
-        ] {
-            if ribbon_large_btn(ui, icon, label, false, Some("P2")).clicked() {
-                app.engine.status_message = format!("「{label}」属于 Phase 2 立式储罐与 GB 50341 专项");
-            }
+    let di = app.suggested_diameter_mm().max(3000.0);
+    ribbon_group(ui, "立式常压储罐 (GB 50341)", |ui| {
+        if ribbon_large_btn(ui, CadIcon::StorageTank, "500m³模板", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "tank".to_string(),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::StorageTank, "罐底板", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "罐底板".to_string(),
+                material: "Q235B".to_string(),
+                kind: pv_model::MainComponentKind::TankBottom {
+                    diameter_mm: di + 100.0,
+                    plate_thickness_mm: 8.0,
+                    annular_ring_thickness_mm: 10.0,
+                    slope_ratio: 0.015,
+                },
+                visual: pv_model::PartVisual::rgb(112, 134, 158),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Cylinder, "罐壁圈板", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "罐壁圈板".to_string(),
+                material: "Q235B".to_string(),
+                kind: pv_model::MainComponentKind::Cylinder {
+                    inner_diameter_mm: di,
+                    thickness_mm: 8.0,
+                    length_mm: 2000.0,
+                },
+                visual: pv_model::PartVisual::rgb(78, 158, 214),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Cone, "自支撑拱顶", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "自支撑拱顶".to_string(),
+                material: "Q235B".to_string(),
+                kind: pv_model::MainComponentKind::TankRoof {
+                    diameter_mm: di,
+                    thickness_mm: 6.0,
+                    roof_kind: pv_model::TankRoofKind::Dome,
+                    rise_height_mm: (di * 0.13).max(400.0),
+                },
+                visual: pv_model::PartVisual::rgb(198, 212, 226),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "GB50341计算", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::RunStorageTankCalc {
+                diameter_mm: di,
+                total_height_mm: 8000.0,
+            });
         }
     });
 }

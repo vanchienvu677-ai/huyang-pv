@@ -441,6 +441,49 @@ pub enum MainComponentKind {
         /// 高度（mm）
         height_mm: f64,
     },
+    /// 立式常压储罐底板（GB 50341 中幅板 + 边缘弓形板）
+    TankBottom {
+        /// 罐底外径（mm）
+        diameter_mm: f64,
+        /// 中幅板厚度（mm）
+        plate_thickness_mm: f64,
+        /// 边缘板厚度（mm）
+        annular_ring_thickness_mm: f64,
+        /// 罐底坡度（如 0.015）
+        slope_ratio: f64,
+    },
+    /// 立式常压储罐顶盖（GB 50341 自支撑拱顶 / 锥顶）
+    TankRoof {
+        /// 罐顶内径（mm）
+        diameter_mm: f64,
+        /// 顶板名义厚度（mm）
+        thickness_mm: f64,
+        /// 罐顶型式（拱顶 / 锥顶）
+        roof_kind: TankRoofKind,
+        /// 拱高或锥高（mm）
+        rise_height_mm: f64,
+    },
+}
+
+/// 立式常压储罐顶盖形式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum TankRoofKind {
+    /// 自支撑球冠拱顶
+    #[default]
+    Dome,
+    /// 自支撑锥顶
+    Cone,
+}
+
+impl TankRoofKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dome => "拱顶",
+            Self::Cone => "锥顶",
+        }
+    }
 }
 
 impl MainComponentKind {
@@ -457,6 +500,9 @@ impl MainComponentKind {
             Self::SphereShell { .. } => "球壳板",
             Self::FlatCover { .. } => "平盖",
             Self::Skirt { .. } => "裙座",
+            Self::TankBottom { .. } => "储罐罐底",
+            Self::TankRoof { roof_kind: TankRoofKind::Dome, .. } => "储罐拱顶",
+            Self::TankRoof { roof_kind: TankRoofKind::Cone, .. } => "储罐锥顶",
         }
     }
 
@@ -515,6 +561,18 @@ impl MainComponentKind {
                 height_mm,
                 ..
             } => format!("裙座 DN{top_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0}"),
+            Self::TankBottom {
+                diameter_mm,
+                plate_thickness_mm,
+                annular_ring_thickness_mm,
+                ..
+            } => format!("罐底 Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"),
+            Self::TankRoof {
+                diameter_mm,
+                thickness_mm,
+                roof_kind,
+                rise_height_mm,
+            } => format!("{} Φ{diameter_mm:.0}×{thickness_mm:.0} 高{rise_height_mm:.0}", roof_kind.label()),
         }
     }
 
@@ -532,6 +590,8 @@ impl MainComponentKind {
             Self::Gasket { thickness_mm, .. }
             | Self::Tubesheet { thickness_mm, .. }
             | Self::FlatCover { thickness_mm, .. } => *thickness_mm,
+            Self::TankBottom { plate_thickness_mm, .. } => *plate_thickness_mm,
+            Self::TankRoof { rise_height_mm, .. } => *rise_height_mm,
             Self::SphereShell {
                 inner_diameter_mm, ..
             } => *inner_diameter_mm,
@@ -567,6 +627,9 @@ impl MainComponentKind {
             Self::Skirt {
                 top_diameter_mm, ..
             } => *top_diameter_mm,
+            Self::TankBottom { diameter_mm, .. } | Self::TankRoof { diameter_mm, .. } => {
+                *diameter_mm
+            }
         }
     }
 }
@@ -669,6 +732,39 @@ pub enum AttachmentKind {
         /// 圈厚（mm）
         thickness_mm: f64,
     },
+    /// 塔器/卧式操作平台（HG/T 21543，含格栅走道、1050mm 护栏与支耳托架）
+    Platform {
+        /// 平台标高（mm，距父主构件起点）
+        elevation_mm: f64,
+        /// 起始方位角（度）
+        start_angle_deg: f64,
+        /// 平台包角（度，如 120°/180°/360°）
+        sweep_angle_deg: f64,
+        /// 走道净宽（mm，常用 900）
+        width_mm: f64,
+        /// 护栏高度（mm，常用 1050）
+        guardrail_height_mm: f64,
+        /// 是否为卧式容器顶部平台
+        #[serde(default)]
+        is_horizontal_vessel: bool,
+    },
+    /// 直梯 / 储罐螺旋盘梯（GB 4053.1 / HG/T 21543）
+    Ladder {
+        /// 起始标高（mm）
+        start_elevation_mm: f64,
+        /// 终止标高（mm）
+        end_elevation_mm: f64,
+        /// 安装方位角（度）
+        angle_deg: f64,
+        /// 梯宽（mm，直梯常用 450，盘梯常用 750）
+        width_mm: f64,
+        /// 是否为储罐外沿螺旋盘梯
+        #[serde(default)]
+        is_spiral: bool,
+        /// 是否带安全护笼（直梯高 > 3000mm 强制）
+        #[serde(default)]
+        has_safety_cage: bool,
+    },
 }
 
 const fn default_baffle_cut_ratio() -> f64 {
@@ -749,6 +845,10 @@ impl AttachmentKind {
             Self::TubeBundle { .. } => "换热管束",
             Self::SphereColumns { .. } => "球罐支柱",
             Self::StiffeningRing { .. } => "加强圈",
+            Self::Platform { is_horizontal_vessel: true, .. } => "卧式平台",
+            Self::Platform { is_horizontal_vessel: false, .. } => "塔器平台",
+            Self::Ladder { is_spiral: true, .. } => "螺旋盘梯",
+            Self::Ladder { is_spiral: false, .. } => "直梯",
         }
     }
 
@@ -799,6 +899,23 @@ impl AttachmentKind {
                 thickness_mm,
                 ..
             } => format!("加强圈 {height_mm:.0}×{thickness_mm:.0}"),
+            Self::Platform {
+                elevation_mm,
+                sweep_angle_deg,
+                width_mm,
+                ..
+            } => format!("HG/T 21543 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"),
+            Self::Ladder {
+                start_elevation_mm,
+                end_elevation_mm,
+                is_spiral,
+                has_safety_cage,
+                ..
+            } => format!(
+                "{} EL{start_elevation_mm:.0}~{end_elevation_mm:.0}{}",
+                if *is_spiral { "盘梯" } else { "直梯" },
+                if *has_safety_cage { "(带护笼)" } else { "" }
+            ),
         }
     }
 }

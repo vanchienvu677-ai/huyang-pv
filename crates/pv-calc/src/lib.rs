@@ -7,7 +7,9 @@
 //! - 同时作为 L2 桥接层，把 `pv-model::PvDocument` 映射至 `pv-lining` 核算整机衬里面积与工艺卡。
 
 pub mod compliance;
+pub mod ladder_platform;
 pub mod liquid;
+pub mod storage_tank;
 pub mod validation;
 
 use pv_geom::formulas::{
@@ -26,8 +28,16 @@ pub use compliance::{
     ThicknessEstimationResult, Tsg21ClassificationResult, Tsg21Classifier, VacuumStabilityResult,
     VesselCategory,
 };
+pub use ladder_platform::{
+    LadderPlatformPlanner, PlannedLadder, PlannedPlatform, TowerPlatformBatchConfig,
+    TowerPlatformBatchPlan,
+};
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
+};
+pub use storage_tank::{
+    StorageTankCalcResult, StorageTankDesignInput, StorageTankEngine, StorageTankRoofType,
+    TankBottomLayoutCalc, TankRoofCalc, TankShellCourseCalc,
 };
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
 

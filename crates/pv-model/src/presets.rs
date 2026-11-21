@@ -1343,3 +1343,202 @@ pub fn empty_document(index: usize) -> PvDocument {
     });
     doc
 }
+
+/// Phase 2 经典立式常压拱顶储罐模板：`T-301_500m3常压储罐.pvdoc`（GB 50341 罐底+4圈变壁厚罐壁+拱顶+螺旋盘梯+顶部操作平台）
+#[must_use]
+pub fn preset_t301_atmospheric_storage_tank() -> PvDocument {
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "T-301_500m3常压储罐.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "T-301".to_string(),
+            equipment_name: "500m³ 立式常压拱顶储罐".to_string(),
+            client: "湖阳工业化工储运项目".to_string(),
+            company_name: "湖阳工业装备研究院".to_string(),
+            design_code: "GB 50341-2014 / HG/T 21543".to_string(),
+            design_life_years: 20,
+            equipment_type: "GB立式常压储罐".to_string(),
+            design_pressure_a_mpa: 0.002,
+            design_pressure_b_mpa: 0.0,
+            design_temp_a_c: 60.0,
+            design_temp_b_c: 0.0,
+            corr_allow_a_mm: 1.5,
+            corr_allow_b_mm: 0.0,
+            fluid_density_kg_m3: 1000.0,
+            medium: "工业水 / 化工原料".to_string(),
+            weld_joint_efficiency: 0.85,
+            extra_params: Default::default(),
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: vec![ReviewNote {
+            id: 1,
+            target_node: None,
+            author: "储罐设计组".to_string(),
+            content: "GB 50341 定点法 4 圈变壁厚（8/6/6/6mm）+ 螺旋盘梯 + 顶部 120° 检修平台".to_string(),
+            resolved: false,
+        }],
+        checkpoints: Vec::new(),
+        next_node_id: 500,
+    };
+
+    let ap_id = doc.alloc_id();
+    let mut chain = Vec::new();
+
+    // 1. 罐底板
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "罐底板".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::TankBottom {
+            diameter_mm: 9100.0,
+            plate_thickness_mm: 8.0,
+            annular_ring_thickness_mm: 10.0,
+            slope_ratio: 0.015,
+        },
+        visual: PartVisual::rgb(112, 134, 158),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    // 2. 第 1 圈底圈罐壁（8mm）+ 人孔 + 进出料口 + 整罐螺旋盘梯 + 顶部操作平台
+    let spiral_id = doc.alloc_id();
+    let plat_id = doc.alloc_id();
+    let mh_id = doc.alloc_id();
+    let out_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "罐壁第1圈(8mm)".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 9000.0,
+            thickness_mm: 8.0,
+            length_mm: 2000.0,
+        },
+        visual: PartVisual::rgb(78, 158, 214),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: mh_id,
+                name: "M1(罐壁人孔)".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 600.0,
+                    projection_mm: 4850.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: 750.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 0.6,
+                    is_manhole: true,
+                },
+                visual: PartVisual::rgb(218, 92, 78),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: out_id,
+                name: "N1(出料口)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 4820.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 450.0,
+                    angle_deg: 90.0,
+                    has_repad: true,
+                    pn_mpa: 1.0,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(68, 196, 128),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: spiral_id,
+                name: "储罐螺旋盘梯".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Ladder {
+                    start_elevation_mm: 0.0,
+                    end_elevation_mm: 8000.0,
+                    angle_deg: 210.0,
+                    width_mm: 750.0,
+                    is_spiral: true,
+                    has_safety_cage: false,
+                },
+                visual: PartVisual::rgb(232, 182, 48),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: plat_id,
+                name: "罐顶操作平台".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Platform {
+                    elevation_mm: 7800.0,
+                    start_angle_deg: 290.0,
+                    sweep_angle_deg: 120.0,
+                    width_mm: 950.0,
+                    guardrail_height_mm: 1050.0,
+                    is_horizontal_vessel: false,
+                },
+                visual: PartVisual::rgb(176, 198, 56),
+                mfg: MfgStatus::default(),
+            },
+        ],
+    });
+
+    // 3~5. 第 2~4 圈罐壁（6mm）
+    for (idx, color) in [
+        (2, PartVisual::rgb(96, 174, 224)),
+        (3, PartVisual::rgb(74, 162, 218)),
+        (4, PartVisual::rgb(112, 186, 232)),
+    ] {
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: format!("罐壁第{idx}圈(6mm)"),
+            material: "Q235B".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 9000.0,
+                thickness_mm: 6.0,
+                length_mm: 2000.0,
+            },
+            visual: color,
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+    }
+
+    // 6. 自支撑拱顶
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "自支撑拱顶".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::TankRoof {
+            diameter_mm: 9000.0,
+            thickness_mm: 6.0,
+            roof_kind: crate::TankRoofKind::Dome,
+            rise_height_mm: 1200.0,
+        },
+        visual: PartVisual::rgb(198, 212, 226),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+        main_chain: chain,
+    });
+
+    doc
+}

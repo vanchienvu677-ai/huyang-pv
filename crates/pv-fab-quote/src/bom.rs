@@ -129,7 +129,9 @@ impl BomBuilder {
                     | MainComponentKind::Cone { .. }
                     | MainComponentKind::SphereShell { .. }
                     | MainComponentKind::FlatCover { .. }
-                    | MainComponentKind::Skirt { .. } => (
+                    | MainComponentKind::Skirt { .. }
+                    | MainComponentKind::TankBottom { .. }
+                    | MainComponentKind::TankRoof { .. } => (
                         BomCategory::MainPlate,
                         false,
                         geom_props.weight_kg,
@@ -427,7 +429,9 @@ impl BomBuilder {
                         }
                         AttachmentKind::SupportLug { .. }
                         | AttachmentKind::SphereColumns { .. }
-                        | AttachmentKind::StiffeningRing { .. } => {
+                        | AttachmentKind::StiffeningRing { .. }
+                        | AttachmentKind::Platform { .. }
+                        | AttachmentKind::Ladder { .. } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),

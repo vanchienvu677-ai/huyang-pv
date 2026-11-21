@@ -6,8 +6,9 @@
 #![allow(clippy::collapsible_if)]
 
 use pv_calc::{
-    DocumentValidator, LiquidLevelResult, MediumHazardGroup, MediumPhase, PressureTestEngine,
-    PressureTestResult, Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue,
+    DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, MediumHazardGroup, MediumPhase,
+    PressureTestEngine, PressureTestResult, StorageTankDesignInput, StorageTankEngine,
+    TowerPlatformBatchConfig, Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue,
     build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
     liquid_level_for_document,
 };
@@ -262,6 +263,26 @@ pub enum EngineCommand {
     LoadDocument {
         /// 源 `.pvdoc` 文件路径
         path: String,
+    },
+    /// 批量生成多层塔器平台与交错直梯（HG/T 21543，10 秒批量 20 层）
+    BatchAddTowerPlatforms {
+        /// 父主构件节点 ID
+        parent_main_id: NodeId,
+        /// 层数（1..=24）
+        levels: u32,
+        /// 首层标高（mm）
+        start_elevation_mm: f64,
+        /// 层间距（mm）
+        spacing_mm: f64,
+        /// 平台走道宽度（mm）
+        width_mm: f64,
+    },
+    /// 执行 GB 50341 常压储罐变壁厚与罐底排版快速校核
+    RunStorageTankCalc {
+        /// 储罐内径（mm）
+        diameter_mm: f64,
+        /// 罐壁总高（mm）
+        total_height_mm: f64,
     },
     /// 撤销
     Undo,
@@ -699,6 +720,7 @@ impl PvEngine {
                     "3e128" => presets::preset_3e_128_kettle_exchanger(),
                     "e205" => presets::preset_u_tube_exchanger(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
+                    "tank" => presets::preset_t301_atmospheric_storage_tank(),
                     _ => presets::preset_spherical_tank(),
                 };
                 let title = doc.title.clone();
@@ -1240,6 +1262,99 @@ impl PvEngine {
                     self.status_message = format!("加载文档失败：{err}");
                 }
             },
+            EngineCommand::BatchAddTowerPlatforms {
+                parent_main_id,
+                levels,
+                start_elevation_mm,
+                spacing_mm,
+                width_mm,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let plan = LadderPlatformPlanner::batch_generate_tower_platforms(
+                        &TowerPlatformBatchConfig {
+                            levels,
+                            start_elevation_mm,
+                            level_spacing_mm: spacing_mm,
+                            platform_width_mm: width_mm,
+                            ..Default::default()
+                        },
+                    );
+                    let mut new_atts = Vec::with_capacity(plan.platforms.len() + plan.ladders.len());
+                    for p in plan.platforms {
+                        let id = tab.doc.alloc_id();
+                        new_atts.push(Attachment {
+                            id,
+                            name: p.name,
+                            material: "Q235B".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Platform {
+                                elevation_mm: p.elevation_mm,
+                                start_angle_deg: p.start_angle_deg,
+                                sweep_angle_deg: p.sweep_angle_deg,
+                                width_mm: p.width_mm,
+                                guardrail_height_mm: p.guardrail_height_mm,
+                                is_horizontal_vessel: false,
+                            },
+                            visual: PartVisual::rgb(172, 198, 56),
+                            mfg: MfgStatus::default(),
+                        });
+                    }
+                    for l in plan.ladders {
+                        let id = tab.doc.alloc_id();
+                        new_atts.push(Attachment {
+                            id,
+                            name: l.name,
+                            material: "Q235B".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Ladder {
+                                start_elevation_mm: l.start_elevation_mm,
+                                end_elevation_mm: l.end_elevation_mm,
+                                angle_deg: l.angle_deg,
+                                width_mm: l.width_mm,
+                                is_spiral: false,
+                                has_safety_cage: l.has_safety_cage,
+                            },
+                            visual: PartVisual::rgb(232, 178, 48),
+                            mfg: MfgStatus::default(),
+                        });
+                    }
+                    let added = new_atts.len();
+                    if let Some(mc) = tab.doc.find_main_mut(parent_main_id) {
+                        mc.attachments.extend(new_atts);
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = format!(
+                            "已按 HG/T 21543 批量挂载 {levels} 层塔器平台与交错直梯（共 {added} 件）"
+                        );
+                    } else {
+                        self.status_message = "请先选中一个主筒体再批量生成梯子平台".to_string();
+                    }
+                }
+            }
+            EngineCommand::RunStorageTankCalc {
+                diameter_mm,
+                total_height_mm,
+            } => {
+                let res = StorageTankEngine::calculate(&StorageTankDesignInput {
+                    diameter_mm,
+                    total_height_mm,
+                    ..Default::default()
+                });
+                let thks: Vec<String> = res
+                    .courses
+                    .iter()
+                    .map(|c| format!("{:.0}", c.nominal_thickness_mm))
+                    .collect();
+                self.status_message = format!(
+                    "GB 50341 核算：容积 {:.0}m³ | {}圈壁厚 [{}]mm | 罐底 {:.0}kg | 总重 {:.0}kg",
+                    res.nominal_volume_m3,
+                    res.courses.len(),
+                    thks.join("/"),
+                    res.bottom.total_weight_kg,
+                    res.total_steel_weight_kg,
+                );
+            }
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()
                     && let Some(prev) = tab.undo_stack.pop()

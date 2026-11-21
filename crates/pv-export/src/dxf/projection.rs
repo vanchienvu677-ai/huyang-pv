@@ -254,6 +254,25 @@ pub fn project_front_view(
                     top_diameter_mm * 0.5 + thickness_mm,
                 );
             }
+            MainComponentKind::TankBottom {
+                diameter_mm,
+                plate_thickness_mm,
+                ..
+            } => {
+                let ro = diameter_mm * 0.5;
+                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + plate_thickness_mm, ro, ro);
+            }
+            MainComponentKind::TankRoof {
+                diameter_mm,
+                rise_height_mm,
+                ..
+            } => {
+                let ro = diameter_mm * 0.5;
+                let (p0x, p0y) = to_xy(cursor, -ro);
+                let (ptx, pty) = to_xy(cursor + rise_height_mm, 0.0);
+                let (p1x, p1y) = to_xy(cursor, ro);
+                sheet.add_polyline("PV_OUTLINE", vec![(p0x, p0y), (ptx, pty), (p1x, p1y)], false);
+            }
         }
 
         // 寄生附属件解析投影
@@ -350,6 +369,31 @@ pub fn project_front_view(
                     let ht = thickness_mm * 0.5;
                     let ro_ring = parent_r + height_mm;
                     draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, zr - ht, zr + ht, ro_ring, ro_ring);
+                }
+                AttachmentKind::Platform {
+                    elevation_mm,
+                    width_mm,
+                    guardrail_height_mm,
+                    ..
+                } => {
+                    let z_p = cursor + elevation_mm;
+                    let r0 = parent_r;
+                    let r1 = parent_r + width_mm;
+                    let (a0x, a0y) = to_xy(z_p, r0);
+                    let (a1x, a1y) = to_xy(z_p, r1);
+                    let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
+                    sheet.add_polyline("PV_OUTLINE", vec![(a0x, a0y), (a1x, a1y), (a2x, a2y)], false);
+                }
+                AttachmentKind::Ladder {
+                    start_elevation_mm,
+                    end_elevation_mm,
+                    width_mm,
+                    ..
+                } => {
+                    let r_l = parent_r + width_mm * 0.5;
+                    let (l0x, l0y) = to_xy(cursor + start_elevation_mm, r_l);
+                    let (l1x, l1y) = to_xy(cursor + end_elevation_mm, r_l);
+                    sheet.add_line("PV_HIDDEN", l0x, l0y, l1x, l1y);
                 }
                 AttachmentKind::SupportLug { .. } | AttachmentKind::SphereColumns { .. } => {}
             }
@@ -610,5 +654,7 @@ fn main_outer_diameter_mm(kind: &MainComponentKind) -> f64 {
             thickness_mm,
             ..
         } => top_diameter_mm.max(*bottom_diameter_mm) + 2.0 * thickness_mm,
+        MainComponentKind::TankBottom { diameter_mm, .. }
+        | MainComponentKind::TankRoof { diameter_mm, .. } => *diameter_mm,
     }
 }
