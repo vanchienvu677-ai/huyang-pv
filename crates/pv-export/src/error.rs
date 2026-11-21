@@ -31,3 +31,9 @@ pub enum ExportError {
     #[error("字符编码不兼容: {0}")]
     EncodingFallback(String),
 }
+
+impl From<std::io::Error> for ExportError {
+    fn from(err: std::io::Error) -> Self {
+        ExportError::Io(err.to_string())
+    }
+}

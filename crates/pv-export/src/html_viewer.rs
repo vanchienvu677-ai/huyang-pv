@@ -477,9 +477,11 @@ pub fn export_html_delivery_to_file(
     if let Some(parent) = p.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建 HTML 交付包目录失败: {e}")))?;
     }
-    std::fs::write(p, html.as_bytes())?;
+    std::fs::write(p, html.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入 HTML 交付包文件失败: {e}")))?;
     Ok(ExportReport {
         format: "GHPV View 离线 HTML 数字化交付包".to_string(),
         output_path: Some(p.display().to_string()),
