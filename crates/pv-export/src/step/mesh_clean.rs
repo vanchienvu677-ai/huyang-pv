@@ -61,7 +61,7 @@ pub fn clean_cad_mesh(mesh: &CadMesh, weld_tolerance_mm: f64) -> Result<CleanedM
     let mut triangles = Vec::with_capacity(mesh.indices.len() / 3);
     let mut culled_triangles = 0_usize;
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let (Some(&Some(i0)), Some(&Some(i1)), Some(&Some(i2))) = (
             remap.get(tri[0] as usize),
             remap.get(tri[1] as usize),

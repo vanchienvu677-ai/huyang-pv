@@ -463,7 +463,32 @@ pub struct BuiltTubeBundle {
     pub layout: TubeLayoutResult,
 }
 
-/// 生成完整管束内件与 GPU 实例批次
+/// 手动布管微调覆写参数（由 2D 交互画布写入 `AttachmentKind::TubeBundle` 并持久化）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TubeLayoutOverrides<'a> {
+    /// 中心圆禁布直径（mm，<= 0 表示不启用）
+    pub center_exclude_dia_mm: f64,
+    /// 手动删除的换热管孔位索引（对应 `solve_tube_layout` 基础网格顺序）
+    pub disabled_indices: &'a [usize],
+    /// 手动转为拉杆的孔位索引（非空时按该坐标集合生成拉杆与定距管）
+    pub tie_rod_indices: &'a [usize],
+}
+
+/// 计算弓形折流板外半径（与 3D 折流板及 2D 布管画布共用单一口径）
+#[must_use]
+pub fn baffle_outer_radius_mm(outer_limit_dia_mm: f64) -> f32 {
+    (outer_limit_dia_mm * 0.5).max(10.0) as f32 * 1.02
+}
+
+/// 计算弓形折流板切口弦线 Y 坐标绝对值 E1（mm，与 `make_segmental_baffle` 严格一致）
+#[must_use]
+pub fn baffle_cut_y_mm(outer_limit_dia_mm: f64, cut_ratio: f64) -> f32 {
+    let baffle_r = baffle_outer_radius_mm(outer_limit_dia_mm);
+    let cut = (cut_ratio as f32).clamp(0.15, 0.45);
+    baffle_r * (1.0 - 2.0 * cut)
+}
+
+/// 生成完整管束内件与 GPU 实例批次（默认无手动微调）
 #[must_use]
 pub fn build_tube_bundle_assembly(
     spec: &TubeBundleSpec,
@@ -471,11 +496,118 @@ pub fn build_tube_bundle_assembly(
     density_kg_m3: f64,
     make_cylinder_fn: fn(f32, f32, usize) -> CadMesh,
 ) -> BuiltTubeBundle {
-    let layout = solve_tube_layout(spec);
+    build_tube_bundle_assembly_with_overrides(
+        spec,
+        &TubeLayoutOverrides::default(),
+        parent_to_world,
+        density_kg_m3,
+        make_cylinder_fn,
+    )
+}
+
+/// 生成完整管束内件与 GPU 实例批次（含 2D 画布中心圆禁布、删管与自定义拉杆孔位）
+#[must_use]
+pub fn build_tube_bundle_assembly_with_overrides(
+    spec: &TubeBundleSpec,
+    overrides: &TubeLayoutOverrides<'_>,
+    parent_to_world: Mat4,
+    density_kg_m3: f64,
+    make_cylinder_fn: fn(f32, f32, usize) -> CadMesh,
+) -> BuiltTubeBundle {
+    let base_layout = solve_tube_layout(spec);
     let r_limit = (spec.outer_limit_dia_mm * 0.5).max(10.0) as f32;
     let tube_r = (spec.tube_od_mm * 0.5).max(1.0) as f32;
     let len = spec.length_mm.max(10.0) as f32;
     let z_start = spec.axial_start_mm as f32;
+    let center_excl_r = (overrides.center_exclude_dia_mm * 0.5).max(0.0) as f32;
+
+    let disabled_set: std::collections::BTreeSet<usize> =
+        overrides.disabled_indices.iter().copied().collect();
+    let tie_rod_set: std::collections::BTreeSet<usize> =
+        overrides.tie_rod_indices.iter().copied().collect();
+
+    let is_center_excluded = |tc: &TubeCenter| -> bool {
+        center_excl_r > 0.5 && (tc.x_mm * tc.x_mm + tc.y_mm * tc.y_mm).sqrt() < center_excl_r
+    };
+
+    let mut active_tubes = Vec::with_capacity(base_layout.straight_tubes.len());
+    let mut active_u_bends = Vec::with_capacity(base_layout.u_bends.len());
+    let mut manual_rod_positions: Vec<(f32, f32)> = Vec::new();
+
+    match spec.bundle_kind {
+        TubeBundleKind::UTube => {
+            for (pair_idx, bend) in base_layout.u_bends.iter().enumerate() {
+                let idx_a = pair_idx * 2;
+                let idx_b = idx_a + 1;
+                let (Some(ta), Some(tb)) = (
+                    base_layout.straight_tubes.get(idx_a),
+                    base_layout.straight_tubes.get(idx_b),
+                ) else {
+                    continue;
+                };
+                if is_center_excluded(ta)
+                    || is_center_excluded(tb)
+                    || disabled_set.contains(&idx_a)
+                    || disabled_set.contains(&idx_b)
+                {
+                    continue;
+                }
+                let rod_a = tie_rod_set.contains(&idx_a);
+                let rod_b = tie_rod_set.contains(&idx_b);
+                if rod_a || rod_b {
+                    if rod_a {
+                        manual_rod_positions.push((ta.x_mm, ta.y_mm));
+                    }
+                    if rod_b {
+                        manual_rod_positions.push((tb.x_mm, tb.y_mm));
+                    }
+                    continue;
+                }
+                active_tubes.push(*ta);
+                active_tubes.push(*tb);
+                active_u_bends.push(*bend);
+            }
+        }
+        TubeBundleKind::FixedTubesheet => {
+            for (idx, tc) in base_layout.straight_tubes.iter().enumerate() {
+                if is_center_excluded(tc) || disabled_set.contains(&idx) {
+                    continue;
+                }
+                if tie_rod_set.contains(&idx) {
+                    manual_rod_positions.push((tc.x_mm, tc.y_mm));
+                    continue;
+                }
+                active_tubes.push(*tc);
+            }
+        }
+    }
+
+    let straight_len_m = spec.length_mm.max(0.0) / 1000.0;
+    let od_m = spec.tube_od_mm.max(0.0) / 1000.0;
+    let straight_area = (active_tubes.len() as f64) * PI * od_m * straight_len_m;
+    let bend_area: f64 = active_u_bends
+        .iter()
+        .map(|b| PI * od_m * (PI * f64::from(b.bend_radius_mm) / 1000.0))
+        .sum();
+    let actual_min_bend_radius_mm = active_u_bends
+        .iter()
+        .map(|b| f64::from(b.bend_radius_mm))
+        .fold(f64::INFINITY, f64::min);
+    let actual_min_bend_radius_mm = if actual_min_bend_radius_mm.is_finite() {
+        actual_min_bend_radius_mm
+    } else {
+        0.0
+    };
+
+    let layout = TubeLayoutResult {
+        straight_leg_count: active_tubes.len(),
+        u_tube_count: active_u_bends.len(),
+        straight_tubes: active_tubes,
+        u_bends: active_u_bends,
+        within_outer_limit_circle: base_layout.within_outer_limit_circle,
+        actual_min_bend_radius_mm,
+        heat_transfer_area_m2: straight_area + bend_area,
+    };
 
     let palette: [[f32; 4]; 8] = [
         [0.86, 0.34, 0.32, 1.0],
@@ -510,7 +642,7 @@ pub fn build_tube_bundle_assembly(
     let mut hardware_local = CadMesh::default();
     let nb = spec.baffle_count.clamp(2, 32);
     let baffle_thk = 10.0_f32;
-    let baffle_r = r_limit * 1.02;
+    let baffle_r = baffle_outer_radius_mm(spec.outer_limit_dia_mm);
     let cut_ratio = spec.baffle_cut_ratio.clamp(0.15, 0.45) as f32;
     let step = len / (nb as f32 + 1.0);
     let mut last_baffle_z = z_start + step;
@@ -523,8 +655,7 @@ pub fn build_tube_bundle_assembly(
         hardware_local.append_transformed(&baffle, Mat4::IDENTITY);
     }
 
-    // 2. 拉杆与定距管（均匀分布于折流板外缘内侧，自管板贯通至末块折流板）
-    let n_rods = spec.tie_rod_count.clamp(4, 16);
+    // 2. 拉杆与定距管（若用户在 2D 画布指定了拉杆孔位，严格按指定孔位生成；否则沿外缘均布）
     let rod_r = (spec.tie_rod_dia_mm * 0.5).clamp(4.0, 14.0) as f32;
     let spacer_r = rod_r + 3.5;
     let rod_ring_r = r_limit * 0.94;
@@ -532,11 +663,21 @@ pub fn build_tube_bundle_assembly(
     let rod_unit = make_cylinder_fn(rod_r, rod_len, 8);
     let spacer_unit = make_cylinder_fn(spacer_r, (step - baffle_thk - 4.0).max(10.0), 8);
 
-    for r_idx in 0..n_rods {
-        // 避开正上/正下弓形缺口，从 22.5° 起均布
-        let ang = (r_idx as f32 / n_rods as f32) * TAU + FRAC_PI_8;
-        let rx = rod_ring_r * ang.cos();
-        let ry = rod_ring_r * ang.sin();
+    let rod_positions: Vec<(f32, f32)> = if !manual_rod_positions.is_empty() {
+        manual_rod_positions
+    } else {
+        let n_rods = spec.tie_rod_count.clamp(4, 16);
+        (0..n_rods)
+            .map(|r_idx| {
+                // 避开正上/正下弓形缺口，从 22.5° 起均布
+                let ang = (r_idx as f32 / n_rods as f32) * TAU + FRAC_PI_8;
+                (rod_ring_r * ang.cos(), rod_ring_r * ang.sin())
+            })
+            .collect()
+    };
+    let n_rods = rod_positions.len() as u32;
+
+    for (rx, ry) in rod_positions {
         hardware_local.append_transformed(
             &rod_unit,
             Mat4::from_translation(Vec3::new(rx, ry, z_start)),
@@ -702,5 +843,53 @@ mod tests {
         let ub = make_u_bend_tube(100.0, 64.0, 12.5, 4500.0, 8, 6);
         assert!(!ub.vertices.is_empty());
         assert!(!ub.indices.is_empty());
+    }
+
+    fn dummy_cyl(_r: f32, _h: f32, _segs: usize) -> CadMesh {
+        CadMesh::default()
+    }
+
+    #[test]
+    fn overrides_apply_center_exclusion_deleted_tubes_and_u_tube_symmetric_pairing() {
+        let fixed = base_spec(
+            TubeBundleKind::FixedTubesheet,
+            TubeLayoutPattern::Triangular30,
+        );
+        let full = build_tube_bundle_assembly(&fixed, Mat4::IDENTITY, 7930.0, dummy_cyl);
+        let with_ov = build_tube_bundle_assembly_with_overrides(
+            &fixed,
+            &TubeLayoutOverrides {
+                center_exclude_dia_mm: 200.0,
+                disabled_indices: &[0, 1],
+                tie_rod_indices: &[2, 3],
+            },
+            Mat4::IDENTITY,
+            7930.0,
+            dummy_cyl,
+        );
+        assert!(with_ov.instances.len() < full.instances.len());
+        assert!(with_ov.props.outer_area_m2 < full.props.outer_area_m2);
+
+        // U 形管删除单腿也必须自动成对剔除对应弯管与双腿，保证直管腿数为偶数且等于 2 * u_tube_count
+        let u_spec = base_spec(TubeBundleKind::UTube, TubeLayoutPattern::Triangular30);
+        let u_full = build_tube_bundle_assembly(&u_spec, Mat4::IDENTITY, 7930.0, dummy_cyl);
+        let u_ov = build_tube_bundle_assembly_with_overrides(
+            &u_spec,
+            &TubeLayoutOverrides {
+                center_exclude_dia_mm: 0.0,
+                disabled_indices: &[0],
+                tie_rod_indices: &[2],
+            },
+            Mat4::IDENTITY,
+            7930.0,
+            dummy_cyl,
+        );
+        assert_eq!(u_ov.layout.u_tube_count + 2, u_full.layout.u_tube_count);
+        assert_eq!(u_ov.layout.straight_leg_count, u_ov.layout.u_tube_count * 2);
+        assert_eq!(u_ov.instances.len(), u_ov.layout.straight_leg_count);
+
+        // 折流板切口弦线 E1 统一使用 baffle_r = r_limit * 1.02
+        let e1 = baffle_cut_y_mm(1000.0, 0.25);
+        assert!((e1 - 500.0 * 1.02 * 0.5).abs() < 1e-4);
     }
 }

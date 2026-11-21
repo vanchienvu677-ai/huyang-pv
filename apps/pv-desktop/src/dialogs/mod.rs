@@ -541,7 +541,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
     }
 }
 
-pub(super) fn resolve_target_main_id(app: &PvStudioApp) -> Option<NodeId> {
+pub(crate) fn resolve_target_main_id(app: &PvStudioApp) -> Option<NodeId> {
     app.engine.current().and_then(|t| {
         t.selected_node
             .filter(|id| t.doc.find_main(*id).is_some())

@@ -11,7 +11,9 @@
 pub mod heat_exchanger;
 
 use glam::{Mat4, Quat, Vec3};
-use heat_exchanger::{TubeBundleSpec, build_tube_bundle_assembly};
+use heat_exchanger::{
+    TubeBundleSpec, TubeLayoutOverrides, build_tube_bundle_assembly_with_overrides,
+};
 use pv_geom::formulas;
 use pv_geom::{Aabb, CadMesh, InstanceRaw, MeshVertex, PhysicalProps};
 use pv_model::{
@@ -1776,6 +1778,9 @@ fn build_attachment(
             pass_partition_lanes,
             u_bend_min_radius_mm,
             axial_start_mm,
+            center_exclude_dia_mm,
+            disabled_tube_indices,
+            tie_rod_tube_indices,
         } => {
             let spec = TubeBundleSpec {
                 bundle_kind: *bundle_kind,
@@ -1792,8 +1797,19 @@ fn build_attachment(
                 u_bend_min_radius_mm: *u_bend_min_radius_mm,
                 axial_start_mm: *axial_start_mm,
             };
+            let overrides = TubeLayoutOverrides {
+                center_exclude_dia_mm: *center_exclude_dia_mm,
+                disabled_indices: disabled_tube_indices,
+                tie_rod_indices: tie_rod_tube_indices,
+            };
             let unit_mesh = make_solid_cylinder(1.0, 1.0, 8);
-            let built = build_tube_bundle_assembly(&spec, parent_to_world, rho, make_solid_cylinder);
+            let built = build_tube_bundle_assembly_with_overrides(
+                &spec,
+                &overrides,
+                parent_to_world,
+                rho,
+                make_solid_cylinder,
+            );
             scene.total_aabb.union(&built.batch_aabb);
 
             let tube_count = built.instances.len();
@@ -3951,7 +3967,7 @@ pub fn pick_ray_multi_clip(
         }
 
         let verts = &part.mesh.vertices;
-        for tri in part.mesh.indices.chunks_exact(3) {
+        for tri in part.mesh.indices.as_chunks::<3>().0 {
             let (Some(v0), Some(v1), Some(v2)) = (
                 verts.get(tri[0] as usize),
                 verts.get(tri[1] as usize),
@@ -5324,5 +5340,44 @@ mod tests {
                 p.aabb
             );
         }
+    }
+
+    #[test]
+    fn pick_ray_multi_clip_filters_positive_inverted_and_combined_planes() {
+        let doc = preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let center = scene.total_aabb.center();
+        let ray_origin = Vec3::new(center.x, scene.total_aabb.min[1] - 2000.0, center.z);
+        let ray_dir = Vec3::Y;
+
+        // 1. 无剖切：命中前壁（Y 小于中心）
+        let hit_unclipped = pick_ray_multi_clip(&scene, ray_origin, ray_dir, 0.0, 0.0, [None; 3]);
+        assert!(hit_unclipped.is_some());
+        let front_y = hit_unclipped.map_or(0.0, |h| h.point_mm.y);
+        assert!(front_y < center.y);
+
+        // 2. 反向 Y 剖切（剔除 Y < center.y）：跳过前壁，穿透命中后壁（Y >= center.y）
+        let hit_inv_y = pick_ray_multi_clip(
+            &scene,
+            ray_origin,
+            ray_dir,
+            0.0,
+            0.0,
+            [None, Some((center.y, true)), None],
+        );
+        assert!(hit_inv_y.is_some());
+        let back_y = hit_inv_y.map_or(0.0, |h| h.point_mm.y);
+        assert!(back_y >= center.y - 1e-3);
+
+        // 3. 正向 X + 反向 Y 联合剖切（额外剔除 X > center.x - 10.0）：整条射线落入裁剪区，命中为空
+        let hit_combined = pick_ray_multi_clip(
+            &scene,
+            ray_origin,
+            ray_dir,
+            0.0,
+            0.0,
+            [Some((center.x - 10.0, false)), Some((center.y, true)), None],
+        );
+        assert!(hit_combined.is_none());
     }
 }
