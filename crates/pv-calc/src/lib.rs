@@ -47,7 +47,9 @@ pub use storage_tank::{
     StorageTankCalcResult, StorageTankDesignInput, StorageTankEngine, StorageTankRoofType,
     TankBottomLayoutCalc, TankRoofCalc, TankShellCourseCalc,
 };
-pub use strength_report::{ComponentStrengthCheck, StrengthCalcReport, StrengthReportEngine};
+pub use strength_report::{
+    ComponentStrengthCheck, NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine,
+};
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
 pub use wound_tube::{WoundLayerSpec, WoundTubeCalcResult, WoundTubeEngine, WoundTubeInput};
 

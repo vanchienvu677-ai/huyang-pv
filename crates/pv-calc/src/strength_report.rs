@@ -14,7 +14,7 @@ use crate::compliance::{
 };
 use crate::liquid::document_max_level_mm;
 use crate::validation::{DocumentValidator, ValidationIssue};
-use pv_model::{MainComponentKind, PvDocument, SphericalHeadKind};
+use pv_model::{AttachmentKind, MainComponentKind, PvDocument, SphericalHeadKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -245,6 +245,41 @@ pub struct ComponentStrengthCheck {
     pub formula_note: String,
 }
 
+/// GB/T 150.3-2024 第 6 章 管口开孔补强（等面积法）校核结果
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NozzleReinforcementCheck {
+    /// 管口位号
+    pub nozzle_tag: String,
+    /// 所在母壳体名称
+    pub parent_name: String,
+    /// 公称直径 DN（mm）
+    pub dn_mm: f64,
+    /// 接管名义壁厚（mm）
+    pub nozzle_wall_mm: f64,
+    /// 模型当前是否配置补强圈
+    pub has_repad: bool,
+    /// 开孔削弱所需补强面积 A（mm²）
+    pub required_area_mm2: f64,
+    /// 壳体有效多余面积 A1（mm²）
+    pub shell_excess_a1_mm2: f64,
+    /// 接管有效多余面积 A2（mm²）
+    pub nozzle_excess_a2_mm2: f64,
+    /// 焊缝金属面积 A3（mm²）
+    pub weld_area_a3_mm2: f64,
+    /// 补强圈有效补强面积 Ae（mm²）
+    pub repad_area_ae_mm2: f64,
+    /// 总有效补强面积 A_avail = A1+A2+A3+Ae（mm²）
+    pub available_area_mm2: f64,
+    /// 仅靠壳体+接管自身是否不足（需要另行补强）
+    pub needs_repad: bool,
+    /// 等面积法校核是否通过（A_avail >= A）
+    pub passed: bool,
+    /// 校核依据标准（含年号与《完整标准名称》）
+    pub standard_basis: String,
+    /// 结论与建议说明
+    pub note: String,
+}
+
 /// 整台压力容器 GB/T 150.1~150.4-2024 强度校核与设计计算书
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StrengthCalcReport {
@@ -270,6 +305,8 @@ pub struct StrengthCalcReport {
     pub vacuum_check: Option<VacuumStabilityResult>,
     /// 全部受压主构件逐件强度校核列表
     pub components: Vec<ComponentStrengthCheck>,
+    /// 全部工艺接管/人孔开孔补强等面积法校核列表
+    pub nozzle_checks: Vec<NozzleReinforcementCheck>,
     /// 工程与湖阳特种防腐内衬门禁告警
     pub validation_issues: Vec<ValidationIssue>,
     /// 整机强度校核是否全部通过
@@ -300,6 +337,7 @@ impl StrengthReportEngine {
         );
 
         let mut components = Vec::new();
+        let mut nozzle_checks = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
         let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
@@ -537,6 +575,83 @@ impl StrengthReportEngine {
                     }
                     _ => {}
                 }
+
+                // 若该主构件为受压壳体，则对其挂载的所有工艺接管/人孔执行 GB/T 150.3-2024 第 6 章等面积法开孔补强校核
+                if let Some(shell_chk) = components.last().filter(|c| c.name == mc.name) {
+                    let shell_calc_t = shell_chk.calculated_thickness_mm;
+                    let shell_eff_t = shell_chk.effective_thickness_mm;
+                    let shell_sigma = shell_chk.allowable_stress_mpa;
+                    for att in &mc.attachments {
+                        if let AttachmentKind::Nozzle {
+                            dn_mm,
+                            wall_thickness_mm,
+                            has_repad,
+                            ..
+                        } = att.kind
+                        {
+                            let (_, noz_st, _, noz_c1, _) = lookup_material_stress(&att.material, temp_c);
+                            let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
+                            let d_op = dn_mm.max(15.0);
+                            let noz_calc_t = (p * d_op) / (2.0 * noz_st - p).max(1.0);
+                            let noz_eff_t = (wall_thickness_mm - noz_c1 - c2).max(0.0);
+
+                            let req_a = d_op * shell_calc_t
+                                + 2.0 * noz_calc_t * shell_calc_t * (1.0 - fr);
+                            let b_width = (2.0 * d_op).max(d_op + 2.0 * shell_eff_t + 2.0 * noz_eff_t);
+                            let a1 = ((b_width - d_op) * (shell_eff_t - shell_calc_t)
+                                - 2.0 * noz_calc_t * (shell_eff_t - shell_calc_t) * (1.0 - fr))
+                                .max(0.0);
+                            let h1 = (d_op * noz_eff_t).max(0.0).sqrt().min(2.5 * shell_eff_t);
+                            let a2 = (2.0 * h1 * (noz_eff_t - noz_calc_t) * fr).max(0.0);
+                            let leg = shell_eff_t.min(noz_eff_t).max(4.0) * 0.7;
+                            let a3 = leg * leg;
+                            let ae = if has_repad {
+                                let pad_w = (0.35 * d_op).max(40.0);
+                                let pad_t = shell_eff_t.clamp(6.0, 16.0);
+                                2.0 * pad_w * pad_t * fr
+                            } else {
+                                0.0
+                            };
+                            let self_avail = a1 + a2 + a3;
+                            let total_avail = self_avail + ae;
+                            let needs_repad = self_avail + 1e-6 < req_a;
+                            let passed = total_avail + 1e-6 >= req_a;
+                            let std_basis = if has_repad {
+                                "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔补强 / JB/T 4736-2002 《补强圈》"
+                            } else {
+                                "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔和开孔补强（等面积法）"
+                            };
+                            let note = if !needs_repad {
+                                "壳体与接管自身有效多余面积已满足等面积法，无需另加补强圈".to_string()
+                            } else if passed {
+                                "已配置补强圈，A1+A2+A3+Ae ≥ A，等面积补强合格".to_string()
+                            } else {
+                                format!(
+                                    "补强面积缺口 {:.1} mm²，建议增设/加厚补强圈或选用厚壁接管",
+                                    (req_a - total_avail).max(0.0)
+                                )
+                            };
+
+                            nozzle_checks.push(NozzleReinforcementCheck {
+                                nozzle_tag: att.name.clone(),
+                                parent_name: mc.name.clone(),
+                                dn_mm,
+                                nozzle_wall_mm: wall_thickness_mm,
+                                has_repad,
+                                required_area_mm2: (req_a * 10.0).round() / 10.0,
+                                shell_excess_a1_mm2: (a1 * 10.0).round() / 10.0,
+                                nozzle_excess_a2_mm2: (a2 * 10.0).round() / 10.0,
+                                weld_area_a3_mm2: (a3 * 10.0).round() / 10.0,
+                                repad_area_ae_mm2: (ae * 10.0).round() / 10.0,
+                                available_area_mm2: (total_avail * 10.0).round() / 10.0,
+                                needs_repad,
+                                passed,
+                                standard_basis: std_basis.to_string(),
+                                note,
+                            });
+                        }
+                    }
+                }
             }
         }
 
@@ -561,6 +676,7 @@ impl StrengthReportEngine {
 
         let validation_issues = DocumentValidator::validate(doc);
         let all_passed = components.iter().all(|c| c.passed)
+            && nozzle_checks.iter().all(|n| n.passed)
             && vacuum_check.as_ref().is_none_or(|v| v.is_stable);
 
         StrengthCalcReport {
@@ -575,6 +691,7 @@ impl StrengthReportEngine {
             pressure_test,
             vacuum_check,
             components,
+            nozzle_checks,
             validation_issues,
             all_passed,
         }
@@ -665,8 +782,33 @@ impl StrengthReportEngine {
             );
         }
 
+        if !rep.nozzle_checks.is_empty() {
+            let _ = writeln!(out, "\n## 五、管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章）\n");
+            out.push_str("| 管口位号 | 母壳体 | DN(mm) | 接管壁厚(mm) | 补强圈 | 需补强A(mm²) | A1(mm²) | A2(mm²) | A3(mm²) | Ae(mm²) | 总有效(mm²) | 结论 | 校核依据标准 |\n");
+            out.push_str("|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---|\n");
+            for n in &rep.nozzle_checks {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {:.0} | {:.1} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {} | {} |",
+                    n.nozzle_tag,
+                    n.parent_name,
+                    n.dn_mm,
+                    n.nozzle_wall_mm,
+                    if n.has_repad { "有" } else { "无" },
+                    n.required_area_mm2,
+                    n.shell_excess_a1_mm2,
+                    n.nozzle_excess_a2_mm2,
+                    n.weld_area_a3_mm2,
+                    n.repad_area_ae_mm2,
+                    n.available_area_mm2,
+                    if n.passed { "合格" } else { "需补强" },
+                    n.standard_basis,
+                );
+            }
+        }
+
         if !rep.validation_issues.is_empty() {
-            let _ = writeln!(out, "\n## 五、工程与特种防腐内衬门禁自检\n");
+            let _ = writeln!(out, "\n## 六、工程与特种防腐内衬门禁自检\n");
             for issue in &rep.validation_issues {
                 let _ = writeln!(
                     out,
@@ -678,7 +820,7 @@ impl StrengthReportEngine {
         out
     }
 
-    /// 导出受压元件校核明细 CSV
+    /// 导出受压元件及开孔补强校核明细 CSV
     #[must_use]
     pub fn to_csv(rep: &StrengthCalcReport) -> String {
         let mut csv = String::from(
@@ -704,6 +846,28 @@ impl StrengthReportEngine {
                 if c.passed { "合格" } else { "不合格" },
                 c.standard_basis,
             );
+        }
+        if !rep.nozzle_checks.is_empty() {
+            csv.push_str("\n管口位号,母壳体,DN(mm),接管壁厚(mm),补强圈,需补强A(mm2),A1(mm2),A2(mm2),A3(mm2),Ae(mm2),总有效面积(mm2),结论,校核依据标准\n");
+            for n in &rep.nozzle_checks {
+                let _ = writeln!(
+                    csv,
+                    "{},{},{:.0},{:.1},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{}",
+                    n.nozzle_tag,
+                    n.parent_name,
+                    n.dn_mm,
+                    n.nozzle_wall_mm,
+                    if n.has_repad { "有" } else { "无" },
+                    n.required_area_mm2,
+                    n.shell_excess_a1_mm2,
+                    n.nozzle_excess_a2_mm2,
+                    n.weld_area_a3_mm2,
+                    n.repad_area_ae_mm2,
+                    n.available_area_mm2,
+                    if n.passed { "合格" } else { "需补强" },
+                    n.standard_basis,
+                );
+            }
         }
         csv
     }

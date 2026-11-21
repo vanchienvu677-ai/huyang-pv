@@ -6,8 +6,8 @@
 #![allow(clippy::collapsible_if)]
 
 pub use pv_calc::{
-    ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase, StrengthCalcReport,
-    StrengthReportEngine,
+    ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase,
+    NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,
@@ -18,7 +18,8 @@ use pv_calc::{
     liquid_level_for_document,
 };
 pub use pv_export::{
-    DxfExportOptions, FeaExportOptions, PdmsExportOptions, StepExportMode, StepExportOptions,
+    DxfExportOptions, DxfTextEncoding, FeaExportOptions, PaperSize, PdmsExportOptions,
+    StepExportMode, StepExportOptions,
 };
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
@@ -997,7 +998,14 @@ impl PvEngine {
                 title: "校核：打开 GB/T 150-2024 强度校核与设计计算书",
                 category: "项目/规范",
                 shortcut: "",
-                description: "逐件校核壁厚与 MAWP、TSG 21 划类、耐压试验并导出计算书 MD/CSV",
+                description: "逐件校核壁厚、开孔补强与 MAWP、TSG 21 划类并导出计算书 MD/CSV",
+            },
+            RegisteredCommand {
+                id: "export.config_dialog",
+                title: "导出：2D DXF 工程图 & STEP AP214 导出配置弹窗",
+                category: "输出",
+                shortcut: "",
+                description: "在线配置图幅/比例/展开排板/配管提资精简模式并导出文件",
             },
         ]
     }

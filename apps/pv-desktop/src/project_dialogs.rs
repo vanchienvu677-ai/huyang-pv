@@ -5,7 +5,8 @@
 use crate::HuyangPvApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, EngineCommand, IssueSeverity, MediumHazardGroup, PricingProfile, QuoteEngine,
+    CappEngine, DxfExportOptions, DxfTextEncoding, EngineCommand, IssueSeverity,
+    MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine, StepExportMode, StepExportOptions,
     StrengthReportEngine, WeldClass, WeightSource, round_cent,
 };
 use pv_model::ProjectMeta;
@@ -138,6 +139,13 @@ pub enum ProjectDialog {
     StrengthCalc {
         hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
+    },
+    /// 2D DXF 工程图 & STEP AP214 三维装配导出选项配置弹窗
+    ExportConfig {
+        dxf_path: String,
+        dxf_opts: DxfExportOptions,
+        step_path: String,
+        step_opts: StepExportOptions,
     },
 }
 
@@ -947,6 +955,54 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     });
                             });
 
+                        if !rep.nozzle_checks.is_empty() {
+                            ui.add_space(4.0);
+                            egui::CollapsingHeader::new(
+                                RichText::new(format!(
+                                    "管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章，共 {} 处）",
+                                    rep.nozzle_checks.len()
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                            )
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt("nozzle_reinf_scroll")
+                                    .max_height(150.0)
+                                    .show(ui, |ui| {
+                                        Grid::new("nozzle_reinf_grid")
+                                            .striped(true)
+                                            .num_columns(8)
+                                            .spacing([10.0, 3.0])
+                                            .show(ui, |ui| {
+                                                for h in ["管口", "母壳体", "DN", "补强圈", "需补强A(mm²)", "自身有效(mm²)", "总有效(mm²)", "结论"] {
+                                                    ui.label(RichText::new(h).strong());
+                                                }
+                                                ui.end_row();
+                                                for n in &rep.nozzle_checks {
+                                                    ui.label(RichText::new(&n.nozzle_tag).strong());
+                                                    ui.label(&n.parent_name);
+                                                    ui.label(format!("DN{:.0}", n.dn_mm));
+                                                    ui.label(if n.has_repad { "有" } else { "无" });
+                                                    ui.label(format!("{:.1}", n.required_area_mm2));
+                                                    ui.label(format!("{:.1}", n.shell_excess_a1_mm2 + n.nozzle_excess_a2_mm2 + n.weld_area_a3_mm2));
+                                                    ui.label(format!("{:.1}", n.available_area_mm2));
+                                                    let (lbl, col) = if n.passed {
+                                                        ("合格", Color32::from_rgb(16, 132, 58))
+                                                    } else {
+                                                        ("需补强", Color32::from_rgb(206, 42, 42))
+                                                    };
+                                                    ui.label(RichText::new(lbl).strong().color(col))
+                                                        .on_hover_text(format!("{}\n{}", n.standard_basis, n.note));
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                            });
+                        }
+
                         if !rep.validation_issues.is_empty() {
                             ui.add_space(4.0);
                             egui::CollapsingHeader::new(
@@ -992,6 +1048,132 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
+                });
+        }
+        ProjectDialog::ExportConfig {
+            dxf_path,
+            dxf_opts,
+            step_path,
+            step_opts,
+        } => {
+            egui::Window::new("2D DXF 工程图 & STEP AP214 三维装配导出配置")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([680.0, 440.0])
+                .show(ctx, |ui| {
+                    // 一、2D DXF 配置
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("一、AutoCAD R12 (AC1009) 2D DXF 施工图导出（GB/T 14689-2008）")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.add_space(4.0);
+                            Grid::new("dxf_cfg_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    ui.label("输出文件路径:");
+                                    ui.add(egui::TextEdit::singleline(dxf_path).desired_width(420.0));
+                                    ui.end_row();
+
+                                    ui.label("标准图幅:");
+                                    ui.horizontal(|ui| {
+                                        ui.selectable_value(&mut dxf_opts.paper_size, None, "自动匹配");
+                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A0), "A0");
+                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A1), "A1");
+                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A2), "A2");
+                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A3), "A3");
+                                    });
+                                    ui.end_row();
+
+                                    ui.label("出图比例:");
+                                    ui.horizontal(|ui| {
+                                        ui.selectable_value(&mut dxf_opts.forced_scale, None, "自动匹配");
+                                        for s in [10.0, 20.0, 25.0, 50.0] {
+                                            ui.selectable_value(&mut dxf_opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                                        }
+                                    });
+                                    ui.end_row();
+
+                                    ui.label("字符编码:");
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
+                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
+                                    });
+                                    ui.end_row();
+                                });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
+                                ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                        .clicked()
+                                    {
+                                        cmds.push(EngineCommand::ExportDxf {
+                                            path: dxf_path.clone(),
+                                            options: dxf_opts.clone(),
+                                        });
+                                    }
+                                });
+                            });
+                        });
+
+                    ui.add_space(8.0);
+
+                    // 二、STEP AP214 配置
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("二、ISO 10303-21 STEP AP214 三维装配模型导出")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.add_space(4.0);
+                            Grid::new("step_cfg_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    ui.label("输出文件路径:");
+                                    ui.add(egui::TextEdit::singleline(step_path).desired_width(420.0));
+                                    ui.end_row();
+
+                                    ui.label("万管导出策略:");
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
+                                        ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
+                                        ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
+                                    });
+                                    ui.end_row();
+                                });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut step_opts.prefer_analytic_brep, "优先解析回转体精确 B-Rep");
+                                ui.checkbox(&mut step_opts.use_workshop_colors, "导出车间报工配色");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("导出 STEP AP214 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                        .clicked()
+                                    {
+                                        cmds.push(EngineCommand::ExportStep {
+                                            path: step_path.clone(),
+                                            options: step_opts.clone(),
+                                        });
+                                    }
+                                });
+                            });
+                        });
                 });
         }
     }
