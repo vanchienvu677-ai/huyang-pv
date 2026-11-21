@@ -1542,3 +1542,228 @@ pub fn preset_t301_atmospheric_storage_tank() -> PvDocument {
 
     doc
 }
+
+/// Phase 3 工业散料筒仓模板：`S-401_200m3工业料仓.pvdoc`（裙座 + 60° 卸料锥斗 + Φ5000×9000 仓壁 + 锥顶 + 顶部平台与直梯）
+#[must_use]
+pub fn preset_s401_industrial_silo() -> PvDocument {
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "S-401_200m3工业料仓.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "S-401".to_string(),
+            equipment_name: "200m³ 工业散料筒仓".to_string(),
+            client: "湖阳工业粉体储运项目".to_string(),
+            company_name: "湖阳工业装备研究院".to_string(),
+            design_code: "GB 50077 / EN 1991-4 (Janssen)".to_string(),
+            design_life_years: 20,
+            equipment_type: "工业料仓".to_string(),
+            design_pressure_a_mpa: 0.005,
+            design_pressure_b_mpa: 0.0,
+            design_temp_a_c: 65.0,
+            design_temp_b_c: 0.0,
+            corr_allow_a_mm: 2.0,
+            corr_allow_b_mm: 0.0,
+            fluid_density_kg_m3: 850.0,
+            medium: "化工粉粒料（堆积密度 850 kg/m³）".to_string(),
+            weld_joint_efficiency: 0.85,
+            extra_params: Default::default(),
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: vec![ReviewNote {
+            id: 1,
+            target_node: None,
+            author: "料仓结构组".to_string(),
+            content: "按 Janssen 深仓侧压力校核仓壁厚度，卸料锥斗半顶角 32° 防架桥".to_string(),
+            resolved: false,
+        }],
+        checkpoints: Vec::new(),
+        next_node_id: 600,
+    };
+
+    let ap_id = doc.alloc_id();
+    let mut chain = Vec::new();
+
+    // 1. 底部支承裙座
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "支承裙座".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Skirt {
+            top_diameter_mm: 5000.0,
+            bottom_diameter_mm: 5200.0,
+            thickness_mm: 12.0,
+            height_mm: 2400.0,
+        },
+        visual: PartVisual::rgb(122, 140, 162),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    // 2. 60° 卸料锥斗
+    let out_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "卸料锥斗".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cone {
+            d1_mm: 500.0,
+            d2_mm: 5000.0,
+            thickness_mm: 10.0,
+            length_mm: 3600.0,
+        },
+        visual: PartVisual::rgb(96, 162, 214),
+        mfg: MfgStatus::default(),
+        attachments: vec![Attachment {
+            id: out_id,
+            name: "N2(底部卸料口)".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: 500.0,
+                projection_mm: 520.0,
+                wall_thickness_mm: 10.0,
+                axial_offset_mm: 100.0,
+                angle_deg: 180.0,
+                has_repad: false,
+                pn_mpa: 0.6,
+                is_manhole: false,
+            },
+            visual: PartVisual::rgb(224, 134, 58),
+            mfg: MfgStatus::default(),
+        }],
+    });
+
+    // 3. 直筒仓壁 Φ5000×9000 + 外加强圈 + 顶部平台 + 带护笼直梯 + 料位计口
+    let ring_id = doc.alloc_id();
+    let plat_id = doc.alloc_id();
+    let lad_id = doc.alloc_id();
+    let lvl_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "仓壁筒体".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 5000.0,
+            thickness_mm: 8.0,
+            length_mm: 9000.0,
+        },
+        visual: PartVisual::rgb(78, 168, 224),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: ring_id,
+                name: "仓壁加强圈".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::StiffeningRing {
+                    axial_offset_mm: 4500.0,
+                    height_mm: 120.0,
+                    thickness_mm: 12.0,
+                },
+                visual: PartVisual::rgb(232, 168, 52),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: lvl_id,
+                name: "L1(雷达料位)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 150.0,
+                    projection_mm: 2820.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 8200.0,
+                    angle_deg: 90.0,
+                    has_repad: false,
+                    pn_mpa: 0.6,
+                    is_manhole: false,
+                },
+                visual: PartVisual::rgb(68, 198, 134),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: plat_id,
+                name: "仓顶检修平台".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Platform {
+                    elevation_mm: 8800.0,
+                    start_angle_deg: 0.0,
+                    sweep_angle_deg: 360.0,
+                    width_mm: 900.0,
+                    guardrail_height_mm: 1050.0,
+                    is_horizontal_vessel: false,
+                },
+                visual: PartVisual::rgb(176, 198, 56),
+                mfg: MfgStatus::default(),
+            },
+            Attachment {
+                id: lad_id,
+                name: "带护笼直梯".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Ladder {
+                    start_elevation_mm: -2000.0,
+                    end_elevation_mm: 8900.0,
+                    angle_deg: 210.0,
+                    width_mm: 450.0,
+                    is_spiral: false,
+                    has_safety_cage: true,
+                },
+                visual: PartVisual::rgb(232, 182, 48),
+                mfg: MfgStatus::default(),
+            },
+        ],
+    });
+
+    // 4. 料仓锥顶 + 顶部进料口
+    let feed_id = doc.alloc_id();
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "料仓锥顶".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::TankRoof {
+            diameter_mm: 5000.0,
+            thickness_mm: 6.0,
+            roof_kind: crate::TankRoofKind::Cone,
+            rise_height_mm: 950.0,
+        },
+        visual: PartVisual::rgb(198, 212, 226),
+        mfg: MfgStatus::default(),
+        attachments: vec![Attachment {
+            id: feed_id,
+            name: "N1(气力进料)".to_string(),
+            material: "20#".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: 250.0,
+                projection_mm: 1200.0,
+                wall_thickness_mm: 8.0,
+                axial_offset_mm: 600.0,
+                angle_deg: 0.0,
+                has_repad: true,
+                pn_mpa: 0.6,
+                is_manhole: false,
+            },
+            visual: PartVisual::rgb(172, 102, 224),
+            mfg: MfgStatus::default(),
+        }],
+    });
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+        main_chain: chain,
+    });
+
+    doc
+}

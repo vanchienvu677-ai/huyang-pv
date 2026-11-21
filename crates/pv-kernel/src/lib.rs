@@ -1393,6 +1393,77 @@ fn build_attachment(
                 nozzle_label: None,
             });
         }
+        AttachmentKind::PreWeldClip {
+            count,
+            latitude_deg,
+            clip_width_mm,
+            clip_height_mm,
+        } => {
+            let r_shell = parent_radius_mm as f32;
+            let n = (*count).clamp(2, 48);
+            let w = (*clip_width_mm as f32).clamp(40.0, 600.0);
+            let h = (*clip_height_mm as f32).clamp(40.0, 600.0);
+            let lat_rad = (*latitude_deg as f32).clamp(-75.0, 75.0).to_radians();
+            let is_sphere = matches!(parent.kind, MainComponentKind::SphereShell { .. });
+            let ring_r = if is_sphere {
+                r_shell * lat_rad.cos()
+            } else {
+                r_shell
+            };
+            let z_pos = if is_sphere {
+                r_shell + r_shell * lat_rad.sin()
+            } else {
+                (parent.kind.axial_advance_mm() as f32) * (0.5 + 0.4 * lat_rad.sin())
+            };
+            let mut local_mesh = CadMesh::default();
+            for i in 0..n {
+                let ang = (i as f32 / n as f32) * TAU;
+                let clip = make_box(w * 0.85, 18.0, h);
+                let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos))
+                    * Mat4::from_rotation_z(ang)
+                    * Mat4::from_translation(Vec3::new(ring_r + w * 0.42, 0.0, 0.0));
+                local_mesh.append_transformed(&clip, xf);
+            }
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let solid_vol = f64::from(n) * (*clip_width_mm * *clip_height_mm * 16.0) / 1e9;
+            let weight = solid_vol * rho;
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: f64::from(n) * (*clip_width_mm * *clip_height_mm * 2.0) / 1e6,
+                inner_area_m2: 0.0,
+                cg_offset_mm: f64::from(z_pos),
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *clip_width_mm,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
     }
 }
 

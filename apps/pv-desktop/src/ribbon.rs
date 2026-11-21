@@ -599,16 +599,60 @@ fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 fn render_tab_silo(app: &mut HuyangPvApp, ui: &mut Ui) {
-    ribbon_group(ui, "工业料仓（Phase 3）", |ui| {
-        for (icon, label) in [
-            (CadIcon::Silo, "料仓仓壁"),
-            (CadIcon::Cone, "锥斗卸料"),
-            (CadIcon::SphereColumn, "支承钢架"),
-            (CadIcon::CalcTool, "料仓计算书"),
-        ] {
-            if ribbon_large_btn(ui, icon, label, false, Some("P3")).clicked() {
-                app.engine.status_message = format!("「{label}」已预留于 Phase 3 料仓专项");
-            }
+    let di = app.suggested_diameter_mm().max(3000.0);
+    ribbon_group(ui, "工业散料料仓 (Janssen)", |ui| {
+        if ribbon_large_btn(ui, CadIcon::Silo, "200m³模板", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "silo".to_string(),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Cylinder, "料仓仓壁", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "料仓仓壁".to_string(),
+                material: "Q345R".to_string(),
+                kind: pv_model::MainComponentKind::Cylinder {
+                    inner_diameter_mm: di,
+                    thickness_mm: 8.0,
+                    length_mm: 6000.0,
+                },
+                visual: pv_model::PartVisual::rgb(78, 168, 224),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Cone, "锥斗卸料", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "卸料锥斗".to_string(),
+                material: "Q345R".to_string(),
+                kind: pv_model::MainComponentKind::Cone {
+                    d1_mm: 500.0,
+                    d2_mm: di,
+                    thickness_mm: 10.0,
+                    length_mm: (di * 0.72).max(1800.0),
+                },
+                visual: pv_model::PartVisual::rgb(96, 162, 214),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Skirt, "支承裙座", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "料仓裙座".to_string(),
+                material: "Q235B".to_string(),
+                kind: pv_model::MainComponentKind::Skirt {
+                    top_diameter_mm: di,
+                    bottom_diameter_mm: di + 200.0,
+                    thickness_mm: 12.0,
+                    height_mm: 2400.0,
+                },
+                visual: pv_model::PartVisual::rgb(122, 140, 162),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "Janssen计算", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::RunSiloCalc {
+                diameter_mm: di,
+                cylinder_height_mm: 9000.0,
+                hopper_height_mm: 3600.0,
+            });
         }
     });
 }
@@ -673,24 +717,108 @@ fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
 
 /// 严格 1:1 复刻高惠 V2.1 官方截图中的 `球罐` Ribbon 页签分组与 7 个按钮
 fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
+    let di = app.suggested_diameter_mm().max(6000.0);
     ribbon_group(ui, "主构件", |ui| {
         if ribbon_large_btn(ui, CadIcon::SpherePetal, "球壳板", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "sphere".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::SphereColumn, "支柱", false, Some("P3")).clicked() {
-            app.engine.status_message = "赤道支柱已内置在球形储罐模板中，完整参数化排期在 Phase 3".to_string();
+        if ribbon_large_btn(ui, CadIcon::SphereColumn, "赤道支柱", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "赤道支柱×8".to_string(),
+                    material: "Q345R".to_string(),
+                    kind: pv_model::AttachmentKind::SphereColumns {
+                        count: 8,
+                        column_od_mm: 480.0,
+                        drop_height_mm: (di * 0.64).max(3600.0),
+                    },
+                    visual: pv_model::PartVisual::rgb(138, 184, 62),
+                });
+            }
         }
     });
     ribbon_group(ui, "附属件", |ui| {
-        let _ = ribbon_large_btn(ui, CadIcon::LadderPlatform, "梯子平台", false, Some("P3"));
-        let _ = ribbon_large_btn(ui, CadIcon::PreWeld, "预焊件", false, Some("P3"));
-        let _ = ribbon_large_btn(ui, CadIcon::PreWeld, "批量预焊件", false, Some("P3"));
+        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "球罐盘梯", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "球罐盘梯".to_string(),
+                    material: "Q235B".to_string(),
+                    kind: pv_model::AttachmentKind::Ladder {
+                        start_elevation_mm: 0.0,
+                        end_elevation_mm: di,
+                        angle_deg: 210.0,
+                        width_mm: 750.0,
+                        is_spiral: true,
+                        has_safety_cage: false,
+                    },
+                    visual: pv_model::PartVisual::rgb(232, 182, 48),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::PreWeld, "预焊件", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                app.engine.dispatch(EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: "保温预焊件组".to_string(),
+                    material: "Q345R".to_string(),
+                    kind: pv_model::AttachmentKind::PreWeldClip {
+                        count: 12,
+                        latitude_deg: 25.0,
+                        clip_width_mm: 180.0,
+                        clip_height_mm: 140.0,
+                    },
+                    visual: pv_model::PartVisual::rgb(218, 152, 58),
+                });
+            }
+        }
+        if ribbon_large_btn(ui, CadIcon::PreWeld, "批量预焊件", false, None).clicked() {
+            if let Some(pid) = find_target_main_id(app) {
+                for (label, lat) in [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)] {
+                    app.engine.dispatch(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: label.to_string(),
+                        material: "Q345R".to_string(),
+                        kind: pv_model::AttachmentKind::PreWeldClip {
+                            count: 16,
+                            latitude_deg: lat,
+                            clip_width_mm: 160.0,
+                            clip_height_mm: 120.0,
+                        },
+                        visual: pv_model::PartVisual::rgb(228, 134, 52),
+                    });
+                }
+            }
+        }
     });
-    ribbon_group(ui, "计算工具", |ui| {
-        let _ = ribbon_large_btn(ui, CadIcon::EllipticalHead, "瓜瓣尺寸", false, Some("P3"));
-        let _ = ribbon_large_btn(ui, CadIcon::CalcTool, "球罐计算", false, Some("P3"));
+    ribbon_group(ui, "计算工具 (GB/T 12337)", |ui| {
+        if ribbon_large_btn(ui, CadIcon::EllipticalHead, "瓜瓣尺寸", false, None).clicked() {
+            let p = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
+                .unwrap_or(2.16);
+            app.engine.dispatch(EngineCommand::RunSphereTankCalc {
+                inner_diameter_mm: di,
+                design_pressure_mpa: p,
+                band_count: 5,
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "球罐计算", false, None).clicked() {
+            let p = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
+                .unwrap_or(2.16);
+            app.engine.dispatch(EngineCommand::RunSphereTankCalc {
+                inner_diameter_mm: di,
+                design_pressure_mpa: p,
+                band_count: 3,
+            });
+        }
     });
 }
 
@@ -718,8 +846,16 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 options: pv_engine::DxfExportOptions::default(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, Some("P3")).clicked() {
-            app.engine.status_message = "抽中面有限元前处理导出排期在 Phase 3".to_string();
+        if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportFeaInp {
+                path: format!("output/{tag}_midsurface.inp"),
+                options: pv_engine::FeaExportOptions::default(),
+            });
         }
     });
     ribbon_group(ui, "清单、报价与工艺", |ui| {

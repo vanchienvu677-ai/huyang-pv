@@ -195,6 +195,36 @@ impl HuyangPvApp {
                     options: pv_engine::DxfExportOptions::default(),
                 });
             }
+            "fea.export_inp" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportFeaInp {
+                    path: format!("output/{tag}_midsurface.inp"),
+                    options: pv_engine::FeaExportOptions::default(),
+                });
+            }
+            "sphere.calc" => {
+                let p = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
+                    .unwrap_or(2.16);
+                self.engine.dispatch(EngineCommand::RunSphereTankCalc {
+                    inner_diameter_mm: di.max(4000.0),
+                    design_pressure_mpa: p,
+                    band_count: 3,
+                });
+            }
+            "silo.calc" => {
+                self.engine.dispatch(EngineCommand::RunSiloCalc {
+                    diameter_mm: di.max(3000.0),
+                    cylinder_height_mm: 9000.0,
+                    hopper_height_mm: 3600.0,
+                });
+            }
             _ => {}
         }
     }

@@ -7,14 +7,15 @@
 
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, MediumHazardGroup, MediumPhase,
-    PressureTestEngine, PressureTestResult, StorageTankDesignInput, StorageTankEngine,
-    TowerPlatformBatchConfig, Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue,
-    build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
-    liquid_level_for_document,
+    PressureTestEngine, PressureTestResult, SiloDesignInput, SiloEngine, SphericalTankEngine,
+    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, TowerPlatformBatchConfig,
+    Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue, build_document_lining_card,
+    document_max_level_mm, evaluate_document_lining_area, liquid_level_for_document,
 };
-pub use pv_export::{DxfExportOptions, StepExportMode, StepExportOptions};
+pub use pv_export::{DxfExportOptions, FeaExportOptions, StepExportMode, StepExportOptions};
 use pv_export::{
-    ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_step_ap214,
+    ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
+    export_step_ap214,
 };
 use pv_fab_quote::{FabQuoteError, PricingProfile, QuoteEngine, QuoteReport, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_pvdoc};
@@ -283,6 +284,31 @@ pub enum EngineCommand {
         diameter_mm: f64,
         /// 罐壁总高（mm）
         total_height_mm: f64,
+    },
+    /// 执行 GB/T 12337 球形储罐壁厚与瓜瓣分带尺寸校核
+    RunSphereTankCalc {
+        /// 球壳内径（mm）
+        inner_diameter_mm: f64,
+        /// 设计压力（MPa）
+        design_pressure_mpa: f64,
+        /// 瓜瓣分带数（3 或 5）
+        band_count: u32,
+    },
+    /// 执行工业料仓 Janssen 侧压力与仓壁厚度校核
+    RunSiloCalc {
+        /// 筒仓内径（mm）
+        diameter_mm: f64,
+        /// 直筒仓壁高（mm）
+        cylinder_height_mm: f64,
+        /// 卸料锥斗高（mm）
+        hopper_height_mm: f64,
+    },
+    /// 导出有限元（FEA）中面壳单元前处理文件（ABAQUS `.inp` S4R）
+    ExportFeaInp {
+        /// 目标输出文件路径（如 `output/V-1101_midsurface.inp`）
+        path: String,
+        /// 抽中面网格划分配置
+        options: FeaExportOptions,
     },
     /// 撤销
     Undo,
@@ -646,6 +672,27 @@ impl PvEngine {
                 shortcut: "Ctrl+O",
                 description: "从磁盘加载 .pvdoc 文档并在新标签页打开",
             },
+            RegisteredCommand {
+                id: "sphere.calc",
+                title: "球罐：GB/T 12337 壁厚与瓜瓣尺寸校核",
+                category: "球罐",
+                shortcut: "",
+                description: "计算球壳壁厚、容积、各带瓜瓣弧长与单瓣重",
+            },
+            RegisteredCommand {
+                id: "silo.calc",
+                title: "料仓：Janssen 侧压力与仓壁厚度校核",
+                category: "料仓",
+                shortcut: "",
+                description: "计算深仓水平侧压力、总容积与推荐仓壁厚度",
+            },
+            RegisteredCommand {
+                id: "fea.export_inp",
+                title: "导出：有限元 FEA 中面壳单元 (ABAQUS .inp)",
+                category: "输出",
+                shortcut: "",
+                description: "沿壳体中面自动抽取 S4R 四节点薄壳网格与截面定义",
+            },
         ]
     }
 
@@ -721,6 +768,7 @@ impl PvEngine {
                     "e205" => presets::preset_u_tube_exchanger(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
                     "tank" => presets::preset_t301_atmospheric_storage_tank(),
+                    "silo" => presets::preset_s401_industrial_silo(),
                     _ => presets::preset_spherical_tank(),
                 };
                 let title = doc.title.clone();
@@ -1354,6 +1402,62 @@ impl PvEngine {
                     res.bottom.total_weight_kg,
                     res.total_steel_weight_kg,
                 );
+            }
+            EngineCommand::RunSphereTankCalc {
+                inner_diameter_mm,
+                design_pressure_mpa,
+                band_count,
+            } => {
+                let res = SphericalTankEngine::calculate(&SphericalTankInput {
+                    inner_diameter_mm,
+                    design_pressure_mpa,
+                    band_count,
+                    ..Default::default()
+                });
+                self.status_message = format!(
+                    "GB/T 12337 球罐核算：容积 {:.0}m³ | 计厚 {:.1}mm → 推荐壁厚 {:.0}mm | {}带共{}瓣 | 球壳重 {:.0}kg",
+                    res.volume_m3,
+                    res.calculated_thickness_mm,
+                    res.nominal_thickness_mm,
+                    res.bands.len(),
+                    res.total_petals,
+                    res.shell_weight_kg,
+                );
+            }
+            EngineCommand::RunSiloCalc {
+                diameter_mm,
+                cylinder_height_mm,
+                hopper_height_mm,
+            } => {
+                let res = SiloEngine::calculate(&SiloDesignInput {
+                    diameter_mm,
+                    cylinder_height_mm,
+                    hopper_height_mm,
+                    ..Default::default()
+                });
+                self.status_message = format!(
+                    "Janssen 料仓核算：容积 {:.1}m³ | 满料 {:.1}t | 最大侧压 {:.1}kPa | 推荐壁厚 {:.0}mm | 锥斗半角 {:.1}°",
+                    res.total_volume_m3,
+                    res.max_stored_mass_kg / 1000.0,
+                    res.max_horizontal_pressure_kpa,
+                    res.recommended_shell_thickness_mm,
+                    res.hopper_half_angle_deg,
+                );
+            }
+            EngineCommand::ExportFeaInp { path, options } => {
+                if let Some(tab) = self.current() {
+                    match export_fea_inp_to_file(&path, &tab.doc, &options) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "FEA 中面壳单元已导出至 {}（{} 个 S4R 单元，{} 字节）",
+                                path, report.stats.entity_count, report.stats.byte_len
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("FEA 导出失败：{err}");
+                        }
+                    }
+                }
             }
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()

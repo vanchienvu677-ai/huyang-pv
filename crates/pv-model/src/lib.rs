@@ -765,6 +765,17 @@ pub enum AttachmentKind {
         #[serde(default)]
         has_safety_cage: bool,
     },
+    /// 球罐/容器外壁预焊件组（保温钉、平台支耳、吊耳等成组沿纬圈布置）
+    PreWeldClip {
+        /// 沿周向均布数量
+        count: u32,
+        /// 布置纬度角（度，赤道为 0°，正值偏上、负值偏下）
+        latitude_deg: f64,
+        /// 预焊件板宽（mm）
+        clip_width_mm: f64,
+        /// 预焊件板高（mm）
+        clip_height_mm: f64,
+    },
 }
 
 const fn default_baffle_cut_ratio() -> f64 {
@@ -849,6 +860,7 @@ impl AttachmentKind {
             Self::Platform { is_horizontal_vessel: false, .. } => "塔器平台",
             Self::Ladder { is_spiral: true, .. } => "螺旋盘梯",
             Self::Ladder { is_spiral: false, .. } => "直梯",
+            Self::PreWeldClip { .. } => "预焊件组",
         }
     }
 
@@ -915,6 +927,14 @@ impl AttachmentKind {
                 "{} EL{start_elevation_mm:.0}~{end_elevation_mm:.0}{}",
                 if *is_spiral { "盘梯" } else { "直梯" },
                 if *has_safety_cage { "(带护笼)" } else { "" }
+            ),
+            Self::PreWeldClip {
+                count,
+                latitude_deg,
+                clip_width_mm,
+                clip_height_mm,
+            } => format!(
+                "预焊件 {clip_width_mm:.0}×{clip_height_mm:.0} ×{count} @{latitude_deg:+.0}°"
             ),
         }
     }

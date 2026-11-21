@@ -9,6 +9,8 @@
 pub mod compliance;
 pub mod ladder_platform;
 pub mod liquid;
+pub mod silo;
+pub mod spherical_tank;
 pub mod storage_tank;
 pub mod validation;
 
@@ -34,6 +36,10 @@ pub use ladder_platform::{
 };
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
+};
+pub use silo::{SiloCalcResult, SiloDesignInput, SiloEngine};
+pub use spherical_tank::{
+    SpherePetalBandSpec, SphericalTankCalcResult, SphericalTankEngine, SphericalTankInput,
 };
 pub use storage_tank::{
     StorageTankCalcResult, StorageTankDesignInput, StorageTankEngine, StorageTankRoofType,

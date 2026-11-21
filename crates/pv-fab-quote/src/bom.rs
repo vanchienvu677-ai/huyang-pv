@@ -431,7 +431,8 @@ impl BomBuilder {
                         | AttachmentKind::SphereColumns { .. }
                         | AttachmentKind::StiffeningRing { .. }
                         | AttachmentKind::Platform { .. }
-                        | AttachmentKind::Ladder { .. } => {
+                        | AttachmentKind::Ladder { .. }
+                        | AttachmentKind::PreWeldClip { .. } => {
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),

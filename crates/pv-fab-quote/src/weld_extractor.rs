@@ -510,6 +510,28 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
+                        AttachmentKind::PreWeldClip {
+                            count,
+                            clip_width_mm,
+                            clip_height_mm,
+                            ..
+                        } => {
+                            let weld_len = f64::from(*count) * 2.0 * (*clip_width_mm + *clip_height_mm);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 预焊件E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 8.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
                     }
                 }
             }

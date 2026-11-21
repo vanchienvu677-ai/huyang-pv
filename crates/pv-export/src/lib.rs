@@ -8,6 +8,7 @@
 pub mod dto;
 pub mod dxf;
 pub mod error;
+pub mod fea;
 pub mod step;
 
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
@@ -15,6 +16,7 @@ pub use dxf::{
     DxfExportOptions, DxfTextEncoding, PaperSize, export_dxf_to_file, export_dxf_to_string,
 };
 pub use error::ExportError;
+pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
 pub use step::{
     StepExportMode, StepExportOptions, export_step_to_file, export_step_to_string,
 };

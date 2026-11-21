@@ -395,7 +395,9 @@ pub fn project_front_view(
                     let (l1x, l1y) = to_xy(cursor + end_elevation_mm, r_l);
                     sheet.add_line("PV_HIDDEN", l0x, l0y, l1x, l1y);
                 }
-                AttachmentKind::SupportLug { .. } | AttachmentKind::SphereColumns { .. } => {}
+                AttachmentKind::SupportLug { .. }
+                | AttachmentKind::SphereColumns { .. }
+                | AttachmentKind::PreWeldClip { .. } => {}
             }
         }
 
