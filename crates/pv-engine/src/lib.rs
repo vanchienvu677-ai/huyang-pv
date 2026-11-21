@@ -28,8 +28,8 @@ use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
-    MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, PvDocument, ReviewNote,
-    WorkMode, presets,
+    MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, ProjectMeta, PvDocument,
+    ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode, presets,
 };
 use pv_viewport::{DisplayMode, StandardView, ViewportState};
 use schemars::JsonSchema;
@@ -104,6 +104,112 @@ pub struct RegisteredCommand {
     pub shortcut: &'static str,
     /// 简短说明
     pub description: &'static str,
+}
+
+/// 向导式建模设备类型（1:1 对齐高惠说明书 4.6 节）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum WizardEquipmentType {
+    /// 立式压力容器（下封头 + 筒体 + 上封头 + 耳座）
+    #[default]
+    VerticalVessel,
+    /// 卧式压力容器（左封头 + 筒体 + 右封头 + 双鞍座）
+    HorizontalVessel,
+    /// 塔式容器（裙座 + 下封头 + 多段筒体 + 上封头）
+    Tower,
+    /// 固定管板换热器 (BEM)
+    FixedHeatExchanger,
+    /// U 形管换热器 (BEU)
+    UTubeHeatExchanger,
+}
+
+impl WizardEquipmentType {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::VerticalVessel => "立式容器",
+            Self::HorizontalVessel => "卧式容器",
+            Self::Tower => "塔式容器",
+            Self::FixedHeatExchanger => "固定管板换热器 (BEM)",
+            Self::UTubeHeatExchanger => "U形管换热器 (BEU)",
+        }
+    }
+
+    /// 全部类型
+    pub const ALL: [Self; 5] = [
+        Self::VerticalVessel,
+        Self::HorizontalVessel,
+        Self::Tower,
+        Self::FixedHeatExchanger,
+        Self::UTubeHeatExchanger,
+    ];
+}
+
+/// 向导式快速建模参数
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EquipmentWizardSpec {
+    /// 设备类型
+    pub equipment_type: WizardEquipmentType,
+    /// 设备位号（如 `V-201`、`E-102`、`T-301`）
+    pub equipment_tag: String,
+    /// 设备名称
+    pub equipment_name: String,
+    /// 主体材料牌号
+    pub material: String,
+    /// 主壳体内径 Di（mm）
+    pub inner_diameter_mm: f64,
+    /// 直筒总长 L（mm）
+    pub shell_length_mm: f64,
+    /// 主壳体壁厚 δn（mm）
+    pub shell_thickness_mm: f64,
+    /// 设计压力（MPa）
+    pub design_pressure_mpa: f64,
+    /// 设计温度（℃）
+    pub design_temp_c: f64,
+    /// 是否自动附带支座（鞍座/耳座/裙座）
+    pub include_supports: bool,
+}
+
+impl Default for EquipmentWizardSpec {
+    fn default() -> Self {
+        Self {
+            equipment_type: WizardEquipmentType::HorizontalVessel,
+            equipment_tag: "V-201".to_string(),
+            equipment_name: "卧式工艺储罐".to_string(),
+            material: "Q345R".to_string(),
+            inner_diameter_mm: 1600.0,
+            shell_length_mm: 4000.0,
+            shell_thickness_mm: 14.0,
+            design_pressure_mpa: 1.0,
+            design_temp_c: 120.0,
+            include_supports: true,
+        }
+    }
+}
+
+/// 批量管口导入单行规格（对齐高惠说明书 4.6 节表格一次生成多个管口）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BatchNozzleSpec {
+    /// 管口位号（如 `N1` / `M1`）
+    pub name: String,
+    /// 公称直径 DN（mm）
+    pub dn_mm: f64,
+    /// 外伸高度（mm，从壳体中心轴算起）
+    pub projection_mm: f64,
+    /// 接管壁厚（mm）
+    pub wall_thickness_mm: f64,
+    /// 轴向偏移（mm，距父主构件起点）
+    pub axial_offset_mm: f64,
+    /// 方位角（度）
+    pub angle_deg: f64,
+    /// 是否带补强圈
+    pub has_repad: bool,
+    /// 公称压力（MPa）
+    pub pn_mpa: f64,
+    /// 是否为人孔
+    pub is_manhole: bool,
+    /// 材料牌号
+    pub material: String,
 }
 
 /// 统一引擎动作（序列化兼容，为 CLI/MCP/Server 预留直通通道）
@@ -333,6 +439,79 @@ pub enum EngineCommand {
         shell_inner_diameter_mm: f64,
         /// 有效缠绕高度（mm）
         bundle_height_mm: f64,
+    },
+    /// 在指定主构件链的 `insert_index` 位置之前插入新主构件（对齐高惠说明书 3.10 插入主构件）
+    InsertMainComponent {
+        /// 装配点索引
+        assembly_index: usize,
+        /// 插入位置（0 为最前端，越界则顺接末尾）
+        insert_index: usize,
+        /// 构件名称
+        name: String,
+        /// 材料牌号
+        material: String,
+        /// 主构件参数
+        kind: MainComponentKind,
+        /// 视觉样式
+        visual: PartVisual,
+    },
+    /// 在主构件链中上移或下移主构件顺序
+    MoveMainComponent {
+        /// 目标主构件节点 ID
+        node_id: NodeId,
+        /// `true` 向前（上）移一位，`false` 向后（下）移一位
+        move_up: bool,
+    },
+    /// 复制任意主构件或附属件节点（主构件插于紧后方并连带复制附属件，附属件偏移挂载）
+    DuplicateNode {
+        /// 源节点 ID
+        node_id: NodeId,
+    },
+    /// 更新已有附属件参数（支持接管/人孔/鞍座二次弹窗编辑）
+    UpdateAttachment {
+        /// 目标附属件节点 ID
+        node_id: NodeId,
+        /// 更新后的名称/位号
+        name: String,
+        /// 更新后的材料牌号
+        material: String,
+        /// 更新后的附属件参数
+        kind: AttachmentKind,
+    },
+    /// 更新装配点名称、基准坐标与空间姿态（支持汽包/液包/多机组合定位）
+    UpdateAssemblyPoint {
+        /// 装配点索引
+        assembly_index: usize,
+        /// 装配点名称
+        name: String,
+        /// 世界坐标原点（mm）
+        origin_mm: [f64; 3],
+        /// 空间姿态
+        orientation: Orientation,
+    },
+    /// 复制整条装配点并施加空间偏移（一键构建重叠式换热器 / 多机组合件）
+    DuplicateAssemblyPoint {
+        /// 源装配点索引
+        assembly_index: usize,
+        /// 相对源装配点的三维平移偏移（mm）
+        offset_mm: [f64; 3],
+    },
+    /// 删除指定装配点（至少保留 1 个装配点）
+    DeleteAssemblyPoint {
+        /// 装配点索引
+        assembly_index: usize,
+    },
+    /// 批量挂载管口清单至指定主构件（一次事务撤销，对齐高惠 4.6 节批量导入管口）
+    BatchAttachNozzles {
+        /// 父主构件节点 ID
+        parent_main_id: NodeId,
+        /// 批量管口规格列表
+        nozzles: Vec<BatchNozzleSpec>,
+    },
+    /// 向导式一键生成完整设备新标签页（对齐高惠 4.6 节立/卧/塔/换热器向导）
+    GenerateFromWizard {
+        /// 向导参数
+        spec: EquipmentWizardSpec,
     },
     /// 撤销
     Undo,
@@ -737,6 +916,27 @@ impl PvEngine {
                 category: "换热器",
                 shortcut: "",
                 description: "计算多层交替螺旋绕管层数、总管数、传热面积与管束净重",
+            },
+            RegisteredCommand {
+                id: "model.wizard",
+                title: "向导式建模：立/卧容器、塔器、换热器一键生成",
+                category: "开始/向导",
+                shortcut: "",
+                description: "输入直径/筒长/温压一键生成完整带支座设备模型",
+            },
+            RegisteredCommand {
+                id: "attach.batch_nozzles",
+                title: "附属件：批量管口表编辑与 CSV 一键导入",
+                category: "附属件",
+                shortcut: "",
+                description: "批量编辑或粘贴管口表一次性挂载全部工艺管口",
+            },
+            RegisteredCommand {
+                id: "assembly.duplicate",
+                title: "组合件：复制当前装配点（重叠式换热器/组合机组）",
+                category: "组合件",
+                shortcut: "",
+                description: "复制整条装配点链并沿空间偏移，快速搭建组合设备",
             },
         ]
     }
@@ -1576,6 +1776,291 @@ impl PvEngine {
                     res.tube_bundle_weight_kg,
                 );
             }
+            EngineCommand::InsertMainComponent {
+                assembly_index,
+                insert_index,
+                name,
+                material,
+                kind,
+                visual,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let id = tab.doc.alloc_id();
+                    if tab.doc.assemblies.is_empty() {
+                        let ap_id = tab.doc.alloc_id();
+                        tab.doc.assemblies.push(AssemblyPoint {
+                            id: ap_id,
+                            name: "装配点1".to_string(),
+                            origin_mm: [0.0; 3],
+                            orientation: Orientation::Vertical,
+                            main_chain: Vec::new(),
+                        });
+                    }
+                    let target_idx = assembly_index.min(tab.doc.assemblies.len().saturating_sub(1));
+                    if let Some(ap) = tab.doc.assemblies.get_mut(target_idx) {
+                        let pos = insert_index.min(ap.main_chain.len());
+                        ap.main_chain.insert(
+                            pos,
+                            MainComponent {
+                                id,
+                                name: name.clone(),
+                                material,
+                                density_kg_m3: 7850.0,
+                                kind,
+                                visual,
+                                mfg: MfgStatus::default(),
+                                attachments: Vec::new(),
+                            },
+                        );
+                    }
+                    tab.doc.dirty = true;
+                    tab.selected_node = Some(id);
+                    tab.rebuild_scene();
+                    self.status_message = format!("已在指定位置之前插入主构件「{name}」，后续构件已自动顺推");
+                }
+            }
+            EngineCommand::MoveMainComponent { node_id, move_up } => {
+                if let Some(tab) = self.current_mut() {
+                    let loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
+                        ap.main_chain.iter().position(|m| m.id == node_id).and_then(|idx| {
+                            let dst = if move_up {
+                                idx.checked_sub(1)
+                            } else if idx + 1 < ap.main_chain.len() {
+                                Some(idx + 1)
+                            } else {
+                                None
+                            };
+                            dst.map(|d| (ai, idx, d))
+                        })
+                    });
+                    if let Some((ai, src, dst)) = loc {
+                        tab.push_undo();
+                        let mut moved_name = String::new();
+                        if let Some(ap) = tab.doc.assemblies.get_mut(ai) {
+                            ap.main_chain.swap(src, dst);
+                            moved_name = ap.main_chain[dst].name.clone();
+                        }
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        let dir_lbl = if move_up { "前移" } else { "后移" };
+                        self.status_message = format!("已将主构件「{moved_name}」{dir_lbl}一位并重算全链坐标");
+                    }
+                }
+            }
+            EngineCommand::DuplicateNode { node_id } => {
+                if let Some(tab) = self.current_mut() {
+                    let main_loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
+                        ap.main_chain
+                            .iter()
+                            .position(|m| m.id == node_id)
+                            .map(|mi| (ai, mi, ap.main_chain[mi].clone()))
+                    });
+                    if let Some((ai, mi, mut cloned)) = main_loc {
+                        tab.push_undo();
+                        let new_id = tab.doc.alloc_id();
+                        cloned.id = new_id;
+                        cloned.name = format!("{}_副本", cloned.name);
+                        for att in &mut cloned.attachments {
+                            att.id = tab.doc.alloc_id();
+                        }
+                        let new_name = cloned.name.clone();
+                        if let Some(ap) = tab.doc.assemblies.get_mut(ai) {
+                            ap.main_chain.insert(mi + 1, cloned);
+                        }
+                        tab.doc.dirty = true;
+                        tab.selected_node = Some(new_id);
+                        tab.rebuild_scene();
+                        self.status_message = format!("已复制主构件「{new_name}」并顺接至后方");
+                    } else {
+                        let att_loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
+                            ap.main_chain.iter().enumerate().find_map(|(mi, mc)| {
+                                mc.attachments
+                                    .iter()
+                                    .find(|a| a.id == node_id)
+                                    .map(|a| (ai, mi, a.clone()))
+                            })
+                        });
+                        if let Some((ai, mi, mut cloned)) = att_loc {
+                            tab.push_undo();
+                            let new_id = tab.doc.alloc_id();
+                            cloned.id = new_id;
+                            cloned.name = format!("{}_副本", cloned.name);
+                            match &mut cloned.kind {
+                                AttachmentKind::Nozzle { axial_offset_mm, .. }
+                                | AttachmentKind::Saddle { axial_offset_mm, .. }
+                                | AttachmentKind::SupportLug { axial_offset_mm, .. }
+                                | AttachmentKind::StiffeningRing { axial_offset_mm, .. } => {
+                                    *axial_offset_mm += 300.0;
+                                }
+                                AttachmentKind::Platform { elevation_mm, .. } => {
+                                    *elevation_mm += 1500.0;
+                                }
+                                _ => {}
+                            }
+                            let new_name = cloned.name.clone();
+                            if let Some(mc) = tab
+                                .doc
+                                .assemblies
+                                .get_mut(ai)
+                                .and_then(|ap| ap.main_chain.get_mut(mi))
+                            {
+                                mc.attachments.push(cloned);
+                            }
+                            tab.doc.dirty = true;
+                            tab.selected_node = Some(new_id);
+                            tab.rebuild_scene();
+                            self.status_message = format!("已复制附属件「{new_name}」（已自动错位 300mm）");
+                        }
+                    }
+                }
+            }
+            EngineCommand::UpdateAttachment {
+                node_id,
+                name,
+                material,
+                kind,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if let Some(att) = tab.doc.find_attachment_mut(node_id) {
+                        att.name = name.clone();
+                        att.material = material;
+                        att.kind = kind;
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = format!("已更新附属件「{name}」参数与三维定位");
+                    }
+                }
+            }
+            EngineCommand::UpdateAssemblyPoint {
+                assembly_index,
+                name,
+                origin_mm,
+                orientation,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
+                        ap.name = name.clone();
+                        ap.origin_mm = origin_mm;
+                        ap.orientation = orientation;
+                        tab.doc.dirty = true;
+                    }
+                    tab.rebuild_scene();
+                    self.status_message = format!(
+                        "已更新装配点「{name}」坐标 ({:.0}, {:.0}, {:.0})",
+                        origin_mm[0], origin_mm[1], origin_mm[2]
+                    );
+                }
+            }
+            EngineCommand::DuplicateAssemblyPoint {
+                assembly_index,
+                offset_mm,
+            } => {
+                if let Some(tab) = self.current_mut()
+                    && let Some(mut cloned_ap) = tab.doc.assemblies.get(assembly_index).cloned()
+                {
+                    tab.push_undo();
+                    let idx = tab.doc.assemblies.len() + 1;
+                    cloned_ap.id = tab.doc.alloc_id();
+                    cloned_ap.name = format!("装配点{idx}(组合副本)");
+                    for i in 0..3 {
+                        cloned_ap.origin_mm[i] += offset_mm[i];
+                    }
+                    for mc in &mut cloned_ap.main_chain {
+                        mc.id = tab.doc.alloc_id();
+                        for att in &mut mc.attachments {
+                            att.id = tab.doc.alloc_id();
+                        }
+                    }
+                    let ap_name = cloned_ap.name.clone();
+                    tab.doc.assemblies.push(cloned_ap);
+                    tab.doc.dirty = true;
+                    tab.rebuild_scene();
+                    let aabb = tab.scene.total_aabb;
+                    tab.viewport.camera.fit_aabb(&aabb);
+                    self.status_message = format!("已复制组合装配点「{ap_name}」并居中适配视口");
+                }
+            }
+            EngineCommand::DeleteAssemblyPoint { assembly_index } => {
+                if let Some(tab) = self.current_mut() {
+                    if tab.doc.assemblies.len() <= 1 {
+                        self.status_message = "至少保留 1 个装配点，无法删除".to_string();
+                    } else if assembly_index < tab.doc.assemblies.len() {
+                        tab.push_undo();
+                        let removed = tab.doc.assemblies.remove(assembly_index);
+                        tab.doc.dirty = true;
+                        tab.selected_node = None;
+                        tab.rebuild_scene();
+                        self.status_message = format!("已删除装配点「{}」", removed.name);
+                    }
+                }
+            }
+            EngineCommand::BatchAttachNozzles {
+                parent_main_id,
+                nozzles,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    if nozzles.is_empty() {
+                        self.status_message = "批量管口列表为空，未添加管口".to_string();
+                    } else if tab.doc.find_main(parent_main_id).is_some() {
+                        tab.push_undo();
+                        let palette = [
+                            (46, 198, 92),
+                            (228, 134, 52),
+                            (68, 198, 214),
+                            (172, 102, 224),
+                            (218, 86, 86),
+                            (168, 212, 42),
+                        ];
+                        let mut added_atts = Vec::with_capacity(nozzles.len());
+                        for (i, nz) in nozzles.into_iter().enumerate() {
+                            let id = tab.doc.alloc_id();
+                            let (r, g, b) = palette[i % palette.len()];
+                            added_atts.push(Attachment {
+                                id,
+                                name: nz.name,
+                                material: nz.material,
+                                density_kg_m3: 7850.0,
+                                kind: AttachmentKind::Nozzle {
+                                    dn_mm: nz.dn_mm,
+                                    projection_mm: nz.projection_mm,
+                                    wall_thickness_mm: nz.wall_thickness_mm,
+                                    axial_offset_mm: nz.axial_offset_mm,
+                                    angle_deg: nz.angle_deg,
+                                    has_repad: nz.has_repad,
+                                    pn_mpa: nz.pn_mpa,
+                                    is_manhole: nz.is_manhole,
+                                },
+                                visual: PartVisual::rgb(r, g, b),
+                                mfg: MfgStatus::default(),
+                            });
+                        }
+                        let count = added_atts.len();
+                        if let Some(mc) = tab.doc.find_main_mut(parent_main_id) {
+                            mc.attachments.extend(added_atts);
+                        }
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = format!("已一次性批量挂载 {count} 个工艺管口并完成干涉检查");
+                    } else {
+                        self.status_message = "请先选中一个主构件后再批量导入管口".to_string();
+                    }
+                }
+            }
+            EngineCommand::GenerateFromWizard { spec } => {
+                let doc = build_wizard_document(&spec);
+                let title = doc.title.clone();
+                self.tabs.push(DocumentTab::from_document(doc));
+                self.active_tab = self.tabs.len().saturating_sub(1);
+                self.status_message = format!(
+                    "向导式建模完成：已生成「{title}」（{}，DN{:.0}×L{:.0}）",
+                    spec.equipment_type.label(),
+                    spec.inner_diameter_mm,
+                    spec.shell_length_mm
+                );
+            }
             EngineCommand::Undo => {
                 if let Some(tab) = self.current_mut()
                     && let Some(prev) = tab.undo_stack.pop()
@@ -1597,5 +2082,362 @@ impl PvEngine {
                 }
             }
         }
+    }
+}
+
+/// 根据向导参数构建完整参数化设备文档（支持立/卧容器、塔器、固定管板/U形管换热器）
+fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
+    let di = spec.inner_diameter_mm.clamp(300.0, 12000.0);
+    let len = spec.shell_length_mm.clamp(500.0, 40000.0);
+    let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
+    let orientation = match spec.equipment_type {
+        WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => Orientation::Vertical,
+        WizardEquipmentType::HorizontalVessel
+        | WizardEquipmentType::FixedHeatExchanger
+        | WizardEquipmentType::UTubeHeatExchanger => Orientation::Horizontal,
+    };
+    let is_hx = matches!(
+        spec.equipment_type,
+        WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
+    );
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: format!("{}_{}.pvdoc", spec.equipment_tag, spec.equipment_type.label()),
+        dirty: true,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: spec.equipment_tag.clone(),
+            equipment_name: spec.equipment_name.clone(),
+            equipment_type: spec.equipment_type.label().to_string(),
+            design_code: if is_hx {
+                "GB/T 150 / GB/T 151".to_string()
+            } else {
+                "GB/T 150".to_string()
+            },
+            design_pressure_a_mpa: spec.design_pressure_mpa,
+            design_pressure_b_mpa: if is_hx { spec.design_pressure_mpa } else { 0.0 },
+            design_temp_a_c: spec.design_temp_c,
+            design_temp_b_c: if is_hx { spec.design_temp_c } else { 0.0 },
+            ..ProjectMeta::default()
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 100,
+    };
+
+    let ap_id = doc.alloc_id();
+    let mut chain = Vec::new();
+
+    if spec.equipment_type == WizardEquipmentType::Tower && spec.include_supports {
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: "塔器裙座".to_string(),
+            material: spec.material.clone(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Skirt {
+                top_diameter_mm: di,
+                bottom_diameter_mm: di + 160.0,
+                thickness_mm: (thk + 2.0).max(12.0),
+                height_mm: 2400.0,
+            },
+            visual: PartVisual::rgb(112, 134, 158),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+    }
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: if orientation == Orientation::Vertical {
+            "下椭圆封头".to_string()
+        } else {
+            "左椭圆封头".to_string()
+        },
+        material: spec.material.clone(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: di,
+            thickness_mm: thk,
+            blank_thickness_mm: thk + 2.0,
+            min_formed_thickness_mm: thk * 0.85,
+            straight_flange_mm: if di >= 2000.0 { 40.0 } else { 25.0 },
+            flipped: true,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgb(78, 152, 218),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    if is_hx {
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: "前管箱筒体".to_string(),
+            material: spec.material.clone(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: di,
+                thickness_mm: thk,
+                length_mm: (di * 0.55).clamp(400.0, 900.0),
+            },
+            visual: PartVisual::rgba(86, 178, 218, 190),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: "主管板1".to_string(),
+            material: "16MnIII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Tubesheet {
+                outer_diameter_mm: di + 160.0,
+                thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
+                tube_od_mm: 25.0,
+                tube_pitch_mm: 32.0,
+                hole_count: ((di / 42.0).powi(2) * 0.72).round().max(36.0) as u32,
+            },
+            visual: PartVisual::rgb(214, 58, 98),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+    }
+
+    let mut shell_atts = Vec::new();
+    if spec.include_supports {
+        match spec.equipment_type {
+            WizardEquipmentType::HorizontalVessel
+            | WizardEquipmentType::FixedHeatExchanger
+            | WizardEquipmentType::UTubeHeatExchanger => {
+                let h_center = di * 0.65 + 220.0;
+                for (lbl, pos) in [("鞍座1(固定)", len * 0.2), ("鞍座2(滑动)", len * 0.8)] {
+                    shell_atts.push(Attachment {
+                        id: doc.alloc_id(),
+                        name: lbl.to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::Saddle {
+                            axial_offset_mm: pos,
+                            center_height_mm: h_center,
+                            wrap_angle_deg: 120.0,
+                            width_mm: 240.0,
+                        },
+                        visual: PartVisual::rgb(138, 184, 52),
+                        mfg: MfgStatus::default(),
+                    });
+                }
+            }
+            WizardEquipmentType::VerticalVessel => {
+                shell_atts.push(Attachment {
+                    id: doc.alloc_id(),
+                    name: "耳座×4".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::SupportLug {
+                        axial_offset_mm: len * 0.55,
+                        count: 4,
+                        start_angle_deg: 45.0,
+                        slotted_hole: true,
+                    },
+                    visual: PartVisual::rgb(166, 186, 56),
+                    mfg: MfgStatus::default(),
+                });
+            }
+            WizardEquipmentType::Tower => {}
+        }
+    }
+
+    if is_hx {
+        let is_u = spec.equipment_type == WizardEquipmentType::UTubeHeatExchanger;
+        shell_atts.push(Attachment {
+            id: doc.alloc_id(),
+            name: if is_u { "U形管束".to_string() } else { "固定管板管束".to_string() },
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::TubeBundle {
+                bundle_kind: if is_u {
+                    TubeBundleKind::UTube
+                } else {
+                    TubeBundleKind::FixedTubesheet
+                },
+                layout_pattern: TubeLayoutPattern::Triangular30,
+                tube_od_mm: 25.0,
+                pitch_mm: 34.0,
+                length_mm: if is_u { len * 0.86 } else { len },
+                outer_limit_dia_mm: (di - 80.0).max(200.0),
+                baffle_count: ((len / 550.0).round() as u32).clamp(3, 18),
+                baffle_cut_ratio: 0.25,
+                tie_rod_count: 6,
+                tie_rod_dia_mm: 12.0,
+                pass_partition_lanes: if is_u { 1 } else { 0 },
+                u_bend_min_radius_mm: if is_u { 50.0 } else { 0.0 },
+                axial_start_mm: 0.0,
+            },
+            visual: PartVisual::rgb(208, 148, 86),
+            mfg: MfgStatus::default(),
+        });
+    }
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: "主壳体筒体".to_string(),
+        material: spec.material.clone(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: di,
+            thickness_mm: thk,
+            length_mm: len,
+        },
+        visual: if is_hx {
+            PartVisual::rgba(222, 84, 152, 118)
+        } else {
+            PartVisual::rgba(82, 178, 224, 215)
+        },
+        mfg: MfgStatus::default(),
+        attachments: shell_atts,
+    });
+
+    if spec.equipment_type == WizardEquipmentType::FixedHeatExchanger {
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: "主管板2".to_string(),
+            material: "16MnIII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Tubesheet {
+                outer_diameter_mm: di + 160.0,
+                thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
+                tube_od_mm: 25.0,
+                tube_pitch_mm: 32.0,
+                hole_count: ((di / 42.0).powi(2) * 0.72).round().max(36.0) as u32,
+            },
+            visual: PartVisual::rgb(44, 188, 128),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+        chain.push(MainComponent {
+            id: doc.alloc_id(),
+            name: "后管箱筒体".to_string(),
+            material: spec.material.clone(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: di,
+                thickness_mm: thk,
+                length_mm: (di * 0.55).clamp(400.0, 900.0),
+            },
+            visual: PartVisual::rgba(142, 196, 86, 185),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        });
+    }
+
+    chain.push(MainComponent {
+        id: doc.alloc_id(),
+        name: if orientation == Orientation::Vertical {
+            "上椭圆封头".to_string()
+        } else {
+            "右椭圆封头".to_string()
+        },
+        material: spec.material.clone(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EllipticalHead {
+            inner_diameter_mm: di,
+            thickness_mm: thk,
+            blank_thickness_mm: thk + 2.0,
+            min_formed_thickness_mm: thk * 0.85,
+            straight_flange_mm: if di >= 2000.0 { 40.0 } else { 25.0 },
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        },
+        visual: PartVisual::rgb(78, 152, 218),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    });
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation,
+        main_chain: chain,
+    });
+    doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insert_move_duplicate_assembly_batch_nozzles_and_wizard_work() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        engine.dispatch(EngineCommand::GenerateFromWizard {
+            spec: EquipmentWizardSpec::default(),
+        });
+        let tab = engine.current().ok_or("wizard should open a tab")?;
+        assert_eq!(tab.doc.assemblies[0].main_chain.len(), 3);
+        let cyl_id = tab.doc.assemblies[0].main_chain[1].id;
+
+        engine.dispatch(EngineCommand::InsertMainComponent {
+            assembly_index: 0,
+            insert_index: 1,
+            name: "插入锥壳".to_string(),
+            material: "Q345R".to_string(),
+            kind: MainComponentKind::Cone {
+                d1_mm: 1600.0,
+                d2_mm: 1600.0,
+                thickness_mm: 14.0,
+                length_mm: 500.0,
+            },
+            visual: PartVisual::rgb(180, 120, 210),
+        });
+        assert_eq!(engine.current().map(|t| t.doc.assemblies[0].main_chain.len()), Some(4));
+        assert_eq!(
+            engine.current().map(|t| t.doc.assemblies[0].main_chain[1].name.as_str()),
+            Some("插入锥壳")
+        );
+
+        engine.dispatch(EngineCommand::BatchAttachNozzles {
+            parent_main_id: cyl_id,
+            nozzles: vec![
+                BatchNozzleSpec {
+                    name: "N1".to_string(),
+                    dn_mm: 150.0,
+                    projection_mm: 1100.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 800.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "Q345R".to_string(),
+                },
+                BatchNozzleSpec {
+                    name: "N2".to_string(),
+                    dn_mm: 100.0,
+                    projection_mm: 1050.0,
+                    wall_thickness_mm: 6.0,
+                    axial_offset_mm: 2400.0,
+                    angle_deg: 180.0,
+                    has_repad: false,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "20#".to_string(),
+                },
+            ],
+        });
+        let att_cnt = engine
+            .current()
+            .and_then(|t| t.doc.find_main(cyl_id))
+            .map(|m| m.attachments.len());
+        assert_eq!(att_cnt, Some(4));
+
+        engine.dispatch(EngineCommand::DuplicateAssemblyPoint {
+            assembly_index: 0,
+            offset_mm: [0.0, 0.0, 2600.0],
+        });
+        assert_eq!(engine.current().map(|t| t.doc.assemblies.len()), Some(2));
+        Ok(())
     }
 }

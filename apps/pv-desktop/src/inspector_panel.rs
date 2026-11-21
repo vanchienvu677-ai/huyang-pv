@@ -115,13 +115,17 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
                 return;
             };
 
-            let (name, spec, is_main, mut vis) = if let Some(mc) = tab.doc.find_main(sel_id) {
+            let (name, spec, can_edit, mut vis) = if let Some(mc) = tab.doc.find_main(sel_id) {
                 (mc.name.clone(), mc.kind.spec_description(), true, mc.visual)
             } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                let editable = matches!(
+                    att.kind,
+                    pv_model::AttachmentKind::Nozzle { .. } | pv_model::AttachmentKind::Saddle { .. }
+                );
                 (
                     att.name.clone(),
                     att.kind.spec_description(),
-                    false,
+                    editable,
                     att.visual,
                 )
             } else {
@@ -136,7 +140,7 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
                         .color(theme::ACCENT_DARK),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if is_main && ui.small_button("详细参数设置").clicked() {
+                    if can_edit && ui.small_button("详细参数设置").clicked() {
                         open_edit = true;
                     }
                     if has_copied && ui.small_button("贴色").clicked() {

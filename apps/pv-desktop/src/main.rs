@@ -31,6 +31,8 @@ pub struct HuyangPvApp {
     pub inspector_tab: InspectorTab,
     /// 当前打开的三段式参数弹窗
     pub active_dialog: Option<ActiveDialog>,
+    /// 3D 视口短右键弹出的上下文菜单状态（命中构件 ID + 屏幕坐标）
+    pub viewport_context_menu: Option<(Option<pv_model::NodeId>, egui::Pos2)>,
     /// SolidCraft 风格快捷命令面板开关（按 S 呼出）
     pub show_palette: bool,
     /// 命令面板搜索词
@@ -61,6 +63,7 @@ impl HuyangPvApp {
             tree_search: String::new(),
             inspector_tab: InspectorTab::Properties,
             active_dialog: None,
+            viewport_context_menu: None,
             show_palette: false,
             palette_query: String::new(),
             note_draft: String::new(),
@@ -68,7 +71,7 @@ impl HuyangPvApp {
         }
     }
 
-    /// 打开或编辑选中主构件的三段式弹窗
+    /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
     pub fn open_edit_dialog_for_selected(&mut self) {
         let Some(tab) = self.engine.current() else {
             return;
@@ -79,8 +82,129 @@ impl HuyangPvApp {
         };
         if let Some(mc) = tab.doc.find_main(sel) {
             self.active_dialog = Some(ActiveDialog::from_main_component(mc));
-        } else {
-            self.engine.status_message = "当前附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
+        } else if let Some(att) = tab.doc.find_attachment(sel) {
+            if let Some(dlg) = ActiveDialog::from_attachment(att) {
+                self.active_dialog = Some(dlg);
+            } else {
+                self.engine.status_message = "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
+            }
+        }
+    }
+
+    /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
+    fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
+        let Some((hit_id, pos)) = self.viewport_context_menu else {
+            return;
+        };
+        let mut close_menu = false;
+        let mut pending_cmd: Option<EngineCommand> = None;
+        let mut open_edit = false;
+        let mut open_insert: Option<(usize, usize, f64)> = None;
+        let mut fit_view = false;
+
+        let area_resp = egui::Area::new(egui::Id::new("ghpv_3d_context_menu"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(168.0);
+                    if let Some(id) = hit_id {
+                        let (title, is_head, main_pos) = self
+                            .engine
+                            .current()
+                            .map(|tab| {
+                                if let Some(mc) = tab.doc.find_main(id) {
+                                    let loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
+                                        ap.main_chain
+                                            .iter()
+                                            .position(|m| m.id == id)
+                                            .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
+                                    });
+                                    (
+                                        mc.name.clone(),
+                                        matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. }),
+                                        loc,
+                                    )
+                                } else if let Some(att) = tab.doc.find_attachment(id) {
+                                    (att.name.clone(), false, None)
+                                } else {
+                                    ("选中构件".to_string(), false, None)
+                                }
+                            })
+                            .unwrap_or_else(|| ("选中构件".to_string(), false, None));
+
+                        ui.label(egui::RichText::new(title).size(11.5).strong().color(theme::ACCENT_DARK));
+                        ui.separator();
+                        if ui.button("编辑详细参数...").clicked() {
+                            open_edit = true;
+                            close_menu = true;
+                        }
+                        if let Some(loc) = main_pos
+                            && ui.button("在此之前插入筒节...").clicked()
+                        {
+                            open_insert = Some(loc);
+                            close_menu = true;
+                        }
+                        if ui.button("复制该构件").clicked() {
+                            pending_cmd = Some(EngineCommand::DuplicateNode { node_id: id });
+                            close_menu = true;
+                        }
+                        if is_head && ui.button("翻转封头朝向").clicked() {
+                            pending_cmd = Some(EngineCommand::FlipEllipticalHead { node_id: id });
+                            close_menu = true;
+                        }
+                        ui.separator();
+                        if ui.button("隔离仅显示此构件").clicked() {
+                            pending_cmd = Some(EngineCommand::IsolatePart { node_id: id });
+                            close_menu = true;
+                        }
+                        if ui.button("标记制造完工（变绿）").clicked() {
+                            pending_cmd = Some(EngineCommand::SetMfgStage {
+                                node_id: id,
+                                stage: pv_model::MfgStage::Completed,
+                            });
+                            close_menu = true;
+                        }
+                        if ui.button("删除该构件").clicked() {
+                            pending_cmd = Some(EngineCommand::DeleteNode { node_id: id });
+                            close_menu = true;
+                        }
+                        ui.separator();
+                    }
+                    if ui.button("显示全部构件").clicked() {
+                        pending_cmd = Some(EngineCommand::ShowAllParts);
+                        close_menu = true;
+                    }
+                    if ui.button("缩放适配全机 (F)").clicked() {
+                        fit_view = true;
+                        close_menu = true;
+                    }
+                });
+            });
+
+        if ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape)
+                || (i.pointer.primary_clicked()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !area_resp.response.rect.contains(p)))
+        }) {
+            close_menu = true;
+        }
+
+        if close_menu {
+            self.viewport_context_menu = None;
+        }
+        if let Some(cmd) = pending_cmd {
+            self.engine.dispatch(cmd);
+        }
+        if fit_view {
+            self.engine.fit_current_view();
+        }
+        if let Some((ai, mi, di)) = open_insert {
+            self.active_dialog = Some(ActiveDialog::new_cylinder_insert_before(di, ai, mi));
+        } else if open_edit {
+            self.open_edit_dialog_for_selected();
         }
     }
 
@@ -250,6 +374,20 @@ impl HuyangPvApp {
                 self.engine.dispatch(EngineCommand::RunWoundTubeCalc {
                     shell_inner_diameter_mm: di.max(1200.0),
                     bundle_height_mm: 6500.0,
+                });
+            }
+            "model.wizard" => {
+                self.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                    pv_engine::EquipmentWizardSpec::default(),
+                ));
+            }
+            "attach.batch_nozzles" => {
+                self.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
+            }
+            "assembly.duplicate" => {
+                self.engine.dispatch(EngineCommand::DuplicateAssemblyPoint {
+                    assembly_index: 0,
+                    offset_mm: [0.0, 0.0, 2600.0],
                 });
             }
             _ => {}
@@ -521,6 +659,7 @@ impl eframe::App for HuyangPvApp {
                 };
 
                 if let Some(picked) = events.picked_node {
+                    self.viewport_context_menu = None;
                     if let Some(tab) = self.engine.current_mut() {
                         tab.selected_node = Some(picked);
                         if let Some(m) = tab.doc.find_main(picked) {
@@ -532,6 +671,13 @@ impl eframe::App for HuyangPvApp {
                         }
                     }
                 }
+                if events.double_clicked_node.is_some() {
+                    self.viewport_context_menu = None;
+                    self.open_edit_dialog_for_selected();
+                }
+                if let Some(menu) = events.context_menu {
+                    self.viewport_context_menu = Some(menu);
+                }
                 if let Some(toast) = events.measure_toast {
                     self.engine.status_message = toast;
                 }
@@ -540,7 +686,8 @@ impl eframe::App for HuyangPvApp {
                 }
             });
 
-        // 6. 浮层：三段式参数对话框 & SolidCraft 快捷命令面板 (S)
+        // 6. 浮层：3D 视口短右键上下文菜单、三段式参数对话框 & SolidCraft 快捷命令面板 (S)
+        self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx);
         show_command_palette(self, &ctx);
     }

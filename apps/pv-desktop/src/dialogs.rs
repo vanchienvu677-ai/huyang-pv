@@ -3,9 +3,13 @@
 
 use crate::HuyangPvApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
-use pv_engine::{EngineCommand, PvEngine};
+use pv_engine::{
+    BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, WizardEquipmentType,
+};
 use pv_geom::formulas;
-use pv_model::{AttachmentKind, MainComponent, MainComponentKind, NodeId, PartVisual};
+use pv_model::{
+    Attachment, AttachmentKind, MainComponent, MainComponentKind, NodeId, Orientation, PartVisual,
+};
 use pv_standards::{StandardsCatalog, VesselFlangeType};
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::BackgroundConfig;
@@ -26,9 +30,10 @@ pub enum ActiveDialog {
         flipped: bool,
         standard: String,
     },
-    /// 筒体三段式参数对话框
+    /// 筒体三段式参数对话框（支持末尾顺接或指定主构件前插入）
     Cylinder {
         edit_id: Option<NodeId>,
+        insert_before: Option<(usize, usize)>,
         name: String,
         material: String,
         di_mm: f64,
@@ -57,8 +62,9 @@ pub enum ActiveDialog {
         facing: String,
         pn_mpa: f64,
     },
-    /// 工艺接管 / 人孔对话框
+    /// 工艺接管 / 人孔对话框（支持新建挂载与二次编辑）
     Nozzle {
+        edit_id: Option<NodeId>,
         name: String,
         material: String,
         dn_mm: f64,
@@ -70,14 +76,30 @@ pub enum ActiveDialog {
         pn_mpa: f64,
         is_manhole: bool,
     },
-    /// 卧式鞍座对话框
+    /// 卧式鞍座对话框（支持新建挂载与二次编辑）
     Saddle {
+        edit_id: Option<NodeId>,
         name: String,
         material: String,
         axial_offset_mm: f64,
         center_height_mm: f64,
         wrap_angle_deg: f64,
         width_mm: f64,
+    },
+    /// 多装配点精确定位与组合复制弹窗（汽包/液包/重叠式换热器）
+    AssemblyPointEditor {
+        assembly_index: usize,
+        name: String,
+        origin_mm: [f64; 3],
+        is_vertical: bool,
+        dup_offset_mm: [f64; 3],
+    },
+    /// 1:1 复刻高惠说明书 4.6 节：向导式设备建模弹窗
+    EquipmentWizard(EquipmentWizardSpec),
+    /// 1:1 复刻高惠说明书 4.6 节：批量管口表编辑与 CSV 一键导入弹窗
+    BatchNozzles {
+        rows: Vec<BatchNozzleSpec>,
+        csv_paste: String,
     },
     /// 1:1 复刻高惠手册第 7 页 `Dlg_Config` 视口背景设置弹窗
     ViewportConfig(BackgroundConfig),
@@ -108,11 +130,30 @@ impl ActiveDialog {
     pub fn new_cylinder(di_mm: f64) -> Self {
         Self::Cylinder {
             edit_id: None,
+            insert_before: None,
             name: "筒体".to_string(),
             material: "Q345R".to_string(),
             di_mm,
             thickness_mm: 14.0,
             length_mm: 2000.0,
+        }
+    }
+
+    /// 在指定装配点位置之前插入筒体弹窗
+    #[must_use]
+    pub fn new_cylinder_insert_before(
+        di_mm: f64,
+        assembly_index: usize,
+        insert_index: usize,
+    ) -> Self {
+        Self::Cylinder {
+            edit_id: None,
+            insert_before: Some((assembly_index, insert_index)),
+            name: "插入筒节".to_string(),
+            material: "Q345R".to_string(),
+            di_mm,
+            thickness_mm: 14.0,
+            length_mm: 1200.0,
         }
     }
 
@@ -150,6 +191,7 @@ impl ActiveDialog {
     #[must_use]
     pub fn new_nozzle(is_manhole: bool) -> Self {
         Self::Nozzle {
+            edit_id: None,
             name: if is_manhole { "M1".to_string() } else { "N4".to_string() },
             material: "Q345R".to_string(),
             dn_mm: if is_manhole { 450.0 } else { 150.0 },
@@ -167,12 +209,104 @@ impl ActiveDialog {
     #[must_use]
     pub fn new_saddle(di_mm: f64) -> Self {
         Self::Saddle {
+            edit_id: None,
             name: "鞍座".to_string(),
             material: "Q235B".to_string(),
             axial_offset_mm: 500.0,
             center_height_mm: di_mm * 0.68 + 200.0,
             wrap_angle_deg: 120.0,
             width_mm: 240.0,
+        }
+    }
+
+    /// 新建批量管口表导入/编辑弹窗
+    #[must_use]
+    pub fn new_batch_nozzles(di_mm: f64) -> Self {
+        let proj = (di_mm * 0.5 + 320.0).max(650.0);
+        Self::BatchNozzles {
+            rows: vec![
+                BatchNozzleSpec {
+                    name: "N1(进料)".to_string(),
+                    dn_mm: 150.0,
+                    projection_mm: proj,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 500.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "Q345R".to_string(),
+                },
+                BatchNozzleSpec {
+                    name: "N2(出料)".to_string(),
+                    dn_mm: 150.0,
+                    projection_mm: proj,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 1400.0,
+                    angle_deg: 180.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "Q345R".to_string(),
+                },
+                BatchNozzleSpec {
+                    name: "L1(液位)".to_string(),
+                    dn_mm: 80.0,
+                    projection_mm: proj - 40.0,
+                    wall_thickness_mm: 6.0,
+                    axial_offset_mm: 950.0,
+                    angle_deg: 90.0,
+                    has_repad: false,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "20#".to_string(),
+                },
+            ],
+            csv_paste: "V1,80,950,6,300,0,0,1.6\nD1,100,950,8,1700,180,0,1.6".to_string(),
+        }
+    }
+
+    /// 从已有附属件打开二次编辑弹窗（支持接管/人孔/鞍座）
+    #[must_use]
+    pub fn from_attachment(att: &Attachment) -> Option<Self> {
+        match &att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                projection_mm,
+                wall_thickness_mm,
+                axial_offset_mm,
+                angle_deg,
+                has_repad,
+                pn_mpa,
+                is_manhole,
+            } => Some(Self::Nozzle {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                dn_mm: *dn_mm,
+                projection_mm: *projection_mm,
+                wall_thickness_mm: *wall_thickness_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                has_repad: *has_repad,
+                pn_mpa: *pn_mpa,
+                is_manhole: *is_manhole,
+            }),
+            AttachmentKind::Saddle {
+                axial_offset_mm,
+                center_height_mm,
+                wrap_angle_deg,
+                width_mm,
+            } => Some(Self::Saddle {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                center_height_mm: *center_height_mm,
+                wrap_angle_deg: *wrap_angle_deg,
+                width_mm: *width_mm,
+            }),
+            _ => None,
         }
     }
 
@@ -186,6 +320,7 @@ impl ActiveDialog {
                 length_mm,
             } => Self::Cylinder {
                 edit_id: Some(mc.id),
+                insert_before: None,
                 name: mc.name.clone(),
                 material: mc.material.clone(),
                 di_mm: *inner_diameter_mm,
@@ -419,13 +554,19 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
         }
         ActiveDialog::Cylinder {
             edit_id,
+            insert_before,
             name,
             material,
             di_mm,
             thickness_mm,
             length_mm,
         } => {
-            egui::Window::new("筒体 — 三段式参数设置")
+            let title = if insert_before.is_some() {
+                "插入主构件（筒节）— 顺推后续构件"
+            } else {
+                "筒体 — 三段式参数设置"
+            };
+            egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
                 .fixed_size([560.0, 325.0])
@@ -496,6 +637,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     name: name.clone(),
                                     material: material.clone(),
                                     kind,
+                                }
+                            } else if let Some((ap_idx, ins_idx)) = *insert_before {
+                                EngineCommand::InsertMainComponent {
+                                    assembly_index: ap_idx,
+                                    insert_index: ins_idx,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgba(82, 182, 224, 210),
                                 }
                             } else {
                                 EngineCommand::AppendMainComponent {
@@ -686,6 +836,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                 });
         }
         ActiveDialog::Nozzle {
+            edit_id,
             name,
             material,
             dn_mm,
@@ -705,7 +856,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([540.0, 340.0])
+                .fixed_size([540.0, 345.0])
                 .show(ctx, |ui| {
                     let std_flg = StandardsCatalog::find_flange_20592_wn(*pn_mpa * 10.0, *dn_mm);
                     ui.horizontal(|ui| {
@@ -755,35 +906,46 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
                         }
-                        if ui.button("确定挂载").clicked() {
-                            let parent_id = app.engine.current().and_then(|t| {
-                                t.selected_node
-                                    .filter(|id| t.doc.find_main(*id).is_some())
-                                    .or_else(|| {
-                                        t.doc
-                                            .assemblies
-                                            .first()
-                                            .and_then(|a| a.main_chain.first())
-                                            .map(|m| m.id)
-                                    })
-                            });
-                            if let Some(pid) = parent_id {
-                                submit_cmd = Some(EngineCommand::AttachToMain {
-                                    parent_main_id: pid,
+                        let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn_lbl).clicked() {
+                            let kind = AttachmentKind::Nozzle {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                wall_thickness_mm: *wall_thickness_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                has_repad: *has_repad,
+                                pn_mpa: *pn_mpa,
+                                is_manhole: *is_manhole,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
                                     name: name.clone(),
                                     material: material.clone(),
-                                    kind: AttachmentKind::Nozzle {
-                                        dn_mm: *dn_mm,
-                                        projection_mm: *projection_mm,
-                                        wall_thickness_mm: *wall_thickness_mm,
-                                        axial_offset_mm: *axial_offset_mm,
-                                        angle_deg: *angle_deg,
-                                        has_repad: *has_repad,
-                                        pn_mpa: *pn_mpa,
-                                        is_manhole: *is_manhole,
-                                    },
-                                    visual: PartVisual::rgb(46, 198, 92),
+                                    kind,
                                 });
+                            } else {
+                                let parent_id = app.engine.current().and_then(|t| {
+                                    t.selected_node
+                                        .filter(|id| t.doc.find_main(*id).is_some())
+                                        .or_else(|| {
+                                            t.doc
+                                                .assemblies
+                                                .first()
+                                                .and_then(|a| a.main_chain.first())
+                                                .map(|m| m.id)
+                                        })
+                                });
+                                if let Some(pid) = parent_id {
+                                    submit_cmd = Some(EngineCommand::AttachToMain {
+                                        parent_main_id: pid,
+                                        name: name.clone(),
+                                        material: material.clone(),
+                                        kind,
+                                        visual: PartVisual::rgb(46, 198, 92),
+                                    });
+                                }
                             }
                             close_clicked = true;
                         }
@@ -791,6 +953,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                 });
         }
         ActiveDialog::Saddle {
+            edit_id,
             name,
             material,
             axial_offset_mm,
@@ -848,34 +1011,318 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
                         }
-                        if ui.button("确定挂载").clicked() {
-                            let parent_id = app.engine.current().and_then(|t| {
-                                t.selected_node
-                                    .filter(|id| t.doc.find_main(*id).is_some())
-                                    .or_else(|| {
-                                        t.doc
-                                            .assemblies
-                                            .first()
-                                            .and_then(|a| a.main_chain.first())
-                                            .map(|m| m.id)
-                                    })
-                            });
-                            if let Some(pid) = parent_id {
-                                submit_cmd = Some(EngineCommand::AttachToMain {
-                                    parent_main_id: pid,
+                        let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn_lbl).clicked() {
+                            let kind = AttachmentKind::Saddle {
+                                axial_offset_mm: *axial_offset_mm,
+                                center_height_mm: *center_height_mm,
+                                wrap_angle_deg: *wrap_angle_deg,
+                                width_mm: *width_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
                                     name: name.clone(),
                                     material: material.clone(),
-                                    kind: AttachmentKind::Saddle {
-                                        axial_offset_mm: *axial_offset_mm,
-                                        center_height_mm: *center_height_mm,
-                                        wrap_angle_deg: *wrap_angle_deg,
-                                        width_mm: *width_mm,
-                                    },
-                                    visual: PartVisual::rgb(138, 184, 52),
+                                    kind,
                                 });
+                            } else {
+                                let parent_id = app.engine.current().and_then(|t| {
+                                    t.selected_node
+                                        .filter(|id| t.doc.find_main(*id).is_some())
+                                        .or_else(|| {
+                                            t.doc
+                                                .assemblies
+                                                .first()
+                                                .and_then(|a| a.main_chain.first())
+                                                .map(|m| m.id)
+                                        })
+                                });
+                                if let Some(pid) = parent_id {
+                                    submit_cmd = Some(EngineCommand::AttachToMain {
+                                        parent_main_id: pid,
+                                        name: name.clone(),
+                                        material: material.clone(),
+                                        kind,
+                                        visual: PartVisual::rgb(138, 184, 52),
+                                    });
+                                }
                             }
                             close_clicked = true;
                         }
+                    });
+                });
+        }
+        ActiveDialog::AssemblyPointEditor {
+            assembly_index,
+            name,
+            origin_mm,
+            is_vertical,
+            dup_offset_mm,
+        } => {
+            egui::Window::new("装配点坐标定位与组合件复制（汽包/重叠换热器）")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([450.0, 290.0])
+                .show(ctx, |ui| {
+                    Grid::new("ap_edit_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("装配点名称:");
+                        ui.text_edit_singleline(name);
+                        ui.end_row();
+                        ui.label("基准姿态:");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(is_vertical, true, "立式 (+Z)");
+                            ui.radio_value(is_vertical, false, "卧式 (+X)");
+                        });
+                        ui.end_row();
+                        ui.label("原点坐标 X / Y / Z (mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut origin_mm[0]).speed(20.0));
+                            ui.add(egui::DragValue::new(&mut origin_mm[1]).speed(20.0));
+                            ui.add(egui::DragValue::new(&mut origin_mm[2]).speed(20.0));
+                        });
+                        ui.end_row();
+                        ui.label("组合复制偏移 ΔX/ΔY/ΔZ:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut dup_offset_mm[0]).speed(20.0));
+                            ui.add(egui::DragValue::new(&mut dup_offset_mm[1]).speed(20.0));
+                            ui.add(egui::DragValue::new(&mut dup_offset_mm[2]).speed(20.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("提示：重叠式换热器可设 ΔZ=2600mm 点击「复制为新装配点」；汽包/液包可设偏移后顺接主构件")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("复制为新装配点").clicked() {
+                            submit_cmd = Some(EngineCommand::DuplicateAssemblyPoint {
+                                assembly_index: *assembly_index,
+                                offset_mm: *dup_offset_mm,
+                            });
+                            close_clicked = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("取消").clicked() {
+                                close_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new(RichText::new("保存定位").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                submit_cmd = Some(EngineCommand::UpdateAssemblyPoint {
+                                    assembly_index: *assembly_index,
+                                    name: name.clone(),
+                                    origin_mm: *origin_mm,
+                                    orientation: if *is_vertical {
+                                        Orientation::Vertical
+                                    } else {
+                                        Orientation::Horizontal
+                                    },
+                                });
+                                close_clicked = true;
+                            }
+                        });
+                    });
+                });
+        }
+        ActiveDialog::EquipmentWizard(spec) => {
+            egui::Window::new("设备向导式建模（立/卧容器 · 塔器 · 换热器）")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([480.0, 340.0])
+                .show(ctx, |ui| {
+                    Grid::new("wiz_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                        ui.label("设备型式:");
+                        egui::ComboBox::from_id_salt("wizard_eq_type")
+                            .width(210.0)
+                            .selected_text(spec.equipment_type.label())
+                            .show_ui(ui, |ui| {
+                                for t in WizardEquipmentType::ALL {
+                                    ui.selectable_value(&mut spec.equipment_type, t, t.label());
+                                }
+                            });
+                        ui.end_row();
+                        ui.label("设备位号:");
+                        ui.text_edit_singleline(&mut spec.equipment_tag);
+                        ui.end_row();
+                        ui.label("设备名称:");
+                        ui.text_edit_singleline(&mut spec.equipment_name);
+                        ui.end_row();
+                        ui.label("主体材料:");
+                        ui.text_edit_singleline(&mut spec.material);
+                        ui.end_row();
+                        ui.label("主壳体内径 Di (mm):");
+                        ui.add(egui::DragValue::new(&mut spec.inner_diameter_mm).range(300.0..=10000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("直筒段长度 L (mm):");
+                        ui.add(egui::DragValue::new(&mut spec.shell_length_mm).range(500.0..=30000.0).speed(50.0));
+                        ui.end_row();
+                        ui.label("壳体名义壁厚 δn (mm):");
+                        ui.add(egui::DragValue::new(&mut spec.shell_thickness_mm).range(4.0..=120.0).speed(0.5));
+                        ui.end_row();
+                        ui.label("设计压力 / 温度:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut spec.design_pressure_mpa).range(0.0..=35.0).speed(0.1));
+                            ui.label("MPa  /");
+                            ui.add(egui::DragValue::new(&mut spec.design_temp_c).range(-196.0..=600.0).speed(5.0));
+                            ui.label("℃");
+                        });
+                        ui.end_row();
+                        ui.label("自动配置支座:");
+                        ui.checkbox(&mut spec.include_supports, "自动生成鞍座 / 耳座 / 裙座");
+                        ui.end_row();
+                    });
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("一键生成设备模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                            .clicked()
+                        {
+                            submit_cmd = Some(EngineCommand::GenerateFromWizard {
+                                spec: spec.clone(),
+                            });
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::BatchNozzles { rows, csv_paste } => {
+            egui::Window::new("批量管口表编辑与 CSV 一键导入（对齐高惠 4.6 节）")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([690.0, 420.0])
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("表格行编辑（点击确定后一次性挂载至当前选中的主构件）：")
+                            .size(11.5)
+                            .strong(),
+                    );
+                    let mut remove_idx = None;
+                    egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                        Grid::new("batch_noz_grid").striped(true).spacing([6.0, 4.0]).show(ui, |ui| {
+                            ui.label("位号");
+                            ui.label("DN");
+                            ui.label("外伸H");
+                            ui.label("壁厚");
+                            ui.label("轴向距");
+                            ui.label("方位°");
+                            ui.label("补强");
+                            ui.label("PN");
+                            ui.label("删");
+                            ui.end_row();
+                            for (i, r) in rows.iter_mut().enumerate() {
+                                ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(72.0));
+                                ui.add(egui::DragValue::new(&mut r.dn_mm).range(25.0..=1200.0).speed(5.0));
+                                ui.add(egui::DragValue::new(&mut r.projection_mm).range(200.0..=5000.0).speed(10.0));
+                                ui.add(egui::DragValue::new(&mut r.wall_thickness_mm).range(3.0..=50.0).speed(0.5));
+                                ui.add(egui::DragValue::new(&mut r.axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut r.angle_deg).range(0.0..=360.0).speed(5.0));
+                                ui.checkbox(&mut r.has_repad, "");
+                                ui.add(egui::DragValue::new(&mut r.pn_mpa).range(0.25..=16.0).speed(0.2));
+                                if ui.small_button("×").clicked() {
+                                    remove_idx = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if let Some(idx) = remove_idx {
+                        rows.remove(idx);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.small_button("＋ 新增一行").clicked() {
+                            let next_n = rows.len() + 1;
+                            rows.push(BatchNozzleSpec {
+                                name: format!("N{next_n}"),
+                                dn_mm: 100.0,
+                                projection_mm: 950.0,
+                                wall_thickness_mm: 8.0,
+                                axial_offset_mm: 400.0 * next_n as f64,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                material: "Q345R".to_string(),
+                            });
+                        }
+                        if ui.small_button("清空表格").clicked() {
+                            rows.clear();
+                        }
+                    });
+                    ui.separator();
+                    ui.label(
+                        RichText::new("从 Excel/CSV 粘贴导入（每行：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN）：")
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.add(egui::TextEdit::multiline(csv_paste).desired_rows(3).desired_width(ui.available_width()));
+                    ui.horizontal(|ui| {
+                        if ui.button("解析 CSV 并追加至上表").clicked() {
+                            for line in csv_paste.lines() {
+                                let parts: Vec<&str> = line
+                                    .split([',', '\t', ';'])
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                if parts.len() >= 6 {
+                                    let dn = parts[1].parse::<f64>().unwrap_or(100.0);
+                                    let proj = parts[2].parse::<f64>().unwrap_or(950.0);
+                                    let wt = parts[3].parse::<f64>().unwrap_or(8.0);
+                                    let ax = parts[4].parse::<f64>().unwrap_or(500.0);
+                                    let ang = parts[5].parse::<f64>().unwrap_or(0.0);
+                                    let repad = parts.get(6).is_some_and(|v| *v == "1" || *v == "是" || v.eq_ignore_ascii_case("true"));
+                                    let pn = parts.get(7).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.6);
+                                    rows.push(BatchNozzleSpec {
+                                        name: parts[0].to_string(),
+                                        dn_mm: dn,
+                                        projection_mm: proj,
+                                        wall_thickness_mm: wt,
+                                        axial_offset_mm: ax,
+                                        angle_deg: ang,
+                                        has_repad: repad,
+                                        pn_mpa: pn,
+                                        is_manhole: dn >= 450.0,
+                                        material: "Q345R".to_string(),
+                                    });
+                                }
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("取消").clicked() {
+                                close_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new(RichText::new(format!("批量挂载 ({}个)", rows.len())).color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .clicked()
+                            {
+                                let parent_id = app.engine.current().and_then(|t| {
+                                    t.selected_node
+                                        .filter(|id| t.doc.find_main(*id).is_some())
+                                        .or_else(|| {
+                                            t.doc
+                                                .assemblies
+                                                .first()
+                                                .and_then(|a| a.main_chain.iter().find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. })))
+                                                .or_else(|| t.doc.assemblies.first().and_then(|a| a.main_chain.first()))
+                                                .map(|m| m.id)
+                                        })
+                                });
+                                if let Some(pid) = parent_id {
+                                    submit_cmd = Some(EngineCommand::BatchAttachNozzles {
+                                        parent_main_id: pid,
+                                        nozzles: rows.clone(),
+                                    });
+                                }
+                                close_clicked = true;
+                            }
+                        });
                     });
                 });
         }

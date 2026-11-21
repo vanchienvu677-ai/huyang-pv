@@ -23,6 +23,10 @@ use std::sync::Arc;
 pub struct ViewportEvents {
     /// 3D 拾取选中的构件 ID
     pub picked_node: Option<NodeId>,
+    /// 3D 左键双击构件（直接打开三段式参数弹窗，对齐高惠手册 4.2 节）
+    pub double_clicked_node: Option<NodeId>,
+    /// 3D 短右键点击弹出上下文菜单（命中构件 ID + 屏幕坐标）
+    pub context_menu: Option<(Option<NodeId>, Pos2)>,
     /// 刚刚完成两点测距的提示文字
     pub measure_toast: Option<String>,
     /// 用户点击了中文 ViewCube 的某一个面
@@ -77,43 +81,66 @@ pub fn show_cad_viewport(
             }
         }
 
-        // 单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取
-        if response.clicked_by(PointerButton::Primary)
-            && let Some(pos) = response.interact_pointer_pos()
-        {
+        let pick_at = |pos: Pos2| {
             let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
             let aspect = rect.width() / rect.height().max(1.0);
             let (ray_o, ray_d) = vp_state.camera.screen_ray(ndc_x, ndc_y, aspect);
             let clip = vp_state.active_clip_plane(&scene.total_aabb);
-            if let Some(hit) = pick_ray(
+            pick_ray(
                 &scene,
                 ray_o,
                 ray_d,
                 vp_state.explode_factor,
                 vp_state.bundle_pull_factor,
                 clip,
-            ) {
-                if vp_state.measure_mode {
-                    if let Some(start) = vp_state.pending_measure_start.take() {
-                        let pair = MeasurementPair {
-                            start,
-                            end: hit.point_mm,
-                        };
-                        let dist = pair.distance_mm();
-                        if vp_state.measurements.len() >= 6 {
-                            vp_state.measurements.remove(0);
-                        }
-                        vp_state.measurements.push(pair);
-                        events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
-                    } else {
-                        vp_state.pending_measure_start = Some(hit.point_mm);
-                        events.measure_toast = Some("已拾取测量起点，请点击目标表面第二点".to_string());
+            )
+        };
+
+        // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取
+        if response.clicked_by(PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(hit) = pick_at(pos)
+        {
+            if vp_state.measure_mode {
+                if let Some(start) = vp_state.pending_measure_start.take() {
+                    let pair = MeasurementPair {
+                        start,
+                        end: hit.point_mm,
+                    };
+                    let dist = pair.distance_mm();
+                    if vp_state.measurements.len() >= 6 {
+                        vp_state.measurements.remove(0);
                     }
+                    vp_state.measurements.push(pair);
+                    events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
                 } else {
-                    events.picked_node = Some(hit.node_id);
+                    vp_state.pending_measure_start = Some(hit.point_mm);
+                    events.measure_toast = Some("已拾取测量起点，请点击目标表面第二点".to_string());
                 }
+            } else {
+                events.picked_node = Some(hit.node_id);
             }
+        }
+
+        // 左键双击：直接打开命中构件的参数设置弹窗（对齐高惠手册 4.2 节）
+        if response.double_clicked_by(PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(hit) = pick_at(pos)
+        {
+            events.picked_node = Some(hit.node_id);
+            events.double_clicked_node = Some(hit.node_id);
+        }
+
+        // 短右键单击（非拖拽缩放）：弹出 3D 视口上下文菜单
+        if response.clicked_by(PointerButton::Secondary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let hit_id = pick_at(pos).map(|h| h.node_id);
+            if let Some(id) = hit_id {
+                events.picked_node = Some(id);
+            }
+            events.context_menu = Some((hit_id, pos));
         }
     }
 

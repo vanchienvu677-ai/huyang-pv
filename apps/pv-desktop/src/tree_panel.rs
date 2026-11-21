@@ -79,6 +79,8 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut pending_cmds: Vec<EngineCommand> = Vec::new();
     let mut pending_select: Option<NodeId> = None;
     let mut open_edit_node: Option<NodeId> = None;
+    let mut open_insert_before: Option<(usize, usize, f64)> = None;
+    let mut open_ap_editor: Option<usize> = None;
     let mut copy_visual_node: Option<NodeId> = None;
     let mut paste_visual_node: Option<NodeId> = None;
 
@@ -106,7 +108,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
                     let ap_title = ap.display_title();
-                    egui::CollapsingHeader::new(
+                    let ap_header = egui::CollapsingHeader::new(
                         RichText::new(format!("◈ {ap_title}"))
                             .size(12.0)
                             .color(theme::TEXT_PRIMARY),
@@ -114,7 +116,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                     .id_salt(("ap", ap.id))
                     .default_open(true)
                     .show(ui, |ui| {
-                        for mc in &ap.main_chain {
+                        for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
                             let mc_matches = query.is_empty()
                                 || mc.name.to_lowercase().contains(&query)
                                 || mc.kind.spec_description().to_lowercase().contains(&query)
@@ -129,7 +131,6 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                             let is_sel = selected == Some(mc.id);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                // 颜色小方块（车间模式下完工呈绿点）
                                 let swatch = if work_mode == WorkMode::Workshop
                                     && mc.mfg.stage == MfgStage::Completed
                                 {
@@ -141,7 +142,6 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                                 ui.painter().rect_filled(sw_r, 2.0, swatch);
 
-                                // 眼睛显隐切换
                                 let eye_txt = if mc.visual.visible { "●" } else { "○" };
                                 if ui
                                     .add(
@@ -186,6 +186,34 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                         open_edit_node = Some(mc.id);
                                         ui.close();
                                     }
+                                    if ui.button("在此之前插入筒节...").clicked() {
+                                        open_insert_before = Some((
+                                            ap_idx,
+                                            mc_idx,
+                                            mc.kind.end_diameter_mm(),
+                                        ));
+                                        ui.close();
+                                    }
+                                    if mc_idx > 0 && ui.button("前移一位 (↑)").clicked() {
+                                        pending_cmds.push(EngineCommand::MoveMainComponent {
+                                            node_id: mc.id,
+                                            move_up: true,
+                                        });
+                                        ui.close();
+                                    }
+                                    if mc_idx + 1 < ap.main_chain.len() && ui.button("后移一位 (↓)").clicked() {
+                                        pending_cmds.push(EngineCommand::MoveMainComponent {
+                                            node_id: mc.id,
+                                            move_up: false,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui.button("复制主构件").clicked() {
+                                        pending_cmds.push(EngineCommand::DuplicateNode {
+                                            node_id: mc.id,
+                                        });
+                                        ui.close();
+                                    }
                                     if matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. })
                                         && ui.button("翻转封头朝向").clicked()
                                     {
@@ -194,6 +222,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                         });
                                         ui.close();
                                     }
+                                    ui.separator();
                                     if ui.button("隔离仅显示此构件").clicked() {
                                         pending_cmds.push(EngineCommand::IsolatePart {
                                             node_id: mc.id,
@@ -290,7 +319,22 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                             if aresp.clicked() {
                                                 pending_select = Some(att.id);
                                             }
+                                            if aresp.double_clicked() {
+                                                pending_select = Some(att.id);
+                                                open_edit_node = Some(att.id);
+                                            }
                                             aresp.context_menu(|ui| {
+                                                if ui.button("编辑详细参数...").clicked() {
+                                                    pending_select = Some(att.id);
+                                                    open_edit_node = Some(att.id);
+                                                    ui.close();
+                                                }
+                                                if ui.button("复制附属件").clicked() {
+                                                    pending_cmds.push(EngineCommand::DuplicateNode {
+                                                        node_id: att.id,
+                                                    });
+                                                    ui.close();
+                                                }
                                                 if ui.button("隔离显示").clicked() {
                                                     pending_cmds.push(EngineCommand::IsolatePart {
                                                         node_id: att.id,
@@ -324,7 +368,25 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                     .color(theme::TEXT_MUTED),
                             );
                         }
-                        let _ = ap_idx;
+                    });
+                    ap_header.header_response.context_menu(|ui| {
+                        if ui.button("编辑装配点坐标/姿态...").clicked() {
+                            open_ap_editor = Some(ap_idx);
+                            ui.close();
+                        }
+                        if ui.button("复制整条装配点（重叠式机组）").clicked() {
+                            pending_cmds.push(EngineCommand::DuplicateAssemblyPoint {
+                                assembly_index: ap_idx,
+                                offset_mm: [0.0, 0.0, 2600.0],
+                            });
+                            ui.close();
+                        }
+                        if tab.doc.assemblies.len() > 1 && ui.button("删除装配点").clicked() {
+                            pending_cmds.push(EngineCommand::DeleteAssemblyPoint {
+                                assembly_index: ap_idx,
+                            });
+                            ui.close();
+                        }
                     });
                 }
             });
@@ -353,7 +415,21 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
     for cmd in pending_cmds {
         app.engine.dispatch(cmd);
     }
-    if open_edit_node.is_some() {
+    if let Some((ap_idx, ins_idx, di)) = open_insert_before {
+        app.active_dialog = Some(crate::dialogs::ActiveDialog::new_cylinder_insert_before(
+            di, ap_idx, ins_idx,
+        ));
+    } else if let Some(ap_idx) = open_ap_editor {
+        if let Some(ap) = app.engine.current().and_then(|t| t.doc.assemblies.get(ap_idx)) {
+            app.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
+                assembly_index: ap_idx,
+                name: ap.name.clone(),
+                origin_mm: ap.origin_mm,
+                is_vertical: matches!(ap.orientation, Orientation::Vertical),
+                dup_offset_mm: [0.0, 0.0, 2600.0],
+            });
+        }
+    } else if open_edit_node.is_some() {
         app.open_edit_dialog_for_selected();
     }
 }

@@ -290,6 +290,9 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
 
 fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "设备向导", |ui| {
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "向导建模", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::EquipmentWizard(pv_engine::EquipmentWizardSpec::default()));
+        }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "换热器模板", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "3e128".to_string(),
@@ -432,8 +435,8 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Manhole, "法兰人孔", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_nozzle(true));
         }
-        if ribbon_large_btn(ui, CadIcon::TechTable, "批量管口", false, Some("M1.2")).clicked() {
-            app.engine.status_message = "批量管口表导入排期在 M1.2 落地".to_string();
+        if ribbon_large_btn(ui, CadIcon::TechTable, "批量管口", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
         }
     });
     ribbon_group(ui, "支座与加强", |ui| {
