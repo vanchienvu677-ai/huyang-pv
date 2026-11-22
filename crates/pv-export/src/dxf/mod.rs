@@ -1,5 +1,6 @@
 //! AutoCAD R12 (AC1009) 2D 工程图与制造排板图导出子模块
 
+pub mod details;
 pub mod fabrication;
 pub mod layers;
 pub mod layout;
@@ -224,6 +225,16 @@ mod tests {
         assert!(report.stats.entity_count < 2000);
         assert!(dxf.contains("壳程 / 管程"));
         assert!(dxf.contains("PV_WELD"));
+        assert!(dxf.contains("A、B类焊缝详图"));
+        assert!(dxf.contains("连接标准"));
+        assert!(dxf.contains("净重/操作/充水"));
+
+        // 3E-128 制造图应包含锥壳扇形展开与管板布管下料图
+        let (fab_3e, _) =
+            export_fabrication_dxf_to_string(&doc, &scene, &FabricationDxfOptions::default())?;
+        assert_valid_ac1009_pairs(&fab_3e);
+        assert!(fab_3e.contains("锥壳扇形下料"));
+        assert!(fab_3e.contains("管板布管下料"));
         Ok(())
     }
 

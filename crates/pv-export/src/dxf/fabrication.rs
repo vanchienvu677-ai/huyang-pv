@@ -93,6 +93,39 @@ struct RingBlankItem {
     bolt_count: u32,
 }
 
+/// 锥壳扇形下料展开件
+#[derive(Debug, Clone)]
+struct ConeBlankItem {
+    name: String,
+    material: String,
+    thickness_mm: f64,
+    r_in_mm: f64,
+    r_out_mm: f64,
+    sweep_deg: f64,
+    chord_span_mm: f64,
+}
+
+/// 换热器管板布管下料件
+#[derive(Debug, Clone)]
+struct TubesheetBlankItem {
+    name: String,
+    material: String,
+    outer_diameter_mm: f64,
+    thickness_mm: f64,
+    tube_od_mm: f64,
+    tube_pitch_mm: f64,
+    hole_count: u32,
+}
+
+struct CollectedFabricationItems {
+    courses: Vec<ShellUnfoldCourse>,
+    heads: Vec<HeadBlankItem>,
+    rings: Vec<RingBlankItem>,
+    cones: Vec<ConeBlankItem>,
+    tubesheets: Vec<TubesheetBlankItem>,
+    all_openings: Vec<UnfoldOpening>,
+}
+
 /// 组装完整独立车间制造图 `DrawingSheet`
 pub fn build_fabrication_sheet(
     doc: &PvDocument,
@@ -107,11 +140,23 @@ pub fn build_fabrication_sheet(
 
     let plate_w = options.plate_width_mm.clamp(800.0, 4000.0);
     let stagger = options.min_long_seam_stagger_mm.clamp(100.0, 1200.0);
-    let (courses, heads, rings, all_openings) = collect_fabrication_items(doc, scene);
+    let CollectedFabricationItems {
+        courses,
+        heads,
+        rings,
+        cones,
+        tubesheets,
+        all_openings,
+    } = collect_fabrication_items(doc, scene);
 
-    if courses.is_empty() && heads.is_empty() && rings.is_empty() {
+    if courses.is_empty()
+        && heads.is_empty()
+        && rings.is_empty()
+        && cones.is_empty()
+        && tubesheets.is_empty()
+    {
         return Err(ExportError::EmptyScene(
-            "当前文档无可展开排板的筒体、裙座或封头构件".to_string(),
+            "当前文档无可展开排板的筒体、裙座、锥壳、管板或封头构件".to_string(),
         ));
     }
 
@@ -140,11 +185,15 @@ pub fn build_fabrication_sheet(
         .iter()
         .map(|h| h.blank_diameter_mm + 900.0)
         .chain(rings.iter().map(|r| r.outer_diameter_mm + 900.0))
+        .chain(cones.iter().map(|c| c.chord_span_mm + 900.0))
+        .chain(tubesheets.iter().map(|t| t.outer_diameter_mm + 900.0))
         .sum();
     let blanks_h: f64 = heads
         .iter()
         .map(|h| h.blank_diameter_mm)
         .chain(rings.iter().map(|r| r.outer_diameter_mm))
+        .chain(cones.iter().map(|c| (c.r_out_mm - c.r_in_mm).max(800.0)))
+        .chain(tubesheets.iter().map(|t| t.outer_diameter_mm))
         .fold(0.0_f64, f64::max);
 
     let req_draw_w = row0_w.max(row1_w).max(blanks_w).max(4000.0) + 1800.0;
@@ -298,21 +347,28 @@ pub fn build_fabrication_sheet(
         bx += rb.outer_diameter_mm + 900.0;
     }
 
+    for cb in &cones {
+        draw_cone_sector_blank(&mut sheet, cb, bx, blanks_base_y, text_h);
+        bx += cb.chord_span_mm + 900.0;
+    }
+
+    for tb in &tubesheets {
+        draw_tubesheet_layout_blank(&mut sheet, tb, bx, blanks_base_y, text_h);
+        bx += tb.outer_diameter_mm + 900.0;
+    }
+
     Ok(sheet)
 }
 
 fn collect_fabrication_items(
     doc: &PvDocument,
     scene: &EvaluatedScene,
-) -> (
-    Vec<ShellUnfoldCourse>,
-    Vec<HeadBlankItem>,
-    Vec<RingBlankItem>,
-    Vec<UnfoldOpening>,
-) {
+) -> CollectedFabricationItems {
     let mut courses = Vec::new();
     let mut heads = Vec::new();
     let mut rings = Vec::new();
+    let mut cones = Vec::new();
+    let mut tubesheets = Vec::new();
     let mut all_openings = Vec::new();
 
     for ap in &doc.assemblies {
@@ -508,6 +564,50 @@ fn collect_fabrication_items(
                         blank_diameter_mm: blank_d,
                     });
                 }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let r_sm = 0.5 * (d1_mm.min(*d2_mm) + thickness_mm);
+                    let r_lg = 0.5 * (d1_mm.max(*d2_mm) + thickness_mm);
+                    let dr = (r_lg - r_sm).abs();
+                    let slant = length_mm.hypot(dr);
+                    if dr > 10.0 && slant > 10.0 {
+                        let r_out = slant * r_lg / dr;
+                        let r_in = (r_out - slant).max(10.0);
+                        let sweep_deg = ((360.0 * r_lg) / r_out).clamp(15.0, 350.0);
+                        let half_rad = (sweep_deg * 0.5).to_radians();
+                        let chord_span = (2.0 * r_out * half_rad.sin()).clamp(900.0, 4200.0);
+                        cones.push(ConeBlankItem {
+                            name: mc.name.clone(),
+                            material: mc.material.clone(),
+                            thickness_mm: *thickness_mm,
+                            r_in_mm: r_in,
+                            r_out_mm: r_out,
+                            sweep_deg,
+                            chord_span_mm: chord_span,
+                        });
+                    }
+                }
+                MainComponentKind::Tubesheet {
+                    outer_diameter_mm,
+                    thickness_mm,
+                    tube_od_mm,
+                    tube_pitch_mm,
+                    hole_count,
+                } => {
+                    tubesheets.push(TubesheetBlankItem {
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        outer_diameter_mm: *outer_diameter_mm,
+                        thickness_mm: *thickness_mm,
+                        tube_od_mm: *tube_od_mm,
+                        tube_pitch_mm: *tube_pitch_mm,
+                        hole_count: *hole_count,
+                    });
+                }
                 _ => {}
             }
 
@@ -517,7 +617,127 @@ fn collect_fabrication_items(
         }
     }
 
-    (courses, heads, rings, all_openings)
+    CollectedFabricationItems {
+        courses,
+        heads,
+        rings,
+        cones,
+        tubesheets,
+        all_openings,
+    }
+}
+
+fn draw_cone_sector_blank(
+    sheet: &mut DrawingSheet,
+    cb: &ConeBlankItem,
+    bx: f64,
+    base_y: f64,
+    text_h: f64,
+) {
+    let max_r = 2200.0_f64;
+    let k = if cb.r_out_mm > max_r { max_r / cb.r_out_mm } else { 1.0 };
+    let ro = cb.r_out_mm * k;
+    let ri = cb.r_in_mm * k;
+    let half = cb.sweep_deg * 0.5;
+    let a0 = 90.0 - half;
+    let a1 = 90.0 + half;
+    let cx = bx + cb.chord_span_mm * 0.5;
+    let cy = base_y + (ro - ri).max(400.0) * 0.3;
+
+    sheet.add_arc("PV_OUTLINE", cx, cy, ro, a0, a1);
+    sheet.add_arc("PV_OUTLINE", cx, cy, ri, a0, a1);
+    for deg in [a0, a1] {
+        let rad = deg.to_radians();
+        sheet.add_line(
+            "PV_OUTLINE",
+            cx + ri * rad.cos(),
+            cy + ri * rad.sin(),
+            cx + ro * rad.cos(),
+            cy + ro * rad.sin(),
+        );
+    }
+    let mid_y = cy + 0.5 * (ri + ro);
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        mid_y + text_h * 0.5,
+        text_h * 0.82,
+        0.0,
+        TextAlign::Center,
+        format!("{} 锥壳扇形下料", cb.name),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        mid_y - text_h * 1.0,
+        text_h * 0.72,
+        0.0,
+        TextAlign::Center,
+        format!(
+            "R={:.0}/r={:.0} θ={:.1}° δ={:.0} {}",
+            cb.r_out_mm, cb.r_in_mm, cb.sweep_deg, cb.thickness_mm, cb.material
+        ),
+    );
+}
+
+fn draw_tubesheet_layout_blank(
+    sheet: &mut DrawingSheet,
+    tb: &TubesheetBlankItem,
+    bx: f64,
+    base_y: f64,
+    text_h: f64,
+) {
+    let ro = tb.outer_diameter_mm * 0.5;
+    let dl_r = (ro - 55.0).max(ro * 0.78);
+    let cx = bx + ro;
+    let cy = base_y + ro;
+    sheet.add_circle("PV_OUTLINE", cx, cy, ro);
+    sheet.add_circle("PV_CENTER", cx, cy, dl_r);
+    sheet.add_line("PV_CENTER", cx - ro - 80.0, cy, cx + ro + 80.0, cy);
+    sheet.add_line("PV_CENTER", cx, cy - ro - 80.0, cx, cy + ro + 80.0);
+
+    let pitch = tb.tube_pitch_mm.max(16.0);
+    let hole_r = (tb.tube_od_mm * 0.5).clamp(4.0, pitch * 0.42);
+    let row_dy = pitch * 0.866_025_4;
+    let max_rows = ((dl_r / row_dy).floor() as i32).min(12);
+    let mut drawn = 0_usize;
+    'holes: for ry_idx in -max_rows..=max_rows {
+        let y = (ry_idx as f64) * row_dy;
+        let x_off = if ry_idx.rem_euclid(2) != 0 { pitch * 0.5 } else { 0.0 };
+        let max_cols = ((dl_r / pitch).floor() as i32).min(12);
+        for rx_idx in -max_cols..=max_cols {
+            let x = (rx_idx as f64) * pitch + x_off;
+            if x.hypot(y) + hole_r <= dl_r {
+                sheet.add_circle("PV_HIDDEN", cx + x, cy + y, hole_r);
+                drawn += 1;
+                if drawn >= 96 {
+                    break 'holes;
+                }
+            }
+        }
+    }
+
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - ro - text_h * 1.8,
+        text_h * 0.82,
+        0.0,
+        TextAlign::Center,
+        format!("{} 管板布管下料 Φ{:.0}×δ{:.0}", tb.name, tb.outer_diameter_mm, tb.thickness_mm),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - ro - text_h * 3.4,
+        text_h * 0.72,
+        0.0,
+        TextAlign::Center,
+        format!(
+            "管孔Φ{:.0} 管距{:.0} 共{}孔 {}",
+            tb.tube_od_mm, tb.tube_pitch_mm, tb.hole_count, tb.material
+        ),
+    );
 }
 
 fn collect_course_openings(

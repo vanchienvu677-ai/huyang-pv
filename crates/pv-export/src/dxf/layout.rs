@@ -1,6 +1,7 @@
 //! GB/T 14689 图幅/比例自动选择与四大工程表格（标题栏、BOM、设计数据表、管口表、技术要求）排版
 
 use crate::dto::{ExportBomTable, ExportTechSummary};
+use crate::dxf::details::draw_standard_welding_details;
 use crate::dxf::projection::{
     AnchorBoltTemplateSpec, measure_primary_envelope, project_anchor_bolt_template_view,
     project_front_view, project_nozzle_orientation_view, project_unfold_plate_layout,
@@ -139,17 +140,25 @@ pub fn build_engineering_sheet(
         let (notes_x, notes_y) = if noz_bot_y - bom_top_y > 45.0 * scale {
             (tb_x, noz_bot_y - 8.0 * scale)
         } else {
-            (ix0 + draw_area_w * 0.46, iy0 + draw_area_h * 0.18)
+            (ix0 + draw_area_w * 0.46, iy0 + draw_area_h * 0.24)
         };
         draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
+        let _ = draw_standard_welding_details(
+            &mut sheet,
+            doc,
+            ix0 + draw_area_w * 0.46,
+            iy0 + 6.0 * scale,
+            scale,
+            text_h,
+        );
     } else {
         let front_cx = ix0 + draw_area_w * 0.44;
         let front_cy = iy0 + draw_area_h * 0.62;
         project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
 
         if options.include_nozzle_orientation_view {
-            let noz_cx = ix0 + draw_area_w * 0.25;
-            let noz_cy = iy0 + draw_area_h * 0.22;
+            let noz_cx = ix0 + draw_area_w * 0.22;
+            let noz_cy = iy0 + draw_area_h * 0.24;
             project_nozzle_orientation_view(
                 &mut sheet,
                 doc,
@@ -162,7 +171,7 @@ pub fn build_engineering_sheet(
 
         if let Some((skirt_od, br_od, bcd, bolt_cnt, bolt_size)) = skirt_bolt_info {
             let tpl_cx = ix0 + draw_area_w * 0.68;
-            let tpl_cy = iy0 + draw_area_h * 0.22;
+            let tpl_cy = iy0 + draw_area_h * 0.24;
             let max_tpl_r = (draw_area_w * 0.16).min(draw_area_h * 0.14);
             let spec = AnchorBoltTemplateSpec {
                 skirt_od_mm: skirt_od,
@@ -174,6 +183,15 @@ pub fn build_engineering_sheet(
             };
             project_anchor_bolt_template_view(&mut sheet, tpl_cx, tpl_cy, &spec, text_h);
         }
+
+        let _ = draw_standard_welding_details(
+            &mut sheet,
+            doc,
+            ix0 + draw_area_w * 0.44,
+            iy0 + 6.0 * scale,
+            scale,
+            text_h,
+        );
 
         let notes_x = if noz_bot_y - bom_top_y > 45.0 * scale {
             tb_x
@@ -573,10 +591,51 @@ fn draw_design_data_table(
         "焊接接头系数 / 腐蚀裕量".to_string(),
         format!("{:.2} / {:.1}mm", doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm),
     ));
+    let mut shell_mats: Vec<String> = Vec::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if !mc.material.trim().is_empty() && !shell_mats.contains(&mc.material) {
+                shell_mats.push(mc.material.clone());
+            }
+        }
+    }
+    if !shell_mats.is_empty() {
+        rows.push((
+            "主要受压元件材质".to_string(),
+            shell_mats.into_iter().take(3).collect::<Vec<_>>().join(" / "),
+        ));
+    }
     rows.push((
         "全容积 (m³)".to_string(),
         format!("{:.2}", scene.summary.total_internal_vol_m3),
     ));
+    rows.push((
+        "净重/操作/充水 (kg)".to_string(),
+        format!(
+            "{:.0} / {:.0} / {:.0}",
+            scene.summary.dry_weight_kg,
+            scene.summary.operating_weight_kg,
+            scene.summary.hydro_test_weight_kg
+        ),
+    ));
+    let ndt_desc = doc
+        .meta
+        .extra_params
+        .get("无损检测")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if doc.meta.design_pressure_a_mpa <= 0.0 {
+                "A/B:20%RT-III; C/D:100%MT-I".to_string()
+            } else if let Some(t) = tech
+                && !t.ndt_requirement.is_empty()
+            {
+                format!("A/B:{}; C/D:100%MT-I", t.ndt_requirement)
+            } else {
+                "A/B:20%RT-II; C/D:100%MT-I".to_string()
+            }
+        });
+    rows.push(("无损检测 (NDT)".to_string(), ndt_desc));
     if doc.meta.design_pressure_a_mpa <= 0.0 {
         rows.push(("试验要求".to_string(), "盛水试验（常压容器）".to_string()));
     } else if let Some(t) = tech
@@ -603,21 +662,32 @@ fn draw_design_data_table(
         ));
     }
 
-    let row_h = 7.0 * scale;
+    let row_h = if rows.len() > 12 { 5.8 * scale } else { 6.8 * scale };
     let total_h = row_h * (rows.len() as f64);
     let bot_y = top_y - total_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
-    let mid_x = x + w * 0.46;
+    let mid_x = x + w * 0.44;
     sheet.add_line("PV_TABLE", mid_x, bot_y, mid_x, top_y);
 
     for (i, (k, v)) in rows.iter().enumerate() {
         let ry = top_y - row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
-        sheet.add_text("PV_TEXT", x + 3.0 * scale, ry + 2.0 * scale, text_h * 0.8, 0.0, TextAlign::Left, k);
-        sheet.add_text("PV_TEXT", mid_x + 3.0 * scale, ry + 2.0 * scale, text_h * 0.8, 0.0, TextAlign::Left, v);
+        sheet.add_text("PV_TEXT", x + 2.5 * scale, ry + row_h * 0.28, text_h * 0.74, 0.0, TextAlign::Left, k);
+        sheet.add_text("PV_TEXT", mid_x + 2.5 * scale, ry + row_h * 0.28, text_h * 0.74, 0.0, TextAlign::Left, v);
     }
 
     bot_y
+}
+
+struct NozzleTableRow {
+    tag: String,
+    dn_mm: f64,
+    pn_str: String,
+    conn_std: &'static str,
+    face: &'static str,
+    purpose: String,
+    proj_mm: f64,
+    angle_deg: f64,
 }
 
 fn draw_nozzle_table(
@@ -629,7 +699,7 @@ fn draw_nozzle_table(
     scale: f64,
     text_h: f64,
 ) -> f64 {
-    let mut nozzles: Vec<(String, f64, Option<f64>, f64, f64)> = Vec::new();
+    let mut nozzles: Vec<NozzleTableRow> = Vec::new();
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             for att in &mc.attachments {
@@ -639,36 +709,85 @@ fn draw_nozzle_table(
                         pn_mpa,
                         projection_mm,
                         angle_deg,
+                        is_manhole,
                         ..
+                    } => {
+                        let (pn_str, conn_std, face) = if is_manhole {
+                            (
+                                if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
+                                "HG/T21515",
+                                "RF",
+                            )
+                        } else if pn_mpa > 0.0 {
+                            (format!("{pn_mpa:.1}"), "HG/T20592 WN", "RF")
+                        } else {
+                            ("常压".to_string(), "无焊法兰", "-")
+                        };
+                        let purpose = if is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
+                            dn_mm,
+                            pn_str,
+                            conn_std,
+                            face,
+                            purpose,
+                            proj_mm: projection_mm,
+                            angle_deg,
+                        });
                     }
-                    | AttachmentKind::Handhole {
-                        dn_mm,
-                        pn_mpa,
-                        projection_mm,
-                        angle_deg,
-                        ..
-                    }
-                    | AttachmentKind::LevelGauge {
-                        dn_mm,
-                        pn_mpa,
-                        projection_mm,
-                        angle_deg,
-                        ..
-                    }
-                    | AttachmentKind::DrainAndVentSet {
+                    AttachmentKind::Handhole {
                         dn_mm,
                         pn_mpa,
                         projection_mm,
                         angle_deg,
                         ..
                     } => {
-                        nozzles.push((
-                            att.name.clone(),
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
                             dn_mm,
-                            (pn_mpa > 0.0).then_some(pn_mpa),
-                            projection_mm,
+                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
+                            conn_std: "HG/T21528",
+                            face: "RF",
+                            purpose: "手孔".to_string(),
+                            proj_mm: projection_mm,
                             angle_deg,
-                        ));
+                        });
+                    }
+                    AttachmentKind::LevelGauge {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    } => {
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
+                            dn_mm,
+                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            conn_std: "HG/T20592",
+                            face: "RF",
+                            purpose: "液位计口".to_string(),
+                            proj_mm: projection_mm,
+                            angle_deg,
+                        });
+                    }
+                    AttachmentKind::DrainAndVentSet {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    } => {
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
+                            dn_mm,
+                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            conn_std: "HG/T20592 WN",
+                            face: "RF",
+                            purpose: "排净/放空".to_string(),
+                            proj_mm: projection_mm,
+                            angle_deg,
+                        });
                     }
                     AttachmentKind::SafetyReliefDevice {
                         dn_mm,
@@ -677,13 +796,20 @@ fn draw_nozzle_table(
                         angle_deg,
                         ..
                     } => {
-                        nozzles.push((
-                            att.name.clone(),
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
                             dn_mm,
-                            (set_pressure_mpa > 0.0).then_some(set_pressure_mpa),
-                            projection_mm,
+                            pn_str: if set_pressure_mpa > 0.0 {
+                                format!("{set_pressure_mpa:.1}")
+                            } else {
+                                "1.6".to_string()
+                            },
+                            conn_std: "HG/T20592 WN",
+                            face: "RF",
+                            purpose: "安全阀口".to_string(),
+                            proj_mm: projection_mm,
                             angle_deg,
-                        ));
+                        });
                     }
                     AttachmentKind::BreatherAndArrestor {
                         dn_mm,
@@ -691,7 +817,16 @@ fn draw_nozzle_table(
                         angle_deg,
                         ..
                     } => {
-                        nozzles.push((att.name.clone(), dn_mm, None, projection_mm, angle_deg));
+                        nozzles.push(NozzleTableRow {
+                            tag: att.name.clone(),
+                            dn_mm,
+                            pn_str: "常压".to_string(),
+                            conn_std: "SY/T0511",
+                            face: "FF",
+                            purpose: "呼吸阀/阻火".to_string(),
+                            proj_mm: projection_mm,
+                            angle_deg,
+                        });
                     }
                     _ => {}
                 }
@@ -701,14 +836,16 @@ fn draw_nozzle_table(
 
     let shown = nozzles.len().min(24);
     let omitted_noz = nozzles.len().saturating_sub(shown);
-    let row_h = if shown > 12 { 5.0 * scale } else { 6.5 * scale };
-    // 标题行「管口表」+ 列头行 + 数据行
-    let total_h = row_h * ((shown + 2) as f64);
+    let row_h = if shown > 12 { 4.8 * scale } else { 6.2 * scale };
+    // 标题行「管口表」+ 列头行 + 数据行 + 底部注记行
+    let total_h = row_h * ((shown + 3) as f64);
     let bot_y = top_y - total_h;
     let col_hdr_top = top_y - row_h;
+    let note_top = bot_y + row_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
     sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
     sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
+    sheet.add_line("PV_TABLE", x, note_top, x + w, note_top);
 
     let title = if omitted_noz > 0 {
         format!("管  口  表（其余 {omitted_noz} 项见配套管口清单）")
@@ -718,65 +855,76 @@ fn draw_nozzle_table(
     sheet.add_text(
         "PV_TEXT",
         x + w * 0.5,
-        col_hdr_top + 1.8 * scale,
-        text_h * 0.82,
+        col_hdr_top + row_h * 0.28,
+        text_h * 0.80,
         0.0,
         TextAlign::Center,
         title,
     );
 
-    // 5 列真实竖向分隔线：符号 | 公称直径 | 公称压力 | 外伸高度 | 方位角
-    let col_fracs: [f64; 5] = [0.22, 0.18, 0.20, 0.22, 0.18];
-    let mut col_x = [0.0_f64; 6];
+    // 8 列国标化工设备管口表：符号 | DN | PN | 连接标准 | 密封面 | 用途/名称 | 外伸 | 方位
+    let col_fracs: [f64; 8] = [0.14, 0.10, 0.09, 0.21, 0.08, 0.16, 0.11, 0.11];
+    let mut col_x = [0.0_f64; 9];
     col_x[0] = x;
-    for i in 0..5 {
+    for i in 0..8 {
         col_x[i + 1] = col_x[i] + w * col_fracs[i];
     }
-    for &cx in &col_x[1..5] {
-        sheet.add_line("PV_TABLE", cx, bot_y, cx, col_hdr_top);
+    for &cx in &col_x[1..8] {
+        sheet.add_line("PV_TABLE", cx, note_top, cx, col_hdr_top);
     }
 
-    let headers = ["符号", "公称直径", "PN(MPa)", "外伸(mm)", "方位角"];
+    let headers = ["符号", "DN", "PN", "连接标准", "密封面", "用途/名称", "外伸", "方位"];
     for (ci, hdr) in headers.iter().enumerate() {
         let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
         sheet.add_text(
             "PV_TEXT",
             cx,
-            col_hdr_top - row_h + 1.8 * scale,
-            text_h * 0.74,
+            col_hdr_top - row_h + row_h * 0.28,
+            text_h * 0.64,
             0.0,
             TextAlign::Center,
             *hdr,
         );
     }
 
-    for (i, (tag, dn, pn, proj, ang)) in nozzles.iter().take(shown).enumerate() {
+    for (i, n) in nozzles.iter().take(shown).enumerate() {
         let ry = col_hdr_top - row_h * ((i + 2) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
-        let pn_str = match pn {
-            Some(p) => format!("{p:.1}"),
-            None => "无焊法兰".to_string(),
-        };
+        let short_tag: String = n.tag.chars().take(8).collect();
+        let short_use: String = n.purpose.chars().take(6).collect();
         let vals = [
-            tag.clone(),
-            format!("DN{dn:.0}"),
-            pn_str,
-            format!("{proj:.0}"),
-            format!("{ang:.0}°"),
+            short_tag,
+            format!("{:.0}", n.dn_mm),
+            n.pn_str.clone(),
+            n.conn_std.to_string(),
+            n.face.to_string(),
+            short_use,
+            format!("{:.0}", n.proj_mm),
+            format!("{:.0}°", n.angle_deg),
         ];
         for (ci, val) in vals.iter().enumerate() {
             let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
             sheet.add_text(
                 "PV_TEXT",
                 cx,
-                ry + 1.8 * scale,
-                text_h * 0.74,
+                ry + row_h * 0.28,
+                text_h * 0.60,
                 0.0,
                 TextAlign::Center,
                 val,
             );
         }
     }
+
+    sheet.add_text(
+        "PV_TEXT",
+        x + 2.5 * scale,
+        bot_y + row_h * 0.28,
+        text_h * 0.58,
+        0.0,
+        TextAlign::Left,
+        "注: 管法兰默认按 HG/T20592-2009 执行，外伸高度自壳体中心线算起。",
+    );
 
     bot_y
 }
