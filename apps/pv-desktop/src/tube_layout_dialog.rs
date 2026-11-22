@@ -279,11 +279,11 @@ pub fn show_tube_layout_window(
                             ui.label("名称 / 材料:");
                             ui.horizontal(|ui| {
                                 ui.add(
-                                    egui::TextEdit::singleline(&mut state.name).desired_width(82.0),
+                                    egui::TextEdit::singleline(&mut state.name).desired_width(98.0),
                                 );
                                 ui.add(
                                     egui::TextEdit::singleline(&mut state.material)
-                                        .desired_width(60.0),
+                                        .desired_width(52.0),
                                 );
                             });
                             ui.end_row();

@@ -730,42 +730,69 @@ impl eframe::App for HuyangPvApp {
                 });
             });
 
-        // 3. 左侧：元件树面板（+ 加装配点、搜索计数、多级树与右键菜单，支持一键折叠）
+        // 3-5. 三栏手动布局。egui 0.37 Panel 存在上游尺寸收敛 bug：default_size 被无视、
+        //      面板对父级上报的占宽与自身内容宽度不一致（40 行最小复现 egui_panel_test 稳定触发，
+        //      PANEL-DEBUG 实测中央面板 [255..1411.6] 覆盖检查器 [1177..1479] 内容），
+        //      故左树 255 / 右检查器 305 / 中央自适应全部以显式矩形 new_child 分配，不走 Panel 状态机。
+        let avail = ui.available_rect_before_wrap();
+        let tree_w = if self.show_tree_panel { 255.0 } else { 0.0 };
+        let insp_w = if self.show_inspector_panel { 305.0 } else { 0.0 };
+        let tree_rect = egui::Rect::from_min_max(
+            avail.left_top(),
+            egui::pos2(avail.left() + tree_w, avail.bottom()),
+        );
+        let insp_rect = egui::Rect::from_min_max(
+            egui::pos2(avail.right() - insp_w, avail.top()),
+            avail.right_bottom(),
+        );
+        let central_rect = egui::Rect::from_min_max(
+            egui::pos2(avail.left() + tree_w, avail.top()),
+            egui::pos2(avail.right() - insp_w, avail.bottom()),
+        );
+
         if self.show_tree_panel {
-            egui::Panel::left("ghpv_tree_panel")
-                .resizable(true)
-                .default_size(255.0)
-                .size_range(190.0..=380.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_WHITE)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
-                )
-                .show(ui, |ui| {
-                    show_tree_panel(self, ui);
-                });
+            ui.painter().rect_filled(tree_rect, 0.0, theme::SURFACE_WHITE);
+            ui.painter().rect_stroke(
+                tree_rect,
+                0.0,
+                egui::Stroke::new(1.0, theme::BORDER_LIGHT),
+                egui::StrokeKind::Inside,
+            );
+            let mut tree_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("ghpv_tree_manual")
+                    .max_rect(tree_rect.shrink(1.0)),
+            );
+            show_tree_panel(self, &mut tree_ui);
         }
 
-        // 4. 右侧：模型数据与属性栏（头区颜色/透明度 + Property/Value + 内衬报价 + 报工 + 批注，支持一键折叠）
         if self.show_inspector_panel {
-            egui::Panel::right("ghpv_inspector_panel")
-                .resizable(true)
-                .default_size(305.0)
-                .size_range(240.0..=440.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_WHITE)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
-                )
-                .show(ui, |ui| {
-                    show_inspector_panel(self, ui);
-                });
+            ui.painter().rect_filled(insp_rect, 0.0, theme::SURFACE_WHITE);
+            ui.painter().rect_stroke(
+                insp_rect,
+                0.0,
+                egui::Stroke::new(1.0, theme::BORDER_LIGHT),
+                egui::StrokeKind::Inside,
+            );
+            let mut insp_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("ghpv_inspector_manual")
+                    .max_rect(insp_rect.shrink(1.0)),
+            );
+            show_inspector_panel(self, &mut insp_ui);
         }
 
         // 5. 中央主区：多文档标签栏 + 原生 wgpu 3D 视口
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::SURFACE_TOP))
-            .show(ui, |ui| {
+        ui.painter().rect_filled(central_rect, 0.0, theme::SURFACE_TOP);
+        let mut central_child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("ghpv_central_manual")
+                .max_rect(central_rect),
+        );
+        egui::Frame::new()
+            .fill(theme::SURFACE_TOP)
+            .show(&mut central_child, |ui| {
+                ui.expand_to_include_rect(central_rect);
                 // 5.1 多文档标签页条（1:1 复刻 GHPV V2.1 `未命名 1* | 球形储罐.ghpv | 3E-128.ghpv` 扁平化标签）
                 egui::Frame::new()
                     .fill(theme::SURFACE_SUBHEADER)

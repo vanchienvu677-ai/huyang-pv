@@ -10,7 +10,7 @@ pub mod diagrams;
 pub mod icons;
 pub mod theme;
 
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, Frame, Margin, Response, Sense, Stroke, Ui, Vec2};
 use icons::CadIcon;
 
 /// 在 Ribbon 分组内渲染一个高惠风格大图标竖排按钮（上 30×30 彩色矢量图标 + 下中文短标）
@@ -133,6 +133,11 @@ pub fn toolbar_icon_btn(
 }
 
 /// 标准 GHPV V2.1 Ribbon 分组容器（内容横向排布 + 底部淡灰分组名 + 右侧细竖分割线）
+///
+/// 关键约束：分组必须按**自身内容宽度**收缩，组名严格在按钮行宽度内居中。
+/// 若用 `with_layout(Layout::top_down, Align::Center)` 在整行可用宽度里居中组名，
+/// 组名会被推到 Ribbon 行尾、分组容器被撑成整行宽，后续分组会被挤出
+/// `ScrollArea` 视口且测不到溢出（既看不见也滚不到）——已实测复现并修复。
 pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -141,17 +146,34 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        add_contents(ui);
-                    });
-                    ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(title)
-                                .size(10.5)
-                                .color(theme::TEXT_MUTED),
-                        );
-                    });
+                    // 1) 先排版按钮区，并取其真实内容宽度（仅覆盖已放置控件的包围盒）
+                    let content_w = ui
+                        .horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            add_contents(ui);
+                            ui.min_rect()
+                        })
+                        .inner
+                        .width();
+                    // 2) 组名按「按钮行宽 ∪ 组名文本宽」居中，保证容器收缩到内容宽度
+                    let title_w = ui
+                        .painter()
+                        .layout_no_wrap(
+                            title.to_string(),
+                            egui::FontId::proportional(10.5),
+                            theme::TEXT_MUTED,
+                        )
+                        .size()
+                        .x;
+                    let (cap_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(content_w.max(title_w), 14.0), Sense::hover());
+                    ui.painter().text(
+                        cap_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        title,
+                        egui::FontId::proportional(10.5),
+                        theme::TEXT_MUTED,
+                    );
                 });
             });
 

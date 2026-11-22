@@ -575,25 +575,85 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: CadIcon, dimmed: bool) {
         // 三、输出与业务：工程蓝图 + 克制语义色
         // =====================================================================
         CadIcon::ExportDxf => {
-            let pts = vec![pos2(c.x, rect.top() + u * 0.14), pos2(rect.right() - u * 0.14, rect.bottom() - u * 0.14), pos2(rect.left() + u * 0.14, rect.bottom() - u * 0.14)];
-            painter.add(Shape::convex_polygon(pts, p.crimson, Stroke::new(1.1, p.teal_ink)));
+            // 纯矢量「2D 施工图」图框 + 工程尺寸标注线（高惠钢蓝/冰蓝系，零字体字形依赖）
+            let r = rect.shrink(u * 0.16);
+            painter.rect_filled(r, CornerRadius::same(2), p.paper);
+            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, p.steel), egui::StrokeKind::Inside);
+            // 投影轮廓：左圆 + 右矩形（象征筒体/封头 2D 投影）
+            painter.circle_stroke(pos2(c.x - u * 0.08, c.y - u * 0.05), u * 0.13, Stroke::new(1.0, p.teal));
+            painter.rect_stroke(
+                Rect::from_center_size(pos2(c.x + u * 0.13, c.y - u * 0.05), Vec2::new(u * 0.22, u * 0.24)),
+                CornerRadius::same(1),
+                Stroke::new(1.0, p.teal_ink),
+                egui::StrokeKind::Inside,
+            );
+            // 底部工程尺寸线 + 两端斜箭头
+            let dy = r.bottom() - u * 0.07;
+            let x0 = r.left() + u * 0.07;
+            let x1 = r.right() - u * 0.07;
+            painter.line_segment([pos2(x0, dy), pos2(x1, dy)], Stroke::new(1.0, p.steel));
+            painter.add(Shape::convex_polygon(
+                vec![pos2(x0, dy), pos2(x0 + u * 0.07, dy - u * 0.035), pos2(x0 + u * 0.07, dy + u * 0.035)],
+                p.steel,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![pos2(x1, dy), pos2(x1 - u * 0.07, dy - u * 0.035), pos2(x1 - u * 0.07, dy + u * 0.035)],
+                p.steel,
+                Stroke::NONE,
+            ));
         }
         CadIcon::BomExcel => {
-            let r = rect.shrink(u * 0.14);
-            painter.rect_filled(r, CornerRadius::same(2), p.green);
-            let k = r.width() * 0.26;
-            painter.line_segment([pos2(c.x - k, c.y - k), pos2(c.x + k, c.y + k)], Stroke::new(1.8, Color32::WHITE));
-            painter.line_segment([pos2(c.x + k, c.y - k), pos2(c.x - k, c.y + k)], Stroke::new(1.8, Color32::WHITE));
+            // 纯矢量「BOM 物料明细表」表格卡片（青蓝表头 + 行列网格线）
+            let r = rect.shrink(u * 0.16);
+            painter.rect_filled(r, CornerRadius::same(2), p.paper);
+            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, p.teal_ink), egui::StrokeKind::Inside);
+            let hdr = Rect::from_min_max(r.min, pos2(r.right(), r.top() + r.height() * 0.26));
+            painter.rect_filled(hdr, CornerRadius::same(1), p.teal);
+            for i in 1..=3 {
+                let y = hdr.bottom() + (r.height() - hdr.height()) * (i as f32 / 4.0);
+                painter.line_segment([pos2(r.left() + 2.0, y), pos2(r.right() - 2.0, y)], Stroke::new(1.0, p.teal_lo));
+            }
+            for f in [0.36_f32, 0.68] {
+                let x = r.left() + r.width() * f;
+                painter.line_segment([pos2(x, hdr.bottom()), pos2(x, r.bottom() - 2.0)], Stroke::new(1.0, p.teal_lo));
+            }
         }
         CadIcon::QuotePrice => {
-            let r = u * 0.39;
-            painter.circle_filled(c, r, p.amber);
-            painter.text(c, egui::Align2::CENTER_CENTER, "¥", egui::FontId::proportional(u * 0.58), Color32::WHITE);
+            // 纯矢量「报价」琥珀圆 + 矢量 ¥（Y 形 + 双横杠），零字体字形依赖
+            let rr = u * 0.39;
+            painter.circle_filled(c, rr, p.amber);
+            let s = Stroke::new((u * 0.055).clamp(1.1, 1.7), Color32::WHITE);
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - rr * 0.46, c.y - rr * 0.46),
+                    pos2(c.x, c.y - rr * 0.02),
+                    pos2(c.x + rr * 0.46, c.y - rr * 0.46),
+                ],
+                s,
+            ));
+            painter.line_segment([pos2(c.x, c.y - rr * 0.02), pos2(c.x, c.y + rr * 0.46)], s);
+            painter.line_segment([pos2(c.x - rr * 0.34, c.y + rr * 0.10), pos2(c.x + rr * 0.34, c.y + rr * 0.10)], s);
+            painter.line_segment([pos2(c.x - rr * 0.34, c.y + rr * 0.28), pos2(c.x + rr * 0.34, c.y + rr * 0.28)], s);
         }
         CadIcon::WorkshopMode => {
-            let r = rect.shrink(u * 0.14);
-            painter.rect_filled(r, CornerRadius::same(4), p.green);
-            painter.text(c, egui::Align2::CENTER_CENTER, "产", egui::FontId::proportional(u * 0.52), Color32::WHITE);
+            // 纯矢量「车间报工」报工牌（GHPV View 完工翠绿 + 矢量对勾 + 顶部报工夹）
+            let r = rect.shrink(u * 0.15);
+            painter.rect_filled(r, CornerRadius::same(3), p.green);
+            painter.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, p.teal_ink), egui::StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_center_size(pos2(c.x, r.top() + u * 0.02), Vec2::new(u * 0.24, u * 0.07)),
+                CornerRadius::same(1),
+                p.paper,
+            );
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - u * 0.17, c.y + u * 0.05),
+                    pos2(c.x - u * 0.03, c.y + u * 0.17),
+                    pos2(c.x + u * 0.19, c.y - u * 0.14),
+                ],
+                Stroke::new((u * 0.075).clamp(1.4, 2.0), Color32::WHITE),
+            ));
         }
         CadIcon::FeaMesh => {
             let r = rect.shrink(u * 0.15);
