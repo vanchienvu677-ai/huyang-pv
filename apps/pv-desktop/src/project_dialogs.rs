@@ -1592,7 +1592,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("二、打开本地项目文件 (.pvdoc)")
+                                    RichText::new("二、打开本地项目文件 (.pvdoc / .ghpv)")
                                         .size(12.5)
                                         .strong()
                                         .color(theme::ACCENT_DARK),
@@ -1613,7 +1613,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             });
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(format!("已发现 projects/ 与 output/ 下的 .pvdoc 文件（{} 个）：", scanned_files.len()))
+                                RichText::new(format!("已发现 projects/ 与 output/ 下的项目文件（{} 个，支持 .pvdoc 与 .ghpv）：", scanned_files.len()))
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -1622,7 +1622,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 .max_height(150.0)
                                 .show(ui, |ui| {
                                     if scanned_files.is_empty() {
-                                        ui.label(RichText::new("暂无已保存的 .pvdoc 文件，点击上方「保存文档」即可创建。").size(11.0).color(theme::TEXT_MUTED));
+                                        ui.label(RichText::new("暂无已保存的 .pvdoc 或 .ghpv 文件，点击上方「保存文档」即可创建。").size(11.0).color(theme::TEXT_MUTED));
                                     } else {
                                         for fpath in scanned_files.iter() {
                                             ui.horizontal(|ui| {
@@ -1847,14 +1847,16 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     }
 }
 
-/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 项目文件
+/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
     let mut found = Vec::new();
     for dir in ["projects", "output"] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("pvdoc") {
+                if let Some(ext) = path.extension().and_then(|e| e.to_str())
+                    && (ext.eq_ignore_ascii_case("pvdoc") || ext.eq_ignore_ascii_case("ghpv"))
+                {
                     found.push(path.to_string_lossy().to_string());
                 }
             }

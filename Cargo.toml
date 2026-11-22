@@ -65,6 +65,7 @@ schemars = "1.2"
 thiserror = "2.0"
 bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
 
 # L5 原生 GUI 与 GPU 渲染栈（仅允许 L5 引入）
 egui = "0.37"

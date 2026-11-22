@@ -3,5 +3,6 @@
 .DS_Store
 *.pvdoc.tmp
 output/
+projects/
 .video_agent/
 

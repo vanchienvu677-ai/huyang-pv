@@ -649,8 +649,8 @@ mod tests {
     }
 
     #[test]
-    fn flange_mawp_and_pipe_schedule_lookup_work() {
-        let p = lookup_pipe_schedule(100).expect("DN100 should exist");
+    fn flange_mawp_and_pipe_schedule_lookup_work() -> Result<(), &'static str> {
+        let p = lookup_pipe_schedule(100).ok_or("DN100 should exist")?;
         assert!((p.od_ia_mm - 114.3).abs() < 0.1);
         assert!((p.sch40_mm - 6.02).abs() < 0.1);
 
@@ -658,6 +658,7 @@ mod tests {
         let mawp300 = lookup_flange_mawp_20592(FlangeMatGroup::CarbonSteel3E0, 16, 300.0);
         assert!((mawp20 - 1.6).abs() < 1e-3);
         assert!(mawp300 < mawp20);
+        Ok(())
     }
 
     #[test]

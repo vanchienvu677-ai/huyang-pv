@@ -272,7 +272,6 @@ fn select_paper_and_scale(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn draw_title_block(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -621,7 +620,6 @@ fn draw_bom_column(
     base_y + total_h
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn draw_design_data_table(
     sheet: &mut DrawingSheet,

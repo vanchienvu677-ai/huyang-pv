@@ -6,11 +6,15 @@
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
 pub mod error;
+pub mod ghpv;
 pub mod pvdoc;
 pub mod repository;
 
 pub use error::StorageError;
-pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_pvdoc, save_pvdoc};
+pub use ghpv::{
+    is_ghpv_file, load_ghpv, load_ghpv_with_preview, parse_ghpv_archive, parse_ghpv_bytes,
+};
+pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_pvdoc};
 pub use repository::{
     StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog, WorkspaceStore,
 };
@@ -73,6 +77,38 @@ mod tests {
         assert!(store.load_project("../etc/passwd").is_err());
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn load_ghpv_real_attachment_succeeds() -> Result<(), StorageError> {
+        let attachment_path = "/Users/apple/.t3/userdata/attachments/414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv.ghpv";
+        if !std::path::Path::new(attachment_path).exists() {
+            return Ok(());
+        }
+
+        let (doc, preview) = load_ghpv_with_preview(attachment_path)?;
+        assert_eq!(doc.meta.equipment_tag, "414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv");
+        assert_eq!(doc.assemblies.len(), 1);
+        let ap = &doc.assemblies[0];
+        assert_eq!(ap.main_chain.len(), 17);
+
+        // 验证主构件
+        let c1 = &ap.main_chain[0];
+        assert_eq!(c1.name, "设备法兰1");
+        assert_eq!(c1.material, "16MnⅡ");
+
+        // 验证缩略图提取
+        assert!(preview.is_some());
+        if let Some(ref p) = preview {
+            assert!(!p.is_empty());
+            assert_eq!(&p[1..4], b"PNG");
+        }
+
+        // 验证通用加载器
+        let generic_doc = load_document(attachment_path)?;
+        assert_eq!(generic_doc.assemblies[0].main_chain.len(), 17);
+
         Ok(())
     }
 }

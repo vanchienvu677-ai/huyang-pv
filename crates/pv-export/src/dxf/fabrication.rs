@@ -1008,7 +1008,6 @@ fn collect_course_openings(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn draw_shell_unfold_course(
     sheet: &mut DrawingSheet,
     course: &ShellUnfoldCourse,

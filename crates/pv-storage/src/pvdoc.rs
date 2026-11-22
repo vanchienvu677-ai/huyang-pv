@@ -41,11 +41,15 @@ pub fn save_pvdoc(path: impl AsRef<Path>, doc: &PvDocument) -> Result<usize, Sto
     Ok(bytes.len())
 }
 
-/// 从磁盘加载并校验 `.pvdoc` 设备文档
+/// 从磁盘加载并校验 `.pvdoc` 或 `.ghpv` 设备文档（自动根据格式分发）
 pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
     let target = path.as_ref();
     if !target.exists() {
         return Err(StorageError::NotFound(target.display().to_string()));
+    }
+    // 若为高惠 .ghpv 归档格式，自动调用专用解析器
+    if crate::ghpv::is_ghpv_file(target) {
+        return crate::ghpv::load_ghpv(target);
     }
     let text = fs::read_to_string(target)
         .map_err(|e| StorageError::Io(format!("读取 .pvdoc 失败 {}: {e}", target.display())))?;
@@ -56,4 +60,9 @@ pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
     }
     doc.dirty = false;
     Ok(doc)
+}
+
+/// 通用设备文档加载器：支持 `.pvdoc` 与高惠 `.ghpv` 格式
+pub fn load_document(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
+    load_pvdoc(path)
 }
