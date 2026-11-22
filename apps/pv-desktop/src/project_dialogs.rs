@@ -1847,10 +1847,10 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     }
 }
 
-/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
+/// 扫描本地 `projects/`、`output/` 及 `../高惠资料/2.1模型参考` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
     let mut found = Vec::new();
-    for dir in ["projects", "output"] {
+    for dir in ["projects", "output", "../高惠资料/2.1模型参考"] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();

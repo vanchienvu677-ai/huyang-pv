@@ -334,7 +334,7 @@ mod tests {
         assert!(fab_dxf.contains("塔器裙座(件6)"));
         assert!(fab_dxf.contains("N2(烟气进口DN1800)"));
         assert!(fab_dxf.contains("基础环"));
-        assert!(fab_dxf.contains("抗风圈1"));
+        assert!(fab_dxf.contains("三头螺旋抗风板"));
 
         // 3. AutoCadUnicode 编码模式校验：全文件纯 ASCII 且含 \U+XXXX 中文转义
         let (uni_dxf, _) = export_dxf_to_string(
