@@ -17,9 +17,10 @@ pub use accessories::{
 };
 pub use catalog::StandardsCatalog;
 pub use component_tables::{
-    BRACKET_SUPPORT_STANDARDS, BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord,
-    MANHOLE_HANDHOLE_STANDARDS, ManholeHandholeRecord, REINFORCING_PAD_STANDARDS,
-    ReinforcingPadRecord, find_bracket_support, find_gasket_standard, find_manhole_handhole,
+    ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
+    BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS,
+    ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord,
+    find_asme_class_flange, find_bracket_support, find_gasket_standard, find_manhole_handhole,
     find_reinforcing_pad,
 };
 pub use flange::{

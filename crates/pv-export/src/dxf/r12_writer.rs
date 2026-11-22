@@ -84,15 +84,25 @@ pub fn write_r12_dxf(
     }
     pair(&mut out, 0, "ENDTAB");
 
-    // 2.3 STYLE 表（PV_CN 工程字体样式）
+    // 2.3 STYLE 表（PV_CN 国标大字体 + PV_HZTXT 机械工程字体样式，满足 SEC-02）
     pair(&mut out, 0, "TABLE");
     pair(&mut out, 2, "STYLE");
-    pair_int(&mut out, 70, 1);
+    pair_int(&mut out, 70, 2);
     pair(&mut out, 0, "STYLE");
     pair(&mut out, 2, "PV_CN");
     pair_int(&mut out, 70, 0);
     pair_f64(&mut out, 40, 0.0);
-    pair_f64(&mut out, 41, 0.7);
+    pair_f64(&mut out, 41, 0.75);
+    pair_f64(&mut out, 50, 0.0);
+    pair_int(&mut out, 71, 0);
+    pair_f64(&mut out, 42, 3.5);
+    pair(&mut out, 3, "txt.shx");
+    pair(&mut out, 4, "HZTXT.SHX");
+    pair(&mut out, 0, "STYLE");
+    pair(&mut out, 2, "PV_GB");
+    pair_int(&mut out, 70, 0);
+    pair_f64(&mut out, 40, 0.0);
+    pair_f64(&mut out, 41, 0.75);
     pair_f64(&mut out, 50, 0.0);
     pair_int(&mut out, 71, 0);
     pair_f64(&mut out, 42, 3.5);

@@ -248,10 +248,12 @@ fn project_assembly_front_view(
                 pts.push(to_xy(map_z(0.0), ro));
                 sheet.add_polyline("PV_OUTLINE", pts, false);
 
-                // 切线标记 TL 细线
-                let (tl0x, tl0y) = to_xy(map_z(sf), -ro - 30.0);
-                let (tl1x, tl1y) = to_xy(map_z(sf), ro + 30.0);
+                // SEC-07: 封头切线基准线 (T.L.) 显式点划线与文字标注
+                let (tl0x, tl0y) = to_xy(map_z(sf), -ro - 45.0);
+                let (tl1x, tl1y) = to_xy(map_z(sf), ro + 45.0);
                 sheet.add_line("PV_CENTER", tl0x, tl0y, tl1x, tl1y);
+                let (tlt_x, tlt_y) = to_xy(map_z(sf), ro + 55.0);
+                sheet.add_text("PV_TEXT", tlt_x, tlt_y, text_h * 0.72, 0.0, TextAlign::Left, "T.L.");
 
                 if has_lining {
                     let rl = (ri - doc.lining.thickness_mm).max(ri * 0.9);
@@ -565,6 +567,9 @@ fn project_assembly_front_view(
                                     let (p0x, p0y) = to_xy(z_noz - r_pipe * 1.55, r0);
                                     let (p1x, p1y) = to_xy(z_noz + r_pipe * 1.55, r0);
                                     sheet.add_line("PV_HATCH", p0x, p0y, p1x, p1y);
+                                    // SEC-16: 补强圈显式标注 M10×1 检漏信号孔
+                                    let (mx, my) = to_xy(z_noz + r_pipe * 1.65, r0 + sign * (text_h * 0.65));
+                                    sheet.add_text("PV_TEXT", mx, my, text_h * 0.58, 0.0, TextAlign::Left, "M10x1");
                                 }
                                 let (tx, ty) = to_xy(z_noz, r1 + sign * (text_h * 1.6));
                                 sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
@@ -1279,6 +1284,36 @@ pub fn project_nozzle_orientation_view(
     let r = shell_radius_mm.max(150.0);
     sheet.add_circle("PV_OUTLINE", cx, cy, r);
     sheet.add_circle("PV_HIDDEN", cx, cy, (r - 12.0).max(r * 0.92));
+
+    // SEC-18: 360° 管口方位分度刻度盘（每 10° 刻度线、每 30° 主刻度与角度标注）
+    let r_dial = r + text_h * 1.35;
+    sheet.add_circle("PV_CENTER", cx, cy, r_dial);
+    for deg_i in (0..360).step_by(10) {
+        let rad = (f64::from(deg_i)).to_radians();
+        let dx = rad.sin();
+        let dy = rad.cos();
+        let is_major = deg_i % 30 == 0;
+        let tick_len = if is_major { text_h * 0.65 } else { text_h * 0.35 };
+        sheet.add_line(
+            "PV_CENTER",
+            cx + dx * r_dial,
+            cy + dy * r_dial,
+            cx + dx * (r_dial + tick_len),
+            cy + dy * (r_dial + tick_len),
+        );
+        if is_major && deg_i % 90 != 0 {
+            let lbl_r = r_dial + text_h * 1.45;
+            sheet.add_text(
+                "PV_TEXT",
+                cx + dx * lbl_r,
+                cy + dy * lbl_r,
+                text_h * 0.62,
+                0.0,
+                TextAlign::Center,
+                format!("{deg_i}°"),
+            );
+        }
+    }
 
     // 0° / 90° / 180° / 270° 十字中心线
     let ext = r + text_h * 3.0;

@@ -426,8 +426,7 @@ pub fn find_bracket_support(
         .or_else(|| {
             BRACKET_SUPPORT_STANDARDS
                 .iter()
-                .filter(|r| r.support_type == typ)
-                .last()
+                .rfind(|r| r.support_type == typ)
         })
 }
 
@@ -556,28 +555,112 @@ pub fn find_gasket_standard(
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
 }
 
+// ============================================================================
+// 5. HG/T 20615-2009 / ASME B16.5 美标 Class 系列管法兰原表 (SEC-10)
+// ============================================================================
+
+/// HG/T 20615-2009 / ASME B16.5 美标管法兰（WN RF）规格记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AsmeClassFlangeRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 美标磅级（150 / 300 / 600 / 900 / 1500）
+    pub class_rating: u16,
+    /// 公称尺寸 NPS（英寸字符串，如 `2"` / `6"`）
+    pub nps_label: &'static str,
+    /// 对应公称通径 DN（mm）
+    pub dn_mm: u32,
+    /// 法兰外径 D（mm）
+    pub flange_od_mm: f64,
+    /// 螺栓孔中心圆直径 K（mm）
+    pub bcd_mm: f64,
+    /// 螺栓孔数量 n
+    pub bolt_count: u8,
+    /// 螺栓孔直径 L（mm）
+    pub bolt_hole_mm: f64,
+    /// 美标螺柱规格（UNC / UN8）
+    pub stud_spec: &'static str,
+    /// 法兰厚度 C（mm）
+    pub flange_thk_mm: f64,
+    /// 突面密封面外径 d（mm）
+    pub rf_od_mm: f64,
+    /// 参考单重（kg，WN 对焊）
+    pub mass_kg: f64,
+}
+
+/// HG/T 20615-2009 / ASME B16.5 美标 Class 150~1500 常用管法兰原表
+pub const ASME_CLASS_FLANGE_STANDARDS: &[AsmeClassFlangeRecord] = &[
+    // Class 150 (PN20)
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "1\"",  dn_mm: 25,  flange_od_mm: 110.0, bcd_mm: 79.4,  bolt_count: 4,  bolt_hole_mm: 16.0, stud_spec: "1/2\"-13UNC", flange_thk_mm: 14.3, rf_od_mm: 50.8,  mass_kg: 1.1 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "2\"",  dn_mm: 50,  flange_od_mm: 150.0, bcd_mm: 120.7, bolt_count: 4,  bolt_hole_mm: 19.0, stud_spec: "5/8\"-11UNC", flange_thk_mm: 19.1, rf_od_mm: 92.1,  mass_kg: 2.7 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "3\"",  dn_mm: 80,  flange_od_mm: 190.0, bcd_mm: 152.4, bolt_count: 4,  bolt_hole_mm: 19.0, stud_spec: "5/8\"-11UNC", flange_thk_mm: 23.9, rf_od_mm: 127.0, mass_kg: 5.2 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "4\"",  dn_mm: 100, flange_od_mm: 230.0, bcd_mm: 190.5, bolt_count: 8,  bolt_hole_mm: 19.0, stud_spec: "5/8\"-11UNC", flange_thk_mm: 23.9, rf_od_mm: 157.2, mass_kg: 7.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "6\"",  dn_mm: 150, flange_od_mm: 280.0, bcd_mm: 241.3, bolt_count: 8,  bolt_hole_mm: 22.0, stud_spec: "3/4\"-10UNC", flange_thk_mm: 25.4, rf_od_mm: 215.9, mass_kg: 11.8 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "8\"",  dn_mm: 200, flange_od_mm: 345.0, bcd_mm: 298.5, bolt_count: 8,  bolt_hole_mm: 22.0, stud_spec: "3/4\"-10UNC", flange_thk_mm: 28.6, rf_od_mm: 269.9, mass_kg: 19.2 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "10\"", dn_mm: 250, flange_od_mm: 405.0, bcd_mm: 362.0, bolt_count: 12, bolt_hole_mm: 25.5, stud_spec: "7/8\"-9UNC",  flange_thk_mm: 30.2, rf_od_mm: 323.8, mass_kg: 26.8 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "12\"", dn_mm: 300, flange_od_mm: 485.0, bcd_mm: 431.8, bolt_count: 12, bolt_hole_mm: 25.5, stud_spec: "7/8\"-9UNC",  flange_thk_mm: 31.8, rf_od_mm: 381.0, mass_kg: 40.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "16\"", dn_mm: 400, flange_od_mm: 595.0, bcd_mm: 539.8, bolt_count: 16, bolt_hole_mm: 28.5, stud_spec: "1\"-8UNC",    flange_thk_mm: 36.6, rf_od_mm: 469.9, mass_kg: 66.0 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "20\"", dn_mm: 500, flange_od_mm: 700.0, bcd_mm: 635.0, bolt_count: 20, bolt_hole_mm: 32.0, stud_spec: "1-1/8\"-8UN", flange_thk_mm: 42.9, rf_od_mm: 584.2, mass_kg: 102.0 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 150, nps_label: "24\"", dn_mm: 600, flange_od_mm: 815.0, bcd_mm: 749.3, bolt_count: 20, bolt_hole_mm: 35.0, stud_spec: "1-1/4\"-8UN", flange_thk_mm: 47.7, rf_od_mm: 692.2, mass_kg: 148.0 },
+    // Class 300 (PN50)
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "2\"",  dn_mm: 50,  flange_od_mm: 165.0, bcd_mm: 127.0, bolt_count: 8,  bolt_hole_mm: 19.0, stud_spec: "5/8\"-11UNC", flange_thk_mm: 22.3, rf_od_mm: 92.1,  mass_kg: 3.8 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "4\"",  dn_mm: 100, flange_od_mm: 255.0, bcd_mm: 200.0, bolt_count: 8,  bolt_hole_mm: 22.0, stud_spec: "3/4\"-10UNC", flange_thk_mm: 31.8, rf_od_mm: 157.2, mass_kg: 12.2 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "6\"",  dn_mm: 150, flange_od_mm: 320.0, bcd_mm: 269.9, bolt_count: 12, bolt_hole_mm: 22.0, stud_spec: "3/4\"-10UNC", flange_thk_mm: 36.6, rf_od_mm: 215.9, mass_kg: 21.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "8\"",  dn_mm: 200, flange_od_mm: 380.0, bcd_mm: 330.2, bolt_count: 12, bolt_hole_mm: 25.5, stud_spec: "7/8\"-9UNC",  flange_thk_mm: 41.3, rf_od_mm: 269.9, mass_kg: 33.4 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "12\"", dn_mm: 300, flange_od_mm: 520.0, bcd_mm: 450.8, bolt_count: 16, bolt_hole_mm: 32.0, stud_spec: "1-1/8\"-8UN", flange_thk_mm: 50.8, rf_od_mm: 381.0, mass_kg: 68.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 300, nps_label: "16\"", dn_mm: 400, flange_od_mm: 650.0, bcd_mm: 571.5, bolt_count: 20, bolt_hole_mm: 35.0, stud_spec: "1-1/4\"-8UN", flange_thk_mm: 57.2, rf_od_mm: 469.9, mass_kg: 118.0 },
+    // Class 600 (PN110)
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 600, nps_label: "2\"",  dn_mm: 50,  flange_od_mm: 165.0, bcd_mm: 127.0, bolt_count: 8,  bolt_hole_mm: 19.0, stud_spec: "5/8\"-11UNC", flange_thk_mm: 25.4, rf_od_mm: 92.1,  mass_kg: 5.1 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 600, nps_label: "4\"",  dn_mm: 100, flange_od_mm: 275.0, bcd_mm: 215.9, bolt_count: 8,  bolt_hole_mm: 25.5, stud_spec: "7/8\"-9UNC",  flange_thk_mm: 38.1, rf_od_mm: 157.2, mass_kg: 19.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 600, nps_label: "6\"",  dn_mm: 150, flange_od_mm: 355.0, bcd_mm: 292.1, bolt_count: 12, bolt_hole_mm: 28.5, stud_spec: "1\"-8UNC",    flange_thk_mm: 47.7, rf_od_mm: 215.9, mass_kg: 38.2 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 600, nps_label: "8\"",  dn_mm: 200, flange_od_mm: 420.0, bcd_mm: 349.2, bolt_count: 12, bolt_hole_mm: 32.0, stud_spec: "1-1/8\"-8UN", flange_thk_mm: 55.6, rf_od_mm: 269.9, mass_kg: 58.0 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 600, nps_label: "12\"", dn_mm: 300, flange_od_mm: 560.0, bcd_mm: 489.0, bolt_count: 20, bolt_hole_mm: 35.0, stud_spec: "1-1/4\"-8UN", flange_thk_mm: 66.7, rf_od_mm: 381.0, mass_kg: 112.0 },
+    // Class 900 / 1500
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 900,  nps_label: "4\"", dn_mm: 100, flange_od_mm: 290.0, bcd_mm: 235.0, bolt_count: 8,  bolt_hole_mm: 32.0, stud_spec: "1-1/8\"-8UN", flange_thk_mm: 44.5, rf_od_mm: 157.2, mass_kg: 26.5 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 900,  nps_label: "6\"", dn_mm: 150, flange_od_mm: 380.0, bcd_mm: 317.5, bolt_count: 12, bolt_hole_mm: 32.0, stud_spec: "1-1/8\"-8UN", flange_thk_mm: 55.6, rf_od_mm: 215.9, mass_kg: 53.0 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 1500, nps_label: "4\"", dn_mm: 100, flange_od_mm: 310.0, bcd_mm: 241.3, bolt_count: 8,  bolt_hole_mm: 35.0, stud_spec: "1-1/4\"-8UN", flange_thk_mm: 54.0, rf_od_mm: 157.2, mass_kg: 36.8 },
+    AsmeClassFlangeRecord { standard: "HG/T 20615-2009", class_rating: 1500, nps_label: "6\"", dn_mm: 150, flange_od_mm: 395.0, bcd_mm: 317.5, bolt_count: 12, bolt_hole_mm: 38.0, stud_spec: "1-3/8\"-8UN", flange_thk_mm: 82.6, rf_od_mm: 215.9, mass_kg: 82.0 },
+];
+
+/// 按美标磅级（150/300/600/900/1500）与公称通径 DN 查询 HG/T 20615 美标法兰原表
+#[must_use]
+pub fn find_asme_class_flange(
+    class_rating: u16,
+    dn_mm: u32,
+) -> Option<&'static AsmeClassFlangeRecord> {
+    ASME_CLASS_FLANGE_STANDARDS
+        .iter()
+        .filter(|r| r.class_rating == class_rating)
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn lookup_all_four_standard_tables() {
-        let mh = find_manhole_handhole(false, 450, 1.6).expect("manhole");
+    fn lookup_all_four_standard_tables() -> Result<(), &'static str> {
+        let mh = find_manhole_handhole(false, 450, 1.6).ok_or("manhole")?;
         assert_eq!(mh.dn_mm, 450);
         assert!(mh.pn_mpa >= 1.6);
 
-        let hh = find_manhole_handhole(true, 150, 1.6).expect("handhole");
+        let hh = find_manhole_handhole(true, 150, 1.6).ok_or("handhole")?;
         assert!(hh.is_handhole);
         assert_eq!(hh.dn_mm, 150);
 
-        let br = find_bracket_support("A", 45.0).expect("bracket");
+        let br = find_bracket_support("A", 45.0).ok_or("bracket")?;
         assert_eq!(br.size_no, 3);
         assert!(br.max_load_kn >= 45.0);
 
-        let pad = find_reinforcing_pad(150).expect("pad");
+        let pad = find_reinforcing_pad(150).ok_or("pad")?;
         assert_eq!(pad.pad_od_mm, 280.0);
 
-        let g = find_gasket_standard(150, true).expect("gasket");
+        let g = find_gasket_standard(150, true).ok_or("gasket")?;
         assert_eq!(g.outer_ring_od_mm, 218.0);
+
+        let asme = find_asme_class_flange(300, 150).ok_or("asme")?;
+        assert_eq!(asme.nps_label, "6\"");
+        assert_eq!(asme.bolt_count, 12);
+        Ok(())
     }
 }
