@@ -54,7 +54,7 @@ pub fn build_engineering_sheet(
     let tb_x = ix1 - tb_w;
     let tb_y = iy0;
     let lang = options.language;
-    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang);
+    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang, options);
 
     // 3. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
     let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h, lang);
@@ -214,6 +214,14 @@ pub fn build_engineering_sheet(
         project_unfold_plate_layout(&mut sheet, doc, scene, frame_w + 40.0 * scale, iy0, text_h);
     }
 
+    // 9. SEC-28 防伪水印（最后叠加，确保位于所有图元之上）
+    //    是否绘制完全由签署状态决定，无任何选项可关闭。
+    let gate = options
+        .sei_gate
+        .as_ref()
+        .map_or_else(crate::sei_gate::SeiComplianceGate::unsigned, Clone::clone);
+    crate::sei_gate::draw_sketch_watermark(&mut sheet, &gate, frame_w, frame_h, text_h * 3.2);
+
     Ok(sheet)
 }
 
@@ -284,6 +292,7 @@ fn draw_title_block(
     text_h: f64,
     title_h: f64,
     lang: DrawingLanguage,
+    options: &DxfExportOptions,
 ) {
     sheet.add_rect("PV_TABLE", x, y, w, h);
     // 右侧标题区水平分栏
@@ -292,33 +301,37 @@ fn draw_title_block(
     let split_x = x + 70.0 * scale;
     sheet.add_line("PV_TABLE", split_x, row1_y, x + w, row1_y);
     sheet.add_line("PV_TABLE", split_x, row2_y, x + w, row2_y);
-    // 左侧签字区与右侧标题区竖线 + 签字栏内部分栏线（GB/T 10609.1）
+    // 左侧签字区与右侧标题区竖线（GB/T 10609.1）；签字栏内部三栏分隔由 sei.rs 负责
     sheet.add_line("PV_TABLE", split_x, y, split_x, y + h);
-    let sign_lbl_x = x + 22.0 * scale;
-    let sign_date_x = x + 50.0 * scale;
-    sheet.add_line("PV_TABLE", sign_lbl_x, y, sign_lbl_x, y + h);
-    sheet.add_line("PV_TABLE", sign_date_x, y, sign_date_x, y + h);
 
-    // 4 行签字格水平分隔线与标签
-    let sign_row_h = h / 4.0;
-    let sign_labels = match lang {
-        DrawingLanguage::Chinese => ["审定", "审核", "校核", "设计"],
-        DrawingLanguage::English => ["APPR.", "REV.", "CHK.", "DSGN."],
-        DrawingLanguage::Bilingual => ["审定/APPR", "审核/REV", "校核/CHK", "设计/DSGN"],
-    };
-    for (idx, lbl) in sign_labels.iter().enumerate() {
-        let ry = y + (idx as f64) * sign_row_h;
-        if idx > 0 {
-            sheet.add_line("PV_TABLE", x, ry, split_x, ry);
-        }
+    // SEC-28：填入实际责任签署人（设计/校核/审核/审定），未签角色留空并标注（待签）
+    let signer = options.sei_gate.as_ref().map_or_else(
+        crate::sei_gate::SeiComplianceGate::unsigned,
+        Clone::clone,
+    );
+    crate::dxf::sei::draw_signature_column(
+        &mut *sheet,
+        &signer,
+        x,
+        y,
+        70.0 * scale,
+        h,
+        text_h,
+        lang,
+    );
+
+    // SEC-28：特种设备设计许可编号 + SHA-256 存证校验（位于签字区下方通栏）
+    let trace = signer.traceability_lines(lang);
+    let trace_h = text_h * 0.62;
+    for (i, line) in trace.iter().enumerate() {
         sheet.add_text(
             "PV_TEXT",
-            x + 11.0 * scale,
-            ry + sign_row_h * 0.30,
-            text_h * if lang == DrawingLanguage::Bilingual { 0.64 } else { 0.82 },
+            x + 3.0 * scale,
+            y + h + (i as f64 + 0.6) * trace_h,
+            trace_h,
             0.0,
-            TextAlign::Center,
-            *lbl,
+            TextAlign::Left,
+            line,
         );
     }
 
@@ -741,6 +754,67 @@ fn draw_design_data_table(
         && !t.pressure_test_desc.is_empty()
     {
         rows.push(("耐压试验".to_string(), t.pressure_test_desc.clone()));
+    }
+    // ---- 对标 VCAD 18 项 / 高惠 .ghpv contrast 表补齐的缺失项 ----
+    // 这些字段高惠 .ghpv 的 contrast 表中全部具备（已核实真实文件 223 键），
+    // 且 ghpv.rs 导入时已整体 dump 进 extra_params，故此处只需按高惠真实键名渲染，
+    // 无需改动 pv-model。键名与中文标签的映射即"高惠技术特性表字段对照表"。
+    const GAOHUI_TECH_KEYS: [(&str, &str); 8] = [
+        // (高惠 .ghpv contrast 键, 图面中文标签)
+        ("WorkingPressureA", "最高工作压力 (MPa)"),
+        ("WorkingTemperatureA", "工作温度 (℃)"),
+        ("LEAKAGETESTINGA", "气密性/泄漏试验"),
+        ("DesignExPressureA", "设计外压/负压 (MPa)"),
+        ("pwhtA", "焊后热处理 (PWHT)"),
+        ("mtpipenameA", "接管材料"),
+        ("mtgasketnameA", "垫片材料"),
+        ("PERMISSIONLEVEL", "特种设备设计许可级别"),
+    ];
+    for (key, label) in GAOHUI_TECH_KEYS {
+        if let Some(val) = doc.meta.extra_params.get(key)
+            && !val.trim().is_empty()
+        {
+            rows.push((label.to_string(), val.trim().to_string()));
+        }
+    }
+    // 高惠的四级签署链（dwgdesign/dwgckd/dwgdiscapp/dwgappr + dwgdate + dwgdescription）
+    // 与 SEC-28 门禁互为补充：此处呈报签署状态，便于图审前核对。
+    if let Some(desc) = doc
+        .meta
+        .extra_params
+        .get("dwgdescription")
+        .filter(|s| !s.trim().is_empty())
+    {
+        let signers = [
+            ("dwgdesign", "设计"),
+            ("dwgckd", "校核"),
+            ("dwgdiscapp", "审定"),
+            ("dwgappr", "批准"),
+        ]
+        .iter()
+        .filter_map(|(k, lbl)| {
+            doc.meta
+                .extra_params
+                .get(*k)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!("{lbl}:{}", s.trim()))
+        })
+        .collect::<Vec<_>>();
+        let date = doc
+            .meta
+            .extra_params
+            .get("dwgdate")
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!(" 日期:{}", s.trim()))
+            .unwrap_or_default();
+        rows.push((
+            "图签状态".to_string(),
+            if signers.is_empty() {
+                format!("{}{}", desc.trim(), date)
+            } else {
+                format!("{} | {}{}", desc.trim(), signers.join(" / "), date)
+            },
+        ));
     }
     for key in ["基本风压Po(Pa)", "抗震设防烈度", "保温层厚度(mm)"] {
         if let Some(val) = doc.meta.extra_params.get(key)

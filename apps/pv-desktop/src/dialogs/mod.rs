@@ -13,6 +13,7 @@ use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::{
     BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, StrengthEstimator,
+    nozzle_schedule::{NozzleScheduleRow, extract_nozzle_schedule},
     WizardEquipmentType,
 };
 use pv_geom::formulas;
@@ -340,6 +341,13 @@ pub enum ActiveDialog {
         rows: Vec<BatchNozzleSpec>,
         csv_paste: String,
         csv_file_path: String,
+    },
+    /// SEC-21：既有管口表双向驱动弹窗（从模型提取 → 编辑 → 回写，按位号匹配）
+    NozzleScheduleEditor {
+        /// 从当前文档提取的管口表行（可编辑）
+        rows: Vec<NozzleScheduleRow>,
+        /// 上次回写的结果摘要（供用户确认）
+        last_outcome: String,
     },
     /// 1:1 复刻高惠手册第 7 页 `Dlg_Config` 视口背景设置弹窗
     ViewportConfig(BackgroundConfig),

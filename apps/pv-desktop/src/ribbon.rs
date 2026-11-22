@@ -668,6 +668,17 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
         }
+        // SEC-21：管口表双向驱动（提取 → 编辑 → 回写并驱动图纸）
+        if ribbon_large_btn(ui, CadIcon::NozzleText, "管口表联动", false, None).clicked() {
+            let dlg = app
+                .engine
+                .current()
+                .map(|tab| ActiveDialog::new_nozzle_schedule_editor(&tab.doc))
+                .unwrap_or_else(|| {
+                    ActiveDialog::new_nozzle_schedule_editor(&pv_model::presets::empty_document(0))
+                });
+            app.open_new_dialog(dlg);
+        }
     });
     ribbon_group(ui, "支座与加强", |ui| {
         if ribbon_large_btn(ui, CadIcon::Saddle, "卧式鞍座", false, None).clicked() {
@@ -1105,6 +1116,27 @@ fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             app.engine.dispatch(EngineCommand::ExportFeaInp {
                 path: format!("output/{tag}_midsurface.inp"),
                 options: pv_engine::FeaExportOptions::default(),
+            });
+        }
+        // SEC-27：SW6-2011 力学计算数据桥（JSON 中转导出 + 计算书核对）
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "SW6数据桥", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportSw6Transfer {
+                path: format!("output/{tag}_sw6_transfer.json"),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::Settings, "SW6核对单", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::CrossCheckSw6 {
+                sw6_json_path: format!("output/{tag}_sw6_calc_result.json"),
             });
         }
         if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {

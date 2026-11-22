@@ -52,7 +52,7 @@ pub struct DxfLayerDef {
     pub linetype: &'static str,
 }
 
-/// 13 个压力容器标准工程图层（严格对齐设计文档 2.2.3）
+/// 13 个压力容器标准工程图层 + 1 个 SEC-28 防伪水印层（严格对齐设计文档 2.2.3）
 pub const STANDARD_LAYERS: &[DxfLayerDef] = &[
     DxfLayerDef {
         name: "0",
@@ -116,6 +116,11 @@ pub const STANDARD_LAYERS: &[DxfLayerDef] = &[
     },
     DxfLayerDef {
         name: "PV_DEFPOINTS",
+        aci_color: 8,
+        linetype: "CONTINUOUS",
+    },
+    DxfLayerDef {
+        name: "PV_WATERMARK",
         aci_color: 8,
         linetype: "CONTINUOUS",
     },

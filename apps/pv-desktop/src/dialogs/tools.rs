@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// SEC-21 管口表编辑器：编辑 `Option<f64>` 单元格。
+///
+/// `None`（未指定）以 `—` 占位显示，点击后落入 `Some(默认值)` 再编辑，
+/// 避免把"未指定"误显示为 0 而导致用户以为该字段真的是 0。
+fn drag_opt(ui: &mut egui::Ui, cell: &mut Option<f64>, speed: f64, range: std::ops::RangeInclusive<f64>) {
+    if let Some(v) = cell.as_mut() {
+        ui.add(egui::DragValue::new(v).speed(speed).range(range.clone()));
+    } else {
+        let mut placeholder = *range.start();
+        if ui
+            .add(
+                egui::DragValue::new(&mut placeholder)
+                    .speed(speed)
+                    .range(range)
+                    .custom_formatter(|_, _| "—".to_owned()),
+            )
+            .changed()
+        {
+            *cell = Some(placeholder);
+        }
+    }
+}
+
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_tool_dialog(
     dlg: &mut ActiveDialog,
@@ -296,6 +319,121 @@ pub(super) fn try_show_tool_dialog(
                                 close_clicked = true;
                             }
                         });
+                    });
+                });
+        }
+        ActiveDialog::NozzleScheduleEditor { rows, last_outcome } => {
+            // SEC-21：管口表 ↔ 模型双向驱动。
+            // 行数据直接来自 extract_nozzle_schedule，编辑后经
+            // EngineCommand::ApplyNozzleSchedule 按位号回写（单事务撤销）。
+            egui::Window::new("管口表双向驱动（SEC-21：模型 ↔ 图表联动）")
+                .open(&mut keep_open)
+                .resizable(true)
+                .default_size([880.0, 520.0])
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "下表由当前工程模型实时提取。修改任一单元格后点击「回写并驱动图纸」，"
+                            .to_owned()
+                            + "系统将按位号匹配既有管口并一次性更新模型、3D 场景与工程图（可撤销）。",
+                        )
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.add_space(4.0);
+
+                    if rows.is_empty() {
+                        ui.label(
+                            RichText::new("当前文档没有任何管口/人孔。请先在「批量管口」中挂载。")
+                                .color(theme::ACCENT_DARK),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                            Grid::new("nozzle_schedule_editor_grid")
+                                .num_columns(10)
+                                .spacing([8.0, 4.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("位号").strong());
+                                    ui.label(RichText::new("DN").strong());
+                                    ui.label(RichText::new("PN").strong());
+                                    ui.label(RichText::new("外伸H").strong());
+                                    ui.label(RichText::new("壁厚").strong());
+                                    ui.label(RichText::new("轴向距").strong());
+                                    ui.label(RichText::new("方位角").strong());
+                                    ui.label(RichText::new("补强").strong());
+                                    ui.label(RichText::new("人孔").strong());
+                                    ui.label(RichText::new("材料").strong());
+                                    ui.end_row();
+
+                                    for (i, r) in rows.iter_mut().enumerate() {
+                                        let tag = r.tag.clone().unwrap_or_default();
+                                        ui.label(RichText::new(&tag).strong());
+                                        drag_opt(ui, &mut r.dn_mm, 10.0, 0.0..=6000.0);
+                                        drag_opt(ui, &mut r.pn_mpa, 0.1, 0.0..=42.0);
+                                        drag_opt(ui, &mut r.projection_mm, 10.0, 0.0..=12000.0);
+                                        drag_opt(ui, &mut r.wall_thickness_mm, 0.5, 1.0..=300.0);
+                                        drag_opt(ui, &mut r.axial_offset_mm, 20.0, 0.0..=60000.0);
+                                        drag_opt(ui, &mut r.angle_deg, 5.0, 0.0..=360.0);
+                                        let mut rp = r.has_repad.unwrap_or(false);
+                                        if ui.checkbox(&mut rp, "").changed() {
+                                            r.has_repad = Some(rp);
+                                        }
+                                        let mut mh = r.is_manhole.unwrap_or(false);
+                                        if ui.checkbox(&mut mh, "").changed() {
+                                            r.is_manhole = Some(mh);
+                                        }
+                                        let mat = r.material.get_or_insert_with(String::new);
+                                        ui.add(
+                                            egui::TextEdit::singleline(mat).desired_width(72.0),
+                                        );
+                                        ui.end_row();
+                                        let _ = i;
+                                    }
+                                });
+                        });
+                    }
+
+                    if !last_outcome.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(last_outcome.as_str())
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("重新提取").clicked() {
+                            if let Some(tab) = app.engine.current() {
+                                *rows = extract_nozzle_schedule(&tab.doc);
+                                *last_outcome = format!("已从模型重新提取 {} 个管口", rows.len());
+                            }
+                        }
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("取消").clicked() {
+                                    close_clicked = true;
+                                }
+                                let btn = egui::Button::new(
+                                    RichText::new(format!("回写并驱动图纸 ({}个)", rows.len()))
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE);
+                                if ui.add(btn).clicked() {
+                                    submit_cmd = Some(EngineCommand::ApplyNozzleSchedule {
+                                        rows: rows.clone(),
+                                    });
+                                    // 回写后从模型重新提取，让用户立刻看到驱动结果
+                                    if let Some(tab) = app.engine.current() {
+                                        *rows = extract_nozzle_schedule(&tab.doc);
+                                    }
+                                    *last_outcome = app.engine.status_message.clone();
+                                }
+                            },
+                        );
                     });
                 });
         }

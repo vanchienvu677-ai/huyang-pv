@@ -11,6 +11,8 @@ pub mod error;
 pub mod fea;
 pub mod html_viewer;
 pub mod pdms;
+pub mod sei_gate;
+pub mod sha256;
 pub mod step;
 
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};

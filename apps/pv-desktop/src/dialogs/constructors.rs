@@ -592,6 +592,15 @@ impl ActiveDialog {
         }
     }
 
+    /// SEC-21：从当前文档提取管口表，打开双向驱动编辑弹窗
+    #[must_use]
+    pub fn new_nozzle_schedule_editor(doc: &pv_model::PvDocument) -> Self {
+        Self::NozzleScheduleEditor {
+            rows: extract_nozzle_schedule(doc),
+            last_outcome: String::new(),
+        }
+    }
+
     /// 按文档「设备主材预设」自动初始化新建弹窗默认材料（借鉴 VCAD `mainmt`，编辑已有构件时不覆盖）
     pub fn apply_material_preset(&mut self, preset: &pv_model::MaterialPreset) {
         match self {

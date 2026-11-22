@@ -590,6 +590,47 @@ impl DocumentValidator {
             }
         }
 
+        // GB/T 150.4：相邻筒节纵向焊缝错开距离校核（≥ max(3δ, 100mm)）
+        // 采用高惠路线：不要求模型存储纵缝角，而是自动推荐合规排版并校验推荐结果。
+        for ap in &doc.assemblies {
+            let courses = crate::seam_layout::collect_shell_courses_in(ap);
+            if courses.len() < 2 {
+                continue;
+            }
+            let rec = crate::seam_layout::recommend_longitudinal_seam_layout(&courses);
+            if !rec.all_compliant {
+                // 推荐算法自身不达标属于内部缺陷，直接报 Error
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Error,
+                    component_tag: ap.name.clone(),
+                    title: "[DRC-5] 筒节纵焊缝自动排版未满足 GB/T 150.4".to_string(),
+                    message: format!(
+                        "自动排版策略「{}」仍存在不合规相邻对，请人工介入指定纵缝方位",
+                        rec.strategy.label_zh()
+                    ),
+                });
+                continue;
+            }
+            // 以 Info 级呈报排版结果，供出图时标注排版依据
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Info,
+                component_tag: ap.name.clone(),
+                title: "[DRC-5] 筒节纵焊缝排版已按 GB/T 150.4 推荐".to_string(),
+                message: format!(
+                    "依据 GB/T 150.4（相邻筒节纵缝错开 ≥ max(3δ, 100mm)）：{}，共 {} 节，相邻纵缝错开弧长 {:.0}~{:.0}mm。推荐方位角：{}",
+                    rec.strategy.label_zh(),
+                    courses.len(),
+                    rec.adjacent_stagger_mm.iter().copied().fold(f64::INFINITY, f64::min),
+                    rec.adjacent_stagger_mm.iter().copied().fold(0.0_f64, f64::max),
+                    rec.angles_deg
+                        .iter()
+                        .map(|a| format!("{a:.0}°"))
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                ),
+            });
+        }
+
         issues
     }
 }
@@ -1164,5 +1205,60 @@ mod tests {
                 .any(|i| i.title.contains("[SEC-25]") && i.component_tag.contains("NC_OVERSIZE")),
             "锥壳局部小端超径开孔应触发 SEC-25：{cone_issues:?}"
         );
+    }
+
+    /// GB/T 150.4 DRC-5：筒节纵焊缝排版必须在多筒节预置上给出合规推荐，
+    /// 且 Info 级告警应包含排版依据与方位角序列。
+    ///
+    /// 单筒节设备无相邻对，正确行为是**不产生** DRC-5 记录——一并断言。
+    #[test]
+    fn drc5_seam_layout_recommendation_is_reported() {
+        // 单筒节：不得呈报（无相邻对需要错开）
+        let single = DocumentValidator::validate(&presets::preset_v1101_vertical_ptfe_tank());
+        assert!(
+            !single.iter().any(|i| i.title.contains("[DRC-5]")),
+            "单筒节设备不应呈报纵焊缝排版"
+        );
+
+        // 多筒节：必须呈报且合规
+        let multi = DocumentValidator::validate(&presets::preset_3e_128_kettle_exchanger());
+        let seam: Vec<_> = multi
+            .iter()
+            .filter(|i| i.title.contains("[DRC-5]"))
+            .collect();
+        assert!(!seam.is_empty(), "多筒节设备应呈报纵焊缝排版");
+        assert!(
+            !seam.iter().any(|i| i.severity == IssueSeverity::Error),
+            "自动排版不应失败"
+        );
+        let info = seam.iter().find(|i| i.severity == IssueSeverity::Info);
+        assert!(info.is_some(), "应有 Info 级排版呈报");
+        if let Some(info) = info {
+            assert!(info.message.contains("GB/T 150.4"), "应引用规范");
+            assert!(info.message.contains("方位角"), "应给出方位角序列");
+            assert!(info.message.contains("均匀分布"), "5 筒节应走均匀分布策略");
+        }
+    }
+
+    /// DRC-5：厚壁多筒节必须仍满足 3δ 主导的错开要求。
+    #[test]
+    fn drc5_thick_wall_multi_course_still_compliant() {
+        use crate::seam_layout::{
+            ShellCourseSeamInput, recommend_longitudinal_seam_layout,
+        };
+        let courses: Vec<_> = (0..6)
+            .map(|i| ShellCourseSeamInput {
+                name: format!("筒体{}", i + 1),
+                inner_diameter_mm: 900.0,
+                thickness_mm: 40.0, // 3δ = 120mm 主导
+                length_mm: 1800.0,
+                seam_angle_deg: 0.0,
+            })
+            .collect();
+        let rec = recommend_longitudinal_seam_layout(&courses);
+        assert!(rec.all_compliant, "6 节 δ=40 应合规");
+        for &gap in &rec.adjacent_stagger_mm {
+            assert!(gap >= 120.0, "弧长 {gap} 应 ≥3δ=120mm");
+        }
     }
 }

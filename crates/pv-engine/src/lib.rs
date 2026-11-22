@@ -5,6 +5,8 @@
 
 #![allow(clippy::collapsible_if)]
 
+pub mod nozzle_schedule;
+
 pub use pv_calc::{
     ComponentStrengthCheck, FlangeMatGroup, InsulationPaintEstimate, IssueSeverity,
     MaterialPropertyQueryResult, MediumHazardGroup, MediumPhase, NozzleReinforcementCheck,
@@ -544,6 +546,16 @@ pub enum EngineCommand {
         /// 抽中面网格划分配置
         options: FeaExportOptions,
     },
+    /// SEC-27：导出 SW6-2011 结构化数据中转文件（JSON）
+    ExportSw6Transfer {
+        /// 目标输出文件路径（如 `output/V-1101_sw6_transfer.json`）
+        path: String,
+    },
+    /// SEC-27：读入 SW6-2011 计算书输出（JSON）并与自研强度报告逐字段核对
+    CrossCheckSw6 {
+        /// SW6 计算书 JSON 文件路径
+        sw6_json_path: String,
+    },
     /// 导出 AVEVA PDMS / E3D 设备与管口配管提资宏脚本（`.mac`）
     ExportPdmsMacro {
         /// 目标输出文件路径（如 `output/3E-128.mac`）
@@ -650,6 +662,11 @@ pub enum EngineCommand {
         parent_main_id: NodeId,
         /// 批量管口规格列表
         nozzles: Vec<BatchNozzleSpec>,
+    },
+    /// SEC-21：将编辑后的管口表反向驱动回工程模型（按位号匹配，单事务撤销）
+    ApplyNozzleSchedule {
+        /// 编辑后的管口表行
+        rows: Vec<nozzle_schedule::NozzleScheduleRow>,
     },
     /// 向导式一键生成完整设备新标签页（对齐高惠 4.6 节立/卧/塔/换热器向导）
     GenerateFromWizard {
@@ -804,6 +821,15 @@ impl DocumentTab {
     #[must_use]
     pub fn validate_engineering_gates(&self) -> Vec<ValidationIssue> {
         DocumentValidator::validate(&self.doc)
+    }
+
+    /// SEC-27：生成当前文档的 GB/T 150 逐件强度校核报告（SW6 比对的自研侧基准）
+    ///
+    /// 介质组按第二组常规介质、不做全负压外压校核——与导出技术特性表的既有口径一致，
+    /// 确保 CAD 侧数值和 SW6 比对时不会因口径漂移产生假阳性。
+    #[must_use]
+    pub fn build_strength_report(&self) -> StrengthCalcReport {
+        StrengthReportEngine::evaluate(&self.doc, MediumHazardGroup::Group2General, false)
     }
 
     /// 执行当前文档的 TSG 21-2016 法定合规划类
@@ -1196,6 +1222,8 @@ pub struct PvEngine {
     pub copied_visual: Option<PartVisual>,
     /// 最近状态提示文案
     pub status_message: String,
+    /// SEC-27：最近一次 SW6-2011 计算书核对单（供图样附件与特检院提资复用）
+    pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 新建未命名文档自增计数
     untitled_counter: usize,
 }
@@ -1223,6 +1251,7 @@ impl PvEngine {
             status_message:
                 "就绪：左键旋转 | 右键缩放 | 中键/Shift+左键平移 | 滚轮缩放 | 按 S 呼出命令面板"
                     .to_string(),
+            last_sw6_sheet: None,
             untitled_counter: 1,
         }
     }
@@ -2360,6 +2389,65 @@ impl PvEngine {
                     res.hopper_half_angle_deg,
                 );
             }
+            EngineCommand::ExportSw6Transfer { path } => {
+                if let Some(tab) = self.current() {
+                    let report = tab.build_strength_report();
+                    let transfer = pv_calc::sw6_bridge::export_sw6_transfer(&tab.doc, &report);
+                    match transfer.to_json() {
+                        Ok(json) => match std::fs::write(&path, json.as_bytes()) {
+                            Ok(()) => {
+                                self.status_message = format!(
+                                    "已导出 SW6-2011 中转文件至 {path}（{} 个受压构件 / {} 个开孔）",
+                                    transfer.components.len(),
+                                    transfer.nozzles.len()
+                                );
+                            }
+                            Err(e) => {
+                                self.status_message = format!("写入 {path} 失败：{e}");
+                            }
+                        },
+                        Err(e) => {
+                            self.status_message = format!("SW6 中转文件序列化失败：{e}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::CrossCheckSw6 { sw6_json_path } => {
+                if let Some(tab) = self.current() {
+                    match std::fs::read_to_string(sw6_json_path.trim()) {
+                        Ok(json) => {
+                            let report = tab.build_strength_report();
+                            match pv_calc::sw6_bridge::cross_check_from_json(&report, &json) {
+                                Ok(sheet) => {
+                                    let verdict = if sheet.all_aligned {
+                                        "全部对齐，可通过特检院图审"
+                                    } else {
+                                        "存在不一致项，禁止签发图纸"
+                                    };
+                                    let bad = sheet.rows.iter().filter(|r| !r.aligned).count();
+                                    self.status_message = format!(
+                                        "SW6 核对单：{}（{} 行 / 不一致 {} 项 / CAD缺构件 {} / SW6缺构件 {}）",
+                                        verdict,
+                                        sheet.rows.len(),
+                                        bad,
+                                        sheet.missing_in_sw6.len(),
+                                        sheet.missing_in_cad.len()
+                                    );
+                                    self.last_sw6_sheet = Some(sheet);
+                                }
+                                Err(e) => {
+                                    self.status_message =
+                                        format!("SW6 计算书核对失败：{e}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            self.status_message =
+                                format!("读取 {sw6_json_path} 失败：{e}");
+                        }
+                    }
+                }
+            }
             EngineCommand::ExportFeaInp { path, options } => {
                 if let Some(tab) = self.current() {
                     match export_fea_inp_to_file(&path, &tab.doc, &options) {
@@ -2799,6 +2887,38 @@ impl PvEngine {
                         self.status_message = format!("已一次性批量挂载 {count} 个工艺管口并完成干涉检查");
                     } else {
                         self.status_message = "请先选中一个主构件后再批量导入管口".to_string();
+                    }
+                }
+            }
+            EngineCommand::ApplyNozzleSchedule { rows } => {
+                if let Some(tab) = self.current_mut() {
+                    if rows.is_empty() {
+                        self.status_message = "管口表为空，未执行回写".to_string();
+                    } else {
+                        // 先在克隆上试算：确认无拒绝/无未匹配且确有变更后，
+                        // 才对真文档应用并推撤销栈。
+                        // （push_undo 快照的是调用时的文档，若先改后推，撤销将退化为空操作）
+                        let mut probe = tab.doc.clone();
+                        let outcome =
+                            nozzle_schedule::apply_nozzle_schedule(&mut probe, &rows);
+                        if !outcome.rejected.is_empty() || !outcome.unmatched.is_empty() {
+                            // 真文档未被触碰，不推撤销栈
+                            self.status_message = outcome.summary();
+                        } else if outcome.updated.is_empty() {
+                            self.status_message =
+                                "管口表回写完成：所有指定参数与模型一致，无变更".to_string();
+                        } else {
+                            tab.push_undo();
+                            let applied =
+                                nozzle_schedule::apply_nozzle_schedule(&mut tab.doc, &rows);
+                            debug_assert_eq!(
+                                applied.updated,
+                                outcome.updated,
+                                "试算与实盘结果必须一致"
+                            );
+                            tab.rebuild_scene();
+                            self.status_message = applied.summary();
+                        }
                     }
                 }
             }
@@ -3441,5 +3561,192 @@ mod tests {
         assert!(rows[1].is_manhole);
         assert!(rows[1].has_repad);
         assert_eq!(rows[1].material, "20#");
+    }
+
+    /// SEC-21 端到端：经 EngineCommand 回写管口表，验证
+    /// ① 模型被真正驱动；② 撤销/重做语义正确（push_undo 快照时序无错）；
+    /// ③ 被拒绝的批次不得推入撤销栈、不得改动模型。
+    #[test]
+    fn sec21_apply_nozzle_schedule_via_engine_command_and_undo() -> Result<(), &'static str> {
+        use crate::nozzle_schedule::{NozzleScheduleRow, extract_nozzle_schedule};
+
+        let mut engine = PvEngine::default();
+        engine.dispatch(EngineCommand::GenerateFromWizard {
+            spec: EquipmentWizardSpec::default(),
+        });
+
+        // 向导默认设备可能无管口，先确保至少挂载一个
+        let has_nozzle = engine
+            .current()
+            .map(|t| !extract_nozzle_schedule(&t.doc).is_empty())
+            .unwrap_or(false);
+        if !has_nozzle {
+            let cyl_id = {
+                let tab = engine.current().ok_or("tab")?;
+                tab.doc.assemblies[0]
+                    .main_chain
+                    .iter()
+                    .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+                    .map(|m| m.id)
+                    .ok_or("no cylinder in wizard doc")?
+            };
+            engine.dispatch(EngineCommand::BatchAttachNozzles {
+                parent_main_id: cyl_id,
+                nozzles: vec![BatchNozzleSpec {
+                    name: "N1".to_string(),
+                    dn_mm: 150.0,
+                    projection_mm: 1100.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 800.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    material: "Q345R".to_string(),
+                }],
+            });
+        }
+
+        let snapshot =
+            |engine: &PvEngine| -> Result<Vec<NozzleScheduleRow>, &'static str> {
+                let tab = engine.current().ok_or("no active tab")?;
+                Ok(extract_nozzle_schedule(&tab.doc))
+            };
+
+        let tag = snapshot(&engine)?
+            .first()
+            .and_then(|r| r.tag.clone())
+            .ok_or("no nozzle tag")?;
+        let angle_of = |engine: &PvEngine| -> Result<f64, &'static str> {
+            snapshot(engine)?
+                .into_iter()
+                .find(|r| r.tag.as_deref() == Some(tag.as_str()))
+                .and_then(|r| r.angle_deg)
+                .ok_or("tag not found")
+        };
+
+        let angle_before = angle_of(&engine)?;
+
+        // ① 回写：方位角改 137°、DN 改 321
+        let mut rows = snapshot(&engine)?;
+        for r in &mut rows {
+            if r.tag.as_deref() == Some(tag.as_str()) {
+                r.angle_deg = Some(137.0);
+                r.dn_mm = Some(321.0);
+            }
+        }
+        engine.dispatch(EngineCommand::ApplyNozzleSchedule { rows });
+
+        assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "方位角应被驱动为 137°");
+        let dn_after = snapshot(&engine)?
+            .into_iter()
+            .find(|r| r.tag.as_deref() == Some(tag.as_str()))
+            .and_then(|r| r.dn_mm)
+            .ok_or("no dn")?;
+        assert!((dn_after - 321.0).abs() < 1e-6, "DN 应被驱动为 321");
+
+        // ② 撤销必须回到回写前状态（验证 push_undo 快照时序正确）
+        engine.dispatch(EngineCommand::Undo);
+        assert!(
+            (angle_of(&engine)? - angle_before).abs() < 1e-6,
+            "撤销后应回到 {angle_before}°"
+        );
+
+        // ③ 重做应再次回到 137°
+        engine.dispatch(EngineCommand::Redo);
+        assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "重做后应回到 137°");
+
+        // ④ 非法批次：整体拒绝、不入撤销栈、模型不变
+        let undo_depth_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+        let mut bad = snapshot(&engine)?;
+        bad[0].dn_mm = Some(-1.0);
+        engine.dispatch(EngineCommand::ApplyNozzleSchedule { rows: bad });
+        let undo_depth_after = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+        assert_eq!(undo_depth_before, undo_depth_after, "被拒批次不得推入撤销栈");
+        assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "拒绝后模型应不变");
+        Ok(())
+    }
+
+    /// SEC-27 端到端：导出 SW6 中转文件 → 以同值构造计算书回读 → 核对单必须全对齐。
+    ///
+    /// 这是"CAD 技术特性表与 SW6 计算书零笔误对齐"的闭环验证：
+    /// 中转文件能无损往返，且六大参数的比对口径与自研报告一致。
+    #[test]
+    fn sec27_sw6_bridge_end_to_end_alignment() -> Result<(), &'static str> {
+        use pv_calc::sw6_bridge::{
+            SW6_CALC_RESULT_SCHEMA, Sw6CalcResult, Sw6ComponentResult, build_cross_check_sheet,
+            export_sw6_transfer, mirror_as_sw6,
+        };
+
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let report = StrengthReportEngine::evaluate(
+            &doc,
+            MediumHazardGroup::Group2General,
+            false,
+        );
+        assert!(!report.components.is_empty(), "V1101 应有受压构件");
+
+        // ① 导出中转文件并 JSON 往返（证明 schema 自洽、可入库）
+        let transfer = export_sw6_transfer(&doc, &report);
+        let json = transfer.to_json().map_err(|_| "序列化失败")?;
+        let back = pv_calc::sw6_bridge::Sw6TransferDocument::from_json(&json)
+            .map_err(|_| "往返解析失败")?;
+        assert_eq!(transfer, back, "中转文件 JSON 往返必须无损");
+        assert!(
+            json.contains("\"schema\""),
+            "中转文件应显式携带 schema 版本"
+        );
+
+        // ② 以同值构造 SW6 计算书（模拟 SW6 输出与 CAD 完全一致）
+        let hydro = report.pressure_test.hydraulic_bottom_mpa;
+        let sw6 = Sw6CalcResult {
+            schema: SW6_CALC_RESULT_SCHEMA.to_string(),
+            equipment_tag: report.equipment_tag.clone(),
+            sw6_version: "SW6-2011".to_string(),
+            components: report
+                .components
+                .iter()
+                .map(|c| mirror_as_sw6(c, hydro))
+                .collect(),
+        };
+
+        // ③ 核对单必须全对齐
+        let sheet = build_cross_check_sheet(&report, &sw6);
+        assert!(sheet.all_aligned, "同值应对齐：{}", sheet.to_text());
+        assert_eq!(sheet.rows.len(), report.components.len() * 6);
+
+        // ④ 注入一处转录笔误必须被捕获
+        let mut tampered = sw6.clone();
+        tampered.components[0].mawp_mpa += 0.05;
+        let bad_sheet = build_cross_check_sheet(&report, &tampered);
+        assert!(!bad_sheet.all_aligned, "0.05MPa 笔误必须被捕获");
+        assert!(
+            bad_sheet
+                .rows
+                .iter()
+                .any(|r| r.field == "mawp_mpa" && !r.aligned),
+            "不一致行应定位到 mawp_mpa 字段"
+        );
+
+        // ⑤ 经 EngineCommand 分发不应 panic，且状态栏给出结论
+        let mut engine = PvEngine::default();
+        engine.dispatch(EngineCommand::CrossCheckSw6 {
+            sw6_json_path: "output/__nonexistent__.json".to_string(),
+        });
+        assert!(
+            engine.status_message.contains("失败") || engine.status_message.contains("读取"),
+            "文件不存在时应给出可读错误，实际：{}",
+            engine.status_message
+        );
+        let _ = Sw6ComponentResult {
+            name: "x".to_string(),
+            calculated_thickness_mm: 0.0,
+            design_thickness_mm: 0.0,
+            effective_thickness_mm: 0.0,
+            nominal_thickness_mm: 0.0,
+            mawp_mpa: 0.0,
+            hydro_test_mpa: 0.0,
+        };
+        Ok(())
     }
 }

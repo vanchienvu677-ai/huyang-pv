@@ -6,6 +6,7 @@ pub mod layers;
 pub mod layout;
 pub mod projection;
 pub mod r12_writer;
+pub mod sei;
 pub mod sheet;
 
 pub use fabrication::{
@@ -111,6 +112,13 @@ pub struct DxfExportOptions {
     /// 是否将图面零部件明细表拆分为「主体明细表」与「管口明细表」两张独立表
     #[serde(default)]
     pub separate_nozzle_bom: bool,
+    /// SEC-28 特检院图审合规门禁（设计许可 + 四级责任签署）。
+    ///
+    /// `None` 等价于 [`crate::sei_gate::SeiComplianceGate::unsigned`]，
+    /// 即按工程草图处理并强制加盖防伪水印。
+    /// **刻意不提供"关闭水印"选项**——否则法定闭环可被一行代码绕过。
+    #[serde(default)]
+    pub sei_gate: Option<crate::sei_gate::SeiComplianceGate>,
 }
 
 impl Default for DxfExportOptions {
@@ -123,6 +131,7 @@ impl Default for DxfExportOptions {
             include_unfold_sheet: true,
             language: DrawingLanguage::Chinese,
             separate_nozzle_bom: false,
+            sei_gate: None,
         }
     }
 }
@@ -372,6 +381,114 @@ mod tests {
         assert!(dxf.contains("NOZZLE SCHEDULE"));
         assert!(dxf.contains("DESIGN DATA"));
         assert!(dxf.contains("Main Vessel BOM") || dxf.contains("主体明细表"));
+        Ok(())
+    }
+
+    /// SEC-28 端到端：默认（未配置签署链）必须强制加盖防伪水印，
+    /// 且水印不得因任何选项而消失。
+    #[test]
+    fn sec28_unsigned_drawing_is_forced_to_carry_watermark() -> Result<(), ExportError> {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+
+        // 默认选项：sei_gate = None → 视为未签署
+        let (dxf, _) =
+            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+        assert_valid_ac1009_pairs(&dxf);
+        assert!(
+            dxf.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
+            "未签署图纸必须强制叠加防伪水印"
+        );
+        assert!(dxf.contains("PV_WATERMARK"), "应生成独立水印图层");
+        assert!(dxf.contains("（待签）"), "签字区应标注待签角色");
+
+        // 遍历全部语言与常用选项组合，水印都不得消失（证明无旁路）
+        for lang in [
+            DrawingLanguage::Chinese,
+            DrawingLanguage::English,
+            DrawingLanguage::Bilingual,
+        ] {
+            for sep in [false, true] {
+                let (d, _) = export_dxf_to_string(
+                    &doc,
+                    &scene,
+                    None,
+                    None,
+                    &DxfExportOptions {
+                        language: lang,
+                        separate_nozzle_bom: sep,
+                        include_unfold_sheet: false,
+                        include_nozzle_orientation_view: false,
+                        ..Default::default()
+                    },
+                )?;
+                assert!(
+                    d.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
+                    "语言 {lang:?} / separate_nozzle_bom={sep} 下水印不得消失"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// SEC-28 端到端：四级签署 + 许可证齐全后，水印必须消失并呈现签署栏。
+    #[test]
+    fn sec28_fully_signed_drawing_drops_watermark() -> Result<(), ExportError> {
+        use crate::sei_gate::{DesignSignRole, SeiComplianceGate, SignatureEntry};
+
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let gate = SeiComplianceGate {
+            design_license_no: "TS1710123-2026".to_string(),
+            signatures: DesignSignRole::ALL
+                .into_iter()
+                .map(|role| SignatureEntry {
+                    role,
+                    signer: "张伟".to_string(),
+                    cert_no: "APS-2026-0187".to_string(),
+                    signed_at: "2026-11-22T18:30:00+08:00".to_string(),
+                    content_hash: "a".repeat(64),
+                })
+                .collect(),
+        };
+
+        let (dxf, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                sei_gate: Some(gate.clone()),
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf);
+        assert!(
+            !dxf.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
+            "完整签署后严禁再叠加防伪水印"
+        );
+        assert!(dxf.contains("TS1710123-2026"), "应呈现设计许可证编号");
+        assert!(dxf.contains("张伟"), "应呈现签署人");
+        assert!(dxf.contains("APS-2026-0187"), "应呈现注册编号");
+        assert!(dxf.contains("存证校验"), "应呈现存证校验行");
+
+        // 抽掉"审定"签署 → 必须立刻退回水印状态
+        let mut partial = gate;
+        partial.signatures.retain(|e| e.role != DesignSignRole::Approve);
+        let (dxf2, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                sei_gate: Some(partial),
+                ..Default::default()
+            },
+        )?;
+        assert!(
+            dxf2.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
+            "缺任一签署即应退回水印"
+        );
         Ok(())
     }
 }
