@@ -610,6 +610,19 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 if c.audit_invariants_ok() { "通过" } else { "异常" }
                             ));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new(RichText::new("导出 A4 打印版报价单 HTML").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                    .clicked()
+                                {
+                                    let (company, client) = app
+                                        .engine
+                                        .current()
+                                        .map(|t| (t.doc.meta.company_name.clone(), t.doc.meta.client.clone()))
+                                        .unwrap_or_default();
+                                    let path = format!("output/{}_14列报价单_打印版.html", rep.equipment_tag);
+                                    let html = rep.to_printable_html(&company, &client);
+                                    toast_msg = Some(write_utf8_csv(&path, &html));
+                                }
                                 if ui.button("导出 14 列报价单 CSV").clicked() {
                                     let path = format!("output/{}_14列报价单.csv", rep.equipment_tag);
                                     let mut csv = String::from("列号,费用项目,金额(元)\n");
@@ -930,9 +943,19 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(egui::Button::new(RichText::new("导出高惠零部件明细表 CSV").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .add(egui::Button::new(RichText::new("导出 A4 打印版 BOM HTML").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                 .clicked()
                             {
+                                let company = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.company_name.clone())
+                                    .unwrap_or_default();
+                                let path = format!("output/{}_高惠BOM_打印版.html", rep.equipment_tag);
+                                let html = bom.to_gaohui_printable_html(&rep.equipment_tag, &eq_name, &company);
+                                toast_msg = Some(write_utf8_csv(&path, &html));
+                            }
+                            if ui.button("导出高惠零部件明细表 CSV").clicked() {
                                 let path = format!("output/{}_高惠BOM零部件明细表.csv", rep.equipment_tag);
                                 let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, &eq_name);
                                 toast_msg = Some(write_utf8_csv(&path, &csv));

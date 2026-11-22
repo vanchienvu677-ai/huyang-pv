@@ -430,6 +430,189 @@ impl Quote14Engine {
     }
 }
 
+impl QuoteReport {
+    /// 导出可浏览器直接打印 / 另存为 PDF 的湖阳工业 14 列正式报价单 A4 HTML
+    #[must_use]
+    pub fn to_printable_html(&self, company_name: &str, client: &str) -> String {
+        use std::fmt::Write as _;
+        let mut h = String::with_capacity(10_240);
+        let company = if company_name.trim().is_empty() {
+            "新疆湖阳工业设备有限公司"
+        } else {
+            company_name.trim()
+        };
+        let client_lbl = if client.trim().is_empty() {
+            "-"
+        } else {
+            client.trim()
+        };
+        let c = &self.columns;
+        let denom_cost = c.col12_total_cost.max(1e-6);
+        let rows: [(&str, &str, f64, bool); 14] = [
+            ("第01列", "主材费（碳钢/不锈钢/复合板，含利用率折算）", c.col01_main_material, false),
+            ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts, false),
+            ("第03列", "湖阳特种防腐内衬费（含管口附加系数）", c.col03_lining_cost, false),
+            ("第04列", "焊材与保护气费（按坡口截面与工艺定额核算）", c.col04_welding_consumables, false),
+            ("第05列", "冷作与机加工费（含管板数控钻孔）", c.col05_cold_machining, false),
+            ("第06列", "焊接人工费（按燃弧工时与暂载率折算）", c.col06_welding_labor, false),
+            ("第07列", "无损检测与检验试验费（RT/PT/水压/电火花）", c.col07_ndt_inspection, false),
+            ("第08列", "焊后热处理 (PWHT) 费", c.col08_pwht, false),
+            ("第09列", "表面处理与涂装费（油漆/酸洗钝化）", c.col09_surface_coating, false),
+            ("第10列", "包装与运输吊装费（含超限运输系数）", c.col10_packing_transport, false),
+            ("第11列", "设计、监检与工厂管理费", c.col11_design_mgmt, false),
+            ("第12列", "制造成本小计（不含税）= sum(第01..11列)", c.col12_total_cost, true),
+            ("第13列", "预期利润", c.col13_profit, false),
+            ("第14列", "含税出厂总报价（含增值税）", c.col14_tax_inclusive_total, true),
+        ];
+
+        let _ = write!(
+            h,
+            r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>设备制造 14 列报价单 — {tag} ({name})</title>
+<style>
+  @page {{ size: A4 portrait; margin: 15mm 13mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    color: #1f2937; background: #eef2f7; margin: 0; padding: 20px; font-size: 12px; line-height: 1.5;
+  }}
+  .toolbar {{
+    max-width: 210mm; margin: 0 auto 12px auto; display: flex; justify-content: space-between;
+    align-items: center; background: #fff; border: 1px solid #d2dbe6; border-radius: 6px; padding: 8px 14px;
+  }}
+  .toolbar button {{
+    background: #1092a8; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+  }}
+  .sheet {{
+    max-width: 210mm; margin: 0 auto; background: #fff; border: 1px solid #cfd8e3;
+    box-shadow: 0 4px 18px rgba(15,23,42,0.08); padding: 16mm 14mm;
+  }}
+  .header {{
+    border-bottom: 2px solid #1092a8; padding-bottom: 10px; margin-bottom: 12px;
+    display: flex; justify-content: space-between; align-items: flex-end;
+  }}
+  .header h1 {{ margin: 0 0 4px 0; font-size: 20px; color: #0d4a5e; }}
+  .sub {{ font-size: 11.5px; color: #4b5563; }}
+  .badge {{ display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #e6f6ec; color: #137333; border: 1px solid #a8dab5; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }}
+  .kpi {{ background: #f8fafc; border: 1px solid #d5e0ea; border-radius: 4px; padding: 7px 9px; }}
+  .kpi .lbl {{ font-size: 10.5px; color: #64748b; }}
+  .kpi .val {{ font-size: 14px; font-weight: 700; color: #0d4a5e; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 11.5px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 5px 8px; }}
+  th {{ background: #f1f6fa; color: #1e3a52; font-weight: 600; text-align: left; }}
+  td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  td.ctr, th.ctr {{ text-align: center; }}
+  tr.hl td {{ background: #eef7fa; font-weight: 700; color: #0d4a5e; }}
+  .warn-box {{ background: #fffbeb; border: 1px solid #f5d08a; border-radius: 4px; padding: 7px 10px; font-size: 11px; color: #92400e; margin-bottom: 10px; }}
+  .sign-table {{ margin-top: 16px; }}
+  .sign-table th {{ text-align: center; width: 25%; }}
+  .sign-table td {{ height: 32px; text-align: center; color: #64748b; }}
+  @media print {{
+    body {{ background: #fff; padding: 0; }}
+    .toolbar {{ display: none; }}
+    .sheet {{ border: none; box-shadow: none; padding: 0; max-width: none; }}
+  }}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <span>HuyangPV — 压力容器 14 列制造成本与报价单（A4 打印版）</span>
+  <button onclick="window.print()">打印 / 另存为 PDF</button>
+</div>
+<div class="sheet">
+  <div class="header">
+    <div>
+      <h1>压力容器设备制造 14 列报价单</h1>
+      <div class="sub">制造单位：{company} &nbsp;|&nbsp; 建设单位：{client} &nbsp;|&nbsp; 位号：<strong>{tag}</strong>（{name}）</div>
+      <div class="sub">单价配置：{prof} &nbsp;|&nbsp; 容器类别：{cat} &nbsp;|&nbsp; 增值税率：{vat:.0}%</div>
+    </div>
+    <span class="badge">{audit}</span>
+  </div>
+  <div class="kpi-grid">
+    <div class="kpi"><div class="lbl">含税出厂总报价 (CNY)</div><div class="val">¥{total:.2}</div></div>
+    <div class="kpi"><div class="lbl">制造成本小计 (不含税)</div><div class="val">¥{cost:.2}</div></div>
+    <div class="kpi"><div class="lbl">整机净重 / 单吨成本</div><div class="val">{wt:.0} kg · ¥{ton:.0}/t</div></div>
+    <div class="kpi"><div class="lbl">焊缝总长 / 衬里总面积</div><div class="val">{weld:.1} m · {lin:.1} m²</div></div>
+  </div>
+"#,
+            tag = escape_html(&self.equipment_tag),
+            name = escape_html(&self.equipment_name),
+            company = escape_html(company),
+            client = escape_html(client_lbl),
+            prof = escape_html(&self.profile_name),
+            cat = escape_html(&self.tsg21_category),
+            vat = c.vat_rate * 100.0,
+            audit = if c.audit_invariants_ok() { "14列会计恒等式校验通过" } else { "校验异常" },
+            total = round_cent(c.col14_tax_inclusive_total),
+            cost = round_cent(c.col12_total_cost),
+            wt = self.bom.total_net_weight_kg,
+            ton = c.unit_cost_cny_per_ton,
+            weld = self.welds.total_weld_length_m,
+            lin = self.lining_gross_area_m2,
+        );
+
+        if !self.missing_tbd_fields.is_empty() {
+            let _ = write!(
+                h,
+                "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}</div>\n",
+                self.missing_tbd_fields.len(),
+                escape_html(&self.missing_tbd_fields.join("、"))
+            );
+        }
+
+        h.push_str(
+            "  <table>\n    <thead><tr><th class=\"ctr\" style=\"width:12%\">列号</th><th>湖阳 14 列费用项目</th><th class=\"num\" style=\"width:22%\">金额 (元 CNY)</th><th class=\"num\" style=\"width:14%\">占成本比</th></tr></thead>\n    <tbody>\n",
+        );
+        for (idx, (col_no, desc, val, hl)) in rows.iter().enumerate() {
+            let pct = if idx < 11 {
+                format!("{:.1}%", (val / denom_cost) * 100.0)
+            } else if idx == 11 {
+                "100.0%".to_string()
+            } else {
+                "-".to_string()
+            };
+            let tr_cls = if *hl { " class=\"hl\"" } else { "" };
+            let _ = writeln!(
+                h,
+                "      <tr{tr_cls}><td class=\"ctr\">{col_no}</td><td>{desc}</td><td class=\"num\">¥{:.2}</td><td class=\"num\">{pct}</td></tr>",
+                round_cent(*val)
+            );
+        }
+        let _ = write!(
+            h,
+            r#"    </tbody>
+  </table>
+  <div class="sub">不含税总报价：¥{ex:.2} &nbsp;|&nbsp; 增值税额 ({vat:.0}%)：¥{vat_amt:.2} &nbsp;|&nbsp; 分位圆整差额：¥{diff:.2} &nbsp;|&nbsp; 公路超限：{over}</div>
+  <table class="sign-table">
+    <thead><tr><th>报价编制</th><th>成本复核</th><th>商务审核</th><th>批准</th></tr></thead>
+    <tbody><tr><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td></tr></tbody>
+  </table>
+</div>
+</body>
+</html>
+"#,
+            ex = round_cent(c.tax_excluded_total),
+            vat = c.vat_rate * 100.0,
+            vat_amt = round_cent(c.vat_amount),
+            diff = c.cent_rounding_diff_cny,
+            over = if self.oversize_transport { "是（已计入超限系数）" } else { "否" },
+        );
+        h
+    }
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
