@@ -170,6 +170,7 @@ fn test_vessel_flanges_47021_to_47023() {
 fn test_sei_platform_standards() {
     // 验证 SEI 平台标准图全部子构件及类型契约
     let p: &'static SeiPlatformStandard = StandardsCatalog::get_sei_platform_standards();
+    assert_eq!(p.standard, "D-CV510901C-2024");
     assert_eq!(p.ladder.width, 500.0);
     assert_eq!(p.ladder.rail_depth, 100.0);
     assert_eq!(p.ladder.rail_thick, 10.0);

@@ -807,12 +807,16 @@ pub fn show_flat_cover_dialog(
     egui::Window::new("平盖封头 — GB/T 150.3-2024")
         .open(keep_open)
         .resizable(false)
-        .fixed_size([480.0, 240.0])
+        .fixed_size([520.0, 295.0])
         .show(ctx, |ui| {
             let mass_kg = std::f64::consts::FRAC_PI_4
                 * (*outer_diameter_mm / 1000.0).powi(2)
                 * (*thickness_mm / 1000.0)
                 * 7850.0;
+            // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按 1.6 MPa / [σ]=170 MPa 基准速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
+            let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
+            let ref_t_weld = ref_dc * (0.25 * 1.6 / 170.0_f64).sqrt();
+            let ref_t_bolt = ref_dc * (0.30 * 1.6 / 170.0_f64).sqrt();
             Grid::new("fc_form")
                 .num_columns(2)
                 .spacing([8.0, 6.0])
@@ -824,18 +828,45 @@ pub fn show_flat_cover_dialog(
                     material_picker_ui(ui, "fc_mat", material, shell_mat, 140.0);
                     ui.end_row();
                     ui.label("外径 Do (mm):");
-                    ui.add(egui::DragValue::new(outer_diameter_mm).range(150.0..=6000.0).speed(10.0));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::DragValue::new(outer_diameter_mm).range(150.0..=6000.0).speed(10.0));
+                        for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
+                            if ui.selectable_label((*outer_diameter_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
+                                *outer_diameter_mm = d;
+                            }
+                        }
+                    });
                     ui.end_row();
                     ui.label("厚度 δn (mm):");
-                    ui.add(egui::DragValue::new(thickness_mm).range(8.0..=300.0).speed(1.0));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(thickness_mm).range(8.0..=300.0).speed(1.0));
+                        if ui.small_button(format!("按焊接K=0.25({:.0})", ref_t_weld.ceil())).clicked() {
+                            *thickness_mm = (ref_t_weld + 2.0).ceil();
+                        }
+                        if ui.small_button(format!("按螺栓K=0.30({:.0})", ref_t_bolt.ceil())).clicked() {
+                            *thickness_mm = (ref_t_bolt + 2.0).ceil();
+                        }
+                    });
                     ui.end_row();
                 });
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!("理论单重: {mass_kg:.1} kg"))
-                    .strong()
-                    .color(theme::ACCENT_DARK),
-            );
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("理论单重: {mass_kg:.1} kg | 展开面积: {:.2} m²", std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2)))
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
+                    ui.label(
+                        RichText::new(format!("GB/T 150.3 参考计厚（1.6MPa/[σ]=170）：焊接平盖(K=0.25) ≥ {ref_t_weld:.1} mm | 螺栓平盖(K=0.30) ≥ {ref_t_bolt:.1} mm"))
+                            .size(10.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
             action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
         });
 
@@ -982,6 +1013,25 @@ pub fn show_support_lug_dialog(
                     .color(theme::ACCENT_DARK),
                 );
             }
+            if let Some(rr) = pv_standards::find_rigid_ring_support(
+                parent_ctx.map(|p| p.parent_di_mm.round() as u32).unwrap_or(1400),
+            ) {
+                ui.label(
+                    RichText::new(format!(
+                        "薄壁/大载荷替代参考 ({} 刚性环支座 DN{})：许用 {:.0}kN | 环宽 {:.0}×厚 {:.0}×高 {:.0} | 螺栓 {} | 重 {:.0}kg",
+                        rr.standard,
+                        rr.dn_mm,
+                        rr.max_load_kn,
+                        rr.ring_width_b_mm,
+                        rr.ring_thk_mm,
+                        rr.ring_height_h_mm,
+                        rr.anchor_bolt,
+                        rr.mass_kg,
+                    ))
+                    .size(10.2)
+                    .color(theme::TEXT_SECONDARY),
+                );
+            }
             let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
             action = dialog_footer_ui(ui, edit_id.is_some(), false, btn);
         });
@@ -1030,15 +1080,18 @@ pub fn show_stiffening_ring_dialog(
     thickness_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
     let mut action = DialogAction::None;
-    egui::Window::new("外压加强圈 — GB/T 150.3-2024")
+    egui::Window::new("外压加强圈 — GB/T 150.3-2024（高惠型钢预设与截面力学）")
         .open(keep_open)
         .resizable(false)
-        .fixed_size([540.0, 290.0])
+        .fixed_size([590.0, 340.0])
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
             let parent_di = parent_ctx.map(|p| p.parent_di_mm).unwrap_or(1400.0);
             let mean_d = parent_di + *height_mm;
+            let area_cm2 = (*height_mm * *thickness_mm) / 100.0;
+            let centroid_c_mm = *height_mm * 0.5;
+            let outer_d_mm = parent_di + 2.0 * *height_mm;
             let mass_kg = std::f64::consts::PI
                 * (mean_d / 1000.0)
                 * (*height_mm / 1000.0)
@@ -1057,20 +1110,41 @@ pub fn show_stiffening_ring_dialog(
                         ui.label("材料:");
                         material_picker_ui(ui, "sring_mat", material, shell_mat, 120.0);
                         ui.end_row();
+                        ui.label("常用扁钢规格:");
+                        ui.horizontal_wrapped(|ui| {
+                            for (lbl, h, t) in [
+                                ("-80×10", 80.0, 10.0),
+                                ("-100×12", 100.0, 12.0),
+                                ("-120×14", 120.0, 14.0),
+                                ("-150×16", 150.0, 16.0),
+                                ("-180×18", 180.0, 18.0),
+                            ] {
+                                let active = (*height_mm - h).abs() < 0.5 && (*thickness_mm - t).abs() < 0.5;
+                                if ui.selectable_label(active, lbl).clicked() {
+                                    *height_mm = h;
+                                    *thickness_mm = t;
+                                }
+                            }
+                        });
+                        ui.end_row();
                         ui.label("轴向位置(mm):");
                         ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=25000.0).speed(20.0));
                         ui.end_row();
-                        ui.label("圈高 h (mm):");
-                        ui.add(egui::DragValue::new(height_mm).range(30.0..=300.0).speed(5.0));
-                        ui.end_row();
-                        ui.label("圈厚 δ (mm):");
-                        ui.add(egui::DragValue::new(thickness_mm).range(6.0..=40.0).speed(1.0));
+                        ui.label("圈高 h / 厚 δ:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(height_mm).range(30.0..=300.0).speed(5.0));
+                            ui.label("×");
+                            ui.add(egui::DragValue::new(thickness_mm).range(6.0..=40.0).speed(1.0));
+                            ui.label("mm");
+                        });
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(215.0, 150.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(215.0, 160.0), egui::Sense::hover());
                 let lines = vec![
-                    format!("截面: {height_mm:.0} × {thickness_mm:.0} mm"),
-                    format!("自身惯性矩 I: {inertia_cm4:.1} cm⁴"),
+                    format!("截面: -{height_mm:.0}×{thickness_mm:.0} mm"),
+                    format!("截面积 A = {area_cm2:.1} cm²"),
+                    format!("惯性矩 I = {inertia_cm4:.1} cm⁴"),
+                    format!("形心 C = {centroid_c_mm:.1} mm | D外 = {outer_d_mm:.0}"),
                     format!("理论单重: {mass_kg:.1} kg"),
                 ];
                 diagrams::draw_generic_part_diagram(ui.painter(), rect, "外压加强圈", &lines);
@@ -1147,6 +1221,27 @@ pub fn show_platform_dialog(
                 "悬臂式托架（标准轻中型推荐）"
             };
             let bracket_count = ((*sweep_angle_deg / 45.0).ceil() as u32).max(2);
+            // SEI D-CV510901C-2024 设备平台标准图：格栅踏步 / 栏杆 / 平台门 / 托架成套参数
+            let sei = StandardsCatalog::get_sei_platform_standards();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} 平台：格栅踏步深{:.0} | 栏杆Φ{:.0}×{:.1} 高{:.0}@立柱{:.0} | 平台门减窄{:.0}",
+                        sei.standard,
+                        sei.platform.tread_depth,
+                        sei.platform.rail_tube_diameter,
+                        sei.platform.rail_tube_wall,
+                        sei.platform.rail_height,
+                        sei.platform.post_spacing,
+                        sei.gate.width_reduction,
+                    ))
+                    .size(10.8)
+                    .color(theme::ACCENT_DARK),
+                );
+                if ui.small_button("按国标填充栏高").clicked() {
+                    *guardrail_height_mm = sei.platform.rail_height;
+                }
+            });
 
             ui.horizontal(|ui| {
                 Grid::new("plat_form")
@@ -1200,7 +1295,14 @@ pub fn show_platform_dialog(
             });
             ui.label(
                 RichText::new(format!(
-                    "规范联动推荐：{bracket_rec} | 建议托架数：{bracket_count} 副"
+                    "规范联动推荐：{bracket_rec} | 建议托架数：{bracket_count} 副 | {} 托架板{:.0}×{:.0}、筋板{:.0}×{:.0}、螺栓M{:.0}@{:.0}",
+                    sei.standard,
+                    sei.bracket.plate_width,
+                    sei.bracket.plate_thick,
+                    sei.bracket.side_height,
+                    sei.bracket.side_thick,
+                    sei.bracket.bolt_diameter,
+                    sei.bracket.bolt_spacing,
                 ))
                 .size(11.0)
                 .color(theme::ACCENT_DARK),
@@ -1276,6 +1378,48 @@ pub fn show_ladder_dialog(
             let span_mm = (*end_elevation_mm - *start_elevation_mm).max(0.0);
             let needs_cage_by_code = !*is_spiral && span_mm > 3000.0;
             let bracket_count = ((span_mm / 1500.0).ceil() as u32 + 1).max(2);
+            // SEI D-CV510901C-2024 平台直爬梯 LD5n：梯梁 / 踏步 / 栏杆 / 护笼标准参数
+            let sei = StandardsCatalog::get_sei_platform_standards();
+            let rung_count = (span_mm / sei.ladder.rung_spacing.max(1.0)).round() as u32;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} 直爬梯：梯梁 −{:.0}×{:.0} | 梯宽{:.0} | 踏步Φ{:.0}@{:.0}（约{rung_count}级）| 栏杆Φ{:.0}×{:.1} 高{:.0}",
+                        sei.standard,
+                        sei.ladder.rail_depth,
+                        sei.ladder.rail_thick,
+                        sei.ladder.width,
+                        sei.ladder.rung_diameter,
+                        sei.ladder.rung_spacing,
+                        sei.ladder.handrail_diameter,
+                        sei.ladder.handrail_wall,
+                        sei.ladder.handrail_height,
+                    ))
+                    .size(10.8)
+                    .color(theme::ACCENT_DARK),
+                );
+                if !*is_spiral && ui.small_button("按国标填充梯宽").clicked() {
+                    *width_mm = sei.ladder.width;
+                }
+            });
+            if *has_safety_cage {
+                ui.label(
+                    RichText::new(format!(
+                        "护笼 {}：环板{:.0}×{:.0}@{:.0} | 扁钢{:.0}×{:.0}@{:.0} | 笼体{:.0}宽×{:.0}深",
+                        sei.standard,
+                        sei.cage.hoop_height,
+                        sei.cage.hoop_thick,
+                        sei.cage.hoop_spacing,
+                        sei.cage.rod_length,
+                        sei.cage.rod_thick,
+                        sei.cage.rod_spacing,
+                        sei.cage.width,
+                        sei.cage.depth,
+                    ))
+                    .size(10.8)
+                    .color(theme::ACCENT_DARK),
+                );
+            }
 
             ui.horizontal(|ui| {
                 Grid::new("lad_form")

@@ -22,6 +22,9 @@ pub struct PlatformMeta {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformStandardItem {
+    /// 标准图号（由 parser 从文件根 meta.standard 注入，如 `D-CV510901C-2024`，保证可溯源）
+    #[serde(default)]
+    pub standard: String,
     pub type_key: String,
     pub title: String,
     pub source: String,

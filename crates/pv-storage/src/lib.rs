@@ -143,6 +143,53 @@ mod tests {
         Ok(())
     }
 
+    /// 管法兰标准 / 型式 / 密封面 / Class 等级必须经 ghpv 导出再导入后无损保留。
+    #[test]
+    fn ghpv_roundtrip_preserves_nozzle_flange_spec() -> Result<(), StorageError> {
+        use pv_model::{AttachmentKind, NozzleFlangeSpec};
+
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        // 给全部接管写入非默认法兰标准（HG/T 20615 ASME Class 系列 + RJ 密封面 + CL300）
+        let mut patched = 0_usize;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind {
+                        *flange_spec = NozzleFlangeSpec {
+                            standard: "HG/T 20615-2009".to_string(),
+                            flange_type: "WN".to_string(),
+                            facing: "RJ".to_string(),
+                            class_rating: Some(300),
+                            ..NozzleFlangeSpec::default()
+                        };
+                        patched += 1;
+                    }
+                }
+            }
+        }
+        assert!(patched > 0, "V1101 预设应含接管");
+
+        let bytes = export_ghpv_bytes(&doc)?;
+        let (back, _) = parse_ghpv_bytes(&bytes, &doc.meta.equipment_tag)?;
+
+        let mut verified = 0_usize;
+        for ap in &back.assemblies {
+            for mc in &ap.main_chain {
+                for att in &mc.attachments {
+                    if let AttachmentKind::Nozzle { flange_spec, .. } = &att.kind {
+                        assert_eq!(flange_spec.standard, "HG/T 20615-2009", "法兰标准应保留");
+                        assert_eq!(flange_spec.flange_type, "WN", "法兰型式应保留");
+                        assert_eq!(flange_spec.facing, "RJ", "密封面应保留");
+                        assert_eq!(flange_spec.class_rating, Some(300), "Class 等级应保留");
+                        verified += 1;
+                    }
+                }
+            }
+        }
+        assert!(verified > 0, "再导入后应仍能识别接管");
+        Ok(())
+    }
+
     #[test]
     fn test_ghpv_real_models_head_orientation_and_dimensions() -> Result<(), StorageError> {
         use pv_model::{AttachmentKind, MainComponentKind, Orientation};

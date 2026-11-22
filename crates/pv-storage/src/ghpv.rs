@@ -10,8 +10,8 @@
 use crate::error::StorageError;
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, JacketKind, LegType, LiftingLugKind, LiningSpec,
-    MainComponent, MainComponentKind, MfgStatus, NodeId, Orientation, PartVisual, ProjectMeta,
-    PvDocument, TankRoofKind, TubeBundleKind, TubeLayoutPattern, WorkMode,
+    MainComponent, MainComponentKind, MfgStatus, NodeId, NozzleFlangeSpec, Orientation, PartVisual,
+    ProjectMeta, PvDocument, TankRoofKind, TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1236,6 +1236,58 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 || contrast.and_then(|c| c.get("att_gbfl_reintp")).is_some_and(|v| v == "1")
                 || contrast.and_then(|c| c.get("att_gbfl_padod")).is_some_and(|v| !v.trim().is_empty());
 
+            // 管法兰标准 / 型式 / 密封面 / Class 等级：缺失时回落模型默认值，
+            // 保证旧版高惠工程（无法兰字段）导入后仍是合规默认而非空串。
+            let mut flange_spec = NozzleFlangeSpec::default();
+            if let Some(std) =
+                extract_str_any(&props, contrast, &["att_gbfl_std", "sso_gbfl_std"], &["法兰标准"])
+                && !std.trim().is_empty()
+            {
+                flange_spec.standard = std;
+            }
+            if let Some(ft) = extract_str_any(
+                &props,
+                contrast,
+                &["att_gbfl_type", "sso_gbfl_type"],
+                &["法兰型式"],
+            ) && !ft.trim().is_empty()
+            {
+                flange_spec.flange_type = ft;
+            }
+            if let Some(fc) = extract_str_any(
+                &props,
+                contrast,
+                &["att_gbfl_face", "sso_gbfl_face"],
+                &["密封面", "密封面型式"],
+            ) && !fc.trim().is_empty()
+            {
+                flange_spec.facing = fc;
+            }
+            if let Some(cl) = extract_str_any(
+                &props,
+                contrast,
+                &["att_gbfl_cl", "sso_gbfl_cl"],
+                &["Class压力等级"],
+            ) {
+                flange_spec.class_rating = cl.trim().parse().ok();
+            }
+            if let Some(fm) = extract_str_any(&props, contrast, &["att_gbfl_fmat"], &["法兰材料"]) {
+                flange_spec.flange_material = fm;
+            }
+            if let Some(rm) = extract_str_any(&props, contrast, &["att_gbfl_rmat"], &["补强圈材料"]) {
+                flange_spec.repad_material = rm;
+            }
+            if let Some(l2) = extract_f64_any(&props, contrast, &["att_gbfl_l2"], &["内伸长度L2"]) {
+                flange_spec.internal_projection_mm = l2.max(0.0);
+            }
+            if let Some(ecc) = extract_f64_any(&props, contrast, &["att_gbfl_ecc"], &["偏心距E"]) {
+                flange_spec.eccentricity_mm = ecc;
+            }
+            flange_spec.has_blind_flange = extract_str_any(&props, contrast, &["att_gbfl_bl"], &["配对法兰盖"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            flange_spec.has_elbow = extract_str_any(&props, contrast, &["att_gbfl_elbow"], &["90度弯头"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+
             AttachmentKind::Nozzle {
                 dn_mm,
                 projection_mm,
@@ -1245,7 +1297,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 has_repad,
                 pn_mpa,
                 is_manhole,
-                flange_spec: Default::default(),
+                flange_spec,
             }
         }
         // 3050: 鞍式支座 (Saddle)
@@ -2082,6 +2134,7 @@ fn build_ghpv_attachment_node(
             angle_deg,
             pn_mpa,
             is_manhole,
+            flange_spec,
             ..
         } => {
             let net_l1 = parent_radius_mm
@@ -2101,6 +2154,42 @@ fn build_ghpv_attachment_node(
             props.insert("L2".to_string(), ghpv_prop("轴向定位L2", format!("{axial_offset_mm}")));
             props.insert("thk".to_string(), ghpv_prop("接管壁厚", format!("{wall_thickness_mm}")));
             props.insert("is_manholes".to_string(), ghpv_prop("是否人孔", if *is_manhole { "1" } else { "0" }));
+            props.insert(
+                "att_gbfl_std".to_string(),
+                ghpv_prop("法兰标准", flange_spec.standard.clone()),
+            );
+            props.insert(
+                "att_gbfl_type".to_string(),
+                ghpv_prop("法兰型式", flange_spec.flange_type.clone()),
+            );
+            props.insert(
+                "att_gbfl_face".to_string(),
+                ghpv_prop("密封面型式", flange_spec.facing.clone()),
+            );
+            if let Some(cl) = flange_spec.class_rating {
+                props.insert(
+                    "att_gbfl_cl".to_string(),
+                    ghpv_prop("Class压力等级", format!("{cl}")),
+                );
+            }
+            if !flange_spec.flange_material.trim().is_empty() {
+                props.insert("att_gbfl_fmat".to_string(), ghpv_prop("法兰材料", flange_spec.flange_material.clone()));
+            }
+            if !flange_spec.repad_material.trim().is_empty() {
+                props.insert("att_gbfl_rmat".to_string(), ghpv_prop("补强圈材料", flange_spec.repad_material.clone()));
+            }
+            if flange_spec.internal_projection_mm > 0.0 {
+                props.insert("att_gbfl_l2".to_string(), ghpv_prop("内伸长度L2", format!("{}", flange_spec.internal_projection_mm)));
+            }
+            if flange_spec.eccentricity_mm.abs() > 0.0 {
+                props.insert("att_gbfl_ecc".to_string(), ghpv_prop("偏心距E", format!("{}", flange_spec.eccentricity_mm)));
+            }
+            if flange_spec.has_blind_flange {
+                props.insert("att_gbfl_bl".to_string(), ghpv_prop("配对法兰盖", "1"));
+            }
+            if flange_spec.has_elbow {
+                props.insert("att_gbfl_elbow".to_string(), ghpv_prop("90度弯头", "1"));
+            }
             3030
         }
         AttachmentKind::Saddle {
