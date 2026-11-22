@@ -89,7 +89,8 @@ pub fn analyze_shell_weld_seams(
 ) -> ShellWeldSeamReport {
     let plate_w = options.plate_width_mm.clamp(1000.0, 4000.0);
     let stagger = options.min_long_seam_stagger_mm.clamp(100.0, 1200.0);
-    let (courses, _, _, _, _) = collect_fabrication_items(doc, scene);
+    let items = collect_fabrication_items(doc, scene);
+    let courses = &items.courses;
 
     let mut entries = Vec::new();
     let mut a_seq = 0_usize;
@@ -100,7 +101,7 @@ pub fn analyze_shell_weld_seams(
     let mut near_opening_count = 0_usize;
     let mut max_thk = 0.0_f64;
 
-    for course in &courses {
+    for course in courses {
         max_thk = max_thk.max(course.thickness_mm);
         let w = course.unfold_length_mm;
         let h = course.length_mm;
@@ -141,7 +142,7 @@ pub fn analyze_shell_weld_seams(
             let z_hi = band_edges[b + 1];
             let band_h = (z_hi - z_lo).max(0.0);
             let (seam_offset, hit) = if bands == 1 {
-                (0.0, long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w, 50.0))
+                (0.0, long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w))
             } else {
                 let preferred = if b % 2 == 0 {
                     w * 0.5
@@ -1650,8 +1651,8 @@ mod tests {
 
     #[test]
     fn analyze_shell_weld_seams_produces_numbered_seams() {
-        let doc = pv_model::presets::build_hx_3e128();
-        let scene = pv_kernel::GeometryKernel::evaluate(&doc);
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let scene = pv_kernel::evaluate_document(&doc);
         let rep = analyze_shell_weld_seams(&doc, &scene, &FabricationDxfOptions::default());
         assert!(rep.course_count >= 1);
         assert!(!rep.entries.is_empty());
