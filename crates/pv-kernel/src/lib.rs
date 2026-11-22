@@ -290,7 +290,8 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                     (98, 206, 128),
                 ];
                 for bi in 0..n_bolts {
-                    let ang = (bi as f32 / n_bolts as f32) * TAU;
+                    // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布（偏移 π/n）
+                    let ang = ((bi as f32 + 0.5) / n_bolts as f32) * TAU;
                     let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
                     let bx = bcd_r * local_dir.x;
                     let by = bcd_r * local_dir.y;
@@ -1005,7 +1006,8 @@ fn build_attachment(
                 let bolt_mesh = make_solid_cylinder(bolt_r.clamp(5.0, 14.0), flg_thk * 1.45, 6);
                 let bcd = (r_out + flg_ro) * 0.52;
                 for i in 0..n_bolts {
-                    let a = (i as f32 / n_bolts as f32) * TAU;
+                    // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布（偏移 π/n）
+                    let a = ((i as f32 + 0.5) / n_bolts as f32) * TAU;
                     let bxform = Mat4::from_translation(Vec3::new(
                         bcd * a.cos(),
                         bcd * a.sin(),
