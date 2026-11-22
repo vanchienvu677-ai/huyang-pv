@@ -172,19 +172,35 @@ fn draw_title_block(
     title_h: f64,
 ) {
     sheet.add_rect("PV_TABLE", x, y, w, h);
-    // 水平分栏
+    // 右侧标题区水平分栏
     let row1_y = y + 18.0 * scale;
     let row2_y = y + 36.0 * scale;
-    sheet.add_line("PV_TABLE", x, row1_y, x + w, row1_y);
-    sheet.add_line("PV_TABLE", x, row2_y, x + w, row2_y);
-    // 左侧签字区与右侧标题区竖线
     let split_x = x + 70.0 * scale;
+    sheet.add_line("PV_TABLE", split_x, row1_y, x + w, row1_y);
+    sheet.add_line("PV_TABLE", split_x, row2_y, x + w, row2_y);
+    // 左侧签字区与右侧标题区竖线 + 签字栏内部分栏线（GB/T 10609.1）
     sheet.add_line("PV_TABLE", split_x, y, split_x, y + h);
+    let sign_lbl_x = x + 22.0 * scale;
+    let sign_date_x = x + 50.0 * scale;
+    sheet.add_line("PV_TABLE", sign_lbl_x, y, sign_lbl_x, y + h);
+    sheet.add_line("PV_TABLE", sign_date_x, y, sign_date_x, y + h);
 
-    // 签字格
-    for (idx, lbl) in ["设计", "校核", "审核", "审定"].iter().enumerate() {
-        let ry = y + (idx as f64 + 0.35) * (h / 4.0);
-        sheet.add_text("PV_TEXT", x + 4.0 * scale, ry, text_h * 0.85, 0.0, TextAlign::Left, *lbl);
+    // 4 行签字格水平分隔线与标签
+    let sign_row_h = h / 4.0;
+    for (idx, lbl) in ["审定", "审核", "校核", "设计"].iter().enumerate() {
+        let ry = y + (idx as f64) * sign_row_h;
+        if idx > 0 {
+            sheet.add_line("PV_TABLE", x, ry, split_x, ry);
+        }
+        sheet.add_text(
+            "PV_TEXT",
+            x + 11.0 * scale,
+            ry + sign_row_h * 0.30,
+            text_h * 0.82,
+            0.0,
+            TextAlign::Center,
+            *lbl,
+        );
     }
 
     // 单位 / 设备名 / 位号 / 比例 / 质量
@@ -234,43 +250,75 @@ fn draw_bom_table(
     // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
     let total_rows = max_rows + 2;
     let total_h = row_h * (total_rows as f64);
+    let data_top_y = base_y + row_h * ((max_rows + 1) as f64);
 
     sheet.add_rect("PV_TABLE", x, base_y, w, total_h);
     sheet.add_line("PV_TABLE", x, base_y + row_h, x + w, base_y + row_h);
-    sheet.add_text(
-        "PV_TEXT",
-        x + 3.0 * scale,
-        base_y + 2.0 * scale,
-        text_h * 0.78,
-        0.0,
-        TextAlign::Left,
-        "件号 | 图号/标准号 | 名称 | 数量 | 材料 | 单重 | 总重",
-    );
+
+    // 7 列真实竖向表格分隔线：件号 | 图号/标准号 | 名称 | 数量 | 材料 | 单重 | 总重
+    let col_fracs: [f64; 7] = [0.07, 0.28, 0.21, 0.07, 0.15, 0.11, 0.11];
+    let mut col_x = [0.0_f64; 8];
+    col_x[0] = x;
+    for i in 0..7 {
+        col_x[i + 1] = col_x[i] + w * col_fracs[i];
+    }
+    for &cx in &col_x[1..7] {
+        sheet.add_line("PV_TABLE", cx, base_y, cx, data_top_y);
+    }
+
+    let headers = ["件号", "图号/标准号", "零件名称", "数量", "材料", "单重", "总重"];
+    for (ci, hdr) in headers.iter().enumerate() {
+        let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            base_y + 2.0 * scale,
+            text_h * 0.74,
+            0.0,
+            TextAlign::Center,
+            *hdr,
+        );
+    }
 
     for (i, row) in bom.rows.iter().take(max_rows).enumerate() {
         let ry = base_y + row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry + row_h, x + w, ry + row_h);
-        let short_std: String = row.standard_or_drawing.chars().take(18).collect();
-        sheet.add_text(
-            "PV_TEXT",
-            x + 3.0 * scale,
-            ry + 2.0 * scale,
-            text_h * 0.74,
-            0.0,
-            TextAlign::Left,
-            format!(
-                "{:>2} | {} | {} | {} | {} | {:.1} | {:.1}",
-                row.item_no, short_std, row.name, row.quantity, row.material, row.unit_weight_kg, row.total_weight_kg
-            ),
-        );
+        let short_std: String = row.standard_or_drawing.chars().take(15).collect();
+        let short_name: String = row.name.chars().take(11).collect();
+        let short_mat: String = row.material.chars().take(9).collect();
+        let cells: [(String, TextAlign); 7] = [
+            (format!("{:>2}", row.item_no), TextAlign::Center),
+            (short_std, TextAlign::Left),
+            (short_name, TextAlign::Left),
+            (format!("{}", row.quantity), TextAlign::Center),
+            (short_mat, TextAlign::Center),
+            (format!("{:.1}", row.unit_weight_kg), TextAlign::Center),
+            (format!("{:.1}", row.total_weight_kg), TextAlign::Center),
+        ];
+        for (ci, (val, align)) in cells.iter().enumerate() {
+            let tx = match align {
+                TextAlign::Left => col_x[ci] + 1.8 * scale,
+                TextAlign::Center => 0.5 * (col_x[ci] + col_x[ci + 1]),
+                TextAlign::Right => col_x[ci + 1] - 1.8 * scale,
+            };
+            sheet.add_text(
+                "PV_TEXT",
+                tx,
+                ry + 2.0 * scale,
+                text_h * 0.70,
+                0.0,
+                *align,
+                val,
+            );
+        }
     }
 
-    let sum_y = base_y + row_h * ((max_rows + 1) as f64);
+    let sum_y = data_top_y;
     sheet.add_text(
         "PV_TEXT",
         x + 3.0 * scale,
         sum_y + 2.0 * scale,
-        text_h * 0.8,
+        text_h * 0.78,
         0.0,
         TextAlign::Left,
         format!("设备总净重合计：{:.1} kg（共 {} 项）", bom.total_weight_kg, bom.rows.len()),
@@ -407,32 +455,71 @@ fn draw_nozzle_table(
 
     let row_h = 6.5 * scale;
     let shown = nozzles.len().min(10);
-    let total_h = row_h * ((shown + 1) as f64);
+    // 标题行「管口表」+ 列头行 + 数据行
+    let total_h = row_h * ((shown + 2) as f64);
     let bot_y = top_y - total_h;
+    let col_hdr_top = top_y - row_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
-    sheet.add_line("PV_TABLE", x, top_y - row_h, x + w, top_y - row_h);
+    sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
+    sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
+
     sheet.add_text(
         "PV_TEXT",
-        x + 3.0 * scale,
-        top_y - row_h + 1.8 * scale,
-        text_h * 0.8,
+        x + w * 0.5,
+        col_hdr_top + 1.8 * scale,
+        text_h * 0.82,
         0.0,
-        TextAlign::Left,
-        "管口表: 符号 | DN | PN(MPa) | 外伸(mm) | 方位角",
+        TextAlign::Center,
+        "管  口  表",
     );
 
-    for (i, (tag, dn, pn, proj, ang)) in nozzles.iter().take(shown).enumerate() {
-        let ry = top_y - row_h * ((i + 2) as f64);
-        sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+    // 5 列真实竖向分隔线：符号 | 公称直径 | 公称压力 | 外伸高度 | 方位角
+    let col_fracs: [f64; 5] = [0.22, 0.18, 0.20, 0.22, 0.18];
+    let mut col_x = [0.0_f64; 6];
+    col_x[0] = x;
+    for i in 0..5 {
+        col_x[i + 1] = col_x[i] + w * col_fracs[i];
+    }
+    for &cx in &col_x[1..5] {
+        sheet.add_line("PV_TABLE", cx, bot_y, cx, col_hdr_top);
+    }
+
+    let headers = ["符号", "公称直径", "PN(MPa)", "外伸(mm)", "方位角"];
+    for (ci, hdr) in headers.iter().enumerate() {
+        let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
         sheet.add_text(
             "PV_TEXT",
-            x + 3.0 * scale,
-            ry + 1.8 * scale,
-            text_h * 0.78,
+            cx,
+            col_hdr_top - row_h + 1.8 * scale,
+            text_h * 0.74,
             0.0,
-            TextAlign::Left,
-            format!("{tag} | DN{dn:.0} | {pn:.1} | {proj:.0} | {ang:.0}°"),
+            TextAlign::Center,
+            *hdr,
         );
+    }
+
+    for (i, (tag, dn, pn, proj, ang)) in nozzles.iter().take(shown).enumerate() {
+        let ry = col_hdr_top - row_h * ((i + 2) as f64);
+        sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        let vals = [
+            tag.clone(),
+            format!("DN{dn:.0}"),
+            format!("{pn:.1}"),
+            format!("{proj:.0}"),
+            format!("{ang:.0}°"),
+        ];
+        for (ci, val) in vals.iter().enumerate() {
+            let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
+            sheet.add_text(
+                "PV_TEXT",
+                cx,
+                ry + 1.8 * scale,
+                text_h * 0.74,
+                0.0,
+                TextAlign::Center,
+                val,
+            );
+        }
     }
 
     bot_y

@@ -179,6 +179,7 @@ impl HuyangPvApp {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
+            layer_mask: [true; 8],
         });
     }
 

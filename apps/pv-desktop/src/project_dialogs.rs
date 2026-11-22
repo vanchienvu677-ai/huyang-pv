@@ -162,6 +162,7 @@ pub enum ProjectDialog {
         zoom: f32,
         pan: egui::Vec2,
         dark_cad_bg: bool,
+        layer_mask: [bool; 8],
     },
 }
 
@@ -1476,13 +1477,14 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             zoom,
             pan,
             dark_cad_bg,
+            layer_mask,
         } => {
             egui::Window::new("2D 工程施工图实时矢量预览（AC1009 / GB/T 14689-2008）")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(980.0, 640.0))
+                .default_size(clamp_sz(1040.0, 680.0))
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("图幅:");
                         ui.selectable_value(&mut opts.paper_size, None, "自动");
                         ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
@@ -1490,12 +1492,25 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
                         ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
                         ui.separator();
+                        ui.label("比例:");
+                        ui.selectable_value(&mut opts.forced_scale, None, "自动");
+                        for s in [10.0, 20.0, 25.0, 50.0] {
+                            ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                        }
+                        ui.separator();
                         ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
                         ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                         ui.checkbox(dark_cad_bg, "CAD黑底");
-                        if ui.small_button("适应图幅").clicked() {
+                        ui.separator();
+                        if ui.small_button("-").on_hover_text("缩小").clicked() {
+                            *zoom = (*zoom * 0.8).clamp(0.25, 18.0);
+                        }
+                        if ui.small_button(format!("{:.0}%", *zoom * 100.0)).on_hover_text("重置 100% 适应图幅").clicked() {
                             *zoom = 1.0;
                             *pan = egui::Vec2::ZERO;
+                        }
+                        if ui.small_button("+").on_hover_text("放大").clicked() {
+                            *zoom = (*zoom * 1.25).clamp(0.25, 18.0);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -1514,6 +1529,17 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     });
+                    // CAD 8 图层独立显隐切换栏
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("图层:").size(11.0).color(theme::TEXT_SECONDARY));
+                        let labels = ["图框", "轮廓", "中心线", "尺寸", "表格", "文字", "内衬", "焊缝"];
+                        for (idx, lbl) in labels.iter().enumerate() {
+                            ui.checkbox(&mut layer_mask[idx], RichText::new(*lbl).size(11.0));
+                        }
+                        if ui.small_button("全显").clicked() {
+                            *layer_mask = [true; 8];
+                        }
+                    });
                     ui.separator();
 
                     let preview_res = app
@@ -1524,7 +1550,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         Some(Ok(sheet)) => {
                             ui.label(
                                 RichText::new(format!(
-                                    "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 滚轮缩放、左键拖曳平移",
+                                    "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 光标中心滚轮缩放 · 左键拖曳平移",
                                     sheet.paper_width_mm,
                                     sheet.paper_height_mm,
                                     sheet.scale,
@@ -1533,7 +1559,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 .size(11.0)
                                 .color(theme::TEXT_SECONDARY),
                             );
-                            render_2d_drawing_canvas(ui, &sheet, zoom, pan, *dark_cad_bg);
+                            render_2d_drawing_canvas(ui, &sheet, zoom, pan, *dark_cad_bg, *layer_mask);
                         }
                         Some(Err(err)) => {
                             ui.label(RichText::new(format!("无法生成 2D 预览：{err}")).color(Color32::from_rgb(206, 42, 42)));
@@ -1598,13 +1624,49 @@ pub fn scan_local_pvdoc_files() -> Vec<String> {
     found
 }
 
-/// 所见即所得 2D CAD 工程图纸矢量画布渲染器（滚轮缩放 + 拖曳平移 + 图层配色）
+/// 绘制 CAD 点划线（中心线）或虚线（内衬）
+fn draw_cad_patterned_line(
+    painter: &egui::Painter,
+    a: egui::Pos2,
+    b: egui::Pos2,
+    stroke: Stroke,
+    dash_dot: bool,
+) {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len = dx.hypot(dy);
+    if len < 2.0 {
+        painter.line_segment([a, b], stroke);
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let mut t = 0.0_f32;
+    let mut long_seg = true;
+    while t < len {
+        let seg = if dash_dot {
+            if long_seg { 10.0 } else { 2.0 }
+        } else {
+            6.0
+        };
+        let t1 = (t + seg).min(len);
+        painter.line_segment(
+            [egui::pos2(a.x + ux * t, a.y + uy * t), egui::pos2(a.x + ux * t1, a.y + uy * t1)],
+            stroke,
+        );
+        t = t1 + 3.5;
+        long_seg = !long_seg;
+    }
+}
+
+/// 所见即所得 2D CAD 工程图纸矢量画布渲染器（光标中心滚轮缩放 + 拖曳平移 + 图层显隐 + 线型 + 坐标 HUD）
 fn render_2d_drawing_canvas(
     ui: &mut egui::Ui,
     sheet: &DrawingSheet,
     zoom: &mut f32,
     pan: &mut egui::Vec2,
     dark_cad_bg: bool,
+    layer_mask: [bool; 8],
 ) {
     let desired = egui::vec2(ui.available_width().max(320.0), (ui.available_height() - 6.0).max(380.0));
     let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
@@ -1614,8 +1676,14 @@ fn render_2d_drawing_canvas(
     if resp.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll.abs() > 0.1 {
+            let old_zoom = *zoom;
             let factor = (1.0 + scroll * 0.0018).clamp(0.75, 1.35);
-            *zoom = (*zoom * factor).clamp(0.25, 18.0);
+            let new_zoom = (old_zoom * factor).clamp(0.25, 18.0);
+            if let Some(pointer) = resp.hover_pos() {
+                let rel = pointer - (rect.center() + *pan);
+                *pan -= rel * (new_zoom / old_zoom - 1.0);
+            }
+            *zoom = new_zoom;
         }
     }
 
@@ -1656,6 +1724,21 @@ fn render_2d_drawing_canvas(
         )
     };
 
+    let layer_visible = |layer: &str| -> bool {
+        let idx = match layer {
+            "PV_FRAME" => 0,
+            "PV_OUTLINE" => 1,
+            "PV_CENTER" => 2,
+            "PV_DIM" => 3,
+            "PV_TABLE" => 4,
+            "PV_TEXT" => 5,
+            "PV_LINING" => 6,
+            "PV_WELD" => 7,
+            _ => return true,
+        };
+        layer_mask[idx]
+    };
+
     let layer_color = |layer: &str| -> Color32 {
         if dark_cad_bg {
             match layer {
@@ -1685,6 +1768,16 @@ fn render_2d_drawing_canvas(
     };
 
     for ent in &sheet.entities {
+        let ent_layer = match ent {
+            Entity2D::Line { layer, .. }
+            | Entity2D::Circle { layer, .. }
+            | Entity2D::Arc { layer, .. }
+            | Entity2D::Polyline { layer, .. }
+            | Entity2D::Text { layer, .. } => *layer,
+        };
+        if !layer_visible(ent_layer) {
+            continue;
+        }
         match ent {
             Entity2D::Line {
                 layer,
@@ -1693,15 +1786,21 @@ fn render_2d_drawing_canvas(
                 x2,
                 y2,
             } => {
-                let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
-                    1.35
+                let p1 = to_screen(*x1, *y1);
+                let p2 = to_screen(*x2, *y2);
+                let col = layer_color(layer);
+                if *layer == "PV_CENTER" {
+                    draw_cad_patterned_line(&painter, p1, p2, Stroke::new(0.9, col), true);
+                } else if *layer == "PV_LINING" {
+                    draw_cad_patterned_line(&painter, p1, p2, Stroke::new(1.0, col), false);
                 } else {
-                    0.9
-                };
-                painter.line_segment(
-                    [to_screen(*x1, *y1), to_screen(*x2, *y2)],
-                    Stroke::new(width, layer_color(layer)),
-                );
+                    let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
+                        1.35
+                    } else {
+                        0.9
+                    };
+                    painter.line_segment([p1, p2], Stroke::new(width, col));
+                }
             }
             Entity2D::Circle {
                 layer,
@@ -1781,4 +1880,36 @@ fn render_2d_drawing_canvas(
             }
         }
     }
+
+    // 右下角 CAD 实时坐标与缩放比 HUD 胶囊
+    let hud_text = if let Some(ptr) = resp.hover_pos() {
+        let wx = ((ptr.x - center.x) / px_per_mm) + world_cx;
+        let wy = ((center.y - ptr.y) / px_per_mm) + world_cy;
+        format!("X: {wx:.0} mm   Y: {wy:.0} mm   |   缩放 {:.0}%", *zoom * 100.0)
+    } else {
+        format!("比例 1:{:.0}   |   缩放 {:.0}%", sheet.scale, *zoom * 100.0)
+    };
+    let hud_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 255.0, rect.bottom() - 24.0),
+        egui::vec2(248.0, 19.0),
+    );
+    let hud_bg = if dark_cad_bg {
+        Color32::from_rgba_unmultiplied(15, 22, 32, 210)
+    } else {
+        Color32::from_rgba_unmultiplied(242, 246, 252, 225)
+    };
+    let hud_fg = if dark_cad_bg {
+        Color32::from_rgb(210, 224, 240)
+    } else {
+        theme::TEXT_PRIMARY
+    };
+    painter.rect_filled(hud_rect, CornerRadius::same(4), hud_bg);
+    painter.rect_stroke(hud_rect, CornerRadius::same(4), Stroke::new(0.8, theme::BORDER_LIGHT), egui::StrokeKind::Inside);
+    painter.text(
+        hud_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        hud_text,
+        egui::FontId::proportional(10.5),
+        hud_fg,
+    );
 }
