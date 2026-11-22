@@ -1237,6 +1237,24 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
 
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("导出 A4 打印版计算书 HTML")
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                let path =
+                                    format!("output/{}_GB150强度计算书_打印版.html", rep.equipment_tag);
+                                let html = StrengthReportEngine::to_printable_html(
+                                    &rep,
+                                    &tab.doc.meta.company_name,
+                                );
+                                toast_msg = Some(write_utf8_csv(&path, &html));
+                            }
                             if ui.button("导出强度计算书 Markdown").clicked() {
                                 let path = format!("output/{}_GB150强度计算书.md", rep.equipment_tag);
                                 let md = StrengthReportEngine::to_markdown(&rep);

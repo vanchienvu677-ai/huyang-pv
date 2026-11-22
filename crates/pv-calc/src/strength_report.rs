@@ -872,6 +872,359 @@ impl StrengthReportEngine {
         }
         csv
     }
+
+    /// 导出可浏览器直接打印 / 另存为 PDF 的 A4 正式排版强度计算书 HTML
+    #[must_use]
+    pub fn to_printable_html(rep: &StrengthCalcReport, company_name: &str) -> String {
+        let mut h = String::with_capacity(12_288);
+        let company = if company_name.trim().is_empty() {
+            "新疆湖阳工业设备有限公司"
+        } else {
+            company_name.trim()
+        };
+        let status_cls = if rep.all_passed { "ok" } else { "fail" };
+        let status_txt = if rep.all_passed {
+            "整机强度校核合格"
+        } else {
+            "存在不合格项（请复核）"
+        };
+
+        let _ = write!(
+            h,
+            r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>压力容器强度校核与设计计算书 — {tag} ({name})</title>
+<style>
+  @page {{ size: A4 portrait; margin: 15mm 13mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    color: #1f2937;
+    background: #eef2f7;
+    margin: 0;
+    padding: 20px;
+    font-size: 12px;
+    line-height: 1.55;
+  }}
+  .toolbar {{
+    max-width: 210mm;
+    margin: 0 auto 12px auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #ffffff;
+    border: 1px solid #d2dbe6;
+    border-radius: 6px;
+    padding: 8px 14px;
+  }}
+  .toolbar button {{
+    background: #1092a8;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 6px 14px;
+    font-size: 12px;
+    cursor: pointer;
+  }}
+  .toolbar button:hover {{ background: #0c788b; }}
+  .sheet {{
+    max-width: 210mm;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 1px solid #cfd8e3;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    padding: 18mm 15mm;
+  }}
+  .header {{
+    border-bottom: 2px solid #1092a8;
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }}
+  .header h1 {{
+    margin: 0 0 4px 0;
+    font-size: 20px;
+    color: #0d4a5e;
+    letter-spacing: 0.5px;
+  }}
+  .header .sub {{ font-size: 12px; color: #4b5563; }}
+  .badge {{
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }}
+  .badge.ok {{ background: #e6f6ec; color: #137333; border: 1px solid #a8dab5; }}
+  .badge.fail {{ background: #fdecea; color: #b3261e; border: 1px solid #f2b8b5; }}
+  h2 {{
+    font-size: 14px;
+    color: #0d4a5e;
+    border-left: 3.5px solid #1092a8;
+    padding-left: 8px;
+    margin: 16px 0 8px 0;
+  }}
+  table {{
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 10px;
+    font-size: 11px;
+  }}
+  th, td {{
+    border: 1px solid #cbd5e1;
+    padding: 5px 6px;
+    text-align: left;
+    vertical-align: middle;
+  }}
+  th {{
+    background: #f1f6fa;
+    color: #1e3a52;
+    font-weight: 600;
+  }}
+  td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  td.ctr, th.ctr {{ text-align: center; }}
+  .kv-table td.k {{ width: 22%; background: #f8fafc; font-weight: 600; color: #334155; }}
+  .kv-table td.v {{ width: 28%; }}
+  .note-box {{
+    background: #f8fafc;
+    border: 1px solid #d5e0ea;
+    border-radius: 4px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+  }}
+  .sign-table {{ margin-top: 18px; }}
+  .sign-table th {{ text-align: center; width: 25%; }}
+  .sign-table td {{ height: 34px; text-align: center; color: #64748b; }}
+  .footer-note {{
+    margin-top: 12px;
+    font-size: 10.5px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }}
+  @media print {{
+    body {{ background: #fff; padding: 0; }}
+    .toolbar {{ display: none; }}
+    .sheet {{ border: none; box-shadow: none; padding: 0; max-width: none; }}
+    tr, .note-box {{ break-inside: avoid; }}
+  }}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <span>HuyangPV — GB/T 150.1~150.4-2024 强度校核与设计计算书（A4 打印版）</span>
+  <button onclick="window.print()">打印 / 另存为 PDF</button>
+</div>
+<div class="sheet">
+  <div class="header">
+    <div>
+      <h1>压力容器强度校核与设计计算书</h1>
+      <div class="sub">设计单位：{company} &nbsp;|&nbsp; 设备位号：<strong>{tag}</strong> &nbsp;|&nbsp; 设备名称：<strong>{name}</strong></div>
+    </div>
+    <div><span class="badge {status_cls}">{status_txt}</span></div>
+  </div>
+
+  <h2>一、设计规范、基本工况与 TSG 21-2016 法定划类</h2>
+  <table class="kv-table">
+    <tr>
+      <td class="k">设计规范</td><td class="v">{code}</td>
+      <td class="k">法定监察规程</td><td class="v">TSG 21-2016 《固定式压力容器安全技术监察规程》</td>
+    </tr>
+    <tr>
+      <td class="k">设计压力 p</td><td class="v">{p:.3} MPa</td>
+      <td class="k">设计温度 t</td><td class="v">{t:.1} ℃</td>
+    </tr>
+    <tr>
+      <td class="k">腐蚀裕量 C2</td><td class="v">{c2:.1} mm</td>
+      <td class="k">焊接接头系数 φ</td><td class="v">{phi:.2}</td>
+    </tr>
+    <tr>
+      <td class="k">容器类别</td><td class="v"><strong>{cat}</strong></td>
+      <td class="k">监检与制造许可</td><td class="v">{gov} / {lic}</td>
+    </tr>
+    <tr>
+      <td class="k">推荐 A/B 类焊缝 NDT</td><td class="v">{ndt:.0}%（NB/T 47013.2~5-2015 《承压设备无损检测》）</td>
+      <td class="k">耐压试验（GB/T 150.1-2024）</td><td class="v">{ptest}</td>
+    </tr>
+  </table>
+"#,
+            tag = html_escape(&rep.equipment_tag),
+            name = html_escape(&rep.equipment_name),
+            company = html_escape(company),
+            status_cls = status_cls,
+            status_txt = status_txt,
+            code = html_escape(&rep.design_code),
+            p = rep.design_pressure_mpa,
+            t = rep.design_temp_c,
+            c2 = rep.corrosion_allowance_mm,
+            phi = rep.weld_joint_efficiency,
+            cat = html_escape(&rep.tsg21.category_name),
+            gov = if rep.tsg21.requires_gov_inspection { "需要法定监检" } else { "免监检" },
+            lic = html_escape(&rep.tsg21.min_license_level),
+            ndt = rep.tsg21.recommended_ndt_ratio_pct,
+            ptest = html_escape(&rep.pressure_test.describe()),
+        );
+
+        if let Some(vac) = &rep.vacuum_check {
+            let vcls = if vac.is_stable { "ok" } else { "fail" };
+            let vtxt = if vac.is_stable { "稳定合格" } else { "失稳风险" };
+            let _ = write!(
+                h,
+                r#"  <h2>二、主壳体全负压 (-0.1 MPa) 外压稳定性校核</h2>
+  <div class="note-box">
+    <span class="badge {vcls}">{vtxt}</span>&nbsp;
+    临界外压：<strong>{pc:.3} MPa</strong> &nbsp;|&nbsp;
+    许用外压：<strong>{pa:.3} MPa</strong> &nbsp;|&nbsp;
+    最大无支撑长度：<strong>{lmax:.0} mm</strong><br />
+    校核结论：{rec}
+  </div>
+"#,
+                pc = vac.critical_pressure_mpa,
+                pa = vac.allowable_external_pressure_mpa,
+                lmax = vac.max_unsupported_length_mm,
+                rec = html_escape(&vac.recommendation),
+            );
+        }
+
+        h.push_str(
+            r#"  <h2>三、受压主构件壁厚与 MAWP 逐件强度校核（GB/T 150.3-2024）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>构件名称</th><th>类型</th><th>材料牌号</th><th class="num">直径(mm)</th>
+        <th class="num">[σ]^t(MPa)</th><th class="num">计算δ(mm)</th><th class="num">名义δn(mm)</th>
+        <th class="num">有效δe(mm)</th><th class="num">推荐δn(mm)</th><th class="num">MAWP(MPa)</th>
+        <th class="ctr">结论</th><th>公式与依据标准</th>
+      </tr>
+    </thead>
+    <tbody>
+"#,
+        );
+        for c in &rep.components {
+            let (cls, lbl) = if c.passed { ("ok", "合格") } else { ("fail", "不合格") };
+            let _ = write!(
+                h,
+                r#"      <tr>
+        <td><strong>{n}</strong></td><td>{ty}</td><td>{mat}<br /><span style="color:#64748b;font-size:10px">{mstd}</span></td>
+        <td class="num">{d:.0}</td><td class="num">{st:.1}</td><td class="num">{calc:.2}</td>
+        <td class="num">{nom:.1}</td><td class="num">{eff:.2}</td><td class="num">{rec:.0}</td>
+        <td class="num">{mawp:.3}</td><td class="ctr"><span class="badge {cls}">{lbl}</span></td>
+        <td>{fnote}<br /><span style="color:#64748b;font-size:10px">{basis}</span></td>
+      </tr>
+"#,
+                n = html_escape(&c.name),
+                ty = html_escape(&c.component_type),
+                mat = html_escape(&c.material),
+                mstd = html_escape(&c.material_standard),
+                d = c.calc_diameter_mm,
+                st = c.allowable_stress_mpa,
+                calc = c.calculated_thickness_mm,
+                nom = c.nominal_thickness_mm,
+                eff = c.effective_thickness_mm,
+                rec = c.recommended_nominal_mm,
+                mawp = c.mawp_mpa,
+                cls = cls,
+                lbl = lbl,
+                fnote = html_escape(&c.formula_note),
+                basis = html_escape(&c.standard_basis),
+            );
+        }
+        h.push_str("    </tbody>\n  </table>\n");
+
+        if !rep.nozzle_checks.is_empty() {
+            h.push_str(
+                r#"  <h2>四、管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>管口位号</th><th>母壳体</th><th class="num">DN(mm)</th><th class="ctr">补强圈</th>
+        <th class="num">需补强A(mm²)</th><th class="num">A1(mm²)</th><th class="num">A2(mm²)</th>
+        <th class="num">A3(mm²)</th><th class="num">Ae(mm²)</th><th class="num">总有效(mm²)</th>
+        <th class="ctr">结论</th><th>说明与依据标准</th>
+      </tr>
+    </thead>
+    <tbody>
+"#,
+            );
+            for n in &rep.nozzle_checks {
+                let (cls, lbl) = if n.passed { ("ok", "合格") } else { ("fail", "需补强") };
+                let _ = write!(
+                    h,
+                    r#"      <tr>
+        <td><strong>{tag}</strong></td><td>{par}</td><td class="num">{dn:.0}</td>
+        <td class="ctr">{rp}</td><td class="num">{req:.1}</td><td class="num">{a1:.1}</td>
+        <td class="num">{a2:.1}</td><td class="num">{a3:.1}</td><td class="num">{ae:.1}</td>
+        <td class="num"><strong>{av:.1}</strong></td><td class="ctr"><span class="badge {cls}">{lbl}</span></td>
+        <td>{note}<br /><span style="color:#64748b;font-size:10px">{basis}</span></td>
+      </tr>
+"#,
+                    tag = html_escape(&n.nozzle_tag),
+                    par = html_escape(&n.parent_name),
+                    dn = n.dn_mm,
+                    rp = if n.has_repad { "有" } else { "无" },
+                    req = n.required_area_mm2,
+                    a1 = n.shell_excess_a1_mm2,
+                    a2 = n.nozzle_excess_a2_mm2,
+                    a3 = n.weld_area_a3_mm2,
+                    ae = n.repad_area_ae_mm2,
+                    av = n.available_area_mm2,
+                    cls = cls,
+                    lbl = lbl,
+                    note = html_escape(&n.note),
+                    basis = html_escape(&n.standard_basis),
+                );
+            }
+            h.push_str("    </tbody>\n  </table>\n");
+        }
+
+        if !rep.validation_issues.is_empty() {
+            h.push_str("  <h2>五、工程与特种防腐内衬制造门禁自检</h2>\n  <div class=\"note-box\">\n");
+            for issue in &rep.validation_issues {
+                let _ = writeln!(
+                    h,
+                    "    <div>• [<strong>{sev:?}</strong>] {tag} — {title}：{msg}</div>",
+                    sev = issue.severity,
+                    tag = html_escape(&issue.component_tag),
+                    title = html_escape(&issue.title),
+                    msg = html_escape(&issue.message),
+                );
+            }
+            h.push_str("  </div>\n");
+        }
+
+        h.push_str(
+            r#"  <table class="sign-table">
+    <thead>
+      <tr><th>编制 / 设计</th><th>校核</th><th>审核</th><th>审定</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td></tr>
+    </tbody>
+  </table>
+  <div class="footer-note">
+    <span>依据 GB/T 150.1~150.4-2024 《压力容器》 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 生成</span>
+    <span>HuyangPV 数字化交付平台</span>
+  </div>
+</div>
+</body>
+</html>
+"#,
+        );
+        h
+    }
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -903,6 +1256,11 @@ mod tests {
             let md = StrengthReportEngine::to_markdown(&rep);
             assert!(md.contains("压力容器强度校核与设计计算书"));
             assert!(md.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
+
+            let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
+            assert!(html.contains("@page"));
+            assert!(html.contains("编制 / 设计"));
+            assert!(html.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
         }
     }
 }
