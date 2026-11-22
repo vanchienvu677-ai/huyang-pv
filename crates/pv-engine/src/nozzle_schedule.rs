@@ -54,6 +54,12 @@ pub struct NozzleScheduleRow {
     pub has_repad: Option<bool>,
     /// 是否人孔
     pub is_manhole: Option<bool>,
+    /// 管法兰标准代号（如 `HG/T 20592-2009` / `HG/T 20615-2009` / `HG/T 20623A-2009`）
+    pub flange_standard: Option<String>,
+    /// 法兰结构型式代号（如 `WN` / `SO` / `PL` / `BL` / `IF` / `LWN`）
+    pub flange_type: Option<String>,
+    /// 密封面代号（如 `RF` / `MFM` / `TG` / `RJ` / `FF`）
+    pub flange_facing: Option<String>,
     /// 材料牌号
     pub material: Option<String>,
 }
@@ -119,7 +125,7 @@ pub fn extract_nozzle_schedule(doc: &PvDocument) -> Vec<NozzleScheduleRow> {
             };
             for att in &mc.attachments {
                 // 显式加 `..`：Nozzle 变体正在演进（法兰标准选型等新字段开发中），
-                // 此处不因新增字段而破坏编译；本模块只消费工程表关心的 8 个字段。
+                // 此处不因新增字段而破坏编译；本模块只消费工程表关心的字段。
                 if let AttachmentKind::Nozzle {
                     dn_mm,
                     projection_mm,
@@ -129,6 +135,7 @@ pub fn extract_nozzle_schedule(doc: &PvDocument) -> Vec<NozzleScheduleRow> {
                     has_repad,
                     pn_mpa,
                     is_manhole,
+                    ref flange_spec,
                     ..
                 } = att.kind
                 {
@@ -145,6 +152,9 @@ pub fn extract_nozzle_schedule(doc: &PvDocument) -> Vec<NozzleScheduleRow> {
                         angle_deg: Some(angle_deg),
                         has_repad: Some(has_repad),
                         is_manhole: Some(is_manhole),
+                        flange_standard: Some(flange_spec.standard.clone()),
+                        flange_type: Some(flange_spec.flange_type.clone()),
+                        flange_facing: Some(flange_spec.facing.clone()),
                         material: Some(att.material.clone()),
                     });
                 }
@@ -301,6 +311,7 @@ pub fn apply_nozzle_schedule(
             has_repad,
             pn_mpa,
             is_manhole,
+            flange_spec,
             ..
         } = &mut att.kind
         {
@@ -327,6 +338,16 @@ pub fn apply_nozzle_schedule(
             }
             if let Some(v) = row.is_manhole {
                 *is_manhole = v;
+            }
+            // 管法兰选型：仅改指定项，class_rating 不在表中暴露故保持现值（非失真往返）
+            if let Some(s) = row.flange_standard.as_ref() {
+                flange_spec.standard = s.trim().to_string();
+            }
+            if let Some(t) = row.flange_type.as_ref() {
+                flange_spec.flange_type = t.trim().to_string();
+            }
+            if let Some(f) = row.flange_facing.as_ref() {
+                flange_spec.facing = f.trim().to_string();
             }
         }
         if let Some(m) = row.material.as_ref() {
@@ -610,5 +631,93 @@ mod tests {
         assert!(s.contains("无变化 1"));
         assert!(s.contains("未匹配 N9"));
         assert!(s.contains("N3:DN 非法"));
+    }
+
+    /// SEC-21：管法兰选型三字段必须参与往返，且部分更新不清空未指定项。
+    ///
+    /// 这三个字段由并发会话接入（pv-model 新增 `NozzleFlangeSpec`），
+    /// 此处固化"提取→回写"对它们的无损性，防止后续演进丢数据。
+    ///
+    /// 注：工作区 `expect_used = "deny"` 且 `panic = "deny"`，故本测试遵循本代码库
+    /// 既有模式——返回 `Result` 并用 `?` 提前返回，而非 `expect()` / `panic!()`
+    /// （曾因漏跑 `clippy --all-targets` 两次踩到这两个 lint）。
+    #[test]
+    fn flange_spec_fields_round_trip_losslessly() -> Result<(), String> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let rows = extract_nozzle_schedule(&doc);
+        if rows.is_empty() {
+            return Err("V1101 应含管口".to_string());
+        }
+
+        // ① 提取必须带上法兰选型三字段
+        let first = rows.first().ok_or("V1101 应含管口")?;
+        if first.flange_standard.is_none()
+            || first.flange_type.is_none()
+            || first.flange_facing.is_none()
+        {
+            return Err("提取行应含法兰标准/型式/密封面".to_string());
+        }
+        let tag = first.tag.clone().ok_or("首行应带位号")?;
+
+        // ② 原样回写应为零变更（证明无损）
+        let noop = apply_nozzle_schedule(&mut doc, &rows);
+        if !noop.updated.is_empty() {
+            return Err(format!("原样回写不应产生变更，实际 {:?}", noop.updated));
+        }
+
+        // ③ 改法兰标准应真正落到模型
+        let mut edited = rows.clone();
+        for r in &mut edited {
+            if r.tag.as_deref() == Some(tag.as_str()) {
+                r.flange_standard = Some("HG/T 20615-2009".to_string());
+                r.flange_type = Some("LWN".to_string());
+                r.flange_facing = Some("RJ".to_string());
+            }
+        }
+        let out = apply_nozzle_schedule(&mut doc, &edited);
+        if out.updated != vec![tag.clone()] {
+            return Err(format!("应更新 {tag}，实际 {:?}", out.updated));
+        }
+
+        let after = extract_nozzle_schedule(&doc);
+        let row = after
+            .iter()
+            .find(|r| r.tag.as_deref() == Some(tag.as_str()))
+            .ok_or("回写后应仍能按位号找到")?;
+        if row.flange_standard.as_deref() != Some("HG/T 20615-2009") {
+            return Err(format!("法兰标准未落模型：{:?}", row.flange_standard));
+        }
+        if row.flange_type.as_deref() != Some("LWN") {
+            return Err(format!("法兰型式未落模型：{:?}", row.flange_type));
+        }
+        if row.flange_facing.as_deref() != Some("RJ") {
+            return Err(format!("密封面未落模型：{:?}", row.flange_facing));
+        }
+
+        // ④ 只改密封面，标准与型式不得被清空（部分更新语义）
+        let partial = NozzleScheduleRow {
+            tag: Some(tag.clone()),
+            flange_facing: Some("FM".to_string()),
+            ..Default::default()
+        };
+        let outcome = apply_nozzle_schedule(&mut doc, std::slice::from_ref(&partial));
+        if outcome.updated != vec![tag.clone()] {
+            return Err(format!("部分更新应生效，实际 {:?}", outcome.updated));
+        }
+        let after2 = extract_nozzle_schedule(&doc);
+        let row2 = after2
+            .iter()
+            .find(|r| r.tag.as_deref() == Some(tag.as_str()))
+            .ok_or("应仍能找到")?;
+        if row2.flange_facing.as_deref() != Some("FM") {
+            return Err(format!("指定字段应生效：{:?}", row2.flange_facing));
+        }
+        if row2.flange_standard.as_deref() != Some("HG/T 20615-2009") {
+            return Err(format!("未指定的标准不得被清空：{:?}", row2.flange_standard));
+        }
+        if row2.flange_type.as_deref() != Some("LWN") {
+            return Err(format!("未指定的型式不得被清空：{:?}", row2.flange_type));
+        }
+        Ok(())
     }
 }
