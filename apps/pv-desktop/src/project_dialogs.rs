@@ -1035,6 +1035,28 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         });
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("导出 A4 打印版 CAPP 工艺卡 HTML")
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                let company = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.company_name.clone())
+                                    .unwrap_or_default();
+                                let path = format!(
+                                    "output/{}_CAPP工艺过程卡_打印版.html",
+                                    card.equipment_tag
+                                );
+                                let html = CappEngine::to_printable_html(&card, &company);
+                                toast_msg = Some(write_utf8_csv(&path, &html));
+                            }
                             if ui.button("导出 CAPP 工艺卡 Markdown").clicked() {
                                 let path = format!("output/{}_CAPP.md", card.equipment_tag);
                                 let md = CappEngine::to_markdown(&card);

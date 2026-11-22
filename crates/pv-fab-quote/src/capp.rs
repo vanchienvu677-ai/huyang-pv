@@ -327,6 +327,141 @@ impl CappEngine {
         }
         out
     }
+
+    /// 渲染为 A4 横向可打印工程交付 HTML（浏览器直接 `Cmd+P` / `Ctrl+P` → 另存为 PDF，零外部依赖）
+    ///
+    /// 含厂内质控点（H 停工待检 / W 现场见证 / R 记录审查）彩色徽章、车间检验员签字/日期栏与四级工艺签审栏。
+    #[must_use]
+    pub fn to_printable_html(card: &CappProcessCard, company_name: &str) -> String {
+        let company = if company_name.trim().is_empty() {
+            "新疆湖阳工业设备有限公司"
+        } else {
+            company_name.trim()
+        };
+        let hold_count = card
+            .steps
+            .iter()
+            .filter(|s| s.qc_point == QcPointLevel::HoldPoint)
+            .count();
+        let witness_count = card
+            .steps
+            .iter()
+            .filter(|s| s.qc_point == QcPointLevel::WitnessPoint)
+            .count();
+        let review_count = card
+            .steps
+            .iter()
+            .filter(|s| s.qc_point == QcPointLevel::ReviewPoint)
+            .count();
+
+        let mut out = String::with_capacity(8192);
+        let _ = writeln!(
+            out,
+            "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n<title>CAPP制造工艺过程卡 - {}</title>\n<style>",
+            html_escape(&card.equipment_tag)
+        );
+        out.push_str(
+            "@page { size: A4 landscape; margin: 12mm 11mm; }\n\
+             body { font-family: \"PingFang SC\",\"Microsoft YaHei\",\"SimSun\",sans-serif; color: #1a222d; font-size: 9pt; line-height: 1.45; margin: 0; padding: 14px 18px; background: #fff; }\n\
+             .no-print { display: flex; justify-content: space-between; align-items: center; background: #f0f5fb; border: 1px solid #c9d8eb; border-radius: 5px; padding: 8px 12px; margin-bottom: 12px; }\n\
+             .no-print button { background: #1e62b5; color: #fff; border: none; border-radius: 4px; padding: 6px 14px; font-size: 12px; cursor: pointer; font-weight: 600; }\n\
+             .no-print button:hover { background: #174e92; }\n\
+             .doc-header { border-bottom: 2px solid #1e4b85; padding-bottom: 6px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-end; }\n\
+             .doc-company { font-size: 11pt; font-weight: 700; color: #1e4b85; }\n\
+             .doc-title { font-size: 15pt; font-weight: 700; letter-spacing: 1px; color: #122136; margin-top: 2px; }\n\
+             .doc-meta { text-align: right; font-size: 8.5pt; color: #3a4a5e; }\n\
+             .summary-strip { display: flex; flex-wrap: wrap; gap: 14px; background: #f7f9fc; border: 1px solid #d5dfec; border-radius: 4px; padding: 6px 10px; margin-bottom: 8px; font-size: 8.5pt; }\n\
+             .summary-strip b { color: #163d6e; }\n\
+             table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }\n\
+             th, td { border: 1px solid #8fa3bc; padding: 4px 6px; vertical-align: middle; }\n\
+             thead th { background: #e8f0fa; color: #13345c; font-weight: 700; text-align: center; font-size: 8.5pt; }\n\
+             tbody tr:nth-child(even) { background: #fafcff; }\n\
+             .col-seq { width: 42px; text-align: center; font-weight: 700; }\n\
+             .col-op { width: 138px; font-weight: 600; color: #152b46; }\n\
+             .col-ws { width: 96px; text-align: center; }\n\
+             .col-qc { width: 52px; text-align: center; }\n\
+             .col-std { width: 225px; font-size: 8pt; color: #2b3e54; }\n\
+             .col-req { font-size: 8.5pt; }\n\
+             .col-sign { width: 112px; text-align: center; color: #8c99a8; font-size: 8pt; }\n\
+             .qc-badge { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 3px; font-weight: 700; font-size: 8.5pt; color: #fff; }\n\
+             .qc-h { background: #c82828; }\n\
+             .qc-w { background: #c46d0a; }\n\
+             .qc-r { background: #126b8c; }\n\
+             .legend-note { font-size: 8pt; color: #4a5a6e; margin-bottom: 8px; }\n\
+             .sign-table td { height: 24px; text-align: center; font-size: 8.5pt; }\n\
+             .sign-label { background: #f2f6fb; font-weight: 700; color: #1c3d66; width: 10%; }\n\
+             .sign-val { width: 15%; }\n\
+             @media print { .no-print { display: none; } body { padding: 0; } thead { display: table-header-group; } tr { page-break-inside: avoid; } }\n",
+        );
+        out.push_str("</style>\n</head>\n<body>\n");
+        out.push_str(
+            "<div class=\"no-print\">\n  <span>A4 横向工程交付打印视图 · 请使用浏览器打印并选择「另存为 PDF」（勾选背景图形以保留质控点色标）</span>\n  <button onclick=\"window.print()\">打印 / 另存为 PDF</button>\n</div>\n",
+        );
+        let _ = writeln!(
+            out,
+            "<div class=\"doc-header\">\n  <div>\n    <div class=\"doc-company\">{}</div>\n    <div class=\"doc-title\">压力容器制造工艺过程卡（CAPP）</div>\n  </div>\n  <div class=\"doc-meta\">\n    <div><b>设备位号：</b>{} &nbsp;|&nbsp; <b>设备名称：</b>{}</div>\n    <div><b>设计规范：</b>{}</div>\n  </div>\n</div>",
+            html_escape(company),
+            html_escape(&card.equipment_tag),
+            html_escape(&card.equipment_name),
+            html_escape(&card.design_code),
+        );
+        let _ = writeln!(
+            out,
+            "<div class=\"summary-strip\">\n  <span><b>工序总数：</b>{} 道</span>\n  <span><b>整机焊缝总长：</b>{:.2} m</span>\n  <span><b>焊后热处理 (PWHT)：</b>{}</span>\n  <span><b>特种防腐内衬：</b>{}</span>\n  <span><b>质控点统计：</b><span class=\"qc-badge qc-h\">H</span> {} 项 &nbsp;<span class=\"qc-badge qc-w\">W</span> {} 项 &nbsp;<span class=\"qc-badge qc-r\">R</span> {} 项</span>\n</div>",
+            card.steps.len(),
+            card.total_weld_length_m,
+            if card.requires_pwht { "需要（整机炉内消应力）" } else { "免除" },
+            if card.has_special_lining { "有（执行湖阳特种防腐规范）" } else { "无" },
+            hold_count,
+            witness_count,
+            review_count,
+        );
+
+        out.push_str(
+            "<table>\n<thead>\n<tr>\n  <th class=\"col-seq\">工序号</th>\n  <th class=\"col-op\">工序名称</th>\n  <th class=\"col-ws\">承制车间</th>\n  <th class=\"col-qc\">质控点</th>\n  <th class=\"col-std\">依据标准（含年号全称）</th>\n  <th class=\"col-req\">工艺参数与检验要点</th>\n  <th class=\"col-sign\">检验员签字 / 日期</th>\n</tr>\n</thead>\n<tbody>\n",
+        );
+        for s in &card.steps {
+            let qc_cls = match s.qc_point {
+                QcPointLevel::HoldPoint => "qc-h",
+                QcPointLevel::WitnessPoint => "qc-w",
+                QcPointLevel::ReviewPoint => "qc-r",
+            };
+            let _ = writeln!(
+                out,
+                "<tr>\n  <td class=\"col-seq\">{:02}</td>\n  <td class=\"col-op\">{}</td>\n  <td class=\"col-ws\">{}</td>\n  <td class=\"col-qc\"><span class=\"qc-badge {}\">{}</span></td>\n  <td class=\"col-std\">{}</td>\n  <td class=\"col-req\">{}</td>\n  <td class=\"col-sign\"></td>\n</tr>",
+                s.step_no,
+                html_escape(&s.operation_name),
+                html_escape(&s.workshop),
+                qc_cls,
+                s.qc_point.code(),
+                html_escape(&s.standard_ref),
+                html_escape(&s.key_requirements),
+            );
+        }
+        out.push_str("</tbody>\n</table>\n");
+        out.push_str(
+            "<div class=\"legend-note\">注：质控点说明 — <b>H（停工待检点）</b>必须经检验员及监检代表确认签字后方可转入下道工序；<b>W（现场见证点）</b>须提前通知质检人员现场见证；<b>R（记录审查点）</b>查验工序流转记录与报告。</div>\n",
+        );
+        out.push_str(
+            "<table class=\"sign-table\">\n<tr>\n  <td class=\"sign-label\">工艺编制</td><td class=\"sign-val\"></td>\n  <td class=\"sign-label\">工艺校核</td><td class=\"sign-val\"></td>\n  <td class=\"sign-label\">质保审核</td><td class=\"sign-val\"></td>\n  <td class=\"sign-label\">批准</td><td class=\"sign-val\"></td>\n</tr>\n</table>\n</body>\n</html>\n",
+        );
+        out
+    }
+}
+
+fn html_escape(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len() + 16);
+    for ch in input.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 #[cfg(test)]
@@ -346,6 +481,10 @@ mod tests {
         assert!(card.steps.len() >= 9);
         let md = CappEngine::to_markdown(&card);
         assert!(md.contains("玻璃鳞片严禁开设通气检漏孔"));
+        let html = CappEngine::to_printable_html(&card, "新疆湖阳工业设备有限公司");
+        assert!(html.contains("@page"));
+        assert!(html.contains("工艺编制"));
+        assert!(html.contains("玻璃鳞片严禁开设通气检漏孔"));
         Ok(())
     }
 
