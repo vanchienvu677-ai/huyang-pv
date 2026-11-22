@@ -33,10 +33,10 @@ use pv_export::{
     export_step_ap214,
 };
 pub use pv_fab_quote::{
-    BomCategory, CappEngine, MaterialProcurementRow, NozzleGroupSummary, PricingProfile,
-    QuoteEngine, WeldClass, WeightSource, round_cent,
+    BomCategory, CappEngine, CappProcessCard, MaterialProcurementRow, NozzleGroupSummary,
+    PricingProfile, QuoteEngine, QuoteReport, WeldClass, WeightSource, round_cent,
 };
-use pv_fab_quote::{FabQuoteError, QuoteReport, WeldConsumableEngine};
+use pv_fab_quote::{FabQuoteError, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
@@ -743,6 +743,29 @@ impl DocumentTab {
     pub fn rebuild_scene(&mut self) {
         self.scene = Arc::new(evaluate_document(&self.doc));
         self.quote_cache = None;
+    }
+
+    /// 仅原地同步构件的颜色、透明度、显隐与制造报工阶段（跳过整机网格重建与 GPU 缓冲重传）
+    pub fn sync_visuals_in_place(&mut self) {
+        let scene = Arc::make_mut(&mut self.scene);
+        for part in &mut scene.parts {
+            if let Some(mc) = self.doc.find_main(part.node_id) {
+                part.visual = mc.visual;
+                part.mfg_stage = mc.mfg.stage;
+            } else if let Some(att) = self.doc.find_attachment(part.node_id) {
+                part.visual = att.visual;
+                part.mfg_stage = att.mfg.stage;
+            }
+        }
+        for batch in &mut scene.instanced_batches {
+            if let Some(att) = self.doc.find_attachment(batch.node_id) {
+                batch.visible = att.visual.visible;
+                batch.mfg_stage = att.mfg.stage;
+            } else if let Some(mc) = self.doc.find_main(batch.node_id) {
+                batch.visible = mc.visual.visible;
+                batch.mfg_stage = mc.mfg.stage;
+            }
+        }
     }
 
     /// 按当前或覆写的报价配置表重算湖阳 14 列报价并刷新 `quote_cache`
@@ -1767,7 +1790,7 @@ impl PvEngine {
             EngineCommand::SetPartVisual { node_id, visual } => {
                 if let Some(tab) = self.current_mut() {
                     if tab.doc.set_visual(node_id, visual) {
-                        tab.rebuild_scene();
+                        tab.sync_visuals_in_place();
                     }
                 }
             }
@@ -1775,7 +1798,7 @@ impl PvEngine {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
                     if tab.doc.set_mfg_stage(node_id, stage) {
-                        tab.rebuild_scene();
+                        tab.sync_visuals_in_place();
                         self.status_message = format!("已更新报工工序为「{}」", stage.label());
                     }
                 }
@@ -1928,7 +1951,7 @@ impl PvEngine {
                             }
                         }
                     }
-                    tab.rebuild_scene();
+                    tab.sync_visuals_in_place();
                     self.status_message = "已恢复全部构件显示".to_string();
                 }
             }
@@ -1942,7 +1965,7 @@ impl PvEngine {
                             }
                         }
                     }
-                    tab.rebuild_scene();
+                    tab.sync_visuals_in_place();
                     self.status_message = "已隔离显示选中构件（点击显示全部可恢复）".to_string();
                 }
             }
@@ -1975,7 +1998,7 @@ impl PvEngine {
                             }
                         }
                     }
-                    tab.rebuild_scene();
+                    tab.sync_visuals_in_place();
                     self.status_message = "已一键自动配色全部构件".to_string();
                 }
             }

@@ -51,7 +51,9 @@ pub struct GpuFrameStats {
 }
 
 struct GpuPartBuffer {
+    scene_part_index: usize,
     node_id: NodeId,
+    visible: bool,
     is_shell: bool,
     assembly_stage: u8,
     base_rgba: [f32; 4],
@@ -69,7 +71,9 @@ struct GpuPartBuffer {
 }
 
 struct GpuInstancedBatch {
+    scene_batch_index: usize,
     node_id: NodeId,
+    visible: bool,
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
     bundle_pull_offset_mm: Vec3,
@@ -491,9 +495,8 @@ impl GpuCadResources {
             color: [1.0; 4],
         };
 
-        for part in &scene.parts {
-            if !part.visual.visible || part.mesh.vertices.is_empty() || part.mesh.indices.is_empty()
-            {
+        for (scene_part_index, part) in scene.parts.iter().enumerate() {
+            if part.mesh.vertices.is_empty() || part.mesh.indices.is_empty() {
                 continue;
             }
             let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -531,7 +534,9 @@ impl GpuCadResources {
             };
 
             self.cached_parts.push(GpuPartBuffer {
+                scene_part_index,
                 node_id: part.node_id,
+                visible: part.visual.visible,
                 is_shell: part.is_shell,
                 assembly_stage: pv_viewport::part_assembly_stage(&part.type_label, part.is_shell),
                 base_rgba: part.visual.to_f32_rgba(),
@@ -549,8 +554,8 @@ impl GpuCadResources {
             });
         }
 
-        for batch in &scene.instanced_batches {
-            if !batch.visible || batch.instances.is_empty() {
+        for (scene_batch_index, batch) in scene.instanced_batches.iter().enumerate() {
+            if batch.instances.is_empty() {
                 continue;
             }
             let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -582,7 +587,9 @@ impl GpuCadResources {
                 usage: wgpu::BufferUsages::VERTEX,
             });
             self.cached_instanced.push(GpuInstancedBatch {
+                scene_batch_index,
                 node_id: batch.node_id,
+                visible: batch.visible,
                 mfg_stage: batch.mfg_stage,
                 explode_offset_mm: batch.explode_offset_mm,
                 bundle_pull_offset_mm: batch.bundle_pull_offset_mm,
@@ -651,8 +658,16 @@ impl GpuCadResources {
         };
         queue.write_buffer(&self.frame_ubuf, 0, bytemuck::bytes_of(&uniforms));
 
-        // 每帧仅原地刷新 32B 构件 Uniform（零 GPU 缓冲重建）
+        // 每帧同步最新颜色/显隐/报工状态并仅原地刷新 32B 构件 Uniform（零 GPU 缓冲重建）
         for part in &mut self.cached_parts {
+            if let Some(sp) = scene.parts.get(part.scene_part_index) {
+                part.visible = sp.visual.visible;
+                part.base_rgba = sp.visual.to_f32_rgba();
+                part.mfg_stage = sp.mfg_stage;
+            }
+            if !part.visible {
+                continue;
+            }
             let rgba = resolve_part_rgba(
                 part.base_rgba,
                 part.is_shell,
@@ -674,7 +689,14 @@ impl GpuCadResources {
 
         let bundle_exp = vp_state.effective_explode_for_stage(1);
         let bundle_pull = vp_state.effective_bundle_pull();
-        for batch in &self.cached_instanced {
+        for batch in &mut self.cached_instanced {
+            if let Some(sb) = scene.instanced_batches.get(batch.scene_batch_index) {
+                batch.visible = sb.visible;
+                batch.mfg_stage = sb.mfg_stage;
+            }
+            if !batch.visible {
+                continue;
+            }
             let offset = batch.explode_offset_mm * bundle_exp
                 + batch.bundle_pull_offset_mm * bundle_pull;
             let tint = match work_mode {
@@ -749,7 +771,7 @@ impl GpuCadResources {
             // 消隐线框模式：先向深度缓冲写入全部不透明实体深度，再由 Pass 5 过滤被遮挡背面轮廓线
             pass.set_pipeline(&self.hidden_depth_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for part in &self.cached_parts {
+            for part in self.cached_parts.iter().filter(|p| p.visible) {
                 pass.set_bind_group(1, &part.part_bg, &[]);
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -760,7 +782,7 @@ impl GpuCadResources {
             // Pass 2: GPU Instancing 万管阵列（每批次单次 DrawCall，支持 2 万+ 换热管 60fps 抽芯）
             pass.set_pipeline(&self.instanced_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for batch in &self.cached_instanced {
+            for batch in self.cached_instanced.iter().filter(|b| b.visible) {
                 pass.set_bind_group(1, &batch.part_bg, &[]);
                 pass.set_vertex_buffer(0, batch.vbuf.slice(..));
                 pass.set_vertex_buffer(1, batch.inst_buf.slice(..));
@@ -773,7 +795,7 @@ impl GpuCadResources {
             // Pass 3: 不透明实体
             pass.set_pipeline(&self.solid_opaque_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for part in self.cached_parts.iter().filter(|p| !p.is_transparent) {
+            for part in self.cached_parts.iter().filter(|p| p.visible && !p.is_transparent) {
                 pass.set_bind_group(1, &part.part_bg, &[]);
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -784,7 +806,7 @@ impl GpuCadResources {
             // Pass 4: 半透明壳体
             pass.set_pipeline(&self.solid_alpha_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for part in self.cached_parts.iter().filter(|p| p.is_transparent) {
+            for part in self.cached_parts.iter().filter(|p| p.visible && p.is_transparent) {
                 pass.set_bind_group(1, &part.part_bg, &[]);
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -797,7 +819,7 @@ impl GpuCadResources {
         if draw_edges {
             pass.set_pipeline(&self.edge_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
-            for part in &self.cached_parts {
+            for part in self.cached_parts.iter().filter(|p| p.visible) {
                 if let Some(ebuf) = &part.edge_vbuf
                     && part.edge_vertex_count > 0
                 {

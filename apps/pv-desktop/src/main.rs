@@ -156,6 +156,7 @@ impl HuyangPvApp {
             self.project_dialog = Some(ProjectDialog::Quote14 {
                 profile: tab.pricing_profile.clone(),
                 show_profile_editor: tab.pricing_profile.missing_tbd_fields().len() > 2,
+                cache: None,
             });
         }
     }
@@ -165,18 +166,20 @@ impl HuyangPvApp {
         self.project_dialog = Some(ProjectDialog::BomTable {
             active_tab: project_dialogs::BomViewTab::DetailBySection,
             filter_text: String::new(),
+            cache: None,
         });
     }
 
     /// 打开 CAPP 制造工艺过程卡 & 焊缝汇总弹窗
     pub fn open_capp_dialog(&mut self) {
-        self.project_dialog = Some(ProjectDialog::CappAndWelds);
+        self.project_dialog = Some(ProjectDialog::CappAndWelds { cache: None });
     }
 
     pub fn open_strength_calc_dialog(&mut self) {
         self.project_dialog = Some(ProjectDialog::StrengthCalc {
             hazard_group: pv_engine::MediumHazardGroup::Group2General,
             check_full_vacuum: false,
+            cache: None,
         });
     }
 
@@ -216,7 +219,8 @@ impl HuyangPvApp {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
-            layer_mask: [true; 8],
+            layer_mask: [true; 11],
+            cache: None,
         });
     }
 
@@ -229,7 +233,8 @@ impl HuyangPvApp {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
-            layer_mask: [true; 8],
+            layer_mask: [true; 11],
+            cache: None,
         });
     }
 

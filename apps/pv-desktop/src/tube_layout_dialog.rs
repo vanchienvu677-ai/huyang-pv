@@ -11,13 +11,14 @@ use egui::{
     Stroke, Vec2, pos2,
 };
 use pv_engine::EngineCommand;
-use pv_kernel::heat_exchanger::{TubeBundleSpec, solve_tube_layout};
+use pv_kernel::heat_exchanger::{TubeBundleSpec, TubeLayoutResult, solve_tube_layout};
 use pv_model::{
     Attachment, AttachmentKind, MainComponentKind, NodeId, PartVisual, TubeBundleKind,
     TubeLayoutPattern,
 };
 use pv_ui_kit::theme;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// 2D 管排画布交互编辑模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -95,6 +96,8 @@ pub struct TubeLayoutDialogState {
     pub disabled_indices: BTreeSet<usize>,
     /// 手动转为拉杆的孔位索引集合
     pub tie_rod_indices: BTreeSet<usize>,
+    /// 缓存的布管求解结果（仅当几何规格变化时重新求解，避免每帧重算）
+    cached_layout: Option<(TubeBundleSpec, Arc<TubeLayoutResult>)>,
 }
 
 impl TubeLayoutDialogState {
@@ -127,6 +130,7 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: BTreeSet::new(),
             tie_rod_indices: BTreeSet::new(),
+            cached_layout: None,
         }
     }
 
@@ -177,6 +181,7 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: BTreeSet::new(),
             tie_rod_indices: BTreeSet::new(),
+            cached_layout: None,
         })
     }
 
@@ -205,6 +210,18 @@ impl TubeLayoutDialogState {
         self.tie_rod_indices.clear();
         self.selected_tube_idx = None;
     }
+
+    fn layout_cached(&mut self) -> Arc<TubeLayoutResult> {
+        let spec = self.to_spec();
+        if let Some((cached_spec, cached_res)) = &self.cached_layout
+            && *cached_spec == spec
+        {
+            return Arc::clone(cached_res);
+        }
+        let solved = Arc::new(solve_tube_layout(&spec));
+        self.cached_layout = Some((spec, Arc::clone(&solved)));
+        solved
+    }
 }
 
 /// 渲染换热器 2D 交互式布管画布窗口；返回 `(keep_open, submit_cmd)`
@@ -217,8 +234,7 @@ pub fn show_tube_layout_window(
     let mut close_clicked = false;
     let mut submit_cmd = None;
 
-    let spec = state.to_spec();
-    let layout = solve_tube_layout(&spec);
+    let layout = state.layout_cached();
     let r_limit = (state.outer_limit_dia_mm * 0.5).max(50.0) as f32;
     let tube_r = (state.tube_od_mm * 0.5).max(1.0) as f32;
     let center_excl_r = if state.exclude_center_circle {
@@ -633,16 +649,27 @@ pub fn show_tube_layout_window(
                         );
                     }
 
-                    // 命中测试
+                    // 命中测试（先将鼠标坐标反算至世界坐标做 AABB 粗筛与平方距离比较，避免逐管屏幕投影和 sqrt）
                     let draw_r = (tube_r * scale).max(1.8);
                     let hit_radius = (draw_r + 3.0).max(5.5);
+                    let hit_mm = hit_radius / scale.max(1e-5);
+                    let hit_mm_sq = hit_mm * hit_mm;
                     let hover_idx = resp.hover_pos().and_then(|hp| {
+                        let wx = (hp.x - center.x) / scale.max(1e-5);
+                        let wy = (center.y - hp.y) / scale.max(1e-5);
                         let mut best: Option<(usize, f32)> = None;
                         for (idx, tc) in layout.straight_tubes.iter().enumerate() {
-                            let sp = to_screen(tc.x_mm, tc.y_mm);
-                            let d = sp.distance(hp);
-                            if d <= hit_radius && best.is_none_or(|(_, bd)| d < bd) {
-                                best = Some((idx, d));
+                            let dx = tc.x_mm - wx;
+                            if dx.abs() > hit_mm {
+                                continue;
+                            }
+                            let dy = tc.y_mm - wy;
+                            if dy.abs() > hit_mm {
+                                continue;
+                            }
+                            let d_sq = dx * dx + dy * dy;
+                            if d_sq <= hit_mm_sq && best.is_none_or(|(_, bd)| d_sq < bd) {
+                                best = Some((idx, d_sq));
                             }
                         }
                         best.map(|(i, _)| i)
@@ -672,11 +699,15 @@ pub fn show_tube_layout_window(
                         }
                     }
 
-                    // 绘制所有换热管孔 / 拉杆 / 选中高亮
+                    // 绘制所有换热管孔 / 拉杆 / 选中高亮（高密管束自动 LOD 省略极小孔描边以减半 DrawCall）
+                    let center_excl_r_sq = center_excl_r * center_excl_r;
+                    let draw_normal_stroke = draw_r >= 2.4 && layout.straight_tubes.len() <= 2500;
+                    let normal_fill = Color32::from_rgb(206, 222, 238);
+                    let normal_stroke = Stroke::new(0.8, Color32::from_rgb(92, 118, 146));
                     for (idx, tc) in layout.straight_tubes.iter().enumerate() {
                         let sp = to_screen(tc.x_mm, tc.y_mm);
                         let in_center_excl = center_excl_r > 0.5
-                            && (tc.x_mm * tc.x_mm + tc.y_mm * tc.y_mm).sqrt() < center_excl_r;
+                            && (tc.x_mm * tc.x_mm + tc.y_mm * tc.y_mm) < center_excl_r_sq;
                         let is_deleted = in_center_excl || state.disabled_indices.contains(&idx);
                         let is_rod = !is_deleted && state.tie_rod_indices.contains(&idx);
                         let is_sel = state.selected_tube_idx == Some(idx);
@@ -690,32 +721,31 @@ pub fn show_tube_layout_window(
                             );
                         } else if is_rod {
                             painter.circle_filled(sp, draw_r, Color32::from_rgb(218, 48, 48));
-                            painter.circle_stroke(
-                                sp,
-                                draw_r,
-                                Stroke::new(1.0, Color32::from_rgb(132, 18, 18)),
-                            );
+                            if draw_r >= 2.2 {
+                                painter.circle_stroke(
+                                    sp,
+                                    draw_r,
+                                    Stroke::new(1.0, Color32::from_rgb(132, 18, 18)),
+                                );
+                            }
                         } else {
                             let fill = if is_sel {
                                 Color32::from_rgb(248, 186, 42)
                             } else if is_hov {
                                 Color32::from_rgb(138, 198, 248)
                             } else {
-                                Color32::from_rgb(206, 222, 238)
+                                normal_fill
                             };
                             painter.circle_filled(sp, draw_r, fill);
-                            painter.circle_stroke(
-                                sp,
-                                draw_r,
-                                Stroke::new(
-                                    if is_sel { 1.4 } else { 0.8 },
-                                    if is_sel {
-                                        Color32::from_rgb(186, 98, 12)
-                                    } else {
-                                        Color32::from_rgb(92, 118, 146)
-                                    },
-                                ),
-                            );
+                            if is_sel {
+                                painter.circle_stroke(
+                                    sp,
+                                    draw_r,
+                                    Stroke::new(1.4, Color32::from_rgb(186, 98, 12)),
+                                );
+                            } else if draw_normal_stroke || is_hov {
+                                painter.circle_stroke(sp, draw_r, normal_stroke);
+                            }
                         }
                     }
 
