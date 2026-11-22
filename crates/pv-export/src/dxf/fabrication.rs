@@ -78,6 +78,10 @@ pub struct ShellWeldSeamReport {
     pub band_count: usize,
     pub near_opening_count: usize,
     pub min_required_stagger_mm: f64,
+    /// GB/T 150.4 **相邻筒节之间**纵缝错开的最小弧长（mm）；无相邻对时为 `None`
+    pub cross_course_min_stagger_mm: Option<f64>,
+    /// 相邻筒节纵缝错开是否全部满足 `≥ max(3δ, 100mm)`
+    pub cross_course_stagger_ok: bool,
 }
 
 /// 直接从 3D 文档解析全机筒体/裙座环纵焊缝分带、编号、长度与错缝校核结果
@@ -92,6 +96,29 @@ pub fn analyze_shell_weld_seams(
     let items = collect_fabrication_items(doc, scene);
     let courses = &items.courses;
 
+    // ---- GB/T 150.4：相邻筒节之间纵缝错开的自动排版 ----
+    //
+    // 既有逻辑只处理「同一筒节内多板带」的错缝（板幅排布问题）；
+    // 而规范约束的是「相邻筒节之间」的纵缝错开——此前完全未覆盖。
+    // 此处复用 pv-calc::seam_layout 的推荐算法，把每个筒节的首条 A 类纵缝
+    // 基准角设为推荐值，使跨筒节错开自动满足规范。
+    let seam_inputs: Vec<pv_calc::seam_layout::ShellCourseSeamInput> = courses
+        .iter()
+        .map(|c| pv_calc::seam_layout::ShellCourseSeamInput {
+            name: c.name.clone(),
+            inner_diameter_mm: c.inner_diameter_mm,
+            thickness_mm: c.thickness_mm,
+            length_mm: c.length_mm,
+            seam_angle_deg: 0.0,
+        })
+        .collect();
+    let seam_plan = pv_calc::seam_layout::recommend_longitudinal_seam_layout(&seam_inputs);
+    let cross_course_min_stagger_mm = seam_plan
+        .adjacent_stagger_mm
+        .iter()
+        .copied()
+        .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.min(v))));
+
     let mut entries = Vec::new();
     let mut a_seq = 0_usize;
     let mut b_seq = 0_usize;
@@ -101,7 +128,7 @@ pub fn analyze_shell_weld_seams(
     let mut near_opening_count = 0_usize;
     let mut max_thk = 0.0_f64;
 
-    for course in courses {
+    for (course_idx, course) in courses.iter().enumerate() {
         max_thk = max_thk.max(course.thickness_mm);
         let w = course.unfold_length_mm;
         let h = course.length_mm;
@@ -135,6 +162,13 @@ pub fn analyze_shell_weld_seams(
         band_edges.push(h);
 
         let code_min_stagger = stagger.max(3.0 * course.thickness_mm).max(100.0);
+        // 本筒节的首条纵缝基准角：取跨筒节排版推荐值（GB/T 150.4）
+        let base_angle_deg = seam_plan
+            .angles_deg
+            .get(course_idx)
+            .copied()
+            .unwrap_or(0.0);
+        let base_offset = (base_angle_deg / 360.0) * w;
         let mut prev_seam: Option<f64> = None;
         for b in 0..bands {
             a_seq += 1;
@@ -145,9 +179,9 @@ pub fn analyze_shell_weld_seams(
                 (0.0, long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w))
             } else {
                 let preferred = if b % 2 == 0 {
-                    w * 0.5
+                    base_offset
                 } else {
-                    (w * 0.5 + stagger.max(400.0)).min(w - 250.0)
+                    (base_offset + stagger.max(400.0)).rem_euclid(w)
                 };
                 choose_safe_long_seam_x(
                     &course.openings,
@@ -191,6 +225,8 @@ pub fn analyze_shell_weld_seams(
         band_count,
         near_opening_count,
         min_required_stagger_mm: stagger.max(3.0 * max_thk).max(100.0),
+        cross_course_min_stagger_mm,
+        cross_course_stagger_ok: seam_plan.all_compliant,
     }
 }
 
@@ -402,8 +438,32 @@ pub fn build_fabrication_sheet(
     );
 
     // 4. 制造与焊接工艺要求（位于开孔表与标题栏之间）
+    // GB/T 150.4 相邻筒节纵缝错开：此处重算排版推荐（纯函数，开销可忽略），
+    // 与 analyze_shell_weld_seams 使用同一算法，保证图面与焊缝报告口径一致。
+    let notes_seam_inputs: Vec<pv_calc::seam_layout::ShellCourseSeamInput> = courses
+        .iter()
+        .map(|c| pv_calc::seam_layout::ShellCourseSeamInput {
+            name: c.name.clone(),
+            inner_diameter_mm: c.inner_diameter_mm,
+            thickness_mm: c.thickness_mm,
+            length_mm: c.length_mm,
+            seam_angle_deg: 0.0,
+        })
+        .collect();
+    let notes_seam_plan =
+        pv_calc::seam_layout::recommend_longitudinal_seam_layout(&notes_seam_inputs);
     let notes_y = (tbl_bot_y - 8.0 * scale).max(tb_y + tb_h + 42.0 * scale);
-    draw_fab_tech_notes(&mut sheet, doc, plate_w, stagger, tb_x, notes_y, text_h);
+    draw_fab_tech_notes(
+        &mut sheet,
+        doc,
+        plate_w,
+        stagger,
+        tb_x,
+        notes_y,
+        text_h,
+        notes_seam_plan.cross_course_min_stagger_mm(),
+        notes_seam_plan.all_compliant,
+    );
 
     // 5. 左侧绘图区：筒体 + 裙座全展开排板图（按 2 行自顶向下排布）
     let top_row_top = iy1 - 14.0 * scale;
@@ -1692,6 +1752,7 @@ fn draw_opening_coord_table(
     bot_y
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_fab_tech_notes(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -1700,6 +1761,8 @@ fn draw_fab_tech_notes(
     x: f64,
     start_y: f64,
     text_h: f64,
+    cross_course_min_stagger_mm: Option<f64>,
+    cross_course_ok: bool,
 ) {
     let ndt_note = doc
         .meta
@@ -1707,6 +1770,18 @@ fn draw_fab_tech_notes(
         .get("无损检测")
         .cloned()
         .unwrap_or_else(|| "A/B类焊缝 20% RT-III，C/D类 100% MT-I".to_string());
+    // GB/T 150.4 相邻筒节纵缝错开的实测值与合规结论（由 pv-calc::seam_layout 推荐排版得出）
+    let cross_note = match cross_course_min_stagger_mm {
+        Some(v) => format!(
+            "本设备相邻筒节 A 类纵缝错开弧长实测最小值 {v:.0}mm（要求 >= max(3δ, 100mm)），{}",
+            if cross_course_ok {
+                "排版已满足 GB/T 150.4"
+            } else {
+                "存在不合规项，严禁下料"
+            }
+        ),
+        None => "本设备仅 1 节筒节，无相邻筒节纵缝错开要求".to_string(),
+    };
     let lines = [
         "制造与排板工艺要求:".to_string(),
         format!(
@@ -1716,6 +1791,7 @@ fn draw_fab_tech_notes(
         "3. 大口径开孔（d/Di > 0.5）按马鞍相贯展开曲线数控下料，严禁与纵环焊缝重合。".to_string(),
         "4. 焊缝坡口按 GB/T 985.1-2008 执行，焊接按 NB/T 47015-2023 执行。".to_string(),
         format!("5. 无损检测：{ndt_note}（NB/T 47013.2~5-2015）。"),
+        format!("6. 相邻筒节纵缝错开校核：{cross_note}。"),
     ];
     let step = text_h * 1.55;
     for (i, line) in lines.iter().enumerate() {
@@ -1744,5 +1820,69 @@ mod tests {
         assert!(!rep.entries.is_empty());
         assert!(rep.total_a_length_m > 0.0);
         assert!(rep.entries.iter().any(|e| e.seam_code.starts_with('A')));
+    }
+
+    /// GB/T 150.4：相邻筒节纵缝错开必须落到焊缝报告，且多筒节设备应判合规。
+    ///
+    /// 这是"DRC-5 只呈报在门禁告警、未落到焊缝报告与图面"这一缺口的回归测试。
+    #[test]
+    fn cross_course_seam_stagger_lands_in_report() -> Result<(), String> {
+        // 3E-128 为 5 筒节多筒节设备
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let scene = pv_kernel::evaluate_document(&doc);
+        let rep = analyze_shell_weld_seams(&doc, &scene, &FabricationDxfOptions::default());
+        if rep.course_count < 2 {
+            return Err("3E-128 应为多筒节设备".to_string());
+        }
+        let Some(min_stagger) = rep.cross_course_min_stagger_mm else {
+            return Err("多筒节应给出跨筒节错开弧长".to_string());
+        };
+        if !rep.cross_course_stagger_ok {
+            return Err(format!(
+                "5 筒节设备跨筒节错开应合规，实测最小 {min_stagger:.0}mm"
+            ));
+        }
+        if min_stagger < rep.min_required_stagger_mm - 1e-6 {
+            return Err(format!(
+                "实测 {min_stagger:.0}mm 应不小于要求 {:.0}mm",
+                rep.min_required_stagger_mm
+            ));
+        }
+
+        // 单筒节设备：应明确返回 None 而非伪造 0
+        let single = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let scene_s = pv_kernel::evaluate_document(&single);
+        let rep_s = analyze_shell_weld_seams(&single, &scene_s, &FabricationDxfOptions::default());
+        if rep_s.cross_course_min_stagger_mm.is_some() {
+            return Err("单筒节设备不得伪造跨筒节错开值".to_string());
+        }
+        Ok(())
+    }
+
+    /// 跨筒节排版结论必须出现在制造图工艺要求图面上（可被车间直接读到）。
+    #[test]
+    fn cross_course_stagger_note_reaches_the_drawing() -> Result<(), String> {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let scene = pv_kernel::evaluate_document(&doc);
+        let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
+            &doc,
+            &scene,
+            &FabricationDxfOptions::default(),
+        )
+        .map_err(|e| format!("应能导出制造图：{e}"))?;
+        assert!(
+            dxf.contains("相邻筒节纵缝错开校核"),
+            "制造图工艺要求应含跨筒节错开校核行"
+        );
+        assert!(
+            dxf.contains("GB/T 150.4"),
+            "应注明规范依据"
+        );
+        // 合规时措辞应为"已满足"，不得出现"严禁下料"
+        assert!(
+            !dxf.contains("存在不合规项，严禁下料"),
+            "合规设备不应出现禁止下料措辞"
+        );
+        Ok(())
     }
 }

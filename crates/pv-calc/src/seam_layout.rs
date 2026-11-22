@@ -91,6 +91,17 @@ pub struct SeamLayoutRecommendation {
     pub all_compliant: bool,
 }
 
+impl SeamLayoutRecommendation {
+    /// 相邻筒节纵缝错开的最小弧长（mm）；无相邻对时返回 `None`。
+    #[must_use]
+    pub fn cross_course_min_stagger_mm(&self) -> Option<f64> {
+        self.adjacent_stagger_mm
+            .iter()
+            .copied()
+            .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.min(v))))
+    }
+}
+
 /// 计算两个方位角之间的最小角距（度，`[0, 180]`）。
 #[must_use]
 pub fn minimal_angle_gap_deg(a_deg: f64, b_deg: f64) -> f64 {
