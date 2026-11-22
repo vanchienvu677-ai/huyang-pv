@@ -613,6 +613,214 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
+                        AttachmentKind::NameplateAndGround { has_ground_lug, .. } => {
+                            let weld_len = if *has_ground_lug { 420.0 } else { 320.0 };
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支架及接地极E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 5.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::LevelGauge { dn_mm, .. } => {
+                            // 上下两根引出管 D 类角焊缝
+                            let weld_len = 2.0 * PI * (*dn_mm + 10.0);
+                            let is_ss = att_cls.group == MaterialGroup::StainlessSteel
+                                || att_cls.group.is_clad();
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("液位计 {} 上下引出管D类焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 8.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Gtaw,
+                                uses_gtaw_root: true,
+                                requires_back_purge: is_ss,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::Handhole { dn_mm, .. } => {
+                            let weld_len = PI * (*dn_mm + 16.0);
+                            let is_ss = att_cls.group == MaterialGroup::StainlessSteel
+                                || att_cls.group.is_clad();
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("手孔 {} D类接管焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: parent_thk.clamp(8.0, 18.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: if is_ss {
+                                    WeldProcess::Gtaw
+                                } else {
+                                    WeldProcess::Smaw
+                                },
+                                uses_gtaw_root: true,
+                                requires_back_purge: is_ss,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::InsulationSupportRing {
+                            ring_count,
+                            ring_thickness_mm,
+                            ..
+                        } => {
+                            // 保温支承圈间断角焊缝（约 40% 周长）
+                            let weld_len = f64::from(*ring_count) * PI * (parent_di + 2.0 * parent_thk) * 0.4;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} E类间断角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: (*ring_thickness_mm).max(5.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::InternalBaffleOrPipe {
+                            size_mm,
+                            thickness_mm,
+                            ..
+                        } => {
+                            let weld_len = (*size_mm * 2.5).max(300.0);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 壳内E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: (*thickness_mm).max(6.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::BracketSupport {
+                            count,
+                            base_width_mm,
+                            ..
+                        } => {
+                            let weld_len = f64::from(*count) * (*base_width_mm * 4.5);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支承式支座E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 10.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::SafetyReliefDevice { dn_mm, .. }
+                        | AttachmentKind::BreatherAndArrestor { dn_mm, .. }
+                        | AttachmentKind::DrainAndVentSet { dn_mm, .. } => {
+                            let weld_len = PI * (*dn_mm + 12.0);
+                            let is_ss = att_cls.group == MaterialGroup::StainlessSteel
+                                || att_cls.group.is_clad();
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 接管D类焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: parent_thk.clamp(6.0, 14.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: if is_ss {
+                                    WeldProcess::Gtaw
+                                } else {
+                                    WeldProcess::Smaw
+                                },
+                                uses_gtaw_root: true,
+                                requires_back_purge: is_ss,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::ExternalJacketOrCoil {
+                            jacket_length_mm,
+                            wall_thickness_mm,
+                            coil_pitch_mm,
+                            ..
+                        } => {
+                            let turns = (jacket_length_mm / coil_pitch_mm.max(120.0)).ceil().max(2.0);
+                            let weld_len = turns * 2.0 * PI * (parent_di + 2.0 * parent_thk);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 夹套/半管C/E类连续角焊缝", att.name),
+                                weld_class: WeldClass::ClassC,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: (*wall_thickness_mm).max(6.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Gmaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::AgitatorAssembly { shaft_diameter_mm, .. } => {
+                            // 顶置搅拌安装法兰与封头连接 D 类焊缝
+                            let weld_len = PI * (*shaft_diameter_mm * 3.6);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 安装口D类焊缝", att.name),
+                                weld_class: WeldClass::ClassD,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 12.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: true,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                        AttachmentKind::CathodicAnode { count, .. } => {
+                            // 阳极支架铁脚壳内 E 类角焊缝
+                            let weld_len = f64::from(*count) * 160.0;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 支架E类角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: 5.0,
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletSingle,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
                     }
                 }
             }

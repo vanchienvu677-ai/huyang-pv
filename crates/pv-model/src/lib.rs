@@ -440,6 +440,24 @@ pub enum MainComponentKind {
         thickness_mm: f64,
         /// 高度（mm）
         height_mm: f64,
+        /// 下封头是否套入裙座顶部搭接焊（切线位于裙座顶部标高 EL=height_mm）
+        #[serde(default)]
+        overlap_bottom_head: bool,
+        /// 基础环外径（mm，0 表示不单独建基础环）
+        #[serde(default)]
+        base_ring_od_mm: f64,
+        /// 基础环厚度（mm）
+        #[serde(default)]
+        base_ring_thickness_mm: f64,
+        /// 地脚螺栓数量（0 表示未配置）
+        #[serde(default)]
+        anchor_bolt_count: u32,
+        /// 地脚螺栓规格（如 "M48" / "M36"）
+        #[serde(default)]
+        anchor_bolt_size: String,
+        /// 地脚螺栓孔中心圆直径 BCD（mm）
+        #[serde(default)]
+        anchor_bolt_circle_mm: f64,
     },
     /// 立式常压储罐底板（GB 50341 中幅板 + 边缘弓形板）
     TankBottom {
@@ -667,8 +685,18 @@ impl MainComponentKind {
                 top_diameter_mm,
                 thickness_mm,
                 height_mm,
+                anchor_bolt_count,
+                anchor_bolt_size,
                 ..
-            } => format!("裙座 DN{top_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0}"),
+            } => {
+                if *anchor_bolt_count > 0 && !anchor_bolt_size.is_empty() {
+                    format!(
+                        "裙座 DN{top_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0} ({anchor_bolt_count}-{anchor_bolt_size})"
+                    )
+                } else {
+                    format!("裙座 DN{top_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0}")
+                }
+            }
             Self::TankBottom {
                 diameter_mm,
                 plate_thickness_mm,
@@ -996,6 +1024,185 @@ pub enum AttachmentKind {
         /// 塔内件外径（mm）
         diameter_mm: f64,
     },
+    /// 铭牌座与静电接地极（TSG 21-2016 强制标配）
+    NameplateAndGround {
+        /// 轴向安装位置（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 保温层厚度（mm，决定铭牌支架外伸高度）
+        insulation_thickness_mm: f64,
+        /// 是否成套配静电接地极（M10 铜/不锈钢接地端子）
+        #[serde(default = "default_true")]
+        has_ground_lug: bool,
+    },
+    /// 磁翻板 / 玻璃板液位计（HG/T 21584-2016）
+    LevelGauge {
+        /// 上下引出管公称直径 DN（mm，常用 20 / 25）
+        dn_mm: f64,
+        /// 上下管口中心距 L（mm，常用 800 / 1200 / 1500）
+        center_distance_mm: f64,
+        /// 外伸距离（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 下管口轴向标高（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 公称压力（MPa）
+        pn_mpa: f64,
+        /// true=磁翻板液位计，false=玻璃板液位计
+        #[serde(default = "default_true")]
+        is_magnetic: bool,
+    },
+    /// 手孔 / 回转盖快开手孔（HG/T 21514~21535）
+    Handhole {
+        /// 公称通径 DN（mm，常用 150 / 200 / 250）
+        dn_mm: f64,
+        /// 外伸高度（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 轴向偏移（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 公称压力（MPa）
+        pn_mpa: f64,
+        /// 是否为回转盖快开结构
+        #[serde(default = "default_true")]
+        is_quick_open: bool,
+    },
+    /// 保温支承圈 / 保温钉组（HG/T 20583-2020）
+    InsulationSupportRing {
+        /// 首圈轴向起始位置（mm）
+        axial_start_mm: f64,
+        /// 支承圈数量
+        ring_count: u32,
+        /// 圈间距（mm，常用 2500~3000）
+        ring_spacing_mm: f64,
+        /// 支承圈外伸宽度（mm，常用 60~100）
+        ring_width_mm: f64,
+        /// 支承圈厚度（mm，常用 6~8）
+        ring_thickness_mm: f64,
+    },
+    /// 入口防冲板 / 破涡器 / 液体分布管（GB/T 151 / HG/T 20583）
+    InternalBaffleOrPipe {
+        /// 内部防冲/导流件型式
+        #[serde(default)]
+        baffle_kind: InternalBaffleKind,
+        /// 轴向安装位置（mm）
+        axial_offset_mm: f64,
+        /// 对应接管方位角（度）
+        angle_deg: f64,
+        /// 特征尺寸（防冲板边长/破涡器通径/分布管长，mm）
+        size_mm: f64,
+        /// 板厚或管壁厚（mm）
+        thickness_mm: f64,
+    },
+    /// 支承式支座（NB/T 47065.4-2018，补齐 .1/.2/.3/.4 支座全族）
+    BracketSupport {
+        /// 支座数量（常用 3 / 4）
+        count: u32,
+        /// 支座高度（mm，底板到安装基准）
+        support_height_mm: f64,
+        /// 底板宽度（mm，常用 200~320）
+        base_width_mm: f64,
+        /// 轴向安装基准（mm）
+        axial_offset_mm: f64,
+        /// 起始方位角（度）
+        start_angle_deg: f64,
+        /// 是否带弧形补强垫板
+        #[serde(default = "default_true")]
+        has_repad: bool,
+    },
+    /// 安全阀 / 爆破片超压泄放装置（TSG 21-2016 / GB/T 12243 / GB/T 567）
+    SafetyReliefDevice {
+        /// 泄放装置型式
+        #[serde(default)]
+        device_kind: SafetyReliefKind,
+        /// 进口公称通径 DN（mm，常用 25 / 50 / 80）
+        dn_mm: f64,
+        /// 整定压力 / 爆破压力（MPa）
+        set_pressure_mpa: f64,
+        /// 外伸高度（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 轴向偏移（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+    },
+    /// 整体夹套 / 外半管螺旋盘管 / 蜂窝夹套（NB/T 47003.1 / HG/T 20583）
+    ExternalJacketOrCoil {
+        /// 夹套/盘管型式
+        #[serde(default)]
+        jacket_kind: JacketKind,
+        /// 起始轴向位置（mm）
+        axial_start_mm: f64,
+        /// 夹套/盘管覆盖总长（mm）
+        jacket_length_mm: f64,
+        /// 夹套间隙或半管公称直径（mm，如 50 / 80 / 100）
+        gap_or_pipe_dn_mm: f64,
+        /// 夹套或半管壁厚（mm）
+        wall_thickness_mm: f64,
+        /// 半管螺旋螺距（mm，整体夹套可忽略）
+        coil_pitch_mm: f64,
+    },
+    /// 顶置搅拌器总成（机架 + 搅拌轴 + 多层桨叶，HG/T 20569-2013）
+    AgitatorAssembly {
+        /// 搅拌轴直径（mm，常用 50 / 65 / 80）
+        shaft_diameter_mm: f64,
+        /// 搅拌轴插入深度（mm）
+        shaft_length_mm: f64,
+        /// 桨叶外径（mm）
+        impeller_diameter_mm: f64,
+        /// 桨叶层数（1~4）
+        impeller_stages: u32,
+        /// 驱动电机功率（kW）
+        motor_power_kw: f64,
+        /// 安装法兰轴向位置（mm）
+        axial_mount_mm: f64,
+    },
+    /// 呼吸阀 + 阻火器组件（SY/T 0511 / GB/T 13347-2010）
+    BreatherAndArrestor {
+        /// 公称通径 DN（mm，常用 100 / 150 / 200）
+        dn_mm: f64,
+        /// 外伸高度（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 轴向偏移（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 是否成套配阻火器
+        #[serde(default = "default_true")]
+        has_flame_arrestor: bool,
+    },
+    /// 牺牲阳极防腐块组（GB/T 4948-2002 / SY/T 0019）
+    CathodicAnode {
+        /// 阳极块总数
+        count: u32,
+        /// 单块阳极长度（mm，常用 500）
+        anode_length_mm: f64,
+        /// 单块阳极净重（kg，常用 12 / 16 / 22）
+        unit_weight_kg: f64,
+        /// 起始轴向位置（mm）
+        axial_start_mm: f64,
+        /// 轴向布设间距（mm）
+        axial_spacing_mm: f64,
+    },
+    /// 排净口 / 放空口 / 虹吸取样口组件（HG/T 20583-2020）
+    DrainAndVentSet {
+        /// 公称通径 DN（mm，常用 25 / 40 / 50）
+        dn_mm: f64,
+        /// 外伸高度（mm，从容器中心轴算起）
+        projection_mm: f64,
+        /// 轴向偏移（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度，底部排净常用 180°）
+        angle_deg: f64,
+        /// 公称压力（MPa）
+        pn_mpa: f64,
+        /// 是否带 90° 排净弯管 / 虹吸管
+        #[serde(default = "default_true")]
+        has_siphon_or_elbow: bool,
+    },
 }
 
 const fn default_true() -> bool {
@@ -1036,6 +1243,8 @@ pub enum LiftingLugKind {
     TrunnionShaft,
     /// 塔顶板式吊耳
     TopPlate,
+    /// 尾部翻转吊耳（TL，用于大型塔器吊装立起）
+    TailLug,
 }
 
 impl LiftingLugKind {
@@ -1046,11 +1255,17 @@ impl LiftingLugKind {
             Self::PlateSide => "板式侧吊耳",
             Self::TrunnionShaft => "轴耳(吊轴)",
             Self::TopPlate => "顶板吊耳",
+            Self::TailLug => "尾吊耳(翻转)",
         }
     }
 
     /// 全部选项
-    pub const ALL: [Self; 3] = [Self::PlateSide, Self::TrunnionShaft, Self::TopPlate];
+    pub const ALL: [Self; 4] = [
+        Self::PlateSide,
+        Self::TrunnionShaft,
+        Self::TopPlate,
+        Self::TailLug,
+    ];
 }
 
 /// 视镜型式（HG/T 21619~21620）
@@ -1102,6 +1317,91 @@ impl TowerInternalKind {
 
     /// 全部选项
     pub const ALL: [Self; 3] = [Self::SieveTray, Self::StructuredPacking, Self::MeshDemister];
+}
+
+/// 容器内部防冲 / 破涡 / 分布件型式（GB/T 151 / HG/T 20583）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum InternalBaffleKind {
+    /// 入口防冲板（弧形/平板防冲挡板）
+    #[default]
+    ImpingementPlate,
+    /// 出口防涡器 / 破涡十字板
+    VortexBreaker,
+    /// 内部多孔液体分布管
+    DistributorPipe,
+}
+
+impl InternalBaffleKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ImpingementPlate => "入口防冲板",
+            Self::VortexBreaker => "出口破涡器",
+            Self::DistributorPipe => "液体分布管",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [
+        Self::ImpingementPlate,
+        Self::VortexBreaker,
+        Self::DistributorPipe,
+    ];
+}
+
+/// 安全泄放装置型式（TSG 21-2016 / GB/T 12243 / GB/T 567）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum SafetyReliefKind {
+    /// 弹簧全启式安全阀
+    #[default]
+    SafetyValve,
+    /// 爆破片装置
+    RuptureDisc,
+    /// 爆破片 + 安全阀串联组合
+    ValveAndDisc,
+}
+
+impl SafetyReliefKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SafetyValve => "安全阀",
+            Self::RuptureDisc => "爆破片装置",
+            Self::ValveAndDisc => "安全阀+爆破片",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [Self::SafetyValve, Self::RuptureDisc, Self::ValveAndDisc];
+}
+
+/// 容器外夹套 / 盘管型式（NB/T 47003.1 / HG/T 20583）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum JacketKind {
+    /// 整体圆筒夹套
+    #[default]
+    OverallJacket,
+    /// 外半管螺旋盘管
+    HalfPipeCoil,
+    /// 蜂窝/弥勒板夹套
+    DimpleJacket,
+}
+
+impl JacketKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::OverallJacket => "整体夹套",
+            Self::HalfPipeCoil => "外半管盘管",
+            Self::DimpleJacket => "蜂窝夹套",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 3] = [Self::OverallJacket, Self::HalfPipeCoil, Self::DimpleJacket];
 }
 
 const fn default_baffle_cut_ratio() -> f64 {
@@ -1167,9 +1467,14 @@ impl TubeLayoutPattern {
 impl AttachmentKind {
     /// 中文类型名称
     #[must_use]
-    pub const fn type_label(&self) -> &'static str {
+    pub fn type_label(&self) -> &'static str {
         match self {
             Self::Nozzle { is_manhole: true, .. } => "法兰人孔",
+            Self::Nozzle {
+                is_manhole: false,
+                pn_mpa,
+                ..
+            } if *pn_mpa <= 0.0 => "无焊法兰套管",
             Self::Nozzle {
                 is_manhole: false, ..
             } => "接管法兰",
@@ -1191,6 +1496,22 @@ impl AttachmentKind {
             Self::LiftingLug { lug_kind, .. } => lug_kind.label(),
             Self::SightGlass { glass_kind, .. } => glass_kind.label(),
             Self::TowerInternal { internal_kind, .. } => internal_kind.label(),
+            Self::NameplateAndGround { .. } => "铭牌座/接地极",
+            Self::LevelGauge { is_magnetic: true, .. } => "磁翻板液位计",
+            Self::LevelGauge { is_magnetic: false, .. } => "玻璃板液位计",
+            Self::Handhole { is_quick_open: true, .. } => "快开手孔",
+            Self::Handhole { is_quick_open: false, .. } => "法兰手孔",
+            Self::InsulationSupportRing { .. } => "保温支承圈",
+            Self::InternalBaffleOrPipe { baffle_kind, .. } => baffle_kind.label(),
+            Self::BracketSupport { .. } => "支承式支座",
+            Self::SafetyReliefDevice { device_kind, .. } => device_kind.label(),
+            Self::ExternalJacketOrCoil { jacket_kind, .. } => jacket_kind.label(),
+            Self::AgitatorAssembly { .. } => "顶置搅拌器",
+            Self::BreatherAndArrestor { has_flame_arrestor: true, .. } => "呼吸阀+阻火器",
+            Self::BreatherAndArrestor { has_flame_arrestor: false, .. } => "呼吸阀",
+            Self::CathodicAnode { .. } => "牺牲阳极块组",
+            Self::DrainAndVentSet { has_siphon_or_elbow: true, .. } => "排净弯管口",
+            Self::DrainAndVentSet { has_siphon_or_elbow: false, .. } => "排净/放空口",
         }
     }
 
@@ -1203,7 +1524,13 @@ impl AttachmentKind {
                 pn_mpa,
                 angle_deg,
                 ..
-            } => format!("DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°"),
+            } => {
+                if *pn_mpa <= 0.0 {
+                    format!("DN{dn_mm:.0} 无焊法兰 @{angle_deg:.0}°")
+                } else {
+                    format!("DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                }
+            }
             Self::Saddle {
                 center_height_mm,
                 wrap_angle_deg,
@@ -1306,6 +1633,122 @@ impl AttachmentKind {
             } => format!(
                 "{} Φ{diameter_mm:.0} ×{layer_count}层 间距{tray_spacing_mm:.0} 厚{layer_thickness_mm:.0}",
                 internal_kind.label()
+            ),
+            Self::NameplateAndGround {
+                insulation_thickness_mm,
+                has_ground_lug,
+                angle_deg,
+                ..
+            } => format!(
+                "TSG 21 铭牌座(保温{insulation_thickness_mm:.0}mm){} @{angle_deg:.0}°",
+                if *has_ground_lug { "+接地极" } else { "" }
+            ),
+            Self::LevelGauge {
+                dn_mm,
+                center_distance_mm,
+                pn_mpa,
+                angle_deg,
+                is_magnetic,
+                ..
+            } => format!(
+                "{} DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
+                if *is_magnetic { "磁翻板液位计" } else { "玻璃板液位计" }
+            ),
+            Self::Handhole {
+                dn_mm,
+                pn_mpa,
+                angle_deg,
+                is_quick_open,
+                ..
+            } => format!(
+                "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
+                if *is_quick_open { "回转盖快开手孔" } else { "法兰手孔" }
+            ),
+            Self::InsulationSupportRing {
+                ring_count,
+                ring_spacing_mm,
+                ring_width_mm,
+                ring_thickness_mm,
+                ..
+            } => format!(
+                "保温支承圈 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈 间距{ring_spacing_mm:.0}"
+            ),
+            Self::InternalBaffleOrPipe {
+                baffle_kind,
+                size_mm,
+                thickness_mm,
+                angle_deg,
+                ..
+            } => format!(
+                "{} 规格{size_mm:.0}×{thickness_mm:.0} @{angle_deg:.0}°",
+                baffle_kind.label()
+            ),
+            Self::BracketSupport {
+                count,
+                support_height_mm,
+                base_width_mm,
+                has_repad,
+                ..
+            } => format!(
+                "NB/T 47065.4 支承式支座 ×{count} H={support_height_mm:.0} 宽{base_width_mm:.0}{}",
+                if *has_repad { "(带垫板)" } else { "" }
+            ),
+            Self::SafetyReliefDevice {
+                device_kind,
+                dn_mm,
+                set_pressure_mpa,
+                angle_deg,
+                ..
+            } => format!(
+                "{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa @{angle_deg:.0}°",
+                device_kind.label()
+            ),
+            Self::ExternalJacketOrCoil {
+                jacket_kind,
+                jacket_length_mm,
+                gap_or_pipe_dn_mm,
+                wall_thickness_mm,
+                ..
+            } => format!(
+                "{} L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}×{wall_thickness_mm:.0}",
+                jacket_kind.label()
+            ),
+            Self::AgitatorAssembly {
+                shaft_diameter_mm,
+                shaft_length_mm,
+                impeller_diameter_mm,
+                impeller_stages,
+                motor_power_kw,
+                ..
+            } => format!(
+                "搅拌器 {motor_power_kw:.1}kW 轴Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} 桨Φ{impeller_diameter_mm:.0}×{impeller_stages}层"
+            ),
+            Self::BreatherAndArrestor {
+                dn_mm,
+                has_flame_arrestor,
+                angle_deg,
+                ..
+            } => format!(
+                "{} DN{dn_mm:.0} @{angle_deg:.0}°",
+                if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }
+            ),
+            Self::CathodicAnode {
+                count,
+                anode_length_mm,
+                unit_weight_kg,
+                ..
+            } => format!(
+                "牺牲阳极块 L={anode_length_mm:.0} ×{count}块 ({unit_weight_kg:.1}kg/块)"
+            ),
+            Self::DrainAndVentSet {
+                dn_mm,
+                pn_mpa,
+                angle_deg,
+                has_siphon_or_elbow,
+                ..
+            } => format!(
+                "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
+                if *has_siphon_or_elbow { "排净弯管/虹吸口" } else { "排净/放空口" }
             ),
         }
     }
@@ -1568,4 +2011,22 @@ impl PvDocument {
         }
         false
     }
+}
+
+/// 判断当前主构件是否为套入前一件裙座顶部搭接焊的下封头（切线位于裙座顶标高）
+#[must_use]
+pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComponent) -> bool {
+    let prev_is_overlap_skirt = matches!(
+        prev.map(|m| &m.kind),
+        Some(MainComponentKind::Skirt {
+            overlap_bottom_head: true,
+            ..
+        })
+    );
+    let curr_is_bottom_head = matches!(
+        curr.kind,
+        MainComponentKind::EllipticalHead { flipped: true, .. }
+            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
+    );
+    prev_is_overlap_skirt && curr_is_bottom_head
 }

@@ -9,9 +9,9 @@ use pv_engine::{
 };
 use pv_geom::formulas;
 use pv_model::{
-    Attachment, AttachmentKind, LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId,
-    Orientation, PartVisual, SightGlassKind, SphericalHeadKind, TowerInternalKind,
-    spherical_head_dome_height_mm,
+    Attachment, AttachmentKind, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
+    MainComponent, MainComponentKind, NodeId, Orientation, PartVisual, SafetyReliefKind,
+    SightGlassKind, SphericalHeadKind, TowerInternalKind, spherical_head_dome_height_mm,
 };
 use pv_standards::{StandardsCatalog, VesselFlangeType};
 use pv_ui_kit::{diagrams, theme};
@@ -145,6 +145,145 @@ pub enum ActiveDialog {
         tray_spacing_mm: f64,
         layer_thickness_mm: f64,
         diameter_mm: f64,
+    },
+    /// 铭牌座与静电接地极参数对话框（TSG 21-2016）
+    NameplateAndGround {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        insulation_thickness_mm: f64,
+        has_ground_lug: bool,
+    },
+    /// 磁翻板 / 玻璃板液位计参数对话框（HG/T 21584-2016）
+    LevelGauge {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        dn_mm: f64,
+        center_distance_mm: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        pn_mpa: f64,
+        is_magnetic: bool,
+    },
+    /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528-2005）
+    Handhole {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        dn_mm: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        pn_mpa: f64,
+        is_quick_open: bool,
+    },
+    /// 保温支承圈参数对话框（HG/T 20583-2020）
+    InsulationSupportRing {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_start_mm: f64,
+        ring_count: u32,
+        ring_spacing_mm: f64,
+        ring_width_mm: f64,
+        ring_thickness_mm: f64,
+    },
+    /// 入口防冲板 / 破涡器 / 液体分布管参数对话框（HG/T 20583 / GB/T 151）
+    InternalBaffleOrPipe {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        baffle_kind: InternalBaffleKind,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        size_mm: f64,
+        thickness_mm: f64,
+    },
+    /// 支承式支座参数对话框（NB/T 47065.4-2018）
+    BracketSupport {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        support_height_mm: f64,
+        base_width_mm: f64,
+        axial_offset_mm: f64,
+        start_angle_deg: f64,
+        has_repad: bool,
+    },
+    /// 安全阀 / 爆破片参数对话框（GB/T 12243 / GB/T 567）
+    SafetyReliefDevice {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        device_kind: SafetyReliefKind,
+        dn_mm: f64,
+        set_pressure_mpa: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+    },
+    /// 整体夹套 / 外半管盘管 / 蜂窝夹套参数对话框
+    ExternalJacketOrCoil {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        jacket_kind: JacketKind,
+        axial_start_mm: f64,
+        jacket_length_mm: f64,
+        gap_or_pipe_dn_mm: f64,
+        wall_thickness_mm: f64,
+        coil_pitch_mm: f64,
+    },
+    /// 顶置搅拌器总成参数对话框（HG/T 20569-2013）
+    AgitatorAssembly {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        shaft_diameter_mm: f64,
+        shaft_length_mm: f64,
+        impeller_diameter_mm: f64,
+        impeller_stages: u32,
+        motor_power_kw: f64,
+        axial_mount_mm: f64,
+    },
+    /// 呼吸阀 + 阻火器组件参数对话框
+    BreatherAndArrestor {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        dn_mm: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        has_flame_arrestor: bool,
+    },
+    /// 牺牲阳极块组参数对话框（GB/T 4948-2002）
+    CathodicAnode {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        anode_length_mm: f64,
+        unit_weight_kg: f64,
+        axial_start_mm: f64,
+        axial_spacing_mm: f64,
+    },
+    /// 排净口 / 放空口 / 虹吸弯管组件参数对话框
+    DrainAndVentSet {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        dn_mm: f64,
+        projection_mm: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        pn_mpa: f64,
+        has_siphon_or_elbow: bool,
     },
     /// 工艺接管 / 人孔对话框（支持新建挂载与二次编辑）
     Nozzle {
@@ -380,6 +519,193 @@ impl ActiveDialog {
         }
     }
 
+    /// 新建铭牌座与静电接地极弹窗（TSG 21-2016）
+    #[must_use]
+    pub fn new_nameplate_and_ground() -> Self {
+        Self::NameplateAndGround {
+            edit_id: None,
+            name: "铭牌座与接地极".to_string(),
+            material: "S30408".to_string(),
+            axial_offset_mm: 550.0,
+            angle_deg: 90.0,
+            insulation_thickness_mm: 80.0,
+            has_ground_lug: true,
+        }
+    }
+
+    /// 新建磁翻板/玻璃板液位计弹窗（HG/T 21584-2016）
+    #[must_use]
+    pub fn new_level_gauge(di_mm: f64) -> Self {
+        Self::LevelGauge {
+            edit_id: None,
+            name: "LG1".to_string(),
+            material: "S30408".to_string(),
+            dn_mm: 25.0,
+            center_distance_mm: 1200.0,
+            projection_mm: (di_mm * 0.5 + 240.0).max(520.0),
+            axial_offset_mm: 400.0,
+            angle_deg: 90.0,
+            pn_mpa: 1.6,
+            is_magnetic: true,
+        }
+    }
+
+    /// 新建手孔/回转盖快开手孔弹窗（HG/T 21528-2005）
+    #[must_use]
+    pub fn new_handhole(di_mm: f64) -> Self {
+        Self::Handhole {
+            edit_id: None,
+            name: "H1".to_string(),
+            material: "Q345R".to_string(),
+            dn_mm: 200.0,
+            projection_mm: (di_mm * 0.5 + 180.0).max(480.0),
+            axial_offset_mm: 750.0,
+            angle_deg: 0.0,
+            pn_mpa: 1.6,
+            is_quick_open: true,
+        }
+    }
+
+    /// 新建保温支承圈弹窗（HG/T 20583-2020）
+    #[must_use]
+    pub fn new_insulation_support_ring() -> Self {
+        Self::InsulationSupportRing {
+            edit_id: None,
+            name: "保温支承圈×3".to_string(),
+            material: "Q235B".to_string(),
+            axial_start_mm: 400.0,
+            ring_count: 3,
+            ring_spacing_mm: 1500.0,
+            ring_width_mm: 80.0,
+            ring_thickness_mm: 6.0,
+        }
+    }
+
+    /// 新建入口防冲板/破涡器/液体分布管弹窗
+    #[must_use]
+    pub fn new_internal_baffle() -> Self {
+        Self::InternalBaffleOrPipe {
+            edit_id: None,
+            name: "入口防冲板".to_string(),
+            material: "S30408".to_string(),
+            baffle_kind: InternalBaffleKind::ImpingementPlate,
+            axial_offset_mm: 600.0,
+            angle_deg: 0.0,
+            size_mm: 260.0,
+            thickness_mm: 8.0,
+        }
+    }
+
+    /// 新建支承式支座弹窗（NB/T 47065.4-2018）
+    #[must_use]
+    pub fn new_bracket_support() -> Self {
+        Self::BracketSupport {
+            edit_id: None,
+            name: "支承式支座×4".to_string(),
+            material: "Q235B".to_string(),
+            count: 4,
+            support_height_mm: 550.0,
+            base_width_mm: 240.0,
+            axial_offset_mm: 250.0,
+            start_angle_deg: 45.0,
+            has_repad: true,
+        }
+    }
+
+    /// 新建安全阀 / 爆破片弹窗
+    #[must_use]
+    pub fn new_safety_relief(di_mm: f64) -> Self {
+        Self::SafetyReliefDevice {
+            edit_id: None,
+            name: "PSV1".to_string(),
+            material: "S30408".to_string(),
+            device_kind: SafetyReliefKind::SafetyValve,
+            dn_mm: 50.0,
+            set_pressure_mpa: 1.65,
+            projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
+            axial_offset_mm: 450.0,
+            angle_deg: 0.0,
+        }
+    }
+
+    /// 新建整体夹套 / 外半管盘管弹窗
+    #[must_use]
+    pub fn new_external_jacket() -> Self {
+        Self::ExternalJacketOrCoil {
+            edit_id: None,
+            name: "外半管盘管".to_string(),
+            material: "Q345R".to_string(),
+            jacket_kind: JacketKind::HalfPipeCoil,
+            axial_start_mm: 250.0,
+            jacket_length_mm: 1800.0,
+            gap_or_pipe_dn_mm: 80.0,
+            wall_thickness_mm: 6.0,
+            coil_pitch_mm: 160.0,
+        }
+    }
+
+    /// 新建顶置搅拌器总成弹窗
+    #[must_use]
+    pub fn new_agitator(di_mm: f64) -> Self {
+        Self::AgitatorAssembly {
+            edit_id: None,
+            name: "顶置搅拌器".to_string(),
+            material: "S30408".to_string(),
+            shaft_diameter_mm: 65.0,
+            shaft_length_mm: 2200.0,
+            impeller_diameter_mm: (di_mm * 0.55).clamp(320.0, 2200.0),
+            impeller_stages: 2,
+            motor_power_kw: 11.0,
+            axial_mount_mm: 2600.0,
+        }
+    }
+
+    /// 新建呼吸阀 + 阻火器弹窗
+    #[must_use]
+    pub fn new_breather_arrestor(di_mm: f64) -> Self {
+        Self::BreatherAndArrestor {
+            edit_id: None,
+            name: "BV1".to_string(),
+            material: "S30408".to_string(),
+            dn_mm: 150.0,
+            projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
+            axial_offset_mm: 650.0,
+            angle_deg: 0.0,
+            has_flame_arrestor: true,
+        }
+    }
+
+    /// 新建牺牲阳极块组弹窗
+    #[must_use]
+    pub fn new_cathodic_anode() -> Self {
+        Self::CathodicAnode {
+            edit_id: None,
+            name: "牺牲阳极块组×6".to_string(),
+            material: "Al-Zn-In".to_string(),
+            count: 6,
+            anode_length_mm: 500.0,
+            unit_weight_kg: 16.0,
+            axial_start_mm: 300.0,
+            axial_spacing_mm: 400.0,
+        }
+    }
+
+    /// 新建排净口 / 放空口弹窗
+    #[must_use]
+    pub fn new_drain_vent(di_mm: f64) -> Self {
+        Self::DrainAndVentSet {
+            edit_id: None,
+            name: "DR1".to_string(),
+            material: "S30408".to_string(),
+            dn_mm: 40.0,
+            projection_mm: (di_mm * 0.5 + 180.0).max(480.0),
+            axial_offset_mm: 550.0,
+            angle_deg: 180.0,
+            pn_mpa: 1.6,
+            has_siphon_or_elbow: true,
+        }
+    }
+
     /// 新建接管或人孔弹窗
     #[must_use]
     pub fn new_nozzle(is_manhole: bool) -> Self {
@@ -580,6 +906,212 @@ impl ActiveDialog {
                 tray_spacing_mm: *tray_spacing_mm,
                 layer_thickness_mm: *layer_thickness_mm,
                 diameter_mm: *diameter_mm,
+            }),
+            AttachmentKind::NameplateAndGround {
+                axial_offset_mm,
+                angle_deg,
+                insulation_thickness_mm,
+                has_ground_lug,
+            } => Some(Self::NameplateAndGround {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                insulation_thickness_mm: *insulation_thickness_mm,
+                has_ground_lug: *has_ground_lug,
+            }),
+            AttachmentKind::LevelGauge {
+                dn_mm,
+                center_distance_mm,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+                pn_mpa,
+                is_magnetic,
+            } => Some(Self::LevelGauge {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                dn_mm: *dn_mm,
+                center_distance_mm: *center_distance_mm,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                pn_mpa: *pn_mpa,
+                is_magnetic: *is_magnetic,
+            }),
+            AttachmentKind::Handhole {
+                dn_mm,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+                pn_mpa,
+                is_quick_open,
+            } => Some(Self::Handhole {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                dn_mm: *dn_mm,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                pn_mpa: *pn_mpa,
+                is_quick_open: *is_quick_open,
+            }),
+            AttachmentKind::InsulationSupportRing {
+                axial_start_mm,
+                ring_count,
+                ring_spacing_mm,
+                ring_width_mm,
+                ring_thickness_mm,
+            } => Some(Self::InsulationSupportRing {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_start_mm: *axial_start_mm,
+                ring_count: *ring_count,
+                ring_spacing_mm: *ring_spacing_mm,
+                ring_width_mm: *ring_width_mm,
+                ring_thickness_mm: *ring_thickness_mm,
+            }),
+            AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind,
+                axial_offset_mm,
+                angle_deg,
+                size_mm,
+                thickness_mm,
+            } => Some(Self::InternalBaffleOrPipe {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                baffle_kind: *baffle_kind,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                size_mm: *size_mm,
+                thickness_mm: *thickness_mm,
+            }),
+            AttachmentKind::BracketSupport {
+                count,
+                support_height_mm,
+                base_width_mm,
+                axial_offset_mm,
+                start_angle_deg,
+                has_repad,
+            } => Some(Self::BracketSupport {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                count: *count,
+                support_height_mm: *support_height_mm,
+                base_width_mm: *base_width_mm,
+                axial_offset_mm: *axial_offset_mm,
+                start_angle_deg: *start_angle_deg,
+                has_repad: *has_repad,
+            }),
+            AttachmentKind::SafetyReliefDevice {
+                device_kind,
+                dn_mm,
+                set_pressure_mpa,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+            } => Some(Self::SafetyReliefDevice {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                device_kind: *device_kind,
+                dn_mm: *dn_mm,
+                set_pressure_mpa: *set_pressure_mpa,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+            }),
+            AttachmentKind::ExternalJacketOrCoil {
+                jacket_kind,
+                axial_start_mm,
+                jacket_length_mm,
+                gap_or_pipe_dn_mm,
+                wall_thickness_mm,
+                coil_pitch_mm,
+            } => Some(Self::ExternalJacketOrCoil {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                jacket_kind: *jacket_kind,
+                axial_start_mm: *axial_start_mm,
+                jacket_length_mm: *jacket_length_mm,
+                gap_or_pipe_dn_mm: *gap_or_pipe_dn_mm,
+                wall_thickness_mm: *wall_thickness_mm,
+                coil_pitch_mm: *coil_pitch_mm,
+            }),
+            AttachmentKind::AgitatorAssembly {
+                shaft_diameter_mm,
+                shaft_length_mm,
+                impeller_diameter_mm,
+                impeller_stages,
+                motor_power_kw,
+                axial_mount_mm,
+            } => Some(Self::AgitatorAssembly {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                shaft_diameter_mm: *shaft_diameter_mm,
+                shaft_length_mm: *shaft_length_mm,
+                impeller_diameter_mm: *impeller_diameter_mm,
+                impeller_stages: *impeller_stages,
+                motor_power_kw: *motor_power_kw,
+                axial_mount_mm: *axial_mount_mm,
+            }),
+            AttachmentKind::BreatherAndArrestor {
+                dn_mm,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+                has_flame_arrestor,
+            } => Some(Self::BreatherAndArrestor {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                dn_mm: *dn_mm,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                has_flame_arrestor: *has_flame_arrestor,
+            }),
+            AttachmentKind::CathodicAnode {
+                count,
+                anode_length_mm,
+                unit_weight_kg,
+                axial_start_mm,
+                axial_spacing_mm,
+            } => Some(Self::CathodicAnode {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                count: *count,
+                anode_length_mm: *anode_length_mm,
+                unit_weight_kg: *unit_weight_kg,
+                axial_start_mm: *axial_start_mm,
+                axial_spacing_mm: *axial_spacing_mm,
+            }),
+            AttachmentKind::DrainAndVentSet {
+                dn_mm,
+                projection_mm,
+                axial_offset_mm,
+                angle_deg,
+                pn_mpa,
+                has_siphon_or_elbow,
+            } => Some(Self::DrainAndVentSet {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                dn_mm: *dn_mm,
+                projection_mm: *projection_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                pn_mpa: *pn_mpa,
+                has_siphon_or_elbow: *has_siphon_or_elbow,
             }),
             AttachmentKind::TubeBundle { .. } => {
                 TubeLayoutDialogState::from_attachment(att).map(|s| Self::TubeLayout(Box::new(s)))
@@ -1662,6 +2194,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         LiftingLugKind::PlateSide => "SP",
                         LiftingLugKind::TrunnionShaft => "AX",
                         LiftingLugKind::TopPlate => "TP",
+                        LiftingLugKind::TailLug => "TL",
                     };
                     if let Some(std_lug) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
                         ui.horizontal(|ui| {
@@ -1989,6 +2522,989 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     material: material.clone(),
                                     kind,
                                     visual: PartVisual::rgb(218, 178, 68),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::NameplateAndGround {
+            edit_id,
+            name,
+            material,
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            has_ground_lug,
+        } => {
+            egui::Window::new("铭牌座与静电接地极 — TSG 21-2016 《固定式压力容器安全技术监察规程》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([440.0, 270.0])
+                .show(ctx, |ui| {
+                    Grid::new("np_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(78.0));
+                        });
+                        ui.end_row();
+                        ui.label("轴向安装高(mm):");
+                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("周向方位角(°):");
+                        ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        ui.end_row();
+                        ui.label("保温层厚度(mm):");
+                        ui.add(egui::DragValue::new(insulation_thickness_mm).range(0.0..=220.0).speed(5.0));
+                        ui.end_row();
+                        ui.label("静电接地极:");
+                        ui.checkbox(has_ground_lug, "成套配置 M10 铜/不锈钢接地端子");
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("铭牌支架自动外伸 {:.0} mm（避让保温层），标准板幅 210×140 mm", *insulation_thickness_mm + 45.0))
+                            .size(11.0)
+                            .color(theme::ACCENT_DARK),
+                    );
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::NameplateAndGround {
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                insulation_thickness_mm: *insulation_thickness_mm,
+                                has_ground_lug: *has_ground_lug,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(218, 178, 62),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::LevelGauge {
+            edit_id,
+            name,
+            material,
+            dn_mm,
+            center_distance_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            pn_mpa,
+            is_magnetic,
+        } => {
+            egui::Window::new("磁翻板 / 玻璃板液位计 — HG/T 21584-2016 《磁性液位计》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([460.0, 305.0])
+                .show(ctx, |ui| {
+                    Grid::new("lg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("液位计型式:");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(is_magnetic, true, "磁翻板液位计");
+                            ui.radio_value(is_magnetic, false, "玻璃板液位计");
+                        });
+                        ui.end_row();
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(82.0));
+                        });
+                        ui.end_row();
+                        ui.label("引出管 DN / PN:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(15.0..=80.0).speed(1.0));
+                            ui.label("PN(MPa):");
+                            ui.add(egui::DragValue::new(pn_mpa).range(0.6..=10.0).speed(0.1));
+                        });
+                        ui.end_row();
+                        ui.label("上下中心距 L(mm):");
+                        ui.add(egui::DragValue::new(center_distance_mm).range(300.0..=4000.0).speed(50.0));
+                        ui.end_row();
+                        ui.label("外伸距离 H(mm):");
+                        ui.add(egui::DragValue::new(projection_mm).range(300.0..=4000.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("下口标高 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("自动生成上下双引出接管+法兰+主测量筒，并计入双口 D 类焊缝与管口方位图")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::LevelGauge {
+                                dn_mm: *dn_mm,
+                                center_distance_mm: *center_distance_mm,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                pn_mpa: *pn_mpa,
+                                is_magnetic: *is_magnetic,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(216, 74, 68),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::Handhole {
+            edit_id,
+            name,
+            material,
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            pn_mpa,
+            is_quick_open,
+        } => {
+            egui::Window::new("手孔 / 回转盖快开手孔 — HG/T 21528-2005 《回转盖板式平焊法兰手孔》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([460.0, 285.0])
+                .show(ctx, |ui| {
+                    Grid::new("hh_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("结构型式:");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(is_quick_open, true, "回转盖快开手孔");
+                            ui.radio_value(is_quick_open, false, "标准法兰手孔");
+                        });
+                        ui.end_row();
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(82.0));
+                        });
+                        ui.end_row();
+                        ui.label("通径 DN / PN:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(100.0..=350.0).speed(10.0));
+                            ui.label("PN(MPa):");
+                            ui.add(egui::DragValue::new(pn_mpa).range(0.25..=6.4).speed(0.1));
+                        });
+                        ui.end_row();
+                        ui.label("外伸高度 H(mm):");
+                        ui.add(egui::DragValue::new(projection_mm).range(250.0..=4000.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("轴向距 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::Handhole {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                pn_mpa: *pn_mpa,
+                                is_quick_open: *is_quick_open,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(78, 176, 132),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::InsulationSupportRing {
+            edit_id,
+            name,
+            material,
+            axial_start_mm,
+            ring_count,
+            ring_spacing_mm,
+            ring_width_mm,
+            ring_thickness_mm,
+        } => {
+            egui::Window::new("保温支承圈 — HG/T 20583-2020 《钢制化工容器结构设计规范》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([450.0, 275.0])
+                .show(ctx, |ui| {
+                    Grid::new("isr_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(78.0));
+                        });
+                        ui.end_row();
+                        ui.label("首圈标高(mm):");
+                        ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("圈数 / 圈间距(mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(ring_count).range(1..=32));
+                            ui.label("间距:");
+                            ui.add(egui::DragValue::new(ring_spacing_mm).range(400.0..=4500.0).speed(50.0));
+                        });
+                        ui.end_row();
+                        ui.label("外伸宽 / 圈厚(mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(ring_width_mm).range(30.0..=200.0).speed(5.0));
+                            ui.label("厚:");
+                            ui.add(egui::DragValue::new(ring_thickness_mm).range(4.0..=20.0).speed(1.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("注：圈宽一般取保温层厚度减 20mm，采用间断 E 类角焊缝（不损伤承压母材）")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::InsulationSupportRing {
+                                axial_start_mm: *axial_start_mm,
+                                ring_count: *ring_count,
+                                ring_spacing_mm: *ring_spacing_mm,
+                                ring_width_mm: *ring_width_mm,
+                                ring_thickness_mm: *ring_thickness_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(226, 152, 64),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::InternalBaffleOrPipe {
+            edit_id,
+            name,
+            material,
+            baffle_kind,
+            axial_offset_mm,
+            angle_deg,
+            size_mm,
+            thickness_mm,
+        } => {
+            egui::Window::new("入口防冲板 / 破涡器 / 液体分布管 — HG/T 20583-2020")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([470.0, 285.0])
+                .show(ctx, |ui| {
+                    Grid::new("baffle_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("内件型式:");
+                        ui.horizontal(|ui| {
+                            for bk in InternalBaffleKind::ALL {
+                                if ui.radio_value(baffle_kind, bk, bk.label()).clicked() && edit_id.is_none() {
+                                    *name = bk.label().to_string();
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(78.0));
+                        });
+                        ui.end_row();
+                        ui.label("轴向位置 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                        ui.label("特征尺寸 / 厚度(mm):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(size_mm).range(80.0..=2500.0).speed(10.0));
+                            ui.label("厚:");
+                            ui.add(egui::DragValue::new(thickness_mm).range(4.0..=24.0).speed(1.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("提示：按 X 切换壳体半透明模式可直观检视壳内防冲板/破涡器与接管对位")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::InternalBaffleOrPipe {
+                                baffle_kind: *baffle_kind,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                size_mm: *size_mm,
+                                thickness_mm: *thickness_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(132, 168, 224),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::BracketSupport {
+            edit_id,
+            name,
+            material,
+            count,
+            support_height_mm,
+            base_width_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            has_repad,
+        } => {
+            egui::Window::new("支承式支座 — NB/T 47065.4-2018 《容器支座 第4部分：支承式支座》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([465.0, 295.0])
+                .show(ctx, |ui| {
+                    Grid::new("brk_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(78.0));
+                        });
+                        ui.end_row();
+                        ui.label("数量 / 起始角(°):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(count).range(2..=8));
+                            ui.label("方位:");
+                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                        ui.label("支座高度 H(mm):");
+                        ui.add(egui::DragValue::new(support_height_mm).range(200.0..=1800.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("底板宽度 B(mm):");
+                        ui.add(egui::DragValue::new(base_width_mm).range(140.0..=480.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("轴向安装基准(mm):");
+                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=10000.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("弧形补强垫板:");
+                        ui.checkbox(has_repad, "附加下封头/壳体弧形补强垫板");
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::BracketSupport {
+                                count: *count,
+                                support_height_mm: *support_height_mm,
+                                base_width_mm: *base_width_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                start_angle_deg: *start_angle_deg,
+                                has_repad: *has_repad,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(156, 184, 72),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::SafetyReliefDevice {
+            edit_id,
+            name,
+            material,
+            device_kind,
+            dn_mm,
+            set_pressure_mpa,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+        } => {
+            egui::Window::new("安全阀 / 爆破片 — GB/T 12243-2021 / GB/T 567-2012")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([475.0, 295.0])
+                .show(ctx, |ui| {
+                    Grid::new("psv_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("装置型式:");
+                        ui.horizontal(|ui| {
+                            for dk in SafetyReliefKind::ALL {
+                                ui.radio_value(device_kind, dk, dk.label());
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(105.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(82.0));
+                        });
+                        ui.end_row();
+                        ui.label("通径 DN / 整定压力:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(20.0..=250.0).speed(5.0));
+                            ui.label("Pset(MPa):");
+                            ui.add(egui::DragValue::new(set_pressure_mpa).range(0.05..=35.0).speed(0.05));
+                        });
+                        ui.end_row();
+                        ui.label("外伸高度 H(mm):");
+                        ui.add(egui::DragValue::new(projection_mm).range(250.0..=4500.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("轴向距 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::SafetyReliefDevice {
+                                device_kind: *device_kind,
+                                dn_mm: *dn_mm,
+                                set_pressure_mpa: *set_pressure_mpa,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(228, 66, 62),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::ExternalJacketOrCoil {
+            edit_id,
+            name,
+            material,
+            jacket_kind,
+            axial_start_mm,
+            jacket_length_mm,
+            gap_or_pipe_dn_mm,
+            wall_thickness_mm,
+            coil_pitch_mm,
+        } => {
+            egui::Window::new("整体夹套 / 外半管盘管 — NB/T 47003.1 / HG/T 20583")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([475.0, 305.0])
+                .show(ctx, |ui| {
+                    Grid::new("jk_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("夹套型式:");
+                        ui.horizontal(|ui| {
+                            for jk in JacketKind::ALL {
+                                if ui.radio_value(jacket_kind, jk, jk.label()).clicked() && edit_id.is_none() {
+                                    *name = jk.label().to_string();
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(80.0));
+                        });
+                        ui.end_row();
+                        ui.label("起始标高 / 覆盖长:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("L:");
+                            ui.add(egui::DragValue::new(jacket_length_mm).range(200.0..=20000.0).speed(50.0));
+                        });
+                        ui.end_row();
+                        ui.label("间隙或半管DN / 壁厚:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(gap_or_pipe_dn_mm).range(25.0..=180.0).speed(5.0));
+                            ui.label("δ:");
+                            ui.add(egui::DragValue::new(wall_thickness_mm).range(4.0..=30.0).speed(0.5));
+                        });
+                        ui.end_row();
+                        if *jacket_kind == JacketKind::HalfPipeCoil {
+                            ui.label("半管螺距(mm):");
+                            ui.add(egui::DragValue::new(coil_pitch_mm).range(80.0..=500.0).speed(10.0));
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::ExternalJacketOrCoil {
+                                jacket_kind: *jacket_kind,
+                                axial_start_mm: *axial_start_mm,
+                                jacket_length_mm: *jacket_length_mm,
+                                gap_or_pipe_dn_mm: *gap_or_pipe_dn_mm,
+                                wall_thickness_mm: *wall_thickness_mm,
+                                coil_pitch_mm: *coil_pitch_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgba(232, 146, 56, 210),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::AgitatorAssembly {
+            edit_id,
+            name,
+            material,
+            shaft_diameter_mm,
+            shaft_length_mm,
+            impeller_diameter_mm,
+            impeller_stages,
+            motor_power_kw,
+            axial_mount_mm,
+        } => {
+            egui::Window::new("顶置搅拌器总成 — HG/T 20569-2013 《机械搅拌设备》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([465.0, 295.0])
+                .show(ctx, |ui| {
+                    Grid::new("agit_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("名称 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(80.0));
+                        });
+                        ui.end_row();
+                        ui.label("轴径 Φ / 插入长 L:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(shaft_diameter_mm).range(25.0..=180.0).speed(5.0));
+                            ui.label("L:");
+                            ui.add(egui::DragValue::new(shaft_length_mm).range(500.0..=8000.0).speed(50.0));
+                        });
+                        ui.end_row();
+                        ui.label("桨叶 Φ / 层数:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(impeller_diameter_mm).range(200.0..=3000.0).speed(20.0));
+                            ui.label("层:");
+                            ui.add(egui::DragValue::new(impeller_stages).range(1..=4));
+                        });
+                        ui.end_row();
+                        ui.label("电机功率 / 安装标高:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(motor_power_kw).range(0.75..=250.0).speed(0.5));
+                            ui.label("kW  EL:");
+                            ui.add(egui::DragValue::new(axial_mount_mm).range(0.0..=20000.0).speed(50.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("提示：按 X 开启半透明模式可直观检视搅拌轴与多层桨叶安装位置").size(11.0).color(theme::TEXT_MUTED));
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::AgitatorAssembly {
+                                shaft_diameter_mm: *shaft_diameter_mm,
+                                shaft_length_mm: *shaft_length_mm,
+                                impeller_diameter_mm: *impeller_diameter_mm,
+                                impeller_stages: *impeller_stages,
+                                motor_power_kw: *motor_power_kw,
+                                axial_mount_mm: *axial_mount_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(88, 128, 198),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::BreatherAndArrestor {
+            edit_id,
+            name,
+            material,
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            has_flame_arrestor,
+        } => {
+            egui::Window::new("呼吸阀 + 阻火器 — GB/T 13347-2010 / SY/T 0511.1-2010")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([455.0, 275.0])
+                .show(ctx, |ui| {
+                    Grid::new("bv_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(105.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(82.0));
+                        });
+                        ui.end_row();
+                        ui.label("通径 DN / 外伸 H:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(50.0..=350.0).speed(10.0));
+                            ui.label("H:");
+                            ui.add(egui::DragValue::new(projection_mm).range(250.0..=4500.0).speed(10.0));
+                        });
+                        ui.end_row();
+                        ui.label("轴向距 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                        ui.label("成套阻火器:");
+                        ui.checkbox(has_flame_arrestor, "底部串联波纹板阻火器（易燃介质标配）");
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::BreatherAndArrestor {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                has_flame_arrestor: *has_flame_arrestor,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(64, 178, 198),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::CathodicAnode {
+            edit_id,
+            name,
+            material,
+            count,
+            anode_length_mm,
+            unit_weight_kg,
+            axial_start_mm,
+            axial_spacing_mm,
+        } => {
+            egui::Window::new("牺牲阳极防腐块组 — GB/T 4948-2002 《铝-锌-铟系合金牺牲阳极》")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([455.0, 275.0])
+                .show(ctx, |ui| {
+                    Grid::new("ca_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("名称 / 合金牌号:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(130.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(80.0));
+                        });
+                        ui.end_row();
+                        ui.label("数量 / 单块重(kg):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(count).range(1..=32));
+                            ui.label("单重:");
+                            ui.add(egui::DragValue::new(unit_weight_kg).range(2.0..=50.0).speed(1.0));
+                        });
+                        ui.end_row();
+                        ui.label("单块长度(mm):");
+                        ui.add(egui::DragValue::new(anode_length_mm).range(150.0..=1200.0).speed(20.0));
+                        ui.end_row();
+                        ui.label("起始标高 / 间距:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("间距:");
+                            ui.add(egui::DragValue::new(axial_spacing_mm).range(100.0..=3000.0).speed(20.0));
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::CathodicAnode {
+                                count: *count,
+                                anode_length_mm: *anode_length_mm,
+                                unit_weight_kg: *unit_weight_kg,
+                                axial_start_mm: *axial_start_mm,
+                                axial_spacing_mm: *axial_spacing_mm,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(176, 186, 198),
+                                });
+                            }
+                            close_clicked = true;
+                        }
+                    });
+                });
+        }
+        ActiveDialog::DrainAndVentSet {
+            edit_id,
+            name,
+            material,
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            pn_mpa,
+            has_siphon_or_elbow,
+        } => {
+            egui::Window::new("排净口 / 放空口 / 虹吸弯管 — HG/T 20583-2020")
+                .open(&mut keep_open)
+                .resizable(false)
+                .fixed_size([455.0, 285.0])
+                .show(ctx, |ui| {
+                    Grid::new("dv_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("位号 / 材料:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(105.0));
+                            ui.add(egui::TextEdit::singleline(material).desired_width(82.0));
+                        });
+                        ui.end_row();
+                        ui.label("通径 DN / PN:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(dn_mm).range(15.0..=150.0).speed(5.0));
+                            ui.label("PN(MPa):");
+                            ui.add(egui::DragValue::new(pn_mpa).range(0.25..=16.0).speed(0.1));
+                        });
+                        ui.end_row();
+                        ui.label("外伸高度 H(mm):");
+                        ui.add(egui::DragValue::new(projection_mm).range(200.0..=4000.0).speed(10.0));
+                        ui.end_row();
+                        ui.label("轴向距 / 方位°:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.label("°:");
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                        });
+                        ui.end_row();
+                        ui.label("90° 排净弯管:");
+                        ui.checkbox(has_siphon_or_elbow, "附加底部 90° 引出弯管 / 虹吸管");
+                        ui.end_row();
+                    });
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            close_clicked = true;
+                        }
+                        let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                        if ui.button(btn).clicked() {
+                            let kind = AttachmentKind::DrainAndVentSet {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                pn_mpa: *pn_mpa,
+                                has_siphon_or_elbow: *has_siphon_or_elbow,
+                            };
+                            if let Some(id) = *edit_id {
+                                submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                    node_id: id,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                });
+                            } else if let Some(pid) = resolve_target_main_id(app) {
+                                submit_cmd = Some(EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(72, 168, 186),
                                 });
                             }
                             close_clicked = true;
@@ -2538,7 +4054,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切（高惠手册第 8 页）")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([430.0, 235.0])
+                .fixed_size([430.0, 260.0])
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current_mut() {
                         let aabb = tab.scene.total_aabb;
@@ -2579,6 +4095,10 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 }
                             });
                         ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut tab.viewport.show_clip_planes,
+                            "显示半透明剖切参考平面与位置读数（截图时可取消勾选）",
+                        );
                         ui.label(
                             RichText::new("支持 X/Y/Z 任意组合同时剖切（GPU 实时 60fps 裁剪 + 射线拾取同步过滤）")
                                 .size(11.0)
@@ -2587,16 +4107,16 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         ui.separator();
                         ui.horizontal(|ui| {
                             if ui.small_button("1/4 经典剖切 (X+Y)").clicked() {
-                                tri.x = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
-                                tri.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
-                                tri.z.enabled = false;
+                                tab.viewport.tri_clip.x = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                                tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                                tab.viewport.tri_clip.z.enabled = false;
                             }
                             if ui.small_button("纵剖半剖 (Y=50%)").clicked() {
-                                tri.reset();
-                                tri.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+                                tab.viewport.tri_clip.reset();
+                                tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
                             }
                             if ui.small_button("全部复位").clicked() {
-                                tri.reset();
+                                tab.viewport.tri_clip.reset();
                                 tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
                             }
                         });

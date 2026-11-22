@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="calcBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFDFF"/>
+      <stop offset="100%" stop-color="#E6F1FC"/>
+    </linearGradient>
+  </defs>
+  <!-- 1:1 对齐原版高惠 V2.1「球罐计算」纤细钢蓝线框工程计算卡片 -->
+  <rect x="7" y="9" width="34" height="30" rx="3.5" fill="url(#calcBg)" stroke="#3B74B8" stroke-width="1.6"/>
+  <!-- 内部细坐标网格 -->
+  <line x1="12" y1="32" x2="36" y2="32" stroke="#9BBCE2" stroke-width="1.0"/>
+  <line x1="12" y1="15" x2="12" y2="32" stroke="#9BBCE2" stroke-width="1.0"/>
+  <!-- 工程校验折线与节点（纤细克制） -->
+  <polyline points="15,28 21.5,19.5 27.5,25.5 34.5,16.5" fill="none" stroke="#2864A8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="15" cy="28" r="2.6" fill="#FFFFFF" stroke="#2864A8" stroke-width="1.6"/>
+  <circle cx="21.5" cy="19.5" r="2.6" fill="#FFFFFF" stroke="#2864A8" stroke-width="1.6"/>
+  <circle cx="27.5" cy="25.5" r="2.6" fill="#FFFFFF" stroke="#2864A8" stroke-width="1.6"/>
+  <circle cx="34.5" cy="16.5" r="2.6" fill="#18A4BC" stroke="#2864A8" stroke-width="1.5"/>
+</svg>

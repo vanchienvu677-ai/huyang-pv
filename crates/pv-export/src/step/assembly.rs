@@ -100,11 +100,20 @@ pub fn build_step_assembly(
         let axis_dir = base_rot * Vec3::Z;
         let mut cursor_mm = 0.0_f64;
 
-        for mc in &ap.main_chain {
+        for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
             let advance = mc.kind.axial_advance_mm();
-            let seg_origin = origin + axis_dir * (cursor_mm as f32);
+            let seg_cursor_mm = if nested_in_skirt {
+                cursor_mm - advance
+            } else {
+                cursor_mm
+            };
+            let seg_origin = origin + axis_dir * (seg_cursor_mm as f32);
             let local_to_world = Mat4::from_translation(seg_origin) * Mat4::from_quat(base_rot);
-            cursor_mm += advance;
+            if !nested_in_skirt {
+                cursor_mm += advance;
+            }
 
             let mc_label = format!("{} [{}]", mc.name, mc.kind.spec_description());
             let mc_body_solid = if options.prefer_analytic_brep {

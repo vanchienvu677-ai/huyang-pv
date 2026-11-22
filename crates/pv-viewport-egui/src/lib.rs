@@ -309,72 +309,83 @@ pub fn show_cad_viewport(
         painter.circle_filled(pos2(x0, y0), 5.0, Color32::from_rgb(232, 134, 42));
     }
 
-    // 6.5 绘制 3D 空间审图批注气泡标牌（对齐 GHPV View / SolidCraft 3D 批注联动，点击直选构件）
-    for note in notes {
-        let anchor_world = if let Some(tid) = note.target_node {
-            scene
-                .parts
-                .iter()
-                .find(|p| p.node_id == tid && p.visual.visible)
-                .map(|p| {
-                    p.aabb.center()
-                        + p.explode_offset_mm * vp_state.explode_factor
-                        + p.bundle_pull_offset_mm * vp_state.bundle_pull_factor
-                })
-        } else if scene.total_aabb.is_valid() {
-            Some(scene.total_aabb.center())
-        } else {
-            None
-        };
-        if let Some(world_pos) = anchor_world
-            && let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
-            && rect.contains(pos2(sx, sy))
-        {
-            let short_txt: String = note.content.chars().take(12).collect();
-            let badge_txt = if note.resolved {
-                format!("√ #{} {}", note.id, short_txt)
+    // 6.5 绘制 3D 空间审图批注气泡标牌（仅在显式开启时显示，默认关闭以免遮挡主模型）
+    if vp_state.show_review_notes {
+        let mut placed_pins: Vec<Pos2> = Vec::new();
+        for note in notes {
+            let anchor_world = if let Some(tid) = note.target_node {
+                scene
+                    .parts
+                    .iter()
+                    .find(|p| p.node_id == tid && p.visual.visible)
+                    .map(|p| {
+                        p.aabb.center()
+                            + p.explode_offset_mm * vp_state.explode_factor
+                            + p.bundle_pull_offset_mm * vp_state.bundle_pull_factor
+                    })
+            } else if scene.total_aabb.is_valid() {
+                Some(scene.total_aabb.center())
             } else {
-                format!("[#{}] {}", note.id, short_txt)
+                None
             };
-            let galley = painter.layout_no_wrap(
-                badge_txt,
-                FontId::proportional(10.5),
-                if note.resolved {
-                    Color32::from_rgb(16, 122, 54)
+            if let Some(world_pos) = anchor_world
+                && let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
+                && rect.contains(pos2(sx, sy))
+            {
+                let mut pin_y = sy - 22.0;
+                for prev in &placed_pins {
+                    if (prev.x - sx).abs() < 110.0 && (prev.y - pin_y).abs() < 24.0 {
+                        pin_y = prev.y - 26.0;
+                    }
+                }
+                placed_pins.push(pos2(sx, pin_y));
+
+                let short_txt: String = note.content.chars().take(12).collect();
+                let badge_txt = if note.resolved {
+                    format!("√ #{} {}", note.id, short_txt)
                 } else {
-                    Color32::from_rgb(148, 76, 8)
-                },
-            );
-            let pin_rect = Rect::from_center_size(
-                pos2(sx, sy - 18.0),
-                galley.size() + Vec2::new(10.0, 5.0),
-            );
-            let fill = if note.resolved {
-                Color32::from_rgba_unmultiplied(238, 250, 242, 236)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 248, 224, 242)
-            };
-            let stroke = Stroke::new(
-                1.0,
-                if note.resolved {
-                    theme::WORKSHOP_GREEN
+                    format!("[#{}] {}", note.id, short_txt)
+                };
+                let galley = painter.layout_no_wrap(
+                    badge_txt,
+                    FontId::proportional(10.5),
+                    if note.resolved {
+                        Color32::from_rgb(16, 122, 54)
+                    } else {
+                        Color32::from_rgb(148, 76, 8)
+                    },
+                );
+                let pin_rect = Rect::from_center_size(
+                    pos2(sx, pin_y),
+                    galley.size() + Vec2::new(10.0, 5.0),
+                );
+                let fill = if note.resolved {
+                    Color32::from_rgba_unmultiplied(238, 250, 242, 236)
                 } else {
-                    Color32::from_rgb(224, 152, 32)
-                },
-            );
-            painter.line_segment([pos2(sx, sy), pos2(sx, pin_rect.bottom())], stroke);
-            painter.rect(pin_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
-            painter.galley(
-                pos2(pin_rect.left() + 5.0, pin_rect.top() + 2.5),
-                galley,
-                Color32::BLACK,
-            );
-            if let Some(tid) = note.target_node {
-                let pin_resp = ui
-                    .interact(pin_rect, ui.scope_id().with(("note_pin", note.id)), Sense::click())
-                    .on_hover_text(format!("[{}] {}", note.author, note.content));
-                if pin_resp.clicked() {
-                    events.picked_node = Some(tid);
+                    Color32::from_rgba_unmultiplied(255, 248, 224, 242)
+                };
+                let stroke = Stroke::new(
+                    1.0,
+                    if note.resolved {
+                        theme::WORKSHOP_GREEN
+                    } else {
+                        Color32::from_rgb(224, 152, 32)
+                    },
+                );
+                painter.line_segment([pos2(sx, sy), pos2(sx, pin_rect.bottom())], stroke);
+                painter.rect(pin_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                painter.galley(
+                    pos2(pin_rect.left() + 5.0, pin_rect.top() + 2.5),
+                    galley,
+                    Color32::BLACK,
+                );
+                if let Some(tid) = note.target_node {
+                    let pin_resp = ui
+                        .interact(pin_rect, ui.scope_id().with(("note_pin", note.id)), Sense::click())
+                        .on_hover_text(format!("[{}] {}", note.author, note.content));
+                    if pin_resp.clicked() {
+                        events.picked_node = Some(tid);
+                    }
                 }
             }
         }
@@ -587,7 +598,7 @@ fn draw_clip_planes_overlay(
             ],
         };
 
-        // 若四角均可投影，填充半透明剖切面色块
+        // 若四角均可投影且投影面积未退化为共面细线，填充半透明剖切面色块
         let mut proj_pts = Vec::with_capacity(4);
         for c in corners {
             if let Some([sx, sy]) = vp_state.camera.project_to_screen(c, vp_origin, vp_size) {
@@ -595,7 +606,16 @@ fn draw_clip_planes_overlay(
             }
         }
         if proj_pts.len() == 4 {
-            painter.add(egui::Shape::convex_polygon(proj_pts, fill_col, Stroke::NONE));
+            let area2 = (proj_pts[1].x - proj_pts[0].x) * (proj_pts[2].y - proj_pts[0].y)
+                - (proj_pts[1].y - proj_pts[0].y) * (proj_pts[2].x - proj_pts[0].x)
+                + (proj_pts[2].x - proj_pts[0].x) * (proj_pts[3].y - proj_pts[0].y)
+                - (proj_pts[2].y - proj_pts[0].y) * (proj_pts[3].x - proj_pts[0].x);
+            if area2.abs() > 32.0 {
+                if area2 < 0.0 {
+                    proj_pts.reverse();
+                }
+                painter.add(egui::Shape::convex_polygon(proj_pts, fill_col, Stroke::NONE));
+            }
         }
 
         // 四条边框使用近平面裁剪投影，防止相机穿过剖切面时飞线
@@ -858,24 +878,32 @@ fn draw_interactive_view_cube(
     let hover_pos = resp.hover_pos();
     let mut clicked_view = None;
 
-    for (_z, pts, fc, label, sv) in &visible_faces {
+    for (depth_z, pts, fc, label, sv) in &visible_faces {
         let is_hover = hover_pos.is_some_and(|hp| point_in_convex_quad(hp, pts));
         let fill = if is_hover {
-            Color32::from_rgba_unmultiplied(186, 222, 252, 245)
+            Color32::from_rgba_unmultiplied(184, 220, 252, 248)
         } else {
-            Color32::from_rgba_unmultiplied(240, 247, 254, 224)
+            // 按世界法线方向赋予立体明暗阶梯（顶亮/前中/侧柔和蓝灰，复刻高惠冰蓝立方体）
+            match *sv {
+                StandardView::Top => Color32::from_rgba_unmultiplied(247, 251, 255, 236),
+                StandardView::Front | StandardView::Back => {
+                    Color32::from_rgba_unmultiplied(233, 243, 253, 230)
+                }
+                _ if *depth_z > 0.55 => Color32::from_rgba_unmultiplied(236, 245, 254, 232),
+                _ => Color32::from_rgba_unmultiplied(217, 232, 248, 224),
+            }
         };
         painter.add(egui::Shape::convex_polygon(
             pts.clone(),
             fill,
-            Stroke::new(1.1, Color32::from_rgb(96, 128, 166)),
+            Stroke::new(1.05, Color32::from_rgb(116, 146, 178)),
         ));
         painter.text(
             *fc,
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(12.5),
-            theme::TEXT_PRIMARY,
+            Color32::from_rgb(42, 68, 98),
         );
         if is_hover && resp.clicked() {
             clicked_view = Some(*sv);

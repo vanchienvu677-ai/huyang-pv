@@ -155,6 +155,7 @@ pub fn try_write_main_component_brep(
             top_diameter_mm,
             thickness_mm,
             height_mm,
+            ..
         } => Some(write_analytic_cone(
             writer,
             name,

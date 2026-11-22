@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 egui = { workspace = true }
+resvg = { workspace = true }

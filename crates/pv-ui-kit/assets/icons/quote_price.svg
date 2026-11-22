@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="qCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFDFF"/>
+      <stop offset="100%" stop-color="#E6F1FC"/>
+    </linearGradient>
+    <linearGradient id="coinGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F5A623"/>
+      <stop offset="100%" stop-color="#D47A10"/>
+    </linearGradient>
+  </defs>
+  <!-- 统一钢蓝纤细工程单据外框 -->
+  <rect x="13" y="7" width="28" height="34" rx="3" fill="url(#qCard)" stroke="#2D6EB8" stroke-width="1.6"/>
+  <path d="M 13.8 10 C 13.8 8.6 14.8 7.8 16 7.8 L 38 7.8 C 39.2 7.8 40.2 8.6 40.2 10 L 40.2 13.5 L 13.8 13.5 Z" fill="#D5E8FA"/>
+  <line x1="19" y1="18.5" x2="36" y2="18.5" stroke="#5A8AC2" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="23" y1="24.5" x2="36" y2="24.5" stroke="#8EB3DC" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="25" y1="30.5" x2="36" y2="30.5" stroke="#8EB3DC" stroke-width="1.4" stroke-linecap="round"/>
+  <!-- 左下角克制琥珀 ¥ 圆形徽章 -->
+  <circle cx="15.5" cy="30" r="10.2" fill="url(#coinGrad)" stroke="#FFFFFF" stroke-width="1.8"/>
+  <circle cx="15.5" cy="30" r="9.4" fill="none" stroke="#B66308" stroke-width="1.1"/>
+  <!-- 矢量 ¥ 字形（纯路径绘制） -->
+  <polyline points="11.5,24.8 15.5,29.5 19.5,24.8" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="15.5" y1="29.5" x2="15.5" y2="35.6" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="12.2" y1="30.8" x2="18.8" y2="30.8" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round"/>
+  <line x1="12.2" y1="33.4" x2="18.8" y2="33.4" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round"/>
+</svg>

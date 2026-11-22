@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="vesselTint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E6F4FD"/>
+      <stop offset="100%" stop-color="#C5E2F8"/>
+    </linearGradient>
+  </defs>
+  <!-- 视口工具条统一纤细钢蓝线框：卧式容器包络 + 顶部总长 L + 左侧总高 H -->
+  <!-- 卧式压力容器简图 -->
+  <rect x="14.5" y="19" width="24.5" height="16" rx="6.5" fill="url(#vesselTint)" stroke="#2D6EB8" stroke-width="1.8"/>
+  <!-- 顶部总长 L 引出线与双向箭头 -->
+  <line x1="14.5" y1="16.5" x2="14.5" y2="8.5" stroke="#5A7EA6" stroke-width="1.2"/>
+  <line x1="39" y1="16.5" x2="39" y2="8.5" stroke="#5A7EA6" stroke-width="1.2"/>
+  <line x1="15.5" y1="11.5" x2="38" y2="11.5" stroke="#2D6EB8" stroke-width="1.6"/>
+  <polyline points="19,9 15.5,11.5 19,14" fill="none" stroke="#2D6EB8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="34.5,9 38,11.5 34.5,14" fill="none" stroke="#2D6EB8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 左侧总高 H 引出线与双向箭头 -->
+  <line x1="12" y1="19" x2="6" y2="19" stroke="#5A7EA6" stroke-width="1.2"/>
+  <line x1="12" y1="35" x2="6" y2="35" stroke="#5A7EA6" stroke-width="1.2"/>
+  <line x1="8.5" y1="20" x2="8.5" y2="34" stroke="#149EB5" stroke-width="1.6"/>
+  <polyline points="6.2,23 8.5,20 10.8,23" fill="none" stroke="#149EB5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="6.2,31 8.5,34 10.8,31" fill="none" stroke="#149EB5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

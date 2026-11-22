@@ -85,8 +85,15 @@ pub fn export_pdms_macro_to_string(
         let mut cursor_mm = 0.0_f64;
 
         for (idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev_mc = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
             let adv = mc.kind.axial_advance_mm();
-            let mid_z = cursor_mm + adv * 0.5;
+            let seg_cursor_mm = if nested_in_skirt {
+                cursor_mm - adv
+            } else {
+                cursor_mm
+            };
+            let mid_z = seg_cursor_mm + adv * 0.5;
             let pos_str = if is_horizontal {
                 format!("E {mid_z:.1} N 0 U 0")
             } else {
@@ -162,6 +169,7 @@ pub fn export_pdms_macro_to_string(
                     top_diameter_mm,
                     thickness_mm,
                     height_mm,
+                    ..
                 } => {
                     let _ = writeln!(out, "  NEW CONE");
                     let _ = writeln!(out, "    $* Skirt {}: {}", idx + 1, mc.name);
@@ -205,7 +213,7 @@ pub fn export_pdms_macro_to_string(
                 } = &att.kind
                 {
                     let noz_tag = sanitize_pdms_name(&att.name);
-                    let z_noz = cursor_mm + axial_offset_mm;
+                    let z_noz = seg_cursor_mm + axial_offset_mm;
                     let ang_rad = angle_deg.to_radians();
                     let dx = projection_mm * ang_rad.cos();
                     let dy = projection_mm * ang_rad.sin();
@@ -215,21 +223,36 @@ pub fn export_pdms_macro_to_string(
                         format!("E {dx:.1} N {dy:.1} U {z_noz:.1}")
                     };
                     let _ = writeln!(out, "  NEW NOZZ /{eq_name}-{noz_tag}");
-                    let _ = writeln!(
-                        out,
-                        "    CATREF {}/DN{:.0}_PN{:.0}",
-                        options.nozzle_spec_prefix,
-                        dn_mm,
-                        pn_mpa * 10.0
-                    );
+                    if *pn_mpa <= 0.0 {
+                        let _ = writeln!(
+                            out,
+                            "    CATREF {}/DN{:.0}_SLEEVE",
+                            options.nozzle_spec_prefix,
+                            dn_mm
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "    CATREF {}/DN{:.0}_PN{:.0}",
+                            options.nozzle_spec_prefix,
+                            dn_mm,
+                            pn_mpa * 10.0
+                        );
+                    }
                     let _ = writeln!(out, "    HEIG {:.1}", (projection_mm * 0.35).max(150.0));
                     let _ = writeln!(out, "    POS {noz_pos}");
-                    let _ = writeln!(out, "    DESC '{} DN{:.0} PN{:.1}'", att.name, dn_mm, pn_mpa);
+                    if *pn_mpa <= 0.0 {
+                        let _ = writeln!(out, "    DESC '{} DN{:.0} 无焊法兰'", att.name, dn_mm);
+                    } else {
+                        let _ = writeln!(out, "    DESC '{} DN{:.0} PN{:.1}'", att.name, dn_mm, pn_mpa);
+                    }
                     entity_count += 1;
                 }
             }
 
-            cursor_mm += adv;
+            if !nested_in_skirt {
+                cursor_mm += adv;
+            }
         }
     }
 

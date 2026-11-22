@@ -1,60 +1,104 @@
-//! 1:1 高惠 PV (GHPV V2.1 + GHPV View) 纯矢量工业 CAD 图标引擎
+//! 1:1 高惠 PV (GHPV V2.1 + GHPV View) 纯矢量 SVG 图标引擎
 //!
-//! 视觉体系严格对齐高惠官方界面三大分区配色与几何语言（Retina 屏无损锐利，零字体符号依赖）：
-//! 1. **快速访问栏 (QAT)**：克制的工业石板灰细线风格（`#526072`）+ 极淡灰蓝填充
-//! 2. **Ribbon 主/附属构件**：高惠标志性青蓝 3D 立体着色（主色 `#1092A8` / 高光 `#72DCEB` / 暗部 `#0B6175` / 轮廓 `#0D4A5E`）
-//! 3. **视口快捷工具条**：统一钢蓝线框 + 冰蓝淡彩风格（`#3A6EA5` / `#D6E8FA` / `#4A5C70`）
+//! 全部图标资产均以独立高精度 `.svg` 文件存放在 `crates/pv-ui-kit/assets/icons/`，
+//! 编译期内嵌并通过 `resvg` 光栅化与 `egui::Context` Retina 纹理缓存无损渲染，
+//! 彻底告别字形依赖与重复借用粗简笔画的问题。
+//!
+//! 四大视觉分区色彩与几何规范：
+//! 1. **品牌与树控件 / QAT 快速访问栏**：工业石板灰细线系（`#4A5A6E`）+ 淡冰蓝辅助面（`#D8ECFC`）
+//! 2. **Ribbon 主/附属构件**：高惠标志性 3D 青蓝渐变金属立体着色（`#8CEBF7 -> #14A2BA -> #0B6175`）
+//! 3. **视口快捷工具条**：统一钢蓝线框 + 冰蓝渐变风格（`#2D6EB8` / `#5B97D8` / `#EFF6FE`）
+//! 4. **输出与业务交付**：CAD 蓝图工程感与克制语义色（翠绿 BOM、琥珀报价、绿标车间看板）
 
-use crate::theme;
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
-use std::f32::consts::{PI, TAU};
+use egui::{Color32, Context, Id, Painter, Rect, TextureHandle, TextureOptions, pos2};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-/// 全软件矢量图标枚举（覆盖 QAT、9 大 Ribbon 与视口工具条）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 全软件矢量 SVG 图标枚举（覆盖品牌、元件树、QAT、9 大 Ribbon、视口工具条与输出交付）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CadIcon {
-    // 文件与通用 (QAT 石板灰细线系)
+    // 一、品牌与界面树控件
+    AppLogo,
+    PanelLeft,
+    PanelRight,
+    AddAssembly,
+    TreeDoc,
+    TreeAssembly,
+    TreeExpandAll,
+    TreeCollapseAll,
+
+    // 二、文件与通用 (QAT 快速访问栏)
     NewDoc,
     OpenDoc,
     SaveDoc,
     SaveAs,
     Undo,
     Redo,
+    OrientationFlip,
+    InsertPart,
     Delete,
     Refresh,
-    OrientationFlip,
-    CommandSearch,
     Checkpoint,
-    FormatBrush,
+    CommandSearch,
     Settings,
-    PanelLeft,
-    PanelRight,
-    HomeView,
-    // 主构件 (GHPV 青蓝 3D 立体着色系)
+
+    // 三、开始与通用计算
+    Wizard,
     TechTable,
+    StrengthCalc,
+    CalcTool,
+
+    // 四、主构件 (GHPV 青蓝 3D 立体渐变系)
     Cylinder,
     EllipticalHead,
     SphereHead,
     Cone,
+    ExpansionJoint,
     EquipmentFlange,
     Gasket,
     Tubesheet,
     Skirt,
     Lining,
-    // 附属件 (GHPV 青蓝 3D 立体着色系)
+
+    // 五、附属件 (GHPV 青蓝 3D 立体渐变系)
     Nozzle,
     Manhole,
+    BatchNozzle,
     Saddle,
     SupportLug,
+    SupportLeg,
     StiffeningRing,
+    LiftingLug,
+    SightGlass,
+    TowerInternal,
+
+    // 六、换热器
+    TubeLayout2d,
     TubeBundle,
+    TubeStress20k,
+    UTubeHx,
+    FloatingHeadHx,
+    WoundHx,
+
+    // 七、梯子平台
     LadderPlatform,
+    TowerPlatform,
+    HorizPlatform,
+    StraightLadder,
+    BatchPlatforms,
+
+    // 八、料仓 / 储罐 / 球罐
     Silo,
     StorageTank,
+    TankBottom,
+    TankRoof,
     SpherePetal,
     SphereColumn,
     PreWeld,
-    CalcTool,
-    // 视口与检验 (GHPV 钢蓝/冰蓝统一工具条系)
+    PreWeldBatch,
+    PetalSize,
+
+    // 九、视口快捷工具条与交互控件
     ZoomFit,
     ViewCube,
     ViewFront,
@@ -68,808 +112,714 @@ pub enum CadIcon {
     Wireframe,
     HiddenLine,
     Xray,
+    EyeAll,
+    EyeHide,
     Clip,
     Explode,
     Measure,
     OriginAxis,
     NozzleText,
     CenterMass,
-    ClashCheck,
-    EyeAll,
-    EyeHide,
     AutoColor,
-    // 输出与业务 (工程蓝图 + 克制语义点缀)
+    OverallDims,
+    ReviewNotes,
+    HomeView,
+    FormatBrush,
+
+    // 十、输出与业务交付
     ExportStep,
+    DxfPreview,
     ExportDxf,
+    FeaMesh,
+    DeliveryBundle,
     BomExcel,
     QuotePrice,
-    WorkshopMode,
     CappCard,
-    FeaMesh,
+    WorkshopMode,
     ServerSync,
+    ClashCheck,
 }
 
-/// 高惠色板结构体（支持 dimmed 禁用态统一降饱和）
-struct GhPalette {
-    /// GHPV 青蓝主面
-    teal: Color32,
-    /// GHPV 青蓝亮部高光
-    teal_hi: Color32,
-    /// GHPV 青蓝暗部阴影
-    teal_lo: Color32,
-    /// GHPV 青蓝深色轮廓线
-    teal_ink: Color32,
-    /// 视口钢蓝主色
-    steel: Color32,
-    /// 视口冰蓝淡填充
-    ice: Color32,
-    /// QAT 石板灰线色
-    slate: Color32,
-    /// 柔和底白
-    paper: Color32,
-    /// 点缀语义色（暖橙 / 完工绿 / 警示红）
-    amber: Color32,
-    green: Color32,
-    crimson: Color32,
-}
+impl CadIcon {
+    /// 全部 102 枚图标枚举数组，供图集页导出与自动化测试遍历校验
+    pub const ALL: &'static [Self] = &[
+        Self::AppLogo,
+        Self::PanelLeft,
+        Self::PanelRight,
+        Self::AddAssembly,
+        Self::TreeDoc,
+        Self::TreeAssembly,
+        Self::TreeExpandAll,
+        Self::TreeCollapseAll,
+        Self::NewDoc,
+        Self::OpenDoc,
+        Self::SaveDoc,
+        Self::SaveAs,
+        Self::Undo,
+        Self::Redo,
+        Self::OrientationFlip,
+        Self::InsertPart,
+        Self::Delete,
+        Self::Refresh,
+        Self::Checkpoint,
+        Self::CommandSearch,
+        Self::Settings,
+        Self::Wizard,
+        Self::TechTable,
+        Self::StrengthCalc,
+        Self::CalcTool,
+        Self::Cylinder,
+        Self::EllipticalHead,
+        Self::SphereHead,
+        Self::Cone,
+        Self::ExpansionJoint,
+        Self::EquipmentFlange,
+        Self::Gasket,
+        Self::Tubesheet,
+        Self::Skirt,
+        Self::Lining,
+        Self::Nozzle,
+        Self::Manhole,
+        Self::BatchNozzle,
+        Self::Saddle,
+        Self::SupportLug,
+        Self::SupportLeg,
+        Self::StiffeningRing,
+        Self::LiftingLug,
+        Self::SightGlass,
+        Self::TowerInternal,
+        Self::TubeLayout2d,
+        Self::TubeBundle,
+        Self::TubeStress20k,
+        Self::UTubeHx,
+        Self::FloatingHeadHx,
+        Self::WoundHx,
+        Self::LadderPlatform,
+        Self::TowerPlatform,
+        Self::HorizPlatform,
+        Self::StraightLadder,
+        Self::BatchPlatforms,
+        Self::Silo,
+        Self::StorageTank,
+        Self::TankBottom,
+        Self::TankRoof,
+        Self::SpherePetal,
+        Self::SphereColumn,
+        Self::PreWeld,
+        Self::PreWeldBatch,
+        Self::PetalSize,
+        Self::ZoomFit,
+        Self::ViewCube,
+        Self::ViewFront,
+        Self::ViewBack,
+        Self::ViewLeft,
+        Self::ViewRight,
+        Self::ViewTop,
+        Self::ViewBottom,
+        Self::ViewIso,
+        Self::Shaded,
+        Self::Wireframe,
+        Self::HiddenLine,
+        Self::Xray,
+        Self::EyeAll,
+        Self::EyeHide,
+        Self::Clip,
+        Self::Explode,
+        Self::Measure,
+        Self::OriginAxis,
+        Self::NozzleText,
+        Self::CenterMass,
+        Self::AutoColor,
+        Self::OverallDims,
+        Self::ReviewNotes,
+        Self::HomeView,
+        Self::FormatBrush,
+        Self::ExportStep,
+        Self::DxfPreview,
+        Self::ExportDxf,
+        Self::FeaMesh,
+        Self::DeliveryBundle,
+        Self::BomExcel,
+        Self::QuotePrice,
+        Self::CappCard,
+        Self::WorkshopMode,
+        Self::ServerSync,
+        Self::ClashCheck,
+    ];
 
-impl GhPalette {
-    fn new(dimmed: bool) -> Self {
-        if dimmed {
-            Self {
-                teal: Color32::from_rgb(162, 188, 196),
-                teal_hi: Color32::from_rgb(200, 218, 224),
-                teal_lo: Color32::from_rgb(138, 162, 172),
-                teal_ink: Color32::from_rgb(122, 138, 150),
-                steel: Color32::from_rgb(150, 168, 188),
-                ice: Color32::from_rgb(228, 236, 244),
-                slate: Color32::from_rgb(154, 164, 176),
-                paper: Color32::from_rgb(248, 250, 252),
-                amber: Color32::from_rgb(198, 182, 162),
-                green: Color32::from_rgb(160, 192, 172),
-                crimson: Color32::from_rgb(196, 152, 152),
-            }
-        } else {
-            Self {
-                teal: Color32::from_rgb(16, 146, 168),
-                teal_hi: Color32::from_rgb(114, 220, 235),
-                teal_lo: Color32::from_rgb(11, 97, 117),
-                teal_ink: Color32::from_rgb(13, 74, 94),
-                steel: Color32::from_rgb(58, 110, 165),
-                ice: Color32::from_rgb(214, 232, 250),
-                slate: Color32::from_rgb(82, 96, 114),
-                paper: Color32::from_rgb(252, 254, 255),
-                amber: Color32::from_rgb(224, 132, 36),
-                green: theme::WORKSHOP_GREEN,
-                crimson: Color32::from_rgb(206, 56, 54),
-            }
+    /// 图标对应文件名（不含扩展名）
+    #[must_use]
+    pub const fn id_name(self) -> &'static str {
+        match self {
+            Self::AppLogo => "app_logo",
+            Self::PanelLeft => "panel_left",
+            Self::PanelRight => "panel_right",
+            Self::AddAssembly => "add_assembly",
+            Self::TreeDoc => "tree_doc",
+            Self::TreeAssembly => "tree_assembly",
+            Self::TreeExpandAll => "tree_expand_all",
+            Self::TreeCollapseAll => "tree_collapse_all",
+            Self::NewDoc => "new_doc",
+            Self::OpenDoc => "open_doc",
+            Self::SaveDoc => "save_doc",
+            Self::SaveAs => "save_as",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+            Self::OrientationFlip => "orientation_flip",
+            Self::InsertPart => "insert_part",
+            Self::Delete => "delete",
+            Self::Refresh => "refresh",
+            Self::Checkpoint => "checkpoint",
+            Self::CommandSearch => "command_search",
+            Self::Settings => "settings",
+            Self::Wizard => "wizard",
+            Self::TechTable => "tech_table",
+            Self::StrengthCalc => "strength_calc",
+            Self::CalcTool => "calc_tool",
+            Self::Cylinder => "cylinder",
+            Self::EllipticalHead => "elliptical_head",
+            Self::SphereHead => "sphere_head",
+            Self::Cone => "cone",
+            Self::ExpansionJoint => "expansion_joint",
+            Self::EquipmentFlange => "equipment_flange",
+            Self::Gasket => "gasket",
+            Self::Tubesheet => "tubesheet",
+            Self::Skirt => "skirt",
+            Self::Lining => "lining",
+            Self::Nozzle => "nozzle",
+            Self::Manhole => "manhole",
+            Self::BatchNozzle => "batch_nozzle",
+            Self::Saddle => "saddle",
+            Self::SupportLug => "support_lug",
+            Self::SupportLeg => "support_leg",
+            Self::StiffeningRing => "stiffening_ring",
+            Self::LiftingLug => "lifting_lug",
+            Self::SightGlass => "sight_glass",
+            Self::TowerInternal => "tower_internal",
+            Self::TubeLayout2d => "tube_layout_2d",
+            Self::TubeBundle => "tube_bundle",
+            Self::TubeStress20k => "tube_stress_20k",
+            Self::UTubeHx => "u_tube_hx",
+            Self::FloatingHeadHx => "floating_head_hx",
+            Self::WoundHx => "wound_hx",
+            Self::LadderPlatform => "ladder_platform",
+            Self::TowerPlatform => "tower_platform",
+            Self::HorizPlatform => "horiz_platform",
+            Self::StraightLadder => "straight_ladder",
+            Self::BatchPlatforms => "batch_platforms",
+            Self::Silo => "silo",
+            Self::StorageTank => "storage_tank",
+            Self::TankBottom => "tank_bottom",
+            Self::TankRoof => "tank_roof",
+            Self::SpherePetal => "sphere_petal",
+            Self::SphereColumn => "sphere_column",
+            Self::PreWeld => "pre_weld",
+            Self::PreWeldBatch => "pre_weld_batch",
+            Self::PetalSize => "petal_size",
+            Self::ZoomFit => "zoom_fit",
+            Self::ViewCube => "view_cube",
+            Self::ViewFront => "view_front",
+            Self::ViewBack => "view_back",
+            Self::ViewLeft => "view_left",
+            Self::ViewRight => "view_right",
+            Self::ViewTop => "view_top",
+            Self::ViewBottom => "view_bottom",
+            Self::ViewIso => "view_iso",
+            Self::Shaded => "shaded",
+            Self::Wireframe => "wireframe",
+            Self::HiddenLine => "hidden_line",
+            Self::Xray => "xray",
+            Self::EyeAll => "eye_all",
+            Self::EyeHide => "eye_hide",
+            Self::Clip => "clip",
+            Self::Explode => "explode",
+            Self::Measure => "measure",
+            Self::OriginAxis => "origin_axis",
+            Self::NozzleText => "nozzle_text",
+            Self::CenterMass => "center_mass",
+            Self::AutoColor => "auto_color",
+            Self::OverallDims => "overall_dims",
+            Self::ReviewNotes => "review_notes",
+            Self::HomeView => "home_view",
+            Self::FormatBrush => "format_brush",
+            Self::ExportStep => "export_step",
+            Self::DxfPreview => "dxf_preview",
+            Self::ExportDxf => "export_dxf",
+            Self::FeaMesh => "fea_mesh",
+            Self::DeliveryBundle => "delivery_bundle",
+            Self::BomExcel => "bom_excel",
+            Self::QuotePrice => "quote_price",
+            Self::CappCard => "capp_card",
+            Self::WorkshopMode => "workshop_mode",
+            Self::ServerSync => "server_sync",
+            Self::ClashCheck => "clash_check",
+        }
+    }
+
+    /// 图标中文显示名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AppLogo => "品牌徽标",
+            Self::PanelLeft => "左侧元件树开关",
+            Self::PanelRight => "右侧属性栏开关",
+            Self::AddAssembly => "加装配点",
+            Self::TreeDoc => "文档根节点",
+            Self::TreeAssembly => "装配点基准",
+            Self::TreeExpandAll => "展开全部",
+            Self::TreeCollapseAll => "收起全部",
+            Self::NewDoc => "新建文档",
+            Self::OpenDoc => "打开项目",
+            Self::SaveDoc => "保存文档",
+            Self::SaveAs => "另存/导出",
+            Self::Undo => "撤销",
+            Self::Redo => "重做",
+            Self::OrientationFlip => "立卧转换",
+            Self::InsertPart => "插入主构件",
+            Self::Delete => "删除",
+            Self::Refresh => "刷新适配",
+            Self::Checkpoint => "方案快照",
+            Self::CommandSearch => "命令搜索",
+            Self::Settings => "设置",
+            Self::Wizard => "向导建模",
+            Self::TechTable => "技术特性表",
+            Self::StrengthCalc => "强度计算书",
+            Self::CalcTool => "计算工具",
+            Self::Cylinder => "筒体",
+            Self::EllipticalHead => "椭圆封头",
+            Self::SphereHead => "球/碟封头",
+            Self::Cone => "锥壳",
+            Self::ExpansionJoint => "膨胀节",
+            Self::EquipmentFlange => "设备法兰",
+            Self::Gasket => "垫片",
+            Self::Tubesheet => "固定管板",
+            Self::Skirt => "裙座",
+            Self::Lining => "湖阳内衬",
+            Self::Nozzle => "工艺接管",
+            Self::Manhole => "法兰人孔",
+            Self::BatchNozzle => "批量管口",
+            Self::Saddle => "卧式鞍座",
+            Self::SupportLug => "立式耳座",
+            Self::SupportLeg => "A/C支腿",
+            Self::StiffeningRing => "外加强圈",
+            Self::LiftingLug => "吊耳/轴耳",
+            Self::SightGlass => "视镜",
+            Self::TowerInternal => "塔盘/填料",
+            Self::TubeLayout2d => "2D交互布管",
+            Self::TubeBundle => "管束模板",
+            Self::TubeStress20k => "2万管压测",
+            Self::UTubeHx => "U形管向导",
+            Self::FloatingHeadHx => "浮头/填料函",
+            Self::WoundHx => "绕管换热器",
+            Self::LadderPlatform => "螺旋盘梯",
+            Self::TowerPlatform => "塔器平台",
+            Self::HorizPlatform => "卧式平台",
+            Self::StraightLadder => "带笼直梯",
+            Self::BatchPlatforms => "批量20层平台",
+            Self::Silo => "工业料仓",
+            Self::StorageTank => "常压储罐",
+            Self::TankBottom => "罐底板排版",
+            Self::TankRoof => "自支撑拱顶",
+            Self::SpherePetal => "球壳板",
+            Self::SphereColumn => "赤道支柱",
+            Self::PreWeld => "预焊件",
+            Self::PreWeldBatch => "批量预焊件",
+            Self::PetalSize => "瓜瓣尺寸",
+            Self::ZoomFit => "缩放适配",
+            Self::ViewCube => "三维视角盒",
+            Self::ViewFront => "前视图",
+            Self::ViewBack => "后视图",
+            Self::ViewLeft => "左视图",
+            Self::ViewRight => "右视图",
+            Self::ViewTop => "顶视图",
+            Self::ViewBottom => "底视图",
+            Self::ViewIso => "等轴测",
+            Self::Shaded => "实体边线",
+            Self::Wireframe => "线框模式",
+            Self::HiddenLine => "投影消隐",
+            Self::Xray => "壳体半透明",
+            Self::EyeAll => "全部显示",
+            Self::EyeHide => "隐藏构件",
+            Self::Clip => "三向剖切",
+            Self::Explode => "抽芯爆炸",
+            Self::Measure => "表面测距",
+            Self::OriginAxis => "空间基准轴",
+            Self::NozzleText => "管口位号",
+            Self::CenterMass => "整机重心",
+            Self::AutoColor => "自动配色",
+            Self::OverallDims => "外形尺寸",
+            Self::ReviewNotes => "3D批注气泡",
+            Self::HomeView => "主页视角",
+            Self::FormatBrush => "外观格式刷",
+            Self::ExportStep => "STEP导出",
+            Self::DxfPreview => "2D图预览",
+            Self::ExportDxf => "2D施工图",
+            Self::FeaMesh => "有限元FEA",
+            Self::DeliveryBundle => "一键交付包",
+            Self::BomExcel => "材料BOM",
+            Self::QuotePrice => "湖阳报价单",
+            Self::CappCard => "工艺过程卡",
+            Self::WorkshopMode => "车间报工看板",
+            Self::ServerSync => "PDMS/E3D接口",
+            Self::ClashCheck => "干涉净距",
+        }
+    }
+
+    /// 图标分类分组名称
+    #[must_use]
+    pub const fn category(self) -> &'static str {
+        match self {
+            Self::AppLogo
+            | Self::PanelLeft
+            | Self::PanelRight
+            | Self::AddAssembly
+            | Self::TreeDoc
+            | Self::TreeAssembly
+            | Self::TreeExpandAll
+            | Self::TreeCollapseAll => "品牌与元件树控件",
+            Self::NewDoc
+            | Self::OpenDoc
+            | Self::SaveDoc
+            | Self::SaveAs
+            | Self::Undo
+            | Self::Redo
+            | Self::OrientationFlip
+            | Self::InsertPart
+            | Self::Delete
+            | Self::Refresh
+            | Self::Checkpoint
+            | Self::CommandSearch
+            | Self::Settings => "快速访问栏 (QAT)",
+            Self::Wizard | Self::TechTable | Self::StrengthCalc | Self::CalcTool => "开始与规范计算",
+            Self::Cylinder
+            | Self::EllipticalHead
+            | Self::SphereHead
+            | Self::Cone
+            | Self::ExpansionJoint
+            | Self::EquipmentFlange
+            | Self::Gasket
+            | Self::Tubesheet
+            | Self::Skirt
+            | Self::Lining => "主构件 (3D 青蓝立体)",
+            Self::Nozzle
+            | Self::Manhole
+            | Self::BatchNozzle
+            | Self::Saddle
+            | Self::SupportLug
+            | Self::SupportLeg
+            | Self::StiffeningRing
+            | Self::LiftingLug
+            | Self::SightGlass
+            | Self::TowerInternal => "附属件 (3D 青蓝立体)",
+            Self::TubeLayout2d
+            | Self::TubeBundle
+            | Self::TubeStress20k
+            | Self::UTubeHx
+            | Self::FloatingHeadHx
+            | Self::WoundHx => "管壳与绕管换热器",
+            Self::LadderPlatform
+            | Self::TowerPlatform
+            | Self::HorizPlatform
+            | Self::StraightLadder
+            | Self::BatchPlatforms => "梯子与操作平台",
+            Self::Silo
+            | Self::StorageTank
+            | Self::TankBottom
+            | Self::TankRoof
+            | Self::SpherePetal
+            | Self::SphereColumn
+            | Self::PreWeld
+            | Self::PreWeldBatch
+            | Self::PetalSize => "料仓 / 储罐 / 球罐",
+            Self::ZoomFit
+            | Self::ViewCube
+            | Self::ViewFront
+            | Self::ViewBack
+            | Self::ViewLeft
+            | Self::ViewRight
+            | Self::ViewTop
+            | Self::ViewBottom
+            | Self::ViewIso
+            | Self::Shaded
+            | Self::Wireframe
+            | Self::HiddenLine
+            | Self::Xray
+            | Self::EyeAll
+            | Self::EyeHide
+            | Self::Clip
+            | Self::Explode
+            | Self::Measure
+            | Self::OriginAxis
+            | Self::NozzleText
+            | Self::CenterMass
+            | Self::AutoColor
+            | Self::OverallDims
+            | Self::ReviewNotes
+            | Self::HomeView
+            | Self::FormatBrush => "视口快捷工具条",
+            Self::ExportStep
+            | Self::DxfPreview
+            | Self::ExportDxf
+            | Self::FeaMesh
+            | Self::DeliveryBundle
+            | Self::BomExcel
+            | Self::QuotePrice
+            | Self::CappCard
+            | Self::WorkshopMode
+            | Self::ServerSync
+            | Self::ClashCheck => "输出与工程业务交付",
+        }
+    }
+
+    /// 获取编译期内嵌的 SVG 原始字节流
+    #[must_use]
+    pub const fn svg_bytes(self) -> &'static [u8] {
+        match self {
+            Self::AppLogo => include_bytes!("../assets/icons/app_logo.svg"),
+            Self::PanelLeft => include_bytes!("../assets/icons/panel_left.svg"),
+            Self::PanelRight => include_bytes!("../assets/icons/panel_right.svg"),
+            Self::AddAssembly => include_bytes!("../assets/icons/add_assembly.svg"),
+            Self::TreeDoc => include_bytes!("../assets/icons/tree_doc.svg"),
+            Self::TreeAssembly => include_bytes!("../assets/icons/tree_assembly.svg"),
+            Self::TreeExpandAll => include_bytes!("../assets/icons/tree_expand_all.svg"),
+            Self::TreeCollapseAll => include_bytes!("../assets/icons/tree_collapse_all.svg"),
+            Self::NewDoc => include_bytes!("../assets/icons/new_doc.svg"),
+            Self::OpenDoc => include_bytes!("../assets/icons/open_doc.svg"),
+            Self::SaveDoc => include_bytes!("../assets/icons/save_doc.svg"),
+            Self::SaveAs => include_bytes!("../assets/icons/save_as.svg"),
+            Self::Undo => include_bytes!("../assets/icons/undo.svg"),
+            Self::Redo => include_bytes!("../assets/icons/redo.svg"),
+            Self::OrientationFlip => include_bytes!("../assets/icons/orientation_flip.svg"),
+            Self::InsertPart => include_bytes!("../assets/icons/insert_part.svg"),
+            Self::Delete => include_bytes!("../assets/icons/delete.svg"),
+            Self::Refresh => include_bytes!("../assets/icons/refresh.svg"),
+            Self::Checkpoint => include_bytes!("../assets/icons/checkpoint.svg"),
+            Self::CommandSearch => include_bytes!("../assets/icons/command_search.svg"),
+            Self::Settings => include_bytes!("../assets/icons/settings.svg"),
+            Self::Wizard => include_bytes!("../assets/icons/wizard.svg"),
+            Self::TechTable => include_bytes!("../assets/icons/tech_table.svg"),
+            Self::StrengthCalc => include_bytes!("../assets/icons/strength_calc.svg"),
+            Self::CalcTool => include_bytes!("../assets/icons/calc_tool.svg"),
+            Self::Cylinder => include_bytes!("../assets/icons/cylinder.svg"),
+            Self::EllipticalHead => include_bytes!("../assets/icons/elliptical_head.svg"),
+            Self::SphereHead => include_bytes!("../assets/icons/sphere_head.svg"),
+            Self::Cone => include_bytes!("../assets/icons/cone.svg"),
+            Self::ExpansionJoint => include_bytes!("../assets/icons/expansion_joint.svg"),
+            Self::EquipmentFlange => include_bytes!("../assets/icons/equipment_flange.svg"),
+            Self::Gasket => include_bytes!("../assets/icons/gasket.svg"),
+            Self::Tubesheet => include_bytes!("../assets/icons/tubesheet.svg"),
+            Self::Skirt => include_bytes!("../assets/icons/skirt.svg"),
+            Self::Lining => include_bytes!("../assets/icons/lining.svg"),
+            Self::Nozzle => include_bytes!("../assets/icons/nozzle.svg"),
+            Self::Manhole => include_bytes!("../assets/icons/manhole.svg"),
+            Self::BatchNozzle => include_bytes!("../assets/icons/batch_nozzle.svg"),
+            Self::Saddle => include_bytes!("../assets/icons/saddle.svg"),
+            Self::SupportLug => include_bytes!("../assets/icons/support_lug.svg"),
+            Self::SupportLeg => include_bytes!("../assets/icons/support_leg.svg"),
+            Self::StiffeningRing => include_bytes!("../assets/icons/stiffening_ring.svg"),
+            Self::LiftingLug => include_bytes!("../assets/icons/lifting_lug.svg"),
+            Self::SightGlass => include_bytes!("../assets/icons/sight_glass.svg"),
+            Self::TowerInternal => include_bytes!("../assets/icons/tower_internal.svg"),
+            Self::TubeLayout2d => include_bytes!("../assets/icons/tube_layout_2d.svg"),
+            Self::TubeBundle => include_bytes!("../assets/icons/tube_bundle.svg"),
+            Self::TubeStress20k => include_bytes!("../assets/icons/tube_stress_20k.svg"),
+            Self::UTubeHx => include_bytes!("../assets/icons/u_tube_hx.svg"),
+            Self::FloatingHeadHx => include_bytes!("../assets/icons/floating_head_hx.svg"),
+            Self::WoundHx => include_bytes!("../assets/icons/wound_hx.svg"),
+            Self::LadderPlatform => include_bytes!("../assets/icons/ladder_platform.svg"),
+            Self::TowerPlatform => include_bytes!("../assets/icons/tower_platform.svg"),
+            Self::HorizPlatform => include_bytes!("../assets/icons/horiz_platform.svg"),
+            Self::StraightLadder => include_bytes!("../assets/icons/straight_ladder.svg"),
+            Self::BatchPlatforms => include_bytes!("../assets/icons/batch_platforms.svg"),
+            Self::Silo => include_bytes!("../assets/icons/silo.svg"),
+            Self::StorageTank => include_bytes!("../assets/icons/storage_tank.svg"),
+            Self::TankBottom => include_bytes!("../assets/icons/tank_bottom.svg"),
+            Self::TankRoof => include_bytes!("../assets/icons/tank_roof.svg"),
+            Self::SpherePetal => include_bytes!("../assets/icons/sphere_petal.svg"),
+            Self::SphereColumn => include_bytes!("../assets/icons/sphere_column.svg"),
+            Self::PreWeld => include_bytes!("../assets/icons/pre_weld.svg"),
+            Self::PreWeldBatch => include_bytes!("../assets/icons/pre_weld_batch.svg"),
+            Self::PetalSize => include_bytes!("../assets/icons/petal_size.svg"),
+            Self::ZoomFit => include_bytes!("../assets/icons/zoom_fit.svg"),
+            Self::ViewCube => include_bytes!("../assets/icons/view_cube.svg"),
+            Self::ViewFront => include_bytes!("../assets/icons/view_front.svg"),
+            Self::ViewBack => include_bytes!("../assets/icons/view_back.svg"),
+            Self::ViewLeft => include_bytes!("../assets/icons/view_left.svg"),
+            Self::ViewRight => include_bytes!("../assets/icons/view_right.svg"),
+            Self::ViewTop => include_bytes!("../assets/icons/view_top.svg"),
+            Self::ViewBottom => include_bytes!("../assets/icons/view_bottom.svg"),
+            Self::ViewIso => include_bytes!("../assets/icons/view_iso.svg"),
+            Self::Shaded => include_bytes!("../assets/icons/shaded.svg"),
+            Self::Wireframe => include_bytes!("../assets/icons/wireframe.svg"),
+            Self::HiddenLine => include_bytes!("../assets/icons/hidden_line.svg"),
+            Self::Xray => include_bytes!("../assets/icons/xray.svg"),
+            Self::EyeAll => include_bytes!("../assets/icons/eye_all.svg"),
+            Self::EyeHide => include_bytes!("../assets/icons/eye_hide.svg"),
+            Self::Clip => include_bytes!("../assets/icons/clip.svg"),
+            Self::Explode => include_bytes!("../assets/icons/explode.svg"),
+            Self::Measure => include_bytes!("../assets/icons/measure.svg"),
+            Self::OriginAxis => include_bytes!("../assets/icons/origin_axis.svg"),
+            Self::NozzleText => include_bytes!("../assets/icons/nozzle_text.svg"),
+            Self::CenterMass => include_bytes!("../assets/icons/center_mass.svg"),
+            Self::AutoColor => include_bytes!("../assets/icons/auto_color.svg"),
+            Self::OverallDims => include_bytes!("../assets/icons/overall_dims.svg"),
+            Self::ReviewNotes => include_bytes!("../assets/icons/review_notes.svg"),
+            Self::HomeView => include_bytes!("../assets/icons/home_view.svg"),
+            Self::FormatBrush => include_bytes!("../assets/icons/format_brush.svg"),
+            Self::ExportStep => include_bytes!("../assets/icons/export_step.svg"),
+            Self::DxfPreview => include_bytes!("../assets/icons/dxf_preview.svg"),
+            Self::ExportDxf => include_bytes!("../assets/icons/export_dxf.svg"),
+            Self::FeaMesh => include_bytes!("../assets/icons/fea_mesh.svg"),
+            Self::DeliveryBundle => include_bytes!("../assets/icons/delivery_bundle.svg"),
+            Self::BomExcel => include_bytes!("../assets/icons/bom_excel.svg"),
+            Self::QuotePrice => include_bytes!("../assets/icons/quote_price.svg"),
+            Self::CappCard => include_bytes!("../assets/icons/capp_card.svg"),
+            Self::WorkshopMode => include_bytes!("../assets/icons/workshop_mode.svg"),
+            Self::ServerSync => include_bytes!("../assets/icons/server_sync.svg"),
+            Self::ClashCheck => include_bytes!("../assets/icons/clash_check.svg"),
         }
     }
 }
 
-/// 生成椭圆采样点（用于 3D 圆柱顶底面、封头穹顶与法兰透视圆）
-fn ellipse_points(center: Pos2, rx: f32, ry: f32, segs: usize) -> Vec<Pos2> {
-    (0..segs)
-        .map(|i| {
-            let a = (i as f32 / segs as f32) * TAU;
-            pos2(center.x + rx * a.cos(), center.y + ry * a.sin())
-        })
-        .collect()
-}
+type IconCacheMap = HashMap<(CadIcon, u32, bool), TextureHandle>;
 
-/// 生成椭圆弧采样点（角度单位：弧度）
-fn arc_points(center: Pos2, rx: f32, ry: f32, a0: f32, a1: f32, segs: usize) -> Vec<Pos2> {
-    (0..=segs)
-        .map(|i| {
-            let t = i as f32 / segs.max(1) as f32;
-            let a = a0 + (a1 - a0) * t;
-            pos2(center.x + rx * a.cos(), center.y + ry * a.sin())
-        })
-        .collect()
-}
+/// 将指定枚举对应的内嵌 SVG 光栅化为预乘 RGBA `egui::ColorImage`
+#[must_use]
+pub fn rasterize_svg(icon: CadIcon, size_px: u32, dimmed: bool) -> Option<egui::ColorImage> {
+    let target = size_px.clamp(16, 256);
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(icon.svg_bytes(), &opt).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(target, target)?;
 
-/// 绘制实心+描边椭圆
-fn paint_ellipse(painter: &Painter, center: Pos2, rx: f32, ry: f32, fill: Color32, stroke: Stroke) {
-    let pts = ellipse_points(center, rx, ry, 20);
-    painter.add(Shape::convex_polygon(pts, fill, stroke));
-}
+    let svg_size = tree.size();
+    let sx = target as f32 / svg_size.width().max(1.0);
+    let sy = target as f32 / svg_size.height().max(1.0);
+    let scale = sx.min(sy);
+    let tx = (target as f32 - svg_size.width() * scale) * 0.5;
+    let ty = (target as f32 - svg_size.height() * scale) * 0.5;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
 
-/// 用 `egui::Painter` 绘制 1:1 高惠 PV 风格矢量工业图标
-pub fn paint_icon(painter: &Painter, rect: Rect, icon: CadIcon, dimmed: bool) {
-    let p = GhPalette::new(dimmed);
-    let c = rect.center();
-    let w = rect.width();
-    let h = rect.height();
-    let u = w.min(h);
-    let ink = Stroke::new((u * 0.048).clamp(1.0, 1.45), p.teal_ink);
-    let qat_stroke = Stroke::new((u * 0.068).clamp(1.15, 1.55), p.slate);
-    let vp_stroke = Stroke::new((u * 0.062).clamp(1.1, 1.45), p.steel);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
 
-    match icon {
-        // =====================================================================
-        // 一、主构件与附属件：高惠标志性 3D 青蓝立体着色机械图标
-        // =====================================================================
-        CadIcon::Cylinder => {
-            // 3D 立式圆筒（上下椭圆端面 + 高光竖带）
-            let rx = u * 0.28;
-            let ry = u * 0.11;
-            let top_y = c.y - u * 0.27;
-            let bot_y = c.y + u * 0.27;
-            // 筒身轮廓（底半椭圆 + 左右母线）
-            let mut body = arc_points(pos2(c.x, bot_y), rx, ry, 0.0, PI, 12);
-            body.push(pos2(c.x - rx, top_y));
-            body.push(pos2(c.x + rx, top_y));
-            painter.add(Shape::convex_polygon(body, p.teal, ink));
-            // 左侧柱面高光条
-            let hi = Rect::from_min_max(
-                pos2(c.x - rx * 0.65, top_y + ry * 0.5),
-                pos2(c.x - rx * 0.15, bot_y + ry * 0.35),
-            );
-            painter.rect_filled(hi, CornerRadius::same(1), Color32::from_rgba_unmultiplied(180, 240, 248, 120));
-            // 顶部内孔端面椭圆
-            paint_ellipse(painter, pos2(c.x, top_y), rx, ry, p.teal_hi, ink);
-            paint_ellipse(painter, pos2(c.x, top_y), rx * 0.68, ry * 0.62, p.teal_lo, Stroke::new(0.8, p.teal_ink));
-        }
-        CadIcon::EllipticalHead => {
-            // 2:1 标准椭圆封头（真实椭圆穹顶 + 直边 + 底部透视开口）
-            let rx = u * 0.40;
-            let dome_ry = u * 0.26;
-            let base_y = c.y + u * 0.14;
-            let mut dome = arc_points(pos2(c.x, base_y - u * 0.06), rx, dome_ry, PI, TAU, 16);
-            dome.push(pos2(c.x + rx, base_y));
-            dome.push(pos2(c.x - rx, base_y));
-            painter.add(Shape::convex_polygon(dome, p.teal, ink));
-            // 穹顶高光弧
-            let hi_arc = arc_points(pos2(c.x - rx * 0.12, base_y - u * 0.06), rx * 0.62, dome_ry * 0.66, PI * 1.15, PI * 1.62, 10);
-            painter.add(Shape::line(hi_arc, Stroke::new(1.8, p.teal_hi)));
-            // 底部端口透视椭圆
-            paint_ellipse(painter, pos2(c.x, base_y), rx, u * 0.10, p.teal_lo, ink);
-        }
-        CadIcon::SphereHead | CadIcon::SpherePetal => {
-            // 1:1 复刻高惠 V2.1 截图「球壳板」青蓝经纬瓜瓣球体
-            let r = u * 0.40;
-            painter.circle_filled(c, r, p.teal);
-            painter.circle_filled(pos2(c.x - r * 0.28, c.y - r * 0.28), r * 0.42, p.teal_hi);
-            painter.circle_stroke(c, r, ink);
-            // 经纬分瓣白线（赤道 + 两条经线椭圆 + 上下温带线）
-            let seam = Stroke::new(0.95, Color32::from_rgba_unmultiplied(245, 252, 255, 220));
-            painter.add(Shape::line(arc_points(c, r, r * 0.28, 0.0, PI, 14), seam));
-            painter.add(Shape::line(arc_points(pos2(c.x, c.y - r * 0.48), r * 0.86, r * 0.20, 0.0, PI, 12), seam));
-            painter.add(Shape::line(arc_points(pos2(c.x, c.y + r * 0.48), r * 0.86, r * 0.20, 0.0, PI, 12), seam));
-            painter.add(Shape::line(arc_points(c, r * 0.42, r, -PI * 0.5, PI * 0.5, 14), seam));
-            painter.add(Shape::line(arc_points(c, r * 0.42, r, PI * 0.5, PI * 1.5, 14), seam));
-        }
-        CadIcon::Cone => {
-            // 3D 变径锥壳（上小下大双椭圆端面）
-            let r1 = u * 0.19;
-            let r2 = u * 0.38;
-            let y1 = c.y - u * 0.28;
-            let y2 = c.y + u * 0.26;
-            let mut body = arc_points(pos2(c.x, y2), r2, u * 0.10, 0.0, PI, 12);
-            body.push(pos2(c.x - r1, y1));
-            body.push(pos2(c.x + r1, y1));
-            painter.add(Shape::convex_polygon(body, p.teal, ink));
-            paint_ellipse(painter, pos2(c.x, y1), r1, u * 0.07, p.teal_hi, ink);
-            paint_ellipse(painter, pos2(c.x, y1), r1 * 0.65, u * 0.045, p.teal_lo, Stroke::new(0.8, p.teal_ink));
-        }
-        CadIcon::EquipmentFlange | CadIcon::Gasket => {
-            // 3D 透视设备法兰盘（含厚度边与 8 螺栓孔）/ 垫片
-            let rx = u * 0.40;
-            let ry = u * 0.28;
-            let thk = u * 0.10;
-            let fill = if icon == CadIcon::Gasket { p.amber } else { p.teal };
-            let hi = if icon == CadIcon::Gasket { Color32::from_rgb(248, 198, 126) } else { p.teal_hi };
-            paint_ellipse(painter, pos2(c.x, c.y + thk * 0.5), rx, ry, p.teal_lo, ink);
-            paint_ellipse(painter, pos2(c.x, c.y - thk * 0.5), rx, ry, fill, ink);
-            paint_ellipse(painter, pos2(c.x, c.y - thk * 0.5), rx * 0.52, ry * 0.52, p.paper, ink);
-            if icon == CadIcon::EquipmentFlange {
-                for i in 0..8 {
-                    let a = (i as f32 / 8.0) * TAU;
-                    let pt = pos2(c.x + rx * 0.76 * a.cos(), (c.y - thk * 0.5) + ry * 0.76 * a.sin());
-                    painter.circle_filled(pt, (u * 0.045).max(1.2), hi);
-                }
+    if dimmed {
+        let data = pixmap.data_mut();
+        for px in data.chunks_exact_mut(4) {
+            let a = px[3] as f32;
+            if a > 0.0 {
+                let r = px[0] as f32;
+                let g = px[1] as f32;
+                let b = px[2] as f32;
+                let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                let nr = (r * 0.35 + luma * 0.65) * 0.52;
+                let ng = (g * 0.35 + luma * 0.65) * 0.52;
+                let nb = (b * 0.35 + luma * 0.65) * 0.52;
+                let na = (a * 0.52).round().clamp(0.0, 255.0) as u8;
+                px[0] = nr.round().clamp(0.0, na as f32) as u8;
+                px[1] = ng.round().clamp(0.0, na as f32) as u8;
+                px[2] = nb.round().clamp(0.0, na as f32) as u8;
+                px[3] = na;
             }
-        }
-        CadIcon::Tubesheet | CadIcon::TubeBundle => {
-            // 3D 管板 / 换热管束（三角形排布管孔阵列）
-            let r = u * 0.39;
-            let fill = if icon == CadIcon::TubeBundle { p.amber } else { p.teal };
-            painter.circle_filled(pos2(c.x + u * 0.04, c.y + u * 0.04), r, p.teal_lo);
-            painter.circle_filled(c, r, fill);
-            painter.circle_stroke(c, r, ink);
-            let step = r * 0.42;
-            for row in -1_i32..=1 {
-                for col in -1_i32..=1 {
-                    let dx = col as f32 * step + if row % 2 != 0 { step * 0.35 } else { 0.0 };
-                    let dy = row as f32 * step * 0.86;
-                    if dx * dx + dy * dy <= (r * 0.70).powi(2) {
-                        painter.circle_filled(pos2(c.x + dx, c.y + dy), (u * 0.055).max(1.3), p.paper);
-                    }
-                }
-            }
-        }
-        CadIcon::Skirt | CadIcon::Silo => {
-            // 锥形支承裙座 / 工业料仓
-            let top_rx = u * 0.24;
-            let bot_rx = u * 0.34;
-            let y_top = c.y - u * 0.34;
-            let y_mid = c.y - u * 0.02;
-            let y_bot = c.y + u * 0.32;
-            // 上部筒体
-            let top_body = Rect::from_min_max(pos2(c.x - top_rx, y_top), pos2(c.x + top_rx, y_mid));
-            painter.rect_filled(top_body, CornerRadius::same(1), p.steel);
-            painter.rect_stroke(top_body, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            // 下部锥裙/锥斗
-            let cone = if icon == CadIcon::Silo {
-                vec![
-                    pos2(c.x - top_rx, y_mid),
-                    pos2(c.x + top_rx, y_mid),
-                    pos2(c.x + u * 0.09, y_bot),
-                    pos2(c.x - u * 0.09, y_bot),
-                ]
-            } else {
-                vec![
-                    pos2(c.x - top_rx, y_mid),
-                    pos2(c.x + top_rx, y_mid),
-                    pos2(c.x + bot_rx, y_bot),
-                    pos2(c.x - bot_rx, y_bot),
-                ]
-            };
-            painter.add(Shape::convex_polygon(cone, p.teal, ink));
-            paint_ellipse(painter, pos2(c.x, y_top), top_rx, u * 0.07, p.teal_hi, ink);
-        }
-        CadIcon::Lining => {
-            // 湖阳特种防腐内衬双层剖面（外碳钢青蓝 + 内衬层金黄）
-            let outer = rect.shrink(u * 0.13);
-            painter.rect_filled(outer, CornerRadius::same(4), p.teal);
-            painter.rect_stroke(outer, CornerRadius::same(4), ink, egui::StrokeKind::Inside);
-            let inner = outer.shrink(u * 0.13);
-            painter.rect_filled(inner, CornerRadius::same(2), Color32::from_rgb(245, 206, 66));
-            painter.rect_stroke(inner, CornerRadius::same(2), ink, egui::StrokeKind::Inside);
-            let cavity = inner.shrink(u * 0.11);
-            painter.rect_filled(cavity, CornerRadius::same(1), p.paper);
-        }
-        CadIcon::Nozzle | CadIcon::Manhole => {
-            // 3D 带颈法兰接管 / 人孔（圆筒颈 + 椭圆法兰盖 + 补强底弧）
-            let flg_rx = u * 0.34;
-            let flg_ry = u * 0.11;
-            let neck_rx = u * 0.16;
-            let y_top = c.y - u * 0.24;
-            let y_bot = c.y + u * 0.28;
-            // 接管颈部
-            let neck = Rect::from_min_max(pos2(c.x - neck_rx, y_top + flg_ry), pos2(c.x + neck_rx, y_bot));
-            painter.rect_filled(neck, CornerRadius::same(1), p.teal);
-            painter.rect_stroke(neck, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            // 底部壳体相贯弧
-            painter.add(Shape::line(
-                arc_points(pos2(c.x, y_bot + u * 0.06), u * 0.34, u * 0.12, PI * 1.15, PI * 1.85, 10),
-                Stroke::new(1.5, p.teal_ink),
-            ));
-            // 顶部法兰盘
-            let flg_col = if icon == CadIcon::Manhole { p.amber } else { p.steel };
-            paint_ellipse(painter, pos2(c.x, y_top + u * 0.06), flg_rx, flg_ry, p.teal_lo, ink);
-            paint_ellipse(painter, pos2(c.x, y_top), flg_rx, flg_ry, flg_col, ink);
-            paint_ellipse(painter, pos2(c.x, y_top), neck_rx * 0.78, flg_ry * 0.55, p.paper, Stroke::new(0.8, p.teal_ink));
-        }
-        CadIcon::Saddle => {
-            // 卧式双筋板鞍座（底板 + 腹板 + 120° 弧形包角）
-            let base = Rect::from_min_max(
-                pos2(c.x - u * 0.40, c.y + u * 0.24),
-                pos2(c.x + u * 0.40, c.y + u * 0.36),
-            );
-            painter.rect_filled(base, CornerRadius::same(1), p.teal_lo);
-            painter.rect_stroke(base, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            let web = Rect::from_min_max(
-                pos2(c.x - u * 0.32, c.y - u * 0.06),
-                pos2(c.x + u * 0.32, c.y + u * 0.24),
-            );
-            painter.rect_filled(web, CornerRadius::same(1), p.teal);
-            painter.rect_stroke(web, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            // 顶部 120° 筒体切口弧
-            painter.circle_filled(pos2(c.x, c.y - u * 0.18), u * 0.26, p.paper);
-            painter.add(Shape::line(
-                arc_points(pos2(c.x, c.y - u * 0.18), u * 0.26, u * 0.26, PI * 0.18, PI * 0.82, 12),
-                Stroke::new(1.5, p.teal_ink),
-            ));
-        }
-        CadIcon::SupportLug | CadIcon::PreWeld => {
-            // 1:1 复刻高惠 V2.1 截图「预焊件」深青 T 形悬臂支架
-            let top_cap = Rect::from_center_size(pos2(c.x, c.y - u * 0.24), Vec2::new(u * 0.62, u * 0.16));
-            let stem = Rect::from_center_size(pos2(c.x, c.y + u * 0.04), Vec2::new(u * 0.24, u * 0.44));
-            let foot = Rect::from_center_size(pos2(c.x, c.y + u * 0.28), Vec2::new(u * 0.56, u * 0.14));
-            painter.rect_filled(stem, CornerRadius::same(1), p.teal);
-            painter.rect_stroke(stem, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            painter.rect_filled(top_cap, CornerRadius::same(1), p.teal_lo);
-            painter.rect_stroke(top_cap, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            painter.rect_filled(foot, CornerRadius::same(1), p.teal_lo);
-            painter.rect_stroke(foot, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-        }
-        CadIcon::StiffeningRing => {
-            // 3D 透视外加强圈
-            paint_ellipse(painter, c, u * 0.38, u * 0.24, Color32::TRANSPARENT, Stroke::new(u * 0.13, p.amber));
-            paint_ellipse(painter, c, u * 0.41, u * 0.27, Color32::TRANSPARENT, Stroke::new(0.9, p.teal_ink));
-        }
-        CadIcon::LadderPlatform => {
-            // 1:1 复刻高惠 V2.1 截图「梯子平台」弧形盘梯走道
-            let arc_outer = arc_points(pos2(c.x - u * 0.10, c.y), u * 0.34, u * 0.36, -PI * 0.42, PI * 0.46, 14);
-            let arc_inner = arc_points(pos2(c.x - u * 0.10, c.y), u * 0.20, u * 0.24, -PI * 0.42, PI * 0.46, 14);
-            painter.add(Shape::line(arc_outer.clone(), Stroke::new(2.0, p.teal_lo)));
-            painter.add(Shape::line(arc_inner.clone(), Stroke::new(1.6, p.teal)));
-            for i in (1..arc_outer.len()).step_by(3) {
-                painter.line_segment([arc_inner[i], arc_outer[i]], Stroke::new(1.2, p.teal_ink));
-            }
-        }
-        CadIcon::StorageTank => {
-            // 立式拱顶常压储罐
-            let rx = u * 0.36;
-            let y_eave = c.y - u * 0.12;
-            let y_bot = c.y + u * 0.30;
-            let body = Rect::from_min_max(pos2(c.x - rx, y_eave), pos2(c.x + rx, y_bot));
-            painter.rect_filled(body, CornerRadius::same(1), p.teal);
-            painter.rect_stroke(body, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            let roof = vec![
-                pos2(c.x - rx - u * 0.04, y_eave),
-                pos2(c.x, c.y - u * 0.36),
-                pos2(c.x + rx + u * 0.04, y_eave),
-            ];
-            painter.add(Shape::convex_polygon(roof, p.teal_hi, ink));
-        }
-        CadIcon::SphereColumn => {
-            // 1:1 复刻高惠 V2.1 截图「支柱」多根竖向赤道支柱 + 底座
-            for fx in [-0.24_f32, 0.0, 0.24] {
-                let x = c.x + u * fx;
-                painter.line_segment(
-                    [pos2(x, c.y - u * 0.30), pos2(x, c.y + u * 0.32)],
-                    Stroke::new(2.0, p.teal),
-                );
-                painter.line_segment(
-                    [pos2(x - u * 0.06, c.y + u * 0.32), pos2(x + u * 0.06, c.y + u * 0.32)],
-                    Stroke::new(1.6, p.teal_ink),
-                );
-            }
-            painter.add(Shape::line(
-                arc_points(pos2(c.x, c.y - u * 0.10), u * 0.34, u * 0.12, PI * 1.1, PI * 1.9, 10),
-                Stroke::new(1.2, p.teal_lo),
-            ));
-        }
-        CadIcon::CalcTool | CadIcon::TechTable | CadIcon::CappCard => {
-            // 1:1 复刻高惠 V2.1 截图「球罐计算」工程蓝图卡片
-            let card = rect.shrink(u * 0.13);
-            painter.rect_filled(card, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(card, CornerRadius::same(2), Stroke::new(1.2, p.steel), egui::StrokeKind::Inside);
-            let hdr = Rect::from_min_max(card.min, pos2(card.right(), card.top() + card.height() * 0.24));
-            painter.rect_filled(hdr, CornerRadius::same(1), p.steel);
-            for i in 1..=3 {
-                let y = hdr.bottom() + (card.height() - hdr.height()) * (i as f32 / 4.0);
-                painter.line_segment([pos2(card.left() + 3.0, y), pos2(card.right() - 3.0, y)], Stroke::new(1.0, p.teal));
-            }
-        }
-
-        // =====================================================================
-        // 二、视口快捷工具条：高惠统一钢蓝线框 + 冰蓝淡彩系
-        // =====================================================================
-        CadIcon::ZoomFit => {
-            let r = rect.shrink(u * 0.14);
-            let k = u * 0.22;
-            painter.line_segment([r.left_top(), pos2(r.left() + k, r.top())], vp_stroke);
-            painter.line_segment([r.left_top(), pos2(r.left(), r.top() + k)], vp_stroke);
-            painter.line_segment([r.right_top(), pos2(r.right() - k, r.top())], vp_stroke);
-            painter.line_segment([r.right_top(), pos2(r.right(), r.top() + k)], vp_stroke);
-            painter.line_segment([r.left_bottom(), pos2(r.left() + k, r.bottom())], vp_stroke);
-            painter.line_segment([r.left_bottom(), pos2(r.left(), r.bottom() - k)], vp_stroke);
-            painter.line_segment([r.right_bottom(), pos2(r.right() - k, r.bottom())], vp_stroke);
-            painter.line_segment([r.right_bottom(), pos2(r.right(), r.bottom() - k)], vp_stroke);
-            painter.circle_filled(c, (u * 0.08).max(1.5), p.steel);
-        }
-        CadIcon::ExportStep | CadIcon::ViewCube | CadIcon::Shaded => {
-            let s = u * 0.36;
-            let top = vec![pos2(c.x, c.y - s), pos2(c.x + s * 0.88, c.y - s * 0.46), pos2(c.x, c.y + s * 0.08), pos2(c.x - s * 0.88, c.y - s * 0.46)];
-            let left = vec![pos2(c.x - s * 0.88, c.y - s * 0.46), pos2(c.x, c.y + s * 0.08), pos2(c.x, c.y + s), pos2(c.x - s * 0.88, c.y + s * 0.46)];
-            let right = vec![pos2(c.x + s * 0.88, c.y - s * 0.46), pos2(c.x + s * 0.88, c.y + s * 0.46), pos2(c.x, c.y + s), pos2(c.x, c.y + s * 0.08)];
-            let edge = Stroke::new(1.0, p.teal_ink);
-            painter.add(Shape::convex_polygon(top, p.ice, edge));
-            painter.add(Shape::convex_polygon(left, p.steel, edge));
-            painter.add(Shape::convex_polygon(right, p.teal, edge));
-        }
-        CadIcon::ViewFront
-        | CadIcon::ViewBack
-        | CadIcon::ViewLeft
-        | CadIcon::ViewRight
-        | CadIcon::ViewTop
-        | CadIcon::ViewBottom
-        | CadIcon::ViewIso => {
-            paint_view_cube_icon(painter, rect, icon, p.steel, p.teal, p.slate);
-        }
-        CadIcon::Wireframe => {
-            let r = rect.shrink(u * 0.16);
-            painter.rect_stroke(r, CornerRadius::same(2), vp_stroke, egui::StrokeKind::Inside);
-            painter.line_segment([pos2(r.left(), c.y), pos2(r.right(), c.y)], Stroke::new(0.9, p.steel));
-            painter.line_segment([pos2(c.x, r.top()), pos2(c.x, r.bottom())], Stroke::new(0.9, p.steel));
-            painter.line_segment([r.left_top(), r.right_bottom()], Stroke::new(0.85, p.slate));
-        }
-        CadIcon::HiddenLine => {
-            let body = Rect::from_center_size(pos2(c.x, c.y + u * 0.04), Vec2::new(u * 0.62, u * 0.62));
-            painter.rect_filled(body, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(body, CornerRadius::same(2), vp_stroke, egui::StrokeKind::Inside);
-            paint_ellipse(painter, pos2(c.x, body.top() + u * 0.06), u * 0.31, u * 0.09, p.ice, Stroke::new(1.0, p.steel));
-        }
-        CadIcon::Xray => {
-            let r = rect.shrink(u * 0.16);
-            painter.rect_filled(r, CornerRadius::same(3), Color32::from_rgba_unmultiplied(92, 162, 224, 95));
-            painter.rect_stroke(r, CornerRadius::same(3), vp_stroke, egui::StrokeKind::Inside);
-            painter.circle_filled(c, u * 0.14, p.amber);
-        }
-        CadIcon::Clip => {
-            let r = rect.shrink(u * 0.16);
-            let left = Rect::from_min_max(r.min, pos2(c.x, r.bottom()));
-            painter.rect_filled(left, CornerRadius::same(1), p.ice);
-            painter.rect_stroke(r, CornerRadius::same(1), vp_stroke, egui::StrokeKind::Inside);
-            painter.line_segment([pos2(c.x, rect.top() + 1.5), pos2(c.x, rect.bottom() - 1.5)], Stroke::new(1.8, p.crimson));
-        }
-        CadIcon::Explode => {
-            let sz = (u * 0.27).max(4.5);
-            for (fx, fy, col) in [(-0.22, -0.18, p.steel), (0.22, -0.18, p.teal), (0.0, 0.22, p.ice)] {
-                let b = Rect::from_center_size(pos2(c.x + u * fx, c.y + u * fy), Vec2::splat(sz));
-                painter.rect_filled(b, CornerRadius::same(1), col);
-                painter.rect_stroke(b, CornerRadius::same(1), Stroke::new(0.95, p.slate), egui::StrokeKind::Inside);
-            }
-        }
-        CadIcon::Measure => {
-            let pad = (u * 0.16).max(2.5);
-            let p0 = pos2(rect.left() + pad, rect.bottom() - pad);
-            let p1 = pos2(rect.right() - pad, rect.top() + pad);
-            painter.line_segment([p0, p1], Stroke::new(1.7, p.steel));
-            painter.circle_filled(p0, (u * 0.10).max(1.8), p.amber);
-            painter.circle_filled(p1, (u * 0.10).max(1.8), p.amber);
-        }
-        CadIcon::OriginAxis => {
-            let origin = pos2(c.x - u * 0.08, c.y + u * 0.12);
-            painter.line_segment([origin, pos2(origin.x + u * 0.34, origin.y)], Stroke::new(1.6, p.crimson));
-            painter.line_segment([origin, pos2(origin.x - u * 0.22, origin.y + u * 0.18)], Stroke::new(1.6, p.green));
-            painter.line_segment([origin, pos2(origin.x, origin.y - u * 0.36)], Stroke::new(1.6, p.steel));
-            painter.circle_filled(origin, (u * 0.08).max(1.6), p.slate);
-        }
-        CadIcon::NozzleText => {
-            // 1:1 复刻高惠 V2.1 视口工具条 `TEXT` T 形蓝色标注图标
-            let r = rect.shrink(u * 0.12);
-            painter.rect_filled(r, CornerRadius::same(2), p.ice);
-            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, p.steel), egui::StrokeKind::Inside);
-            // 顶部横杠 + 竖杠构成清晰 T 字标注标牌
-            let ty = r.top() + r.height() * 0.30;
-            painter.line_segment([pos2(r.left() + r.width() * 0.20, ty), pos2(r.right() - r.width() * 0.20, ty)], Stroke::new(2.0, p.steel));
-            painter.line_segment([pos2(c.x, ty), pos2(c.x, r.bottom() - r.height() * 0.18)], Stroke::new(2.0, p.steel));
-        }
-        CadIcon::CenterMass => {
-            let r = u * 0.33;
-            painter.circle_stroke(c, r, Stroke::new(1.4, p.slate));
-            painter.circle_filled(c, r * 0.42, p.amber);
-            painter.line_segment([pos2(c.x - r - 2.0, c.y), pos2(c.x + r + 2.0, c.y)], Stroke::new(1.0, p.slate));
-            painter.line_segment([pos2(c.x, c.y - r - 2.0), pos2(c.x, c.y + r + 2.0)], Stroke::new(1.0, p.slate));
-        }
-        CadIcon::ClashCheck => {
-            painter.circle_stroke(pos2(c.x - u * 0.14, c.y), u * 0.24, Stroke::new(1.5, p.steel));
-            painter.circle_stroke(pos2(c.x + u * 0.14, c.y), u * 0.24, Stroke::new(1.5, p.crimson));
-        }
-        CadIcon::EyeAll | CadIcon::EyeHide => {
-            let col = if icon == CadIcon::EyeHide { theme::TEXT_MUTED } else { p.steel };
-            let rx = u * 0.38;
-            let ry = u * 0.22;
-            painter.add(Shape::line(arc_points(c, rx, ry, PI, TAU, 12), Stroke::new(1.4, col)));
-            painter.add(Shape::line(arc_points(c, rx, ry, 0.0, PI, 12), Stroke::new(1.4, col)));
-            painter.circle_filled(c, u * 0.12, col);
-            if icon == CadIcon::EyeHide {
-                painter.line_segment(
-                    [pos2(rect.left() + u * 0.16, rect.bottom() - u * 0.16), pos2(rect.right() - u * 0.16, rect.top() + u * 0.16)],
-                    Stroke::new(1.6, p.crimson),
-                );
-            }
-        }
-        CadIcon::AutoColor | CadIcon::FormatBrush => {
-            let r = u * 0.17;
-            painter.circle_filled(pos2(c.x - u * 0.16, c.y - u * 0.10), r, Color32::from_rgb(220, 82, 132));
-            painter.circle_filled(pos2(c.x + u * 0.16, c.y - u * 0.08), r, p.green);
-            painter.circle_filled(pos2(c.x, c.y + u * 0.16), r, p.steel);
-        }
-
-        // =====================================================================
-        // 三、输出与业务：工程蓝图 + 克制语义色
-        // =====================================================================
-        CadIcon::ExportDxf => {
-            // 纯矢量「2D 施工图」图框 + 工程尺寸标注线（高惠钢蓝/冰蓝系，零字体字形依赖）
-            let r = rect.shrink(u * 0.16);
-            painter.rect_filled(r, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, p.steel), egui::StrokeKind::Inside);
-            // 投影轮廓：左圆 + 右矩形（象征筒体/封头 2D 投影）
-            painter.circle_stroke(pos2(c.x - u * 0.08, c.y - u * 0.05), u * 0.13, Stroke::new(1.0, p.teal));
-            painter.rect_stroke(
-                Rect::from_center_size(pos2(c.x + u * 0.13, c.y - u * 0.05), Vec2::new(u * 0.22, u * 0.24)),
-                CornerRadius::same(1),
-                Stroke::new(1.0, p.teal_ink),
-                egui::StrokeKind::Inside,
-            );
-            // 底部工程尺寸线 + 两端斜箭头
-            let dy = r.bottom() - u * 0.07;
-            let x0 = r.left() + u * 0.07;
-            let x1 = r.right() - u * 0.07;
-            painter.line_segment([pos2(x0, dy), pos2(x1, dy)], Stroke::new(1.0, p.steel));
-            painter.add(Shape::convex_polygon(
-                vec![pos2(x0, dy), pos2(x0 + u * 0.07, dy - u * 0.035), pos2(x0 + u * 0.07, dy + u * 0.035)],
-                p.steel,
-                Stroke::NONE,
-            ));
-            painter.add(Shape::convex_polygon(
-                vec![pos2(x1, dy), pos2(x1 - u * 0.07, dy - u * 0.035), pos2(x1 - u * 0.07, dy + u * 0.035)],
-                p.steel,
-                Stroke::NONE,
-            ));
-        }
-        CadIcon::BomExcel => {
-            // 纯矢量「BOM 物料明细表」表格卡片（青蓝表头 + 行列网格线）
-            let r = rect.shrink(u * 0.16);
-            painter.rect_filled(r, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, p.teal_ink), egui::StrokeKind::Inside);
-            let hdr = Rect::from_min_max(r.min, pos2(r.right(), r.top() + r.height() * 0.26));
-            painter.rect_filled(hdr, CornerRadius::same(1), p.teal);
-            for i in 1..=3 {
-                let y = hdr.bottom() + (r.height() - hdr.height()) * (i as f32 / 4.0);
-                painter.line_segment([pos2(r.left() + 2.0, y), pos2(r.right() - 2.0, y)], Stroke::new(1.0, p.teal_lo));
-            }
-            for f in [0.36_f32, 0.68] {
-                let x = r.left() + r.width() * f;
-                painter.line_segment([pos2(x, hdr.bottom()), pos2(x, r.bottom() - 2.0)], Stroke::new(1.0, p.teal_lo));
-            }
-        }
-        CadIcon::QuotePrice => {
-            // 纯矢量「报价」琥珀圆 + 矢量 ¥（Y 形 + 双横杠），零字体字形依赖
-            let rr = u * 0.39;
-            painter.circle_filled(c, rr, p.amber);
-            let s = Stroke::new((u * 0.055).clamp(1.1, 1.7), Color32::WHITE);
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - rr * 0.46, c.y - rr * 0.46),
-                    pos2(c.x, c.y - rr * 0.02),
-                    pos2(c.x + rr * 0.46, c.y - rr * 0.46),
-                ],
-                s,
-            ));
-            painter.line_segment([pos2(c.x, c.y - rr * 0.02), pos2(c.x, c.y + rr * 0.46)], s);
-            painter.line_segment([pos2(c.x - rr * 0.34, c.y + rr * 0.10), pos2(c.x + rr * 0.34, c.y + rr * 0.10)], s);
-            painter.line_segment([pos2(c.x - rr * 0.34, c.y + rr * 0.28), pos2(c.x + rr * 0.34, c.y + rr * 0.28)], s);
-        }
-        CadIcon::WorkshopMode => {
-            // 纯矢量「车间报工」报工牌（GHPV View 完工翠绿 + 矢量对勾 + 顶部报工夹）
-            let r = rect.shrink(u * 0.15);
-            painter.rect_filled(r, CornerRadius::same(3), p.green);
-            painter.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, p.teal_ink), egui::StrokeKind::Inside);
-            painter.rect_filled(
-                Rect::from_center_size(pos2(c.x, r.top() + u * 0.02), Vec2::new(u * 0.24, u * 0.07)),
-                CornerRadius::same(1),
-                p.paper,
-            );
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - u * 0.17, c.y + u * 0.05),
-                    pos2(c.x - u * 0.03, c.y + u * 0.17),
-                    pos2(c.x + u * 0.19, c.y - u * 0.14),
-                ],
-                Stroke::new((u * 0.075).clamp(1.4, 2.0), Color32::WHITE),
-            ));
-        }
-        CadIcon::FeaMesh => {
-            let r = rect.shrink(u * 0.15);
-            painter.rect_filled(r, CornerRadius::same(2), p.ice);
-            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, p.teal_ink), egui::StrokeKind::Inside);
-            for f in [0.33_f32, 0.67] {
-                let x = r.left() + r.width() * f;
-                let y = r.top() + r.height() * f;
-                painter.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, p.teal));
-                painter.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, p.teal));
-            }
-        }
-        CadIcon::ServerSync => {
-            let top_box = Rect::from_center_size(pos2(c.x, c.y - u * 0.20), Vec2::new(u * 0.56, u * 0.24));
-            let bot_box = Rect::from_center_size(pos2(c.x, c.y + u * 0.20), Vec2::new(u * 0.56, u * 0.24));
-            painter.rect_filled(top_box, CornerRadius::same(2), p.steel);
-            painter.rect_stroke(top_box, CornerRadius::same(2), Stroke::new(1.0, p.teal_ink), egui::StrokeKind::Inside);
-            painter.rect_filled(bot_box, CornerRadius::same(2), p.teal);
-            painter.rect_stroke(bot_box, CornerRadius::same(2), Stroke::new(1.0, p.teal_ink), egui::StrokeKind::Inside);
-        }
-
-        // =====================================================================
-        // 四、快速访问栏 (QAT)：1:1 高惠石板灰细线工业风
-        // =====================================================================
-        CadIcon::NewDoc => {
-            let r = rect.shrink(u * 0.16);
-            let fold = u * 0.20;
-            let page = vec![
-                r.left_top(),
-                pos2(r.right() - fold, r.top()),
-                pos2(r.right(), r.top() + fold),
-                r.right_bottom(),
-                r.left_bottom(),
-            ];
-            painter.add(Shape::convex_polygon(page.clone(), p.paper, qat_stroke));
-            painter.line_segment([pos2(r.right() - fold, r.top()), pos2(r.right() - fold, r.top() + fold)], qat_stroke);
-            painter.line_segment([pos2(r.right() - fold, r.top() + fold), pos2(r.right(), r.top() + fold)], qat_stroke);
-        }
-        CadIcon::OpenDoc => {
-            let tab = Rect::from_min_max(pos2(rect.left() + u * 0.14, rect.top() + u * 0.18), pos2(c.x + u * 0.02, rect.top() + u * 0.34));
-            let body = Rect::from_min_max(pos2(rect.left() + u * 0.14, rect.top() + u * 0.30), pos2(rect.right() - u * 0.14, rect.bottom() - u * 0.16));
-            painter.rect_filled(tab, CornerRadius::same(1), p.ice);
-            painter.rect_stroke(tab, CornerRadius::same(1), qat_stroke, egui::StrokeKind::Inside);
-            painter.rect_filled(body, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(body, CornerRadius::same(2), qat_stroke, egui::StrokeKind::Inside);
-        }
-        CadIcon::SaveDoc | CadIcon::SaveAs => {
-            let r = rect.shrink(u * 0.16);
-            painter.rect_filled(r, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(r, CornerRadius::same(2), qat_stroke, egui::StrokeKind::Inside);
-            let shutter = Rect::from_min_max(pos2(r.left() + r.width() * 0.20, r.top()), pos2(r.right() - r.width() * 0.24, r.top() + r.height() * 0.38));
-            painter.rect_filled(shutter, CornerRadius::same(1), p.ice);
-            painter.rect_stroke(shutter, CornerRadius::same(1), Stroke::new(1.0, p.slate), egui::StrokeKind::Inside);
-            let label = Rect::from_min_max(pos2(r.left() + r.width() * 0.18, r.bottom() - r.height() * 0.36), pos2(r.right() - r.width() * 0.18, r.bottom()));
-            painter.rect_stroke(label, CornerRadius::same(1), Stroke::new(1.0, p.slate), egui::StrokeKind::Inside);
-            if icon == CadIcon::SaveAs {
-                painter.circle_filled(pos2(r.right() - 1.5, r.bottom() - 1.5), u * 0.14, p.amber);
-            }
-        }
-        CadIcon::Undo | CadIcon::Redo => {
-            // 1:1 复刻高惠 QAT 弧形回旋撤销/重做箭头
-            let r = u * 0.28;
-            let (a0, a1, tip_a) = if icon == CadIcon::Undo {
-                (PI * 0.20, PI * 1.45, PI * 1.45)
-            } else {
-                (-PI * 0.45, PI * 0.80, -PI * 0.45)
-            };
-            painter.add(Shape::line(arc_points(c, r, r, a0, a1, 12), qat_stroke));
-            let tip = pos2(c.x + r * tip_a.cos(), c.y + r * tip_a.sin());
-            let dir = if icon == CadIcon::Undo { -1.0_f32 } else { 1.0_f32 };
-            painter.line_segment([tip, pos2(tip.x - dir * u * 0.14, tip.y - u * 0.06)], qat_stroke);
-            painter.line_segment([tip, pos2(tip.x - dir * u * 0.04, tip.y + u * 0.14)], qat_stroke);
-        }
-        CadIcon::Delete => {
-            let lid = Rect::from_center_size(pos2(c.x, rect.top() + h * 0.24), Vec2::new(w * 0.60, 2.0));
-            let bin = Rect::from_min_max(pos2(c.x - w * 0.24, rect.top() + h * 0.34), pos2(c.x + w * 0.24, rect.bottom() - h * 0.14));
-            painter.rect_filled(lid, CornerRadius::same(1), p.slate);
-            painter.rect_filled(bin, CornerRadius::same(1), p.paper);
-            painter.rect_stroke(bin, CornerRadius::same(1), qat_stroke, egui::StrokeKind::Inside);
-            painter.line_segment([pos2(c.x - w * 0.08, bin.top() + 2.0), pos2(c.x - w * 0.08, bin.bottom() - 2.0)], Stroke::new(1.0, p.slate));
-            painter.line_segment([pos2(c.x + w * 0.08, bin.top() + 2.0), pos2(c.x + w * 0.08, bin.bottom() - 2.0)], Stroke::new(1.0, p.slate));
-        }
-        CadIcon::OrientationFlip => {
-            let horiz = Rect::from_center_size(pos2(c.x - u * 0.14, c.y + u * 0.14), Vec2::new(u * 0.38, u * 0.22));
-            let vert = Rect::from_center_size(pos2(c.x + u * 0.16, c.y - u * 0.12), Vec2::new(u * 0.22, u * 0.40));
-            painter.rect_filled(horiz, CornerRadius::same(1), p.teal);
-            painter.rect_stroke(horiz, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-            painter.rect_filled(vert, CornerRadius::same(1), p.steel);
-            painter.rect_stroke(vert, CornerRadius::same(1), ink, egui::StrokeKind::Inside);
-        }
-        CadIcon::PanelLeft | CadIcon::PanelRight => {
-            let r = rect.shrink(u * 0.15);
-            painter.rect_filled(r, CornerRadius::same(2), p.paper);
-            painter.rect_stroke(r, CornerRadius::same(2), qat_stroke, egui::StrokeKind::Inside);
-            let side = if icon == CadIcon::PanelLeft {
-                Rect::from_min_max(r.min, pos2(r.left() + r.width() * 0.36, r.bottom()))
-            } else {
-                Rect::from_min_max(pos2(r.right() - r.width() * 0.36, r.top()), r.max)
-            };
-            painter.rect_filled(side, CornerRadius::same(1), p.steel);
-        }
-        CadIcon::HomeView => {
-            let roof = vec![pos2(c.x, rect.top() + h * 0.14), pos2(rect.right() - w * 0.12, c.y), pos2(rect.left() + w * 0.12, c.y)];
-            let house = Rect::from_min_max(pos2(rect.left() + w * 0.22, c.y), pos2(rect.right() - w * 0.22, rect.bottom() - h * 0.14));
-            painter.add(Shape::convex_polygon(roof, p.steel, Stroke::new(1.0, p.teal_ink)));
-            painter.rect_filled(house, CornerRadius::same(1), p.paper);
-            painter.rect_stroke(house, CornerRadius::same(1), Stroke::new(1.0, p.teal_ink), egui::StrokeKind::Inside);
-        }
-        CadIcon::Settings => {
-            let r_outer = u * 0.38;
-            let r_ring = r_outer * 0.72;
-            let r_hole = r_outer * 0.32;
-            for i in 0..8 {
-                let a = (i as f32 / 8.0) * TAU;
-                painter.line_segment(
-                    [pos2(c.x + a.cos() * r_ring * 0.85, c.y + a.sin() * r_ring * 0.85), pos2(c.x + a.cos() * r_outer, c.y + a.sin() * r_outer)],
-                    Stroke::new(2.0, p.steel),
-                );
-            }
-            painter.circle_filled(c, r_ring, p.ice);
-            painter.circle_stroke(c, r_ring, vp_stroke);
-            painter.circle_filled(c, r_hole, p.paper);
-            painter.circle_stroke(c, r_hole, Stroke::new(0.95, p.slate));
-        }
-        CadIcon::CommandSearch => {
-            let lc = pos2(c.x - u * 0.08, c.y - u * 0.08);
-            let lr = u * 0.26;
-            painter.circle_filled(lc, lr, p.ice);
-            painter.circle_stroke(lc, lr, qat_stroke);
-            painter.line_segment(
-                [pos2(lc.x + lr * 0.72, lc.y + lr * 0.72), pos2(c.x + u * 0.34, c.y + u * 0.34)],
-                Stroke::new(2.0, p.slate),
-            );
-        }
-        CadIcon::Checkpoint => {
-            let flag = vec![
-                pos2(c.x - u * 0.24, rect.top() + u * 0.14),
-                pos2(c.x + u * 0.24, rect.top() + u * 0.14),
-                pos2(c.x + u * 0.24, rect.bottom() - u * 0.14),
-                pos2(c.x, c.y + u * 0.10),
-                pos2(c.x - u * 0.24, rect.bottom() - u * 0.14),
-            ];
-            painter.add(Shape::convex_polygon(flag[0..3].to_vec(), p.ice, Stroke::NONE));
-            painter.add(Shape::closed_line(flag, qat_stroke));
-            painter.circle_filled(pos2(c.x, c.y - u * 0.08), u * 0.10, p.amber);
-        }
-        CadIcon::Refresh => {
-            let r = u * 0.30;
-            painter.add(Shape::line(arc_points(c, r, r, -0.35, 4.35, 14), qat_stroke));
-            let tip = pos2(c.x + (-0.35_f32).cos() * r, c.y + (-0.35_f32).sin() * r);
-            painter.line_segment([tip, pos2(tip.x - u * 0.16, tip.y - u * 0.06)], qat_stroke);
-            painter.line_segment([tip, pos2(tip.x + u * 0.06, tip.y - u * 0.18)], qat_stroke);
         }
     }
+
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [target as usize, target as usize],
+        pixmap.data(),
+    ))
 }
 
-/// 绘制高惠风格 7 标准视角小立方体图标，按对应朝向高亮相应面
-fn paint_view_cube_icon(
-    painter: &Painter,
-    rect: Rect,
+/// 获取或创建缓存的 SVG GPU 纹理句柄
+fn get_or_load_icon_texture(
+    ctx: &Context,
     icon: CadIcon,
-    steel: Color32,
-    teal: Color32,
-    slate: Color32,
-) {
-    let c = rect.center();
-    let s = rect.width().min(rect.height()) * 0.38;
-    let dx = s * 0.88;
-    let dy = s * 0.46;
-    let top_p = pos2(c.x, c.y - s);
-    let bot_p = pos2(c.x, c.y + s);
-    let lt_p = pos2(c.x - dx, c.y - dy);
-    let rt_p = pos2(c.x + dx, c.y - dy);
-    let lb_p = pos2(c.x - dx, c.y + dy);
-    let rb_p = pos2(c.x + dx, c.y + dy);
-    let back_o = pos2(c.x, c.y - dy * 0.25);
+    size_px: u32,
+    dimmed: bool,
+) -> Option<TextureHandle> {
+    let cache = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Arc<Mutex<IconCacheMap>>>(Id::unique("ghpv_svg_icon_cache"))
+            .clone()
+    });
 
-    let edge = Stroke::new(1.0, slate);
-    let faint_edge = Stroke::new(0.8, Color32::from_rgb(148, 164, 182));
-    let white = Color32::from_rgb(248, 251, 255);
+    let key = (icon, size_px, dimmed);
+    if let Ok(guard) = cache.lock()
+        && let Some(tex) = guard.get(&key)
+    {
+        return Some(tex.clone());
+    }
 
-    match icon {
-        CadIcon::ViewBack => {
-            painter.add(Shape::convex_polygon(vec![top_p, rt_p, rb_p, back_o], steel, edge));
-            painter.add(Shape::closed_line(vec![top_p, rt_p, rb_p, bot_p, lb_p, lt_p], edge));
-            painter.line_segment([lt_p, c], faint_edge);
-            painter.line_segment([rt_p, c], faint_edge);
-            painter.line_segment([c, bot_p], faint_edge);
-        }
-        CadIcon::ViewLeft => {
-            painter.add(Shape::convex_polygon(vec![top_p, back_o, lb_p, lt_p], steel, edge));
-            painter.add(Shape::closed_line(vec![top_p, rt_p, rb_p, bot_p, lb_p, lt_p], edge));
-            painter.line_segment([lt_p, c], faint_edge);
-            painter.line_segment([rt_p, c], faint_edge);
-            painter.line_segment([c, bot_p], faint_edge);
-        }
-        CadIcon::ViewBottom => {
-            painter.add(Shape::convex_polygon(vec![back_o, rb_p, bot_p, lb_p], steel, edge));
-            painter.add(Shape::closed_line(vec![top_p, rt_p, rb_p, bot_p, lb_p, lt_p], edge));
-            painter.line_segment([lt_p, c], faint_edge);
-            painter.line_segment([rt_p, c], faint_edge);
-            painter.line_segment([c, bot_p], faint_edge);
-        }
-        _ => {
-            let top_poly = vec![top_p, rt_p, c, lt_p];
-            let left_poly = vec![lt_p, c, bot_p, lb_p];
-            let right_poly = vec![c, rt_p, rb_p, bot_p];
-            let (top_col, left_col, right_col) = match icon {
-                CadIcon::ViewFront => (white, steel, white),
-                CadIcon::ViewRight => (white, white, steel),
-                CadIcon::ViewTop => (steel, white, white),
-                _ => (Color32::from_rgb(206, 228, 248), steel, teal),
-            };
-            painter.add(Shape::convex_polygon(top_poly, top_col, edge));
-            painter.add(Shape::convex_polygon(left_poly, left_col, edge));
-            painter.add(Shape::convex_polygon(right_poly, right_col, edge));
+    let img = rasterize_svg(icon, size_px, dimmed)?;
+    let tex_name = format!("svg:{}:{size_px}:{dimmed}", icon.id_name());
+    let tex = ctx.load_texture(tex_name, img, TextureOptions::LINEAR);
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, tex.clone());
+    }
+    Some(tex)
+}
+
+/// 在给定矩形区域内绘制无损矢量 SVG 图标（自动适配 Retina DPI 并按像素分档缓存）
+pub fn paint_icon(painter: &Painter, rect: Rect, icon: CadIcon, dimmed: bool) {
+    let ctx = painter.ctx();
+    let ppp = ctx.pixels_per_point().max(1.0);
+    let raw_px = (rect.width().max(rect.height()) * ppp).ceil() as u32;
+    let bucket_px = raw_px.div_ceil(8).saturating_mul(8).clamp(24, 128);
+
+    if let Some(tex) = get_or_load_icon_texture(ctx, icon, bucket_px, dimmed) {
+        painter.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        // 极端降级兜底：绘制细灰占位框
+        painter.rect_stroke(
+            rect.shrink(2.0),
+            2.0,
+            egui::Stroke::new(1.0, Color32::from_rgb(148, 163, 184)),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_svg_icons_rasterize_with_visible_pixels() {
+        assert_eq!(CadIcon::ALL.len(), 102, "图标清单数量应与 102 枚 SVG 资产严格对齐");
+        for &icon in CadIcon::ALL {
+            let xml = std::str::from_utf8(icon.svg_bytes()).ok();
+            assert!(xml.is_some(), "{} 应为合法 UTF-8 SVG", icon.id_name());
+            if let Some(s) = xml {
+                assert!(
+                    !s.contains("<text"),
+                    "{} 不得包含 <text> 元素以防无系统字体特性下丢失文字",
+                    icon.id_name()
+                );
+            }
+
+            for (px, dim) in [(48, false), (24, false), (48, true)] {
+                let img = rasterize_svg(icon, px, dim);
+                assert!(
+                    img.is_some(),
+                    "图标 {} ({}px, dimmed={}) 光栅化失败",
+                    icon.id_name(),
+                    px,
+                    dim
+                );
+                if let Some(im) = img {
+                    let visible = im.pixels.iter().filter(|c| c.a() > 0).count();
+                    assert!(
+                        visible > 12,
+                        "图标 {} ({}px, dimmed={}) 有效像素过少: {visible}",
+                        icon.id_name(),
+                        px,
+                        dim
+                    );
+                }
+            }
         }
     }
 }

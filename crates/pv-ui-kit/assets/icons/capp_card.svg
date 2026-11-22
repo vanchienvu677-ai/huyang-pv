@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="cappBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFDFF"/>
+      <stop offset="100%" stop-color="#E6F1FC"/>
+    </linearGradient>
+    <linearGradient id="gearGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5CD6E6"/>
+      <stop offset="100%" stop-color="#0E7B92"/>
+    </linearGradient>
+  </defs>
+  <!-- 统一钢蓝纤细工艺卡外框 -->
+  <rect x="8" y="7" width="28" height="34" rx="3" fill="url(#cappBg)" stroke="#2D6EB8" stroke-width="1.6"/>
+  <path d="M 8.8 10 C 8.8 8.6 9.8 7.8 11 7.8 L 33 7.8 C 34.2 7.8 35.2 8.6 35.2 10 L 35.2 14 L 8.8 14 Z" fill="#D5E8FA"/>
+  <line x1="8.8" y1="14" x2="35.2" y2="14" stroke="#5A8AC2" stroke-width="1.1"/>
+  <!-- 工序行与 H/W/R 质控点圆标 -->
+  <circle cx="13.5" cy="19.5" r="1.8" fill="#C83838"/>
+  <line x1="17.5" y1="19.5" x2="31" y2="19.5" stroke="#4A6A8E" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="13.5" cy="26" r="1.8" fill="#D48418"/>
+  <line x1="17.5" y1="26" x2="27.5" y2="26" stroke="#6E8CAE" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="13.5" cy="32.5" r="1.8" fill="#149EB5"/>
+  <line x1="17.5" y1="32.5" x2="25" y2="32.5" stroke="#6E8CAE" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- 右下角青蓝工艺齿轮角标 -->
+  <circle cx="34.5" cy="33.5" r="8.2" fill="#FFFFFF"/>
+  <circle cx="34.5" cy="33.5" r="6.6" fill="url(#gearGrad)" stroke="#0B5063" stroke-width="1.2"/>
+  <circle cx="34.5" cy="33.5" r="2.6" fill="#FFFFFF" stroke="#0B5063" stroke-width="1.0"/>
+</svg>

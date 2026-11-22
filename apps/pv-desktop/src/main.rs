@@ -634,12 +634,9 @@ impl eframe::App for HuyangPvApp {
 
         // 1. 顶部区：菜单栏 + 快速访问栏 + 模式胶囊 + 9 大 GHPV Ribbon + 视口快捷工具条
         egui::Panel::top("ghpv_top_chrome")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::SURFACE_WHITE)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
-            )
+            .frame(egui::Frame::new().fill(theme::SURFACE_WHITE))
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 show_top_chrome(self, ui);
                 show_viewport_toolbar(self, ui);
             });
@@ -792,12 +789,21 @@ impl eframe::App for HuyangPvApp {
         egui::Frame::new()
             .fill(theme::SURFACE_TOP)
             .show(&mut central_child, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ui.expand_to_include_rect(central_rect);
-                // 5.1 多文档标签页条（1:1 复刻 GHPV V2.1 `未命名 1* | 球形储罐.ghpv | 3E-128.ghpv` 扁平化标签）
-                egui::Frame::new()
+                // 5.1 多文档标签页条（固定 28px 高度，与左右面板标题栏严格对齐）
+                let mut active_doc_rect: Option<egui::Rect> = None;
+                let doc_bar = egui::Frame::new()
                     .fill(theme::SURFACE_SUBHEADER)
-                    .inner_margin(egui::Margin::symmetric(6, 2))
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 6,
+                        top: 3,
+                        bottom: 0,
+                    })
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(25.0);
                         ui.horizontal(|ui| {
                             if !self.show_tree_panel
                                 && ui
@@ -815,82 +821,86 @@ impl eframe::App for HuyangPvApp {
                                 .id_salt("doc_tabs_scroll")
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                            for (i, tab) in self.engine.tabs.iter().enumerate() {
-                                let active = i == self.engine.active_tab;
-                                let frame_fill = if active {
-                                    theme::SURFACE_WHITE
-                                } else {
-                                    egui::Color32::from_rgb(232, 238, 246)
-                                };
-                                let frame_stroke = if active {
-                                    egui::Stroke::new(1.0, theme::BORDER_LIGHT)
-                                } else {
-                                    egui::Stroke::new(0.6, egui::Color32::from_rgb(220, 227, 236))
-                                };
-                                let tab_resp = egui::Frame::new()
-                                    .fill(frame_fill)
-                                    .stroke(frame_stroke)
-                                    .corner_radius(egui::CornerRadius {
-                                        nw: 3,
-                                        ne: 3,
-                                        sw: 0,
-                                        se: 0,
-                                    })
-                                    .inner_margin(egui::Margin::symmetric(9, 3))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            let title = if tab.doc.dirty && !tab.doc.title.ends_with('*') {
-                                                format!("{}*", tab.doc.title)
+                                        for (i, tab) in self.engine.tabs.iter().enumerate() {
+                                            let active = i == self.engine.active_tab;
+                                            let frame_fill = if active {
+                                                theme::SURFACE_WHITE
                                             } else {
-                                                tab.doc.title.clone()
+                                                egui::Color32::from_rgb(230, 236, 244)
                                             };
-                                            let lbl = ui.selectable_label(
-                                                false,
-                                                egui::RichText::new(title).size(12.0).color(if active {
-                                                    theme::ACCENT_DARK
-                                                } else {
-                                                    theme::TEXT_SECONDARY
-                                                }),
-                                            );
-                                            if lbl.clicked() {
-                                                switch_to = Some(i);
+                                            let frame_stroke = if active {
+                                                egui::Stroke::new(1.0, theme::BORDER_LIGHT)
+                                            } else {
+                                                egui::Stroke::new(0.6, theme::BORDER_SUBTLE)
+                                            };
+                                            let tab_resp = egui::Frame::new()
+                                                .fill(frame_fill)
+                                                .stroke(frame_stroke)
+                                                .corner_radius(egui::CornerRadius {
+                                                    nw: 3,
+                                                    ne: 3,
+                                                    sw: 0,
+                                                    se: 0,
+                                                })
+                                                .inner_margin(egui::Margin::symmetric(9, 3))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 5.0;
+                                                        let title = if tab.doc.dirty
+                                                            && !tab.doc.title.ends_with('*')
+                                                        {
+                                                            format!("{}*", tab.doc.title)
+                                                        } else {
+                                                            tab.doc.title.clone()
+                                                        };
+                                                        let lbl = ui.selectable_label(
+                                                            false,
+                                                            egui::RichText::new(title).size(11.8).color(
+                                                                if active {
+                                                                    theme::ACCENT_DARK
+                                                                } else {
+                                                                    theme::TEXT_SECONDARY
+                                                                },
+                                                            ),
+                                                        );
+                                                        if lbl.clicked() {
+                                                            switch_to = Some(i);
+                                                        }
+                                                        if total_tabs > 1
+                                                            && ui
+                                                                .add(
+                                                                    egui::Button::new(
+                                                                        egui::RichText::new("×")
+                                                                            .size(12.0)
+                                                                            .color(theme::TEXT_MUTED),
+                                                                    )
+                                                                    .frame(false),
+                                                                )
+                                                                .clicked()
+                                                        {
+                                                            close_idx = Some(i);
+                                                        }
+                                                    });
+                                                });
+                                            if active {
+                                                let r = tab_resp.response.rect;
+                                                active_doc_rect = Some(r);
+                                                ui.painter().line_segment(
+                                                    [
+                                                        egui::pos2(r.left() + 1.0, r.top() + 1.0),
+                                                        egui::pos2(r.right() - 1.0, r.top() + 1.0),
+                                                    ],
+                                                    egui::Stroke::new(2.0, theme::ACCENT_BLUE),
+                                                );
                                             }
-                                            if total_tabs > 1
-                                                && ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            egui::RichText::new("×")
-                                                                .size(12.0)
-                                                                .color(theme::TEXT_MUTED),
-                                                        )
-                                                        .frame(false),
-                                                    )
-                                                    .clicked()
-                                            {
-                                                close_idx = Some(i);
-                                            }
-                                        });
-                                    });
-                                // 激活标签顶部绘制 2px 蓝色高亮条（高惠 V2.1 扁平选项卡风格）
-                                if active {
-                                    let r = tab_resp.response.rect;
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(r.left() + 1.0, r.top() + 1.0),
-                                            egui::pos2(r.right() - 1.0, r.top() + 1.0),
-                                        ],
-                                        egui::Stroke::new(2.0, theme::ACCENT_BLUE),
-                                    );
-                                }
-                            }
-                            if ui
-                                .button(egui::RichText::new("＋").size(12.5))
-                                .on_hover_text("新建空白设备文档 (Ctrl+N)")
-                                .clicked()
-                            {
-                                self.engine.dispatch(EngineCommand::NewEmptyDocument);
-                            }
+                                        }
+                                        if ui
+                                            .button(egui::RichText::new("＋").size(12.0))
+                                            .on_hover_text("新建空白设备文档 (Ctrl+N)")
+                                            .clicked()
+                                        {
+                                            self.engine.dispatch(EngineCommand::NewEmptyDocument);
+                                        }
                                     });
                                 });
                             if let Some(i) = switch_to {
@@ -913,6 +923,17 @@ impl eframe::App for HuyangPvApp {
                             }
                         });
                     });
+                ui.painter().line_segment(
+                    [doc_bar.response.rect.left_bottom(), doc_bar.response.rect.right_bottom()],
+                    egui::Stroke::new(1.0, theme::BORDER_LIGHT),
+                );
+                if let Some(r) = active_doc_rect {
+                    let y = doc_bar.response.rect.bottom();
+                    ui.painter().line_segment(
+                        [egui::pos2(r.left() + 1.0, y), egui::pos2(r.right() - 1.0, y)],
+                        egui::Stroke::new(2.0, theme::SURFACE_WHITE),
+                    );
+                }
 
                 // 5.2 原生 wgpu 3D 视口（含 ViewCube + 管口标注 + 拾取 + 测距）
                 let events = if let Some(tab) = self.engine.current_mut() {

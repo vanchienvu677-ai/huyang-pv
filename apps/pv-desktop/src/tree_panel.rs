@@ -1,27 +1,33 @@
 //! 左侧元件树面板（1:1 复刻 GHPV V2.1 `+ 加装配点` / 按名称搜索 / 多级装配树 / 右键菜单）
 
 use crate::HuyangPvApp;
-use egui::{Color32, Frame, Margin, RichText, ScrollArea, Ui};
+use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
 use pv_model::{MfgStage, NodeId, Orientation, WorkMode};
+use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 
 /// 绘制左侧元件树面板
 pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 面板标题栏（含一键收起按钮）
-    Frame::new()
+    let prev_item_y = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // 面板标题栏（固定 28px 高度，与中央文档页签栏和右侧属性标题栏平齐）
+    let hdr_frame = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
-        .inner_margin(Margin::symmetric(10, 6))
+        .inner_margin(Margin::symmetric(8, 0))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(28.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("元件树 / 模型结构")
+                    RichText::new("元件树")
                         .size(12.5)
                         .strong()
                         .color(theme::TEXT_PRIMARY),
                 );
                 let node_cnt = app.engine.current().map(|t| t.doc.total_node_count());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     if ui
                         .add(
                             egui::Button::new(
@@ -34,6 +40,12 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                     {
                         app.show_tree_panel = false;
                     }
+                    if small_svg_btn(ui, CadIcon::TreeCollapseAll, "全部收起元件树").clicked() {
+                        app.tree_expand_override = Some(false);
+                    }
+                    if small_svg_btn(ui, CadIcon::TreeExpandAll, "全部展开元件树").clicked() {
+                        app.tree_expand_override = Some(true);
+                    }
                     if let Some(cnt) = node_cnt {
                         ui.label(
                             RichText::new(format!("{cnt} 项"))
@@ -44,23 +56,65 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             });
         });
+    ui.painter().line_segment(
+        [hdr_frame.response.rect.left_bottom(), hdr_frame.response.rect.right_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 
-    // `+ 加装配点` 按钮 + 按名称搜索框（完全对齐 GHPV V2.1 截图）
-    Frame::new()
+    // `+ 加装配点` 原版白底圆角按钮 + 独占整行的搜索框（消除裁切）
+    let action_frame = Frame::new()
         .fill(theme::SURFACE_WHITE)
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.vertical(|ui| {
-                let add_btn = ui.add_sized(
-                    [ui.available_width(), 26.0],
-                    egui::Button::new(
-                        RichText::new("⊕ 加装配点")
-                            .size(12.0)
-                            .color(theme::ACCENT_DARK),
-                    )
-                    .fill(theme::HOVER_FILL),
-                );
-                if add_btn.clicked() {
+                let btn_w = ui.available_width();
+                let (add_rect, add_resp) =
+                    ui.allocate_exact_size(egui::vec2(btn_w, 26.0), egui::Sense::click());
+                if ui.is_rect_visible(add_rect) {
+                    let bg = if add_resp.hovered() {
+                        theme::HOVER_FILL
+                    } else {
+                        theme::SURFACE_WHITE
+                    };
+                    let stroke = Stroke::new(
+                        1.0,
+                        if add_resp.hovered() {
+                            theme::HOVER_BORDER
+                        } else {
+                            theme::BORDER_LIGHT
+                        },
+                    );
+                    ui.painter().rect(
+                        add_rect,
+                        CornerRadius::same(4),
+                        bg,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                    let icon_sz = 15.0;
+                    let text_galley = ui.painter().layout_no_wrap(
+                        "加装配点".to_string(),
+                        egui::FontId::proportional(12.0),
+                        theme::TEXT_PRIMARY,
+                    );
+                    let total_w = icon_sz + 6.0 + text_galley.size().x;
+                    let start_x = add_rect.center().x - total_w * 0.5;
+                    let icon_rect = egui::Rect::from_center_size(
+                        egui::pos2(start_x + icon_sz * 0.5, add_rect.center().y),
+                        egui::vec2(icon_sz, icon_sz),
+                    );
+                    paint_icon(ui.painter(), icon_rect, CadIcon::AddAssembly, false);
+                    ui.painter().galley(
+                        egui::pos2(
+                            start_x + icon_sz + 6.0,
+                            add_rect.center().y - text_galley.size().y * 0.5,
+                        ),
+                        text_galley,
+                        theme::TEXT_PRIMARY,
+                    );
+                }
+                if add_resp.clicked() {
                     let count = app
                         .engine
                         .current()
@@ -72,36 +126,24 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                     });
                 }
 
-                ui.add_space(4.0);
+                ui.add_space(5.0);
                 ui.horizontal(|ui| {
-                    let extra = if app.tree_search.is_empty() { 72.0 } else { 94.0 };
+                    let clear_w = if app.tree_search.is_empty() { 0.0 } else { 22.0 };
                     ui.add(
                         egui::TextEdit::singleline(&mut app.tree_search)
                             .hint_text("按名称/规格搜索...")
-                            .desired_width((ui.available_width() - extra).max(90.0)),
+                            .desired_width((ui.available_width() - clear_w).max(100.0)),
                     );
                     if !app.tree_search.is_empty() && ui.small_button("×").clicked() {
                         app.tree_search.clear();
                     }
-                    if ui
-                        .small_button("展开")
-                        .on_hover_text("全部展开元件树节点（对齐 GHPV View）")
-                        .clicked()
-                    {
-                        app.tree_expand_override = Some(true);
-                    }
-                    if ui
-                        .small_button("收起")
-                        .on_hover_text("全部收起元件树节点")
-                        .clicked()
-                    {
-                        app.tree_expand_override = Some(false);
-                    }
                 });
             });
         });
-
-    ui.separator();
+    ui.painter().line_segment(
+        [action_frame.response.rect.left_bottom(), action_frame.response.rect.right_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 
     // 树状滚动区
     let mut pending_cmds: Vec<EngineCommand> = Vec::new();
@@ -121,33 +163,67 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
         .id_salt("ghpv_tree_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = prev_item_y;
             let Some(tab) = app.engine.current() else {
                 return;
             };
             let selected = tab.selected_node;
             let work_mode = tab.doc.work_mode;
 
-            // 根节点：HuyangPV Document
-            egui::CollapsingHeader::new(
-                RichText::new(format!("■ HuyangPV Document ({})", tab.doc.meta.equipment_tag))
-                    .size(12.0)
-                    .strong()
-                    .color(theme::ACCENT_DARK),
-            )
-            .default_open(true)
-            .open(expand_override)
-            .show(ui, |ui| {
-                for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
-                    let ap_title = ap.display_title();
-                    let ap_header = egui::CollapsingHeader::new(
-                        RichText::new(format!("◈ {ap_title}"))
-                            .size(12.0)
-                            .color(theme::TEXT_PRIMARY),
-                    )
-                    .id_salt(("ap", ap.id))
-                    .default_open(true)
-                    .open(expand_override)
-                    .show(ui, |ui| {
+            // 根节点：HuyangPV Document（使用 SVG 矢量徽章替代脆弱符号字符）
+            let mut root_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("ghpv_tree_root"),
+                true,
+            );
+            if let Some(open) = expand_override {
+                root_state.set_open(open);
+            }
+            root_state
+                .show_header(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (ir, _) =
+                            ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, CadIcon::TreeDoc, false);
+                        ui.label(
+                            RichText::new(format!("HuyangPV Document ({})", tab.doc.meta.equipment_tag))
+                                .size(12.0)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        );
+                    });
+                })
+                .body(|ui| {
+                    for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
+                        let ap_title = ap.display_title();
+                        let mut ap_state =
+                            egui::collapsing_header::CollapsingState::load_with_default_open(
+                                ui.ctx(),
+                                ui.make_persistent_id(("ap", ap.id)),
+                                true,
+                            );
+                        if let Some(open) = expand_override {
+                            ap_state.set_open(open);
+                        }
+                        let (_, ap_hdr, _) = ap_state
+                            .show_header(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    let (ir, _) = ui.allocate_exact_size(
+                                        egui::vec2(14.0, 14.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_icon(ui.painter(), ir, CadIcon::TreeAssembly, false);
+                                    ui.label(
+                                        RichText::new(ap_title)
+                                            .size(12.0)
+                                            .color(theme::TEXT_PRIMARY),
+                                    );
+                                })
+                                .response
+                            })
+                            .body(|ui| {
                         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
                             let mc_matches = query.is_empty()
                                 || mc.name.to_lowercase().contains(&query)
@@ -179,7 +255,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                     ui.painter().rect_stroke(
                                         sw_r,
                                         2.0,
-                                        egui::Stroke::new(1.2, theme::TEXT_MUTED),
+                                        Stroke::new(1.2, theme::TEXT_MUTED),
                                         egui::StrokeKind::Inside,
                                     );
                                 }
@@ -351,7 +427,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                                 ui.painter().circle_stroke(
                                                     sw_r.center(),
                                                     3.8,
-                                                    egui::Stroke::new(1.1, theme::TEXT_MUTED),
+                                                    Stroke::new(1.1, theme::TEXT_MUTED),
                                                 );
                                             }
                                             if sw_resp.on_hover_text("点击切换显示/隐藏该附属件").clicked() {
@@ -426,7 +502,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                             );
                         }
                     });
-                    ap_header.header_response.context_menu(|ui| {
+                    ap_hdr.response.context_menu(|ui| {
                         if ui.button("编辑装配点坐标/姿态...").clicked() {
                             open_ap_editor = Some(ap_idx);
                             ui.close();
@@ -494,4 +570,25 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
     } else if open_edit_node.is_some() {
         app.open_edit_dialog_for_selected();
     }
+}
+
+/// 在元件树标题栏渲染紧凑 20×20 SVG 图标按钮
+fn small_svg_btn(ui: &mut Ui, icon: CadIcon, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if resp.hovered() {
+            theme::HOVER_FILL
+        } else {
+            Color32::TRANSPARENT
+        };
+        let border = if resp.hovered() {
+            Stroke::new(1.0, theme::HOVER_BORDER)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter()
+            .rect(rect, CornerRadius::same(3), bg, border, egui::StrokeKind::Inside);
+        paint_icon(ui.painter(), rect.shrink(2.5), icon, false);
+    }
+    resp.on_hover_text(tooltip)
 }

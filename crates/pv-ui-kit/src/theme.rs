@@ -4,14 +4,18 @@ use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily
 use std::fs;
 use std::sync::Arc;
 
-/// 顶部菜单栏/面板浅灰底
+/// 顶部菜单栏/状态栏浅灰底
 pub const SURFACE_TOP: Color32 = Color32::from_rgb(245, 247, 250);
+/// QAT 与视口快捷工具条浅白底
+pub const SURFACE_QAT: Color32 = Color32::from_rgb(250, 252, 254);
 /// Ribbon 主面板洁白底
 pub const SURFACE_WHITE: Color32 = Color32::from_rgb(255, 255, 255);
-/// 树与属性栏微灰标题底
-pub const SURFACE_SUBHEADER: Color32 = Color32::from_rgb(238, 243, 249);
+/// 9 大 Ribbon 页签条与三栏标题栏微灰蓝底
+pub const SURFACE_SUBHEADER: Color32 = Color32::from_rgb(236, 241, 247);
 /// 细工业边框色
-pub const BORDER_LIGHT: Color32 = Color32::from_rgb(212, 220, 230);
+pub const BORDER_LIGHT: Color32 = Color32::from_rgb(211, 220, 230);
+/// 次级柔和边框色
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(225, 232, 240);
 /// 按钮悬停填充（淡天蓝）
 pub const HOVER_FILL: Color32 = Color32::from_rgb(232, 243, 255);
 /// 按钮悬停边框

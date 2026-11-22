@@ -31,11 +31,15 @@ impl InspectorTab {
 
 /// 渲染右侧模型数据面板
 pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 顶部标题栏（含一键收起按钮）
-    Frame::new()
+    let prev_item_y = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // 顶部标题栏（固定 28px 高度，与左树和中央文档页签栏严格平齐）
+    let hdr_frame = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
-        .inner_margin(Margin::symmetric(10, 6))
+        .inner_margin(Margin::symmetric(10, 0))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(28.0);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("模型数据 / 属性")
@@ -59,18 +63,22 @@ pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             });
         });
+    ui.painter().line_segment(
+        [hdr_frame.response.rect.left_bottom(), hdr_frame.response.rect.right_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 
-    // 1. 当前选择构件头区（颜色拾取 + Alpha 透明度滑杆 + 外观刷，对齐 GHPV View & V2.1）
+    // 1. 当前选择构件头区（颜色拾取 + 独立行长滑杆，对齐 GHPV View）
     show_selection_header(app, ui);
 
-    // 2. 四联页签切换条（对齐 GHPV View 洁白底 + 2px 蓝色下划线风格）
-    Frame::new()
+    // 2. 四联页签切换条（通栏洁白底 + 2px 蓝色下划线风格）
+    let tab_frame = Frame::new()
         .fill(theme::SURFACE_WHITE)
-        .inner_margin(Margin::symmetric(8, 3))
-        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.spacing_mut().item_spacing.x = 12.0;
                 for (tab, label) in InspectorTab::ALL {
                     let active = app.inspector_tab == tab;
                     let txt = if active {
@@ -83,8 +91,8 @@ pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                         let r = resp.rect;
                         ui.painter().line_segment(
                             [
-                                egui::pos2(r.left(), r.bottom() + 2.0),
-                                egui::pos2(r.right(), r.bottom() + 2.0),
+                                egui::pos2(r.left(), r.bottom() + 3.0),
+                                egui::pos2(r.right(), r.bottom() + 3.0),
                             ],
                             Stroke::new(2.0, theme::ACCENT_BLUE),
                         );
@@ -95,12 +103,17 @@ pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                 }
             });
         });
+    ui.painter().line_segment(
+        [tab_frame.response.rect.left_bottom(), tab_frame.response.rect.right_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 
     // 3. 页签主体滚动内容
     ScrollArea::vertical()
         .id_salt("ghpv_inspector_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = prev_item_y;
             Frame::new()
                 .inner_margin(Margin::symmetric(10, 8))
                 .show(ui, |ui| match app.inspector_tab {
@@ -189,14 +202,26 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
                     vis.g = rgb[1];
                     vis.b = rgb[2];
                 }
+                ui.label(
+                    RichText::new(format!("#{:02X}{:02X}{:02X}", vis.r, vis.g, vis.b))
+                        .size(11.0)
+                        .monospace()
+                        .color(theme::TEXT_MUTED),
+                );
+            });
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
                 ui.label(RichText::new("不透明度:").size(11.5).color(theme::TEXT_SECONDARY));
                 let mut alpha = vis.alpha;
+                let prev_slider = ui.spacing().slider_width;
+                ui.spacing_mut().slider_width = (ui.available_width() - 62.0).clamp(80.0, 180.0);
                 if ui
                     .add(egui::Slider::new(&mut alpha, 35..=255).show_value(true))
                     .changed()
                 {
                     vis.alpha = alpha;
                 }
+                ui.spacing_mut().slider_width = prev_slider;
             });
             if vis != orig {
                 visual_update = Some((sel_id, vis));
@@ -247,10 +272,11 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
             .num_columns(2)
             .striped(true)
             .spacing([12.0, 4.0])
-            .min_col_width(110.0)
+            .min_col_width(88.0)
+            .max_col_width(172.0)
             .show(ui, |ui| {
-                ui.label(RichText::new("Property").size(11.5).strong());
-                ui.label(RichText::new("Value").size(11.5).strong());
+                ui.label(RichText::new("Property").size(11.5).strong().color(theme::TEXT_SECONDARY));
+                ui.label(RichText::new("Value").size(11.5).strong().color(theme::TEXT_SECONDARY));
                 ui.end_row();
 
                 if let Some(mc) = tab.doc.find_main(sel_id) {
@@ -310,12 +336,13 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut meta = tab.doc.meta.clone();
     let mut meta_changed = false;
     let s = tab.scene.summary.clone();
-    let input_w = (ui.available_width() - 120.0).clamp(96.0, 260.0);
+    let input_w = (ui.available_width() - 108.0).clamp(96.0, 174.0);
     Grid::new("ghpv_doc_meta_grid")
         .num_columns(2)
         .striped(true)
         .spacing([10.0, 4.0])
-        .min_col_width(102.0)
+        .min_col_width(88.0)
+        .max_col_width(174.0)
         .show(ui, |ui| {
             ui.label(RichText::new("设备位号").size(12.0).color(theme::TEXT_SECONDARY));
             if ui
@@ -786,6 +813,9 @@ fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
             .strong()
             .color(theme::TEXT_PRIMARY),
     );
+    if let Some(tab) = app.engine.current_mut() {
+        ui.checkbox(&mut tab.viewport.show_review_notes, "在 3D 视口叠加显示审图批注气泡");
+    }
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut app.note_draft)

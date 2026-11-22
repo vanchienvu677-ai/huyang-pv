@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs>
+  <linearGradient id="th" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#0B6B80"/>
+    <stop offset="28%" stop-color="#7EE8F6"/>
+    <stop offset="58%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#095B6F"/>
+  </linearGradient>
+  <linearGradient id="tv" x1="0%" y1="0%" x2="0%" y2="100%">
+    <stop offset="0%" stop-color="#86ECF8"/>
+    <stop offset="45%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#0B6175"/>
+  </linearGradient>
+  <radialGradient id="tr" cx="35%" cy="32%" r="65%">
+    <stop offset="0%" stop-color="#9EF2FC"/>
+    <stop offset="48%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#0A5C70"/>
+  </radialGradient>
+</defs>
+  <rect x="8" y="10" width="6.5" height="28" rx="2" fill="url(#th)" stroke="#0B4354" stroke-width="1.6"/>
+  <path d="M14.5 13 H28 A11 11 0 0 1 28 35 H14.5" fill="none" stroke="#E5922E" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M14.5 18.5 H26 A5.5 5.5 0 0 1 26 29.5 H14.5" fill="none" stroke="#14A2BA" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M14.5 24 H24" stroke="#0B4354" stroke-width="2" stroke-linecap="round"/>
+</svg>

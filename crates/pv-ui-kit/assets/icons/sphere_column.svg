@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="colGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0C5D70"/>
+      <stop offset="35%" stop-color="#6CE0EE"/>
+      <stop offset="70%" stop-color="#149EB5"/>
+      <stop offset="100%" stop-color="#0A4C5E"/>
+    </linearGradient>
+    <linearGradient id="colBack" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5AA8B8"/>
+      <stop offset="50%" stop-color="#9DE7F2"/>
+      <stop offset="100%" stop-color="#488FA0"/>
+    </linearGradient>
+  </defs>
+  <!-- 后排 2 根赤道支柱（低对比透视远景，对齐原版高惠球罐支柱） -->
+  <rect x="15.5" y="10" width="3.4" height="23" rx="1.2" fill="url(#colBack)" stroke="#2C6E80" stroke-width="0.9"/>
+  <rect x="29.1" y="10" width="3.4" height="23" rx="1.2" fill="url(#colBack)" stroke="#2C6E80" stroke-width="0.9"/>
+  <line x1="14.2" y1="33.5" x2="20.2" y2="33.5" stroke="#2C6E80" stroke-width="1.3" stroke-linecap="round"/>
+  <line x1="27.8" y1="33.5" x2="33.8" y2="33.5" stroke="#2C6E80" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- 顶部轻量化赤道连接虚弧（极细不喧宾夺主） -->
+  <ellipse cx="24" cy="14" rx="14.5" ry="4.2" fill="none" stroke="#5BC8D8" stroke-width="1.0" stroke-dasharray="2.5 2"/>
+  <!-- 前排 3 根主力赤道支柱 -->
+  <rect x="8.2" y="13" width="4.2" height="24.5" rx="1.4" fill="url(#colGrad)" stroke="#0A3F4F" stroke-width="1.0"/>
+  <rect x="21.9" y="15" width="4.2" height="25.5" rx="1.4" fill="url(#colGrad)" stroke="#0A3F4F" stroke-width="1.0"/>
+  <rect x="35.6" y="13" width="4.2" height="24.5" rx="1.4" fill="url(#colGrad)" stroke="#0A3F4F" stroke-width="1.0"/>
+  <!-- 柱脚底板 -->
+  <rect x="6.5" y="37" width="7.6" height="2.4" rx="0.8" fill="#0B5063"/>
+  <rect x="20.2" y="40" width="7.6" height="2.4" rx="0.8" fill="#0B5063"/>
+  <rect x="33.9" y="37" width="7.6" height="2.4" rx="0.8" fill="#0B5063"/>
+</svg>

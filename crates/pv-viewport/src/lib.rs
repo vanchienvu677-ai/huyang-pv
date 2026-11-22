@@ -415,6 +415,8 @@ pub struct ViewportState {
     pub show_origin_axis: bool,
     /// 是否显示 3D 空间贯穿三轴基准线与起始原点标记（对齐高惠手册第 8 页）
     pub show_world_axes: bool,
+    /// 是否在 3D 视口内显示审图批注气泡（默认关闭以免首屏遮挡主模型）
+    pub show_review_notes: bool,
     /// 管口位号标注样式：`false` 为高惠 V2.1 无框黑体大字，`true` 为胶囊标牌
     pub nozzle_label_pill: bool,
     /// 是否处于两点表面测量模式
@@ -445,6 +447,7 @@ impl Default for ViewportState {
             show_clip_planes: true,
             show_origin_axis: true,
             show_world_axes: true,
+            show_review_notes: false,
             nozzle_label_pill: false,
             measure_mode: false,
             pending_measure_start: None,

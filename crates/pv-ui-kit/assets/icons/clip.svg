@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="clipFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E6F4FD"/>
+      <stop offset="100%" stop-color="#C4E1F8"/>
+    </linearGradient>
+  </defs>
+  <!-- 左侧保留实体（纤细钢蓝线框 + 淡蓝填充） -->
+  <path d="M 24 11 L 9 11 L 9 37 L 24 37 Z" fill="url(#clipFill)" stroke="#2D6EB8" stroke-width="1.7" stroke-linejoin="round"/>
+  <!-- 右侧被剖除虚线轮廓 -->
+  <path d="M 24 11 L 39 11 L 39 37 L 24 37" fill="none" stroke="#7EA6D4" stroke-width="1.5" stroke-dasharray="3.2 2.4" stroke-linejoin="round"/>
+  <!-- 中央纤细红剖切平面线 -->
+  <line x1="24" y1="5.5" x2="24" y2="42.5" stroke="#D23636" stroke-width="2.0" stroke-linecap="round"/>
+</svg>

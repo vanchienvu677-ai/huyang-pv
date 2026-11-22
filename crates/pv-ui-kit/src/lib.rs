@@ -10,10 +10,10 @@ pub mod diagrams;
 pub mod icons;
 pub mod theme;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, Response, Sense, Stroke, Ui, Vec2};
 use icons::CadIcon;
 
-/// 在 Ribbon 分组内渲染一个高惠风格大图标竖排按钮（上 30×30 彩色矢量图标 + 下中文短标）
+/// 在 Ribbon 分组内渲染一个高惠风格大图标竖排按钮（上 30×30 SVG 彩色矢量图标 + 下中文短标）
 pub fn ribbon_large_btn(
     ui: &mut Ui,
     icon: CadIcon,
@@ -21,7 +21,7 @@ pub fn ribbon_large_btn(
     active: bool,
     planned_badge: Option<&str>,
 ) -> Response {
-    // 根据中文短标实际宽度自适应扩展（最小 62px，防止 5~7 字按钮文字裁切或挤压）
+    // 根据中文短标实际宽度自适应扩展（最小 58px，防止 5~7 字按钮文字裁切或挤压）
     let text_w = ui
         .painter()
         .layout_no_wrap(
@@ -31,7 +31,7 @@ pub fn ribbon_large_btn(
         )
         .size()
         .x;
-    let desired = Vec2::new((text_w + 12.0).max(62.0), 56.0);
+    let desired = Vec2::new((text_w + 12.0).max(58.0), 56.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -54,10 +54,10 @@ pub fn ribbon_large_btn(
         let painter = ui.painter();
         painter.rect(rect, CornerRadius::same(4), bg, border, egui::StrokeKind::Inside);
 
-        // 图标区（居中靠上）
+        // 图标区（30×30 SVG 纹理居中靠上）
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() + 20.0),
-            Vec2::splat(28.0),
+            egui::pos2(rect.center().x, rect.top() + 19.0),
+            Vec2::splat(30.0),
         );
         let dim = planned_badge.is_some();
         icons::paint_icon(painter, icon_rect, icon, dim);
@@ -87,7 +87,7 @@ pub fn ribbon_large_btn(
             theme::TEXT_PRIMARY
         };
         painter.text(
-            egui::pos2(rect.center().x, rect.bottom() - 10.0),
+            egui::pos2(rect.center().x, rect.bottom() - 9.0),
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(11.0),
@@ -98,14 +98,14 @@ pub fn ribbon_large_btn(
     response
 }
 
-/// 在视口工具条或快速访问栏渲染紧凑 24×24 图标按钮
+/// 在视口工具条或快速访问栏渲染紧凑 25×25 SVG 图标按钮
 pub fn toolbar_icon_btn(
     ui: &mut Ui,
     icon: CadIcon,
     tooltip: &str,
     active: bool,
 ) -> Response {
-    let desired = Vec2::splat(24.0);
+    let desired = Vec2::splat(25.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -132,67 +132,63 @@ pub fn toolbar_icon_btn(
     response.on_hover_text(tooltip)
 }
 
-/// 标准 GHPV V2.1 Ribbon 分组容器（内容横向排布 + 底部淡灰分组名 + 右侧细竖分割线）
+/// 标准 GHPV V2.1 Ribbon 分组容器（固定高度 74px 顶对齐 + 底部淡灰居中分组名 + 右侧细竖分割线）
 ///
-/// 关键约束：分组必须按**自身内容宽度**收缩，组名严格在按钮行宽度内居中。
-/// 若用 `with_layout(Layout::top_down, Align::Center)` 在整行可用宽度里居中组名，
-/// 组名会被推到 Ribbon 行尾、分组容器被撑成整行宽，后续分组会被挤出
-/// `ScrollArea` 视口且测不到溢出（既看不见也滚不到）——已实测复现并修复。
+/// 使用显式 `top_down` 与 `left_to_right(Center)` 固定高度，避免外层嵌套 `horizontal` 引起
+/// 多个分组之间逐组垂直阶梯下沉。调用方需置于 `Layout::left_to_right(Align::TOP)` 容器内。
 pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        Frame::new()
-            .inner_margin(Margin::symmetric(5, 2))
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    // 1) 先排版按钮区，并取其真实内容宽度（仅覆盖已放置控件的包围盒）
-                    let content_w = ui
-                        .horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            add_contents(ui);
-                            ui.min_rect()
-                        })
-                        .inner
-                        .width();
-                    // 2) 组名按「按钮行宽 ∪ 组名文本宽」居中，保证容器收缩到内容宽度
-                    let title_w = ui
-                        .painter()
-                        .layout_no_wrap(
-                            title.to_string(),
-                            egui::FontId::proportional(10.5),
-                            theme::TEXT_MUTED,
-                        )
-                        .size()
-                        .x;
-                    let (cap_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(content_w.max(title_w), 14.0), Sense::hover());
-                    ui.painter().text(
-                        cap_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        title,
-                        egui::FontId::proportional(10.5),
-                        theme::TEXT_MUTED,
-                    );
-                });
-            });
+    const GROUP_HEIGHT: f32 = 74.0;
+    const BTN_ROW_HEIGHT: f32 = 56.0;
+    const TITLE_HEIGHT: f32 = 18.0;
 
-        // 右侧竖向分组细线
-        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(5.0, 68.0), Sense::hover());
-        let x = sep_rect.center().x;
-        ui.painter().line_segment(
-            [
-                egui::pos2(x, sep_rect.top() + 4.0),
-                egui::pos2(x, sep_rect.bottom() - 4.0),
-            ],
-            Stroke::new(1.0, theme::BORDER_LIGHT),
-        );
-    });
+    let title_font = egui::FontId::proportional(10.5);
+    let title_w = ui
+        .painter()
+        .layout_no_wrap(title.to_string(), title_font.clone(), theme::TEXT_MUTED)
+        .size()
+        .x;
+
+    ui.allocate_ui_with_layout(
+        Vec2::new(0.0, GROUP_HEIGHT),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let btn_row = ui.allocate_ui_with_layout(
+                Vec2::new(0.0, BTN_ROW_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    add_contents(ui);
+                },
+            );
+            let content_w = btn_row.response.rect.width().max(title_w + 10.0);
+            let (cap_rect, _) =
+                ui.allocate_exact_size(Vec2::new(content_w, TITLE_HEIGHT), Sense::hover());
+            ui.painter().text(
+                cap_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                title,
+                title_font,
+                theme::TEXT_MUTED,
+            );
+        },
+    );
+
+    // 右侧细竖向分组线（与分组容器严格等高顶对齐）
+    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(11.0, GROUP_HEIGHT), Sense::hover());
+    let x = sep_rect.center().x;
+    ui.painter().line_segment(
+        [
+            egui::pos2(x, sep_rect.top() + 5.0),
+            egui::pos2(x, sep_rect.bottom() - 5.0),
+        ],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 }
 
-/// 在右侧属性栏渲染一行高惠风格双列 `Property | Value` 只读条目
+/// 在右侧属性栏渲染一行高惠风格双列 `Property | Value` 只读条目（支持长值自动换行防裁切）
 pub fn prop_row(ui: &mut Ui, key: &str, value: &str) {
     ui.label(egui::RichText::new(key).size(12.0).color(theme::TEXT_SECONDARY));
-    ui.label(egui::RichText::new(value).size(12.0).color(theme::TEXT_PRIMARY));
+    ui.add(egui::Label::new(egui::RichText::new(value).size(12.0).color(theme::TEXT_PRIMARY)).wrap());
     ui.end_row();
 }

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="bomCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFDFF"/>
+      <stop offset="100%" stop-color="#E6F1FC"/>
+    </linearGradient>
+    <linearGradient id="bomBadge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#28B463"/>
+      <stop offset="100%" stop-color="#198245"/>
+    </linearGradient>
+  </defs>
+  <!-- 统一钢蓝纤细工程表格卡片 -->
+  <rect x="11" y="7" width="30" height="34" rx="3" fill="url(#bomCard)" stroke="#2D6EB8" stroke-width="1.6"/>
+  <!-- 顶栏表头底色 -->
+  <path d="M 11.8 10 C 11.8 8.6 12.8 7.8 14 7.8 L 38 7.8 C 39.2 7.8 40.2 8.6 40.2 10 L 40.2 14.5 L 11.8 14.5 Z" fill="#D5E8FA"/>
+  <!-- 细表格行列线 -->
+  <line x1="11.8" y1="14.5" x2="40.2" y2="14.5" stroke="#5A8AC2" stroke-width="1.2"/>
+  <line x1="11.8" y1="21.5" x2="40.2" y2="21.5" stroke="#A4C4E6" stroke-width="1.1"/>
+  <line x1="11.8" y1="28.5" x2="40.2" y2="28.5" stroke="#A4C4E6" stroke-width="1.1"/>
+  <line x1="11.8" y1="35" x2="40.2" y2="35" stroke="#A4C4E6" stroke-width="1.1"/>
+  <line x1="25" y1="14.5" x2="25" y2="40.2" stroke="#A4C4E6" stroke-width="1.1"/>
+  <line x1="33" y1="14.5" x2="33" y2="40.2" stroke="#A4C4E6" stroke-width="1.1"/>
+  <!-- 左侧克制翠绿 X 语义角标 -->
+  <rect x="5" y="15" width="16" height="18" rx="3" fill="url(#bomBadge)" stroke="#136535" stroke-width="1.3"/>
+  <line x1="9.5" y1="19.5" x2="16.5" y2="28.5" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round"/>
+  <line x1="16.5" y1="19.5" x2="9.5" y2="28.5" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round"/>
+</svg>

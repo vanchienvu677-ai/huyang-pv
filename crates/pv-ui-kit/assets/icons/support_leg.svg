@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs>
+  <linearGradient id="th" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#0B6B80"/>
+    <stop offset="28%" stop-color="#7EE8F6"/>
+    <stop offset="58%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#095B6F"/>
+  </linearGradient>
+  <linearGradient id="tv" x1="0%" y1="0%" x2="0%" y2="100%">
+    <stop offset="0%" stop-color="#86ECF8"/>
+    <stop offset="45%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#0B6175"/>
+  </linearGradient>
+  <radialGradient id="tr" cx="35%" cy="32%" r="65%">
+    <stop offset="0%" stop-color="#9EF2FC"/>
+    <stop offset="48%" stop-color="#14A2BA"/>
+    <stop offset="100%" stop-color="#0A5C70"/>
+  </radialGradient>
+</defs>
+  <path d="M12 10 H24 V24 L12 21 Z" fill="url(#th)" stroke="#0B4354" stroke-width="1.6" stroke-linejoin="round"/>
+  <polygon points="18,14 25,14 34,37 26,37" fill="url(#th)" stroke="#0B4354" stroke-width="1.7" stroke-linejoin="round"/>
+  <rect x="22" y="36" width="16" height="5" rx="1" fill="#0A5C70" stroke="#0B4354" stroke-width="1.6"/>
+</svg>
