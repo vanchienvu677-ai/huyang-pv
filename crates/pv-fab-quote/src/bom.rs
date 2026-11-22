@@ -13,7 +13,7 @@ use pv_model::{
     AttachmentKind, LegType, LiftingLugKind, MainComponentKind, NodeId, PvDocument,
     SightGlassKind, SphericalHeadKind, TowerInternalKind,
 };
-use pv_standards::{StandardsCatalog, VesselFlangeType};
+use pv_standards::{FlangeStandard, FlangeType, StandardsCatalog, VesselFlangeType};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -783,11 +783,12 @@ impl BomBuilder {
                             projection_mm,
                             wall_thickness_mm,
                             pn_mpa,
+                            flange_spec,
                             ..
                         } => {
                             let grp_tag = Some(att.name.clone());
-                            if *pn_mpa <= 0.0 {
-                                // 无焊法兰套管/裙座检查孔/排气孔：不查 HG/T 20592 法兰标准件，不计螺栓
+                            if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
+                                // 无焊法兰套管/裙座检查孔/排气孔：不查管法兰标准件，不计螺栓
                                 items.push(BomItem {
                                     node_id: att.id,
                                     name: att.name.clone(),
@@ -813,9 +814,40 @@ impl BomBuilder {
                                     extended_bolt_length_mm: None,
                                 });
                             } else {
-                                let pn_bar = (pn_mpa * 10.0).round();
+                                let flg_std = if flange_spec.standard.contains("20623A") {
+                                    FlangeStandard::Hgt20623A_2009
+                                } else if flange_spec.standard.contains("20623B") {
+                                    FlangeStandard::Hgt20623B_2009
+                                } else if flange_spec.standard.contains("20615") {
+                                    FlangeStandard::Hgt20615_2009
+                                } else {
+                                    FlangeStandard::Hgt20592_2009
+                                };
+                                let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
+                                    "SO" => FlangeType::SlipOn,
+                                    "PL" => FlangeType::PlateWeld,
+                                    "BL" => FlangeType::Blind,
+                                    "IF" => FlangeType::Integral,
+                                    "SW" => FlangeType::SocketWeld,
+                                    "TH" => FlangeType::Threaded,
+                                    "LFSE" => FlangeType::LooseRingWelded,
+                                    "PJ/SE" => FlangeType::LooseRingFlat,
+                                    "LWN" => FlangeType::LongWeldNeck,
+                                    _ => FlangeType::WeldNeck,
+                                };
+                                let query_p = if flange_spec.is_class_series() {
+                                    f64::from(flange_spec.class_rating.unwrap_or(150))
+                                } else {
+                                    (pn_mpa * 10.0).round()
+                                };
+                                let p_disp = flange_spec.pressure_display(*pn_mpa);
+                                let flg_spec_line = format!(
+                                    "DN{dn_mm:.0} {p_disp} {} {}",
+                                    flange_spec.flange_type, flange_spec.facing
+                                );
                                 let (flange_wt, src, n_bolts, ext_len) = if let Some(frec) =
-                                    StandardsCatalog::find_flange_20592_wn(pn_bar, *dn_mm)
+                                    StandardsCatalog::find_flange(flg_std, flg_type, query_p, *dn_mm)
+                                        .or_else(|| StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), *dn_mm))
                                 {
                                     let n_b = frec.bolt_count;
                                     total_bolts = total_bolts.saturating_add(n_b);
@@ -832,8 +864,12 @@ impl BomBuilder {
                                             m,
                                             WeightSource::StandardTable {
                                                 standard: format!(
-                                                    "HG/T 20592-2009 《钢制管法兰（PN系列）》 WN {} DN{:.0}",
-                                                    frec.pressure_str, frec.dn_mm
+                                                    "{} {} {} {} DN{:.0}",
+                                                    flange_spec.full_standard_citation(),
+                                                    flange_spec.flange_type,
+                                                    frec.pressure_str,
+                                                    flange_spec.facing,
+                                                    frec.dn_mm
                                                 ),
                                             },
                                             Some(n_b),
@@ -889,8 +925,8 @@ impl BomBuilder {
                                         category: BomCategory::StandardFlange,
                                         material: att_cls.normalized_grade,
                                         material_group: att_cls.group,
-                                        spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
-                                        cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购标准件"),
+                                        spec: flg_spec_line.clone(),
+                                        cutting_size: format!("{flg_spec_line} 外购标准件"),
                                         quantity: 1,
                                         spare_quantity: 0,
                                         unit_weight_kg: flange_wt,
@@ -913,7 +949,7 @@ impl BomBuilder {
                                         material: att_cls.normalized_grade,
                                         material_group: att_cls.group,
                                         spec: att.kind.spec_description(),
-                                        cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} L={projection_mm:.0}"),
+                                        cutting_size: format!("{flg_spec_line} L={projection_mm:.0}"),
                                         quantity: 1,
                                         spare_quantity: 0,
                                         unit_weight_kg: flange_wt,

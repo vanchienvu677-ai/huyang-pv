@@ -19,10 +19,15 @@ use pv_engine::{
 use pv_geom::formulas;
 use pv_model::{
     Attachment, AttachmentKind, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
-    MainComponent, MainComponentKind, NodeId, Orientation, PartVisual, SafetyReliefKind,
-    SightGlassKind, SphericalHeadKind, TowerInternalKind, spherical_head_dome_height_mm,
+    MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec, Orientation, PartVisual,
+    SafetyReliefKind, SightGlassKind, SphericalHeadKind, TowerInternalKind,
+    spherical_head_dome_height_mm,
 };
-use pv_standards::{StandardsCatalog, VesselFlangeType};
+use pv_standards::{
+    BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
+    LIFTING_LUG_STANDARDS, SIGHT_GLASS_STANDARDS, StandardsCatalog, VesselFlangeType,
+    find_manhole_handhole, find_reinforcing_pad,
+};
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::BackgroundConfig;
 
@@ -70,11 +75,12 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         length_mm: f64,
     },
-    /// 设备法兰对话框（支持配对法兰与螺柱总长/一侧露头自动算长，对齐高惠 4.3 节）
+    /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 配对法兰与螺柱自动算长）
     EquipmentFlange {
         edit_id: Option<NodeId>,
         name: String,
         material: String,
+        flange_type: VesselFlangeType,
         di_mm: f64,
         do_mm: f64,
         height_mm: f64,
@@ -302,7 +308,7 @@ pub enum ActiveDialog {
         pn_mpa: f64,
         has_siphon_or_elbow: bool,
     },
-    /// 工艺接管 / 人孔对话框（支持新建挂载与二次编辑）
+    /// 工艺接管 / 人孔对话框（HG/T 20592 / 20615 / 20623 管法兰与人孔/补强圈标准联动）
     Nozzle {
         edit_id: Option<NodeId>,
         name: String,
@@ -315,6 +321,10 @@ pub enum ActiveDialog {
         has_repad: bool,
         pn_mpa: f64,
         is_manhole: bool,
+        flange_standard: FlangeStandard,
+        flange_type: FlangeType,
+        class_rating: u32,
+        facing: String,
     },
     /// 卧式鞍座对话框（支持新建挂载与二次编辑）
     Saddle {
@@ -533,4 +543,232 @@ pub(super) fn resolve_target_main_id(app: &PvStudioApp) -> Option<NodeId> {
                     .map(|m| m.id)
             })
     })
+}
+
+/// 根据 NB/T 47021~47023 螺栓孔直径 L (mm) 反推标准螺柱规格 M (mm)
+pub(super) fn vessel_flange_bolt_dia_from_hole(hole_dia_mm: f64) -> f64 {
+    match hole_dia_mm.round() as u32 {
+        0..=15 => 12.0,
+        16..=19 => 16.0,
+        20..=23 => 20.0,
+        24..=27 => 24.0,
+        28..=31 => 27.0,
+        32..=34 => 30.0,
+        35..=37 => 33.0,
+        38..=40 => 36.0,
+        41..=43 => 39.0,
+        44..=46 => 42.0,
+        47..=50 => 45.0,
+        51..=54 => 48.0,
+        55..=59 => 52.0,
+        60..=64 => 56.0,
+        65..=68 => 60.0,
+        _ => 64.0,
+    }
+}
+
+/// 二次编辑设备法兰时，根据现有 Do/H/PN/Di 自动推断最接近的 NB/T 47021~47023 型式
+pub(super) fn infer_vessel_flange_type(
+    pn_mpa: f64,
+    di_mm: f64,
+    do_mm: f64,
+    height_mm: f64,
+) -> VesselFlangeType {
+    let pn_bar = (pn_mpa * 10.0).round() as u32;
+    let dn_u32 = di_mm.round() as u32;
+    let mut best = (VesselFlangeType::LongWeldNeck, f64::INFINITY);
+    for ft in [
+        VesselFlangeType::LongWeldNeck,
+        VesselFlangeType::TypeBFlatWeld,
+        VesselFlangeType::TypeAFlatWeld,
+    ] {
+        if let Some(vf) = StandardsCatalog::find_vessel_flange(ft, pn_bar, dn_u32) {
+            let err = (vf.flange_od - do_mm).abs() + (vf.total_height_h - height_mm).abs();
+            if err < best.1 {
+                best = (ft, err);
+            }
+        }
+    }
+    best.0
+}
+
+pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
+    match ft {
+        VesselFlangeType::TypeAFlatWeld => "NB/T 47021 甲型平焊 (A)",
+        VesselFlangeType::TypeBFlatWeld => "NB/T 47022 乙型平焊 (B)",
+        VesselFlangeType::LongWeldNeck => "NB/T 47023 长颈对焊 (WN)",
+    }
+}
+
+pub(super) fn flange_standard_label(std: FlangeStandard) -> &'static str {
+    match std {
+        FlangeStandard::Hgt20592_2009 => "HG/T 20592-2009 (PN)",
+        FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009 (Class)",
+        FlangeStandard::Hgt20623A_2009 => "HG/T 20623A (大口径A)",
+        FlangeStandard::Hgt20623B_2009 => "HG/T 20623B (大口径B)",
+    }
+}
+
+pub(super) fn flange_type_label(ft: FlangeType) -> &'static str {
+    match ft {
+        FlangeType::WeldNeck => "WN 带颈对焊",
+        FlangeType::SlipOn => "SO 带颈平焊",
+        FlangeType::PlateWeld => "PL 板式平焊",
+        FlangeType::Blind => "BL 法兰盖",
+        FlangeType::Integral => "IF 整体法兰",
+        FlangeType::SocketWeld => "SW 承插焊",
+        FlangeType::Threaded => "Th 螺纹法兰",
+        FlangeType::LooseRingWelded => "LFSE 对焊环松套",
+        FlangeType::LooseRingFlat => "PJ/SE 平焊环松套",
+        FlangeType::LongWeldNeck => "LWN 长高颈",
+    }
+}
+
+pub(super) fn flange_types_for_standard(std: FlangeStandard) -> &'static [FlangeType] {
+    match std {
+        FlangeStandard::Hgt20592_2009 => &[
+            FlangeType::WeldNeck,
+            FlangeType::SlipOn,
+            FlangeType::PlateWeld,
+            FlangeType::Blind,
+            FlangeType::Integral,
+        ],
+        FlangeStandard::Hgt20615_2009 => &[
+            FlangeType::WeldNeck,
+            FlangeType::SlipOn,
+            FlangeType::LongWeldNeck,
+            FlangeType::Blind,
+            FlangeType::SocketWeld,
+            FlangeType::Threaded,
+        ],
+        FlangeStandard::Hgt20623A_2009 | FlangeStandard::Hgt20623B_2009 => &[
+            FlangeType::WeldNeck,
+            FlangeType::Blind,
+        ],
+    }
+}
+
+pub(super) fn flange_facing_label(code: &str) -> &'static str {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "RF" => "RF 突面",
+        "FM" => "FM 凹面",
+        "M" => "M 凸面",
+        "MFM" => "MFM 凹凸面",
+        "TG" => "TG 榫槽面",
+        "RJ" => "RJ 环连接面",
+        "FF" => "FF 全平面",
+        _ => "RF 突面",
+    }
+}
+
+pub(super) fn class_to_pn_mpa(class: u32) -> f64 {
+    match class {
+        150 => 2.0,
+        300 => 5.0,
+        600 => 11.0,
+        900 => 15.0,
+        1500 => 26.0,
+        2500 => 42.0,
+        _ => 2.0,
+    }
+}
+
+pub(super) fn pn_mpa_to_nearest_class(pn_mpa: f64) -> u32 {
+    if pn_mpa <= 3.0 {
+        150
+    } else if pn_mpa <= 7.5 {
+        300
+    } else if pn_mpa <= 13.0 {
+        600
+    } else if pn_mpa <= 20.0 {
+        900
+    } else {
+        1500
+    }
+}
+
+pub(super) fn recommended_nozzle_wall_mm(dn_mm: f64) -> f64 {
+    if dn_mm <= 40.0 {
+        4.0
+    } else if dn_mm <= 80.0 {
+        5.0
+    } else if dn_mm <= 150.0 {
+        6.0
+    } else if dn_mm <= 250.0 {
+        8.0
+    } else if dn_mm <= 400.0 {
+        10.0
+    } else {
+        12.0
+    }
+}
+
+pub(super) fn flange_standard_code(std: FlangeStandard) -> &'static str {
+    match std {
+        FlangeStandard::Hgt20592_2009 => "HG/T 20592-2009",
+        FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009",
+        FlangeStandard::Hgt20623A_2009 => "HG/T 20623A-2009",
+        FlangeStandard::Hgt20623B_2009 => "HG/T 20623B-2009",
+    }
+}
+
+pub(super) fn flange_standard_from_code(code: &str) -> FlangeStandard {
+    if code.contains("20623A") {
+        FlangeStandard::Hgt20623A_2009
+    } else if code.contains("20623B") {
+        FlangeStandard::Hgt20623B_2009
+    } else if code.contains("20615") {
+        FlangeStandard::Hgt20615_2009
+    } else {
+        FlangeStandard::Hgt20592_2009
+    }
+}
+
+pub(super) fn flange_type_code(ft: FlangeType) -> &'static str {
+    match ft {
+        FlangeType::WeldNeck => "WN",
+        FlangeType::SlipOn => "SO",
+        FlangeType::PlateWeld => "PL",
+        FlangeType::Blind => "BL",
+        FlangeType::Integral => "IF",
+        FlangeType::SocketWeld => "SW",
+        FlangeType::Threaded => "Th",
+        FlangeType::LooseRingWelded => "LFSE",
+        FlangeType::LooseRingFlat => "PJ/SE",
+        FlangeType::LongWeldNeck => "LWN",
+    }
+}
+
+pub(super) fn flange_type_from_code(code: &str) -> FlangeType {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "SO" => FlangeType::SlipOn,
+        "PL" => FlangeType::PlateWeld,
+        "BL" => FlangeType::Blind,
+        "IF" => FlangeType::Integral,
+        "SW" => FlangeType::SocketWeld,
+        "TH" => FlangeType::Threaded,
+        "LFSE" => FlangeType::LooseRingWelded,
+        "PJ/SE" => FlangeType::LooseRingFlat,
+        "LWN" => FlangeType::LongWeldNeck,
+        _ => FlangeType::WeldNeck,
+    }
+}
+
+pub(super) fn flange_spec_from_dialog(
+    std: FlangeStandard,
+    ft: FlangeType,
+    class_rating: u32,
+    facing: &str,
+) -> NozzleFlangeSpec {
+    let is_class = !matches!(std, FlangeStandard::Hgt20592_2009);
+    NozzleFlangeSpec {
+        standard: flange_standard_code(std).to_string(),
+        flange_type: flange_type_code(ft).to_string(),
+        facing: if facing.trim().is_empty() {
+            "RF".to_string()
+        } else {
+            facing.trim().to_string()
+        },
+        class_rating: is_class.then_some(class_rating),
+    }
 }

@@ -1067,6 +1067,105 @@ impl MainComponentKind {
     }
 }
 
+const fn default_flange_standard_str() -> &'static str {
+    "HG/T 20592-2009"
+}
+
+fn default_flange_standard() -> String {
+    default_flange_standard_str().to_string()
+}
+
+fn default_flange_type() -> String {
+    "WN".to_string()
+}
+
+fn default_flange_facing() -> String {
+    "RF".to_string()
+}
+
+/// 工艺接管配对管法兰选型规格（HG/T 20592 / 20615 / 20623，持久化至 .pvdoc 并驱动 2D 管口表与 BOM）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NozzleFlangeSpec {
+    /// 管法兰标准代号（如 `HG/T 20592-2009` / `HG/T 20615-2009` / `HG/T 20623A-2009` / `HG/T 20623B-2009`）
+    #[serde(default = "default_flange_standard")]
+    pub standard: String,
+    /// 法兰结构型式代号（如 `WN` / `SO` / `PL` / `BL` / `IF` / `SW` / `Th` / `LWN`）
+    #[serde(default = "default_flange_type")]
+    pub flange_type: String,
+    /// 密封面代号（如 `RF` / `MFM` / `TG` / `RJ` / `FF`）
+    #[serde(default = "default_flange_facing")]
+    pub facing: String,
+    /// Class 美标压力等级（HG/T 20615 / 20623 时有效，如 `Some(150)` / `Some(300)`；PN 系列为 `None`）
+    #[serde(default)]
+    pub class_rating: Option<u32>,
+}
+
+impl Default for NozzleFlangeSpec {
+    fn default() -> Self {
+        Self {
+            standard: default_flange_standard(),
+            flange_type: default_flange_type(),
+            facing: default_flange_facing(),
+            class_rating: None,
+        }
+    }
+}
+
+impl NozzleFlangeSpec {
+    /// 是否为 Class 美标系列管法兰（HG/T 20615 / 20623）
+    #[must_use]
+    pub fn is_class_series(&self) -> bool {
+        self.standard.contains("20615") || self.standard.contains("20623")
+    }
+
+    /// 2D 管口表用精简标准 + 型式标签（如 `HG/T20592 WN` / `HG/T20615 WN`）
+    #[must_use]
+    pub fn short_standard_label(&self) -> String {
+        let short_std = if self.standard.contains("20623A") {
+            "HG/T20623A"
+        } else if self.standard.contains("20623B") {
+            "HG/T20623B"
+        } else if self.standard.contains("20615") {
+            "HG/T20615"
+        } else {
+            "HG/T20592"
+        };
+        let ft = if self.flange_type.trim().is_empty() {
+            "WN"
+        } else {
+            self.flange_type.trim()
+        };
+        format!("{short_std} {ft}")
+    }
+
+    /// 技术要求 / BOM 用完整国家/行业标准引用（含年号与标准全称）
+    #[must_use]
+    pub fn full_standard_citation(&self) -> &'static str {
+        if self.standard.contains("20623") {
+            "HG/T 20623-2009 《大直径钢制管法兰（Class系列）》"
+        } else if self.standard.contains("20615") {
+            "HG/T 20615-2009 《钢制管法兰（Class系列）》"
+        } else {
+            "HG/T 20592-2009 《钢制管法兰（PN系列）》"
+        }
+    }
+
+    /// 压力等级展示文本（Class 系列显示 `CL150`，PN 系列显示 `1.6`）
+    #[must_use]
+    pub fn pressure_display(&self, pn_mpa: f64) -> String {
+        if self.is_class_series()
+            && let Some(cl) = self.class_rating
+        {
+            return format!("CL{cl}");
+        }
+        if pn_mpa > 0.0 {
+            format!("{pn_mpa:.1}")
+        } else {
+            "常压".to_string()
+        }
+    }
+}
+
 /// 附属件类型（寄生于父主构件上，父动子随）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum AttachmentKind {
@@ -1088,6 +1187,9 @@ pub enum AttachmentKind {
         pn_mpa: f64,
         /// 是否为人孔
         is_manhole: bool,
+        /// 管法兰选型规格（标准/型式/密封面/Class等级，旧版 .pvdoc 自动回退 HG/T 20592-2009 WN RF）
+        #[serde(default)]
+        flange_spec: NozzleFlangeSpec,
     },
     /// 卧式容器鞍座（双腹板/底板/筋板/垫板）
     Saddle {
@@ -1795,12 +1897,22 @@ impl AttachmentKind {
                 dn_mm,
                 pn_mpa,
                 angle_deg,
+                flange_spec,
                 ..
             } => {
-                if *pn_mpa <= 0.0 {
+                if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
                     format!("DN{dn_mm:.0} 无焊法兰 @{angle_deg:.0}°")
+                } else if flange_spec.is_class_series() {
+                    let cl = flange_spec.class_rating.unwrap_or(150);
+                    format!(
+                        "DN{dn_mm:.0} CL{cl} {} {} @{angle_deg:.0}°",
+                        flange_spec.flange_type, flange_spec.facing
+                    )
                 } else {
-                    format!("DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                    format!(
+                        "DN{dn_mm:.0} PN{pn_mpa:.1} {} {} @{angle_deg:.0}°",
+                        flange_spec.flange_type, flange_spec.facing
+                    )
                 }
             }
             Self::Saddle {

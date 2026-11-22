@@ -856,8 +856,8 @@ struct NozzleTableRow {
     tag: String,
     dn_mm: f64,
     pn_str: String,
-    conn_std: &'static str,
-    face: &'static str,
+    conn_std: String,
+    face: String,
     purpose: String,
     proj_mm: f64,
     angle_deg: f64,
@@ -878,36 +878,41 @@ fn draw_nozzle_table(
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             for att in &mc.attachments {
-                match att.kind {
+                match &att.kind {
                     AttachmentKind::Nozzle {
                         dn_mm,
                         pn_mpa,
                         projection_mm,
                         angle_deg,
                         is_manhole,
+                        flange_spec,
                         ..
                     } => {
-                        let (pn_str, conn_std, face) = if is_manhole {
+                        let (pn_str, conn_std, face) = if *is_manhole {
                             (
-                                if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
-                                "HG/T21515",
-                                "RF",
+                                flange_spec.pressure_display(*pn_mpa),
+                                "HG/T21515".to_string(),
+                                flange_spec.facing.clone(),
                             )
-                        } else if pn_mpa > 0.0 {
-                            (format!("{pn_mpa:.1}"), "HG/T20592 WN", "RF")
+                        } else if *pn_mpa > 0.0 || flange_spec.is_class_series() {
+                            (
+                                flange_spec.pressure_display(*pn_mpa),
+                                flange_spec.short_standard_label(),
+                                flange_spec.facing.clone(),
+                            )
                         } else {
-                            ("常压".to_string(), "无焊法兰", "-")
+                            ("常压".to_string(), "无焊法兰".to_string(), "-".to_string())
                         };
-                        let purpose = if is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
+                        let purpose = if *is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
+                            dn_mm: *dn_mm,
                             pn_str,
                             conn_std,
                             face,
                             purpose,
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     AttachmentKind::Handhole {
@@ -919,13 +924,13 @@ fn draw_nozzle_table(
                     } => {
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
-                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
-                            conn_std: "HG/T21528",
-                            face: "RF",
+                            dn_mm: *dn_mm,
+                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
+                            conn_std: "HG/T21528".to_string(),
+                            face: "RF".to_string(),
                             purpose: "手孔".to_string(),
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     AttachmentKind::LevelGauge {
@@ -937,13 +942,13 @@ fn draw_nozzle_table(
                     } => {
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
-                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
-                            conn_std: "HG/T20592",
-                            face: "RF",
+                            dn_mm: *dn_mm,
+                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            conn_std: "HG/T20592".to_string(),
+                            face: "RF".to_string(),
                             purpose: "液位计口".to_string(),
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     AttachmentKind::DrainAndVentSet {
@@ -955,13 +960,13 @@ fn draw_nozzle_table(
                     } => {
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
-                            pn_str: if pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
-                            conn_std: "HG/T20592 WN",
-                            face: "RF",
+                            dn_mm: *dn_mm,
+                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            conn_std: "HG/T20592 WN".to_string(),
+                            face: "RF".to_string(),
                             purpose: "排净/放空".to_string(),
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     AttachmentKind::SafetyReliefDevice {
@@ -973,17 +978,17 @@ fn draw_nozzle_table(
                     } => {
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
-                            pn_str: if set_pressure_mpa > 0.0 {
+                            dn_mm: *dn_mm,
+                            pn_str: if *set_pressure_mpa > 0.0 {
                                 format!("{set_pressure_mpa:.1}")
                             } else {
                                 "1.6".to_string()
                             },
-                            conn_std: "HG/T20592 WN",
-                            face: "RF",
+                            conn_std: "HG/T20592 WN".to_string(),
+                            face: "RF".to_string(),
                             purpose: "安全阀口".to_string(),
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     AttachmentKind::BreatherAndArrestor {
@@ -994,13 +999,13 @@ fn draw_nozzle_table(
                     } => {
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
-                            dn_mm,
+                            dn_mm: *dn_mm,
                             pn_str: "常压".to_string(),
-                            conn_std: "SY/T0511",
-                            face: "FF",
+                            conn_std: "SY/T0511".to_string(),
+                            face: "FF".to_string(),
                             purpose: "呼吸阀/阻火".to_string(),
-                            proj_mm: projection_mm,
-                            angle_deg,
+                            proj_mm: *projection_mm,
+                            angle_deg: *angle_deg,
                         });
                     }
                     _ => {}
@@ -1146,8 +1151,12 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
 
             for att in &mc.attachments {
                 match &att.kind {
-                    AttachmentKind::Nozzle { .. } => {
-                        push_unique("HG/T 20592-2009 《钢制管法兰（PN系列）》");
+                    AttachmentKind::Nozzle {
+                        pn_mpa,
+                        flange_spec,
+                        ..
+                    } if *pn_mpa > 0.0 || flange_spec.is_class_series() => {
+                        push_unique(flange_spec.full_standard_citation());
                     }
                     AttachmentKind::Saddle { .. } => {
                         push_unique("NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》");

@@ -1245,6 +1245,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 has_repad,
                 pn_mpa,
                 is_manhole,
+                flange_spec: Default::default(),
             }
         }
         // 3050: 鞍式支座 (Saddle)
@@ -1563,6 +1564,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             has_repad: false,
             pn_mpa: 2.5,
             is_manhole: false,
+            flange_spec: Default::default(),
         },
     };
 

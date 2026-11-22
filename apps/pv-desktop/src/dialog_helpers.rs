@@ -12,7 +12,9 @@ use pv_engine::EngineCommand;
 use pv_model::{
     AttachmentKind, MainComponentKind, NodeId, PartVisual, is_skirt_nested_bottom_head,
 };
-use pv_standards::StandardsCatalog;
+use pv_standards::{
+    EAR_LUG_SUPPORT_STANDARDS, GASKET_STANDARDS, StandardsCatalog, find_gasket_standard,
+};
 use pv_ui_kit::{diagrams, theme};
 
 /// 弹窗底部操作结果
@@ -515,11 +517,13 @@ pub fn show_gasket_dialog(
     radial_expand_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
     let mut action = DialogAction::None;
-    egui::Window::new("法兰垫片 — NB/T 47024~47026-2012（含径向扩大）")
+    egui::Window::new("法兰垫片 — HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）")
         .open(keep_open)
         .resizable(false)
-        .fixed_size([540.0, 290.0])
+        .fixed_size([600.0, 365.0])
         .show(ctx, |ui| {
+            let is_spiral = material.contains("缠绕");
+            let std_gasket = find_gasket_standard(inner_diameter_mm.round() as u32, is_spiral);
             let area_m2 = std::f64::consts::FRAC_PI_4
                 * ((*outer_diameter_mm / 1000.0).powi(2) - (*inner_diameter_mm / 1000.0).powi(2))
                     .max(0.0);
@@ -531,6 +535,39 @@ pub fn show_gasket_dialog(
                     .show(ui, |ui| {
                         ui.label("名称:");
                         ui.text_edit_singleline(name);
+                        ui.end_row();
+                        ui.label("标准垫片快选:");
+                        egui::ComboBox::from_id_salt("gasket_std_picker")
+                            .selected_text(
+                                std_gasket
+                                    .map(|g| format!("{} DN{} (PN{})", g.standard, g.dn_mm, g.pn_bar))
+                                    .unwrap_or_else(|| "选择标准垫片规格".to_string()),
+                            )
+                            .width(215.0)
+                            .show_ui(ui, |ui| {
+                                for g in GASKET_STANDARDS {
+                                    let lbl = format!(
+                                        "{} DN{} PN{} — {} ({:.0}/{:.0}×{:.1})",
+                                        g.standard,
+                                        g.dn_mm,
+                                        g.pn_bar,
+                                        if g.is_spiral_wound { "缠绕垫" } else { "非金属平垫" },
+                                        g.inner_dia_mm,
+                                        g.outer_ring_od_mm,
+                                        g.thickness_mm,
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = g.inner_dia_mm;
+                                        *outer_diameter_mm = g.outer_ring_od_mm;
+                                        *thickness_mm = g.thickness_mm;
+                                        *material = if g.is_spiral_wound {
+                                            "金属缠绕垫".to_string()
+                                        } else {
+                                            "柔性石墨复合垫".to_string()
+                                        };
+                                    }
+                                }
+                            });
                         ui.end_row();
                         ui.label("垫片材质:");
                         ui.horizontal(|ui| {
@@ -546,10 +583,10 @@ pub fn show_gasket_dialog(
                         });
                         ui.end_row();
                         ui.label("内径 Di (mm):");
-                        ui.add(egui::DragValue::new(inner_diameter_mm).range(50.0..=8000.0).speed(5.0));
+                        ui.add(egui::DragValue::new(inner_diameter_mm).range(20.0..=8000.0).speed(5.0));
                         ui.end_row();
                         ui.label("外径 Do (mm):");
-                        ui.add(egui::DragValue::new(outer_diameter_mm).range(60.0..=8500.0).speed(5.0));
+                        ui.add(egui::DragValue::new(outer_diameter_mm).range(40.0..=8500.0).speed(5.0));
                         ui.end_row();
                         ui.label("厚度 δ (mm):");
                         ui.add(egui::DragValue::new(thickness_mm).range(1.5..=25.0).speed(0.5));
@@ -558,14 +595,14 @@ pub fn show_gasket_dialog(
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0));
                             if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径）").clicked() {
-                                *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(50.0);
+                                *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(20.0);
                                 *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
                                 *radial_expand_mm = 0.0;
                             }
                         });
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 165.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 185.0), egui::Sense::hover());
                 let lines = vec![
                     format!("材质: {material}"),
                     format!("内径 Di = {inner_diameter_mm:.0} mm"),
@@ -575,6 +612,31 @@ pub fn show_gasket_dialog(
                 ];
                 diagrams::draw_generic_part_diagram(ui.painter(), rect, "密封垫片参数", &lines);
             });
+            if let Some(g) = std_gasket {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "✓ 推荐 {} {}: DN{} PN{} d1={:.0} d2={:.0} d4={:.0} δ={:.1} ({:.2}kg)",
+                            g.standard,
+                            g.gasket_type,
+                            g.dn_mm,
+                            g.pn_bar,
+                            g.inner_dia_mm,
+                            g.sealing_od_mm,
+                            g.outer_ring_od_mm,
+                            g.thickness_mm,
+                            g.mass_kg,
+                        ))
+                        .size(10.8)
+                        .color(theme::WORKSHOP_GREEN),
+                    );
+                    if ui.small_button("按标准同步").clicked() {
+                        *inner_diameter_mm = g.inner_dia_mm;
+                        *outer_diameter_mm = g.outer_ring_od_mm;
+                        *thickness_mm = g.thickness_mm;
+                    }
+                });
+            }
             ui.label(
                 RichText::new(format!(
                     "密封环面积: {area_m2:.4} m² | 单边宽度: {width_mm:.1} mm"
@@ -821,16 +883,46 @@ pub fn show_support_lug_dialog(
     egui::Window::new("立式耳式支座 — NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》")
         .open(keep_open)
         .resizable(false)
-        .fixed_size([565.0, 320.0])
+        .fixed_size([605.0, 365.0])
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let std_ear = StandardsCatalog::find_ear_lug_support(40.0);
+            let selected_ear = EAR_LUG_SUPPORT_STANDARDS
+                .iter()
+                .find(|r| name.contains(r.model_code))
+                .or_else(|| StandardsCatalog::find_ear_lug_support(40.0));
             ui.horizontal(|ui| {
                 Grid::new("lug_form")
                     .num_columns(2)
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
+                        ui.label("标准型号选型:");
+                        egui::ComboBox::from_id_salt("ear_lug_std_cb")
+                            .selected_text(
+                                selected_ear
+                                    .map(|e| format!("{} ({:.0}kN / {})", e.model_code, e.max_load_kn, e.anchor_bolt))
+                                    .unwrap_or_else(|| "选择 NB/T 47065.3 型号".to_string()),
+                            )
+                            .width(205.0)
+                            .show_ui(ui, |ui| {
+                                for e in EAR_LUG_SUPPORT_STANDARDS {
+                                    let is_cur = selected_ear.is_some_and(|s| s.model_code == e.model_code);
+                                    let lbl = format!(
+                                        "{} — 许用 {:.0}kN | {:.0}×{:.0} H={:.0} {} ({:.1}kg)",
+                                        e.model_code,
+                                        e.max_load_kn,
+                                        e.base_width_mm,
+                                        e.base_length_mm,
+                                        e.height_mm,
+                                        e.anchor_bolt,
+                                        e.unit_weight_kg,
+                                    );
+                                    if ui.selectable_label(is_cur, lbl).clicked() {
+                                        *name = format!("耳式支座 {}", e.model_code);
+                                    }
+                                }
+                            });
+                        ui.end_row();
                         ui.label("名称:");
                         ui.text_edit_singleline(name);
                         ui.end_row();
@@ -857,27 +949,34 @@ pub fn show_support_lug_dialog(
                         ui.checkbox(slotted_hole, "采用长圆孔（防热膨胀卡死）");
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 168.0), egui::Sense::hover());
-                let lines = vec![
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
+                let mut lines = vec![
                     format!("数量: ×{count} 均布"),
                     format!("起始角: {start_angle_deg:.0}°"),
                     format!("轴向安装: {axial_offset_mm:.0} mm"),
                     format!("孔型: {}", if *slotted_hole { "长圆孔" } else { "标准圆孔" }),
                 ];
+                if let Some(ear) = selected_ear {
+                    lines.push(format!("型号: {} ({:.0}kN)", ear.model_code, ear.max_load_kn));
+                }
                 diagrams::draw_generic_part_diagram(ui.painter(), rect, "NB/T 47065.3 耳座", &lines);
             });
-            if let Some(ear) = std_ear {
+            if let Some(ear) = selected_ear {
+                let total_kg = ear.unit_weight_kg * f64::from(*count);
+                let total_kn = ear.max_load_kn * f64::from(*count);
                 ui.label(
                     RichText::new(format!(
-                        "{} 典型型号 {}：许用 {:.0}kN | 底板 {:.0}×{:.0} | 高 {:.0} | 螺栓 {} | 单重 {:.1}kg",
+                        "✓ {} {}：单耳 {:.0}kN（总许用 {:.0}kN）| 底板 {:.0}×{:.0} | 高 {:.0} | 螺栓 {} | 单重 {:.1}kg（总重 {:.1}kg）",
                         ear.full_standard(),
                         ear.model_code,
                         ear.max_load_kn,
+                        total_kn,
                         ear.base_width_mm,
                         ear.base_length_mm,
                         ear.height_mm,
                         ear.anchor_bolt,
-                        ear.unit_weight_kg
+                        ear.unit_weight_kg,
+                        total_kg,
                     ))
                     .size(10.8)
                     .color(theme::ACCENT_DARK),

@@ -597,25 +597,27 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             has_repad,
                             pn_mpa,
                             is_manhole,
-                        } = att.kind
+                            flange_spec,
+                        } = &att.kind
                     {
                         let rec = parse_recommended_projection_mm(&issue.message).unwrap_or_else(|| {
                             let parent_r_out = find_parent_outer_radius(&tab.doc, nid).unwrap_or(500.0);
-                            parent_r_out + pv_engine::recommend_nozzle_projection_mm(dn_mm, pn_mpa, 0.0)
+                            parent_r_out + pv_engine::recommend_nozzle_projection_mm(*dn_mm, *pn_mpa, 0.0)
                         });
                         Some((
                             nid,
                             att.name.clone(),
                             att.material.clone(),
                             AttachmentKind::Nozzle {
-                                dn_mm,
-                                projection_mm: rec.max(projection_mm),
-                                wall_thickness_mm,
-                                axial_offset_mm,
-                                angle_deg,
-                                has_repad,
-                                pn_mpa,
-                                is_manhole,
+                                dn_mm: *dn_mm,
+                                projection_mm: rec.max(*projection_mm),
+                                wall_thickness_mm: *wall_thickness_mm,
+                                axial_offset_mm: *axial_offset_mm,
+                                angle_deg: *angle_deg,
+                                has_repad: *has_repad,
+                                pn_mpa: *pn_mpa,
+                                is_manhole: *is_manhole,
+                                flange_spec: flange_spec.clone(),
                             },
                         ))
                     } else {

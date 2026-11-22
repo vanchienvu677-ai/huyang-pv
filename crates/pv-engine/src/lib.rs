@@ -2873,6 +2873,7 @@ impl PvEngine {
                                     has_repad: nz.has_repad,
                                     pn_mpa: nz.pn_mpa,
                                     is_manhole: nz.is_manhole,
+                                    flange_spec: Default::default(),
                                 },
                                 visual: PartVisual::rgb(r, g, b),
                                 mfg: MfgStatus::default(),

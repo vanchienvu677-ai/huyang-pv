@@ -1188,6 +1188,7 @@ mod tests {
                             has_repad: false,
                             pn_mpa: 1.6,
                             is_manhole: false,
+                            flange_spec: Default::default(),
                         },
                         visual: PartVisual::default(),
                         mfg: MfgStatus::default(),

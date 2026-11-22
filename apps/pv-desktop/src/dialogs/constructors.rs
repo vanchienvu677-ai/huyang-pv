@@ -66,22 +66,43 @@ impl ActiveDialog {
         }
     }
 
-    /// 新建设备法兰弹窗（默认支持配对法兰与螺柱自动算长）
+    /// 新建设备法兰弹窗（默认按 NB/T 47023 长颈对焊法兰查表初始化，支持配对法兰与螺柱自动算长）
     #[must_use]
     pub fn new_flange(di_mm: f64) -> Self {
+        let pn_mpa = 1.6_f64;
+        let pn_bar = (pn_mpa * 10.0).round() as u32;
+        let dn_u32 = di_mm.round() as u32;
+        let (flange_type, do_mm, height_mm, bolt_count, bolt_dia_mm) = StandardsCatalog::find_vessel_flange(
+            VesselFlangeType::LongWeldNeck,
+            pn_bar,
+            dn_u32,
+        )
+        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_bar, dn_u32))
+        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_bar, dn_u32))
+        .map(|vf| {
+            (
+                vf.flange_type,
+                vf.flange_od,
+                vf.total_height_h,
+                vf.bolt_count,
+                vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia),
+            )
+        })
+        .unwrap_or((VesselFlangeType::LongWeldNeck, di_mm + 200.0, 130.0, 32, 24.0));
         Self::EquipmentFlange {
             edit_id: None,
             name: "设备法兰".to_string(),
             material: "16MnII".to_string(),
+            flange_type,
             di_mm,
-            do_mm: di_mm + 200.0,
-            height_mm: 130.0,
-            bolt_count: 32,
+            do_mm,
+            height_mm,
+            bolt_count,
             facing: "RF".to_string(),
-            pn_mpa: 1.6,
+            pn_mpa,
             paired_with_gasket: false,
             gasket_thickness_mm: 4.5,
-            bolt_dia_mm: 24.0,
+            bolt_dia_mm,
         }
     }
 
@@ -389,6 +410,10 @@ impl ActiveDialog {
             has_repad: is_manhole,
             pn_mpa: 1.6,
             is_manhole,
+            flange_standard: FlangeStandard::Hgt20592_2009,
+            flange_type: FlangeType::WeldNeck,
+            class_rating: 150,
+            facing: "RF".to_string(),
         }
     }
 
@@ -411,6 +436,10 @@ impl ActiveDialog {
             has_repad: is_manhole,
             pn_mpa: 1.6,
             is_manhole,
+            flange_standard: FlangeStandard::Hgt20592_2009,
+            flange_type: FlangeType::WeldNeck,
+            class_rating: 150,
+            facing: "RF".to_string(),
         }
     }
 
@@ -689,6 +718,7 @@ impl ActiveDialog {
                 has_repad,
                 pn_mpa,
                 is_manhole,
+                flange_spec,
             } => Some(Self::Nozzle {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -701,6 +731,16 @@ impl ActiveDialog {
                 has_repad: *has_repad,
                 pn_mpa: *pn_mpa,
                 is_manhole: *is_manhole,
+                flange_standard: flange_standard_from_code(&flange_spec.standard),
+                flange_type: flange_type_from_code(&flange_spec.flange_type),
+                class_rating: flange_spec
+                    .class_rating
+                    .unwrap_or_else(|| pn_mpa_to_nearest_class(*pn_mpa)),
+                facing: if flange_spec.facing.trim().is_empty() {
+                    "RF".to_string()
+                } else {
+                    flange_spec.facing.clone()
+                },
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,
@@ -1125,19 +1165,35 @@ impl ActiveDialog {
                 bolt_count,
                 facing,
                 pn_mpa,
-            } => Self::EquipmentFlange {
-                edit_id: Some(mc.id),
-                name: mc.name.clone(),
-                material: mc.material.clone(),
-                di_mm: *inner_diameter_mm,
-                do_mm: *outer_diameter_mm,
-                height_mm: *height_mm,
-                bolt_count: *bolt_count,
-                facing: facing.clone(),
-                pn_mpa: *pn_mpa,
-                paired_with_gasket: false,
-                gasket_thickness_mm: 4.5,
-                bolt_dia_mm: 24.0,
+            } => {
+                let flange_type = infer_vessel_flange_type(
+                    *pn_mpa,
+                    *inner_diameter_mm,
+                    *outer_diameter_mm,
+                    *height_mm,
+                );
+                let bolt_dia_mm = StandardsCatalog::find_vessel_flange(
+                    flange_type,
+                    (*pn_mpa * 10.0).round() as u32,
+                    inner_diameter_mm.round() as u32,
+                )
+                .map(|vf| vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia))
+                .unwrap_or(24.0);
+                Self::EquipmentFlange {
+                    edit_id: Some(mc.id),
+                    name: mc.name.clone(),
+                    material: mc.material.clone(),
+                    flange_type,
+                    di_mm: *inner_diameter_mm,
+                    do_mm: *outer_diameter_mm,
+                    height_mm: *height_mm,
+                    bolt_count: *bolt_count,
+                    facing: facing.clone(),
+                    pn_mpa: *pn_mpa,
+                    paired_with_gasket: false,
+                    gasket_thickness_mm: 4.5,
+                    bolt_dia_mm,
+                }
             },
             MainComponentKind::SphericalDishedHead {
                 head_kind,
