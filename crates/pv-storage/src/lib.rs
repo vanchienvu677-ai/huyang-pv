@@ -140,4 +140,153 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
+
+    #[test]
+    fn test_ghpv_real_models_head_orientation_and_dimensions() -> Result<(), StorageError> {
+        use pv_model::{AttachmentKind, MainComponentKind, Orientation};
+        use std::path::Path;
+
+        // 1. 验证 2.储气罐 2立方.ghpv
+        let tank_path = Path::new("../高惠资料/2.1模型参考/2.储气罐 2立方.ghpv");
+        if tank_path.exists() {
+            let doc = load_ghpv(tank_path)?;
+            assert_eq!(doc.assemblies.len(), 1);
+            let ap = &doc.assemblies[0];
+            assert_eq!(ap.orientation, Orientation::Vertical);
+            assert_eq!(ap.main_chain.len(), 3);
+
+            // 底部封头1：向外凸出（flipped = true），直径 1000mm，壁厚 6mm，直边 25mm
+            assert!(
+                matches!(&ap.main_chain[0].kind, MainComponentKind::EllipticalHead { .. }),
+                "第一个构件必须为椭圆封头"
+            );
+            if let MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                thickness_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } = &ap.main_chain[0].kind
+            {
+                assert_eq!(*inner_diameter_mm, 1000.0);
+                assert_eq!(*thickness_mm, 6.0);
+                assert_eq!(*straight_flange_mm, 25.0);
+                assert!(*flipped, "下封头方向必须翻转朝下(flipped=true)，严禁倒插入筒体");
+            }
+
+            // 中间筒体1：内径 1000mm，壁厚 6mm，长度 2200mm
+            assert!(
+                matches!(&ap.main_chain[1].kind, MainComponentKind::Cylinder { .. }),
+                "第二个构件必须为筒体"
+            );
+            if let MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+            } = &ap.main_chain[1].kind
+            {
+                assert_eq!(*inner_diameter_mm, 1000.0);
+                assert_eq!(*thickness_mm, 6.0);
+                assert_eq!(*length_mm, 2200.0);
+            }
+
+            // 顶部封头2：向上凸出（flipped = false），直径 1000mm，直边 25mm
+            assert!(
+                matches!(&ap.main_chain[2].kind, MainComponentKind::EllipticalHead { .. }),
+                "第三个构件必须为椭圆封头"
+            );
+            if let MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } = &ap.main_chain[2].kind
+            {
+                assert_eq!(*inner_diameter_mm, 1000.0);
+                assert_eq!(*straight_flange_mm, 25.0);
+                assert!(!*flipped, "上封头方向必须朝上(flipped=false)");
+            }
+
+            // 验证筒体上的管口位置不再全部写死为 150mm
+            let cyl_att = &ap.main_chain[1].attachments;
+            assert!(!cyl_att.is_empty());
+            let offsets: Vec<f64> = cyl_att
+                .iter()
+                .filter_map(|att| match &att.kind {
+                    AttachmentKind::Nozzle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    _ => None,
+                })
+                .collect();
+            // 真实模型中包含 1500, 300 等不同轴向定位，绝非全部 150
+            assert!(offsets.iter().any(|&o| (o - 1500.0).abs() < 1e-2));
+            assert!(offsets.iter().any(|&o| (o - 300.0).abs() < 1e-2));
+        }
+
+        // 2. 验证 卧式容器 (2).ghpv
+        let horiz_path = Path::new("../高惠资料/2.1模型参考/卧式容器 (2).ghpv");
+        if horiz_path.exists() {
+            let doc = load_ghpv(horiz_path)?;
+            let ap = &doc.assemblies[0];
+            assert_eq!(ap.orientation, Orientation::Horizontal);
+
+            // 左封头与右封头方向
+            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[0].kind {
+                assert!(*flipped, "卧式容器左封头必须向左凸出(flipped=true)");
+            }
+            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[2].kind {
+                assert!(!*flipped, "卧式容器右封头必须向右凸出(flipped=false)");
+            }
+
+            // 验证鞍座的定位真实还原：400mm 与 3600mm
+            let cyl_att = &ap.main_chain[1].attachments;
+            let saddle_offsets: Vec<f64> = cyl_att
+                .iter()
+                .filter_map(|att| match &att.kind {
+                    AttachmentKind::Saddle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(saddle_offsets.len(), 2);
+            assert!((saddle_offsets[0] - 400.0).abs() < 1e-2);
+            assert!((saddle_offsets[1] - 3600.0).abs() < 1e-2);
+        }
+
+        // 3. 验证 卧式容器444.ghpv (大直径筒体与鞍座定位)
+        let horiz444_path = Path::new("../高惠资料/2.1模型参考/卧式容器444.ghpv");
+        if horiz444_path.exists() {
+            let doc = load_ghpv(horiz444_path)?;
+            let ap = &doc.assemblies[0];
+            assert_eq!(ap.orientation, Orientation::Horizontal);
+
+            // 鞍座定位尺寸真实还原：475mm 与 5075mm
+            let cyl_att = &ap.main_chain[1].attachments;
+            let saddle_offsets: Vec<f64> = cyl_att
+                .iter()
+                .filter_map(|att| match &att.kind {
+                    AttachmentKind::Saddle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(saddle_offsets.len(), 2);
+            assert!((saddle_offsets[0] - 475.0).abs() < 1e-2);
+            assert!((saddle_offsets[1] - 5075.0).abs() < 1e-2);
+        }
+
+        // 4. 验证 立式test.ghpv
+        let vert_test_path = Path::new("../高惠资料/2.1模型参考/立式test.ghpv");
+        if vert_test_path.exists() {
+            let doc = load_ghpv(vert_test_path)?;
+            let ap = &doc.assemblies[0];
+            assert_eq!(ap.orientation, Orientation::Vertical);
+            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[0].kind {
+                assert!(*flipped, "立式容器下封头必须向外翻转(flipped=true)");
+            }
+            let last_idx = ap.main_chain.len() - 1;
+            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[last_idx].kind {
+                assert!(!*flipped, "立式容器顶封头必须朝上(flipped=false)");
+            }
+        }
+
+        Ok(())
+    }
 }
