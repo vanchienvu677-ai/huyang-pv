@@ -1443,6 +1443,11 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     ui.label("字符编码:");
                                     ui.horizontal(|ui| {
                                         ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
+                                        ui.radio_value(
+                                            &mut dxf_opts.encoding,
+                                            DxfTextEncoding::AutoCadUnicode,
+                                            "AutoCAD/中望/浩辰 无乱码 (\\U+XXXX)",
+                                        );
                                         ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
                                     });
                                     ui.end_row();

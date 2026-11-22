@@ -54,17 +54,33 @@ pub fn build_engineering_sheet(
     let tb_y = iy0;
     draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h);
 
-    // 3. 零部件明细表（BOM 表，紧贴标题栏正上方，由下向上生长）
-    let bom_top_y = draw_bom_table(&mut sheet, bom, tb_x, tb_y + tb_h, tb_w, scale, text_h);
-
-    // 4. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
+    // 3. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
     let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h);
 
-    // 5. 管口表（紧贴设计数据表下方）
-    let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, tech_bot_y - 6.0 * scale, tb_w, scale, text_h);
+    // 4. 管口表（紧贴设计数据表下方）
+    let noz_top_y = tech_bot_y - 6.0 * scale;
+    let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, noz_top_y, tb_w, scale, text_h);
+
+    // 5. 零部件明细表（BOM 表，紧贴标题栏正上方由下向上生长；超出与管口表的净高时自动换列续表防碰撞）
+    let bom_avail_h = (noz_bot_y - 6.0 * scale - (tb_y + tb_h)).max(32.0 * scale);
+    let (bom_top_y, used_bom_continuation) = draw_bom_table(
+        &mut sheet,
+        bom,
+        tb_x,
+        tb_y + tb_h,
+        tb_w,
+        scale,
+        text_h,
+        bom_avail_h,
+    );
 
     // 6. 左侧/中部绘图区布局（立式高塔采用左主视 + 中列上下方位图/地脚模板/技术要求，杜绝视图重叠）
-    let draw_area_w = (tb_x - ix0).max(100.0 * scale);
+    let right_reserved_x = if used_bom_continuation {
+        tb_x - tb_w - 8.0 * scale
+    } else {
+        tb_x
+    };
+    let draw_area_w = (right_reserved_x - ix0).max(100.0 * scale);
     let draw_area_h = (iy1 - iy0).max(100.0 * scale);
 
     let skirt_bolt_info = doc.assemblies.iter().find_map(|ap| {
@@ -312,6 +328,7 @@ fn draw_title_block(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_bom_table(
     sheet: &mut DrawingSheet,
     bom: &ExportBomTable,
@@ -320,19 +337,98 @@ fn draw_bom_table(
     w: f64,
     scale: f64,
     text_h: f64,
-) -> f64 {
-    let max_rows = bom.rows.len().min(44);
-    let row_h = if max_rows > 30 {
+    max_col_height: f64,
+) -> (f64, bool) {
+    let row_h = if bom.rows.len() > 30 {
         4.3 * scale
-    } else if max_rows > 18 {
+    } else if bom.rows.len() > 18 {
         5.4 * scale
     } else {
         7.0 * scale
     };
+    let cap_per_col = ((max_col_height / row_h).floor() as usize)
+        .saturating_sub(2)
+        .clamp(6, 44);
+    let primary_cnt = bom.rows.len().min(cap_per_col);
+    let remain = bom.rows.len().saturating_sub(primary_cnt);
+    let cont_cnt = remain.min(cap_per_col);
+    let omitted = bom.rows.len().saturating_sub(primary_cnt + cont_cnt);
+
+    let primary_footer = if cont_cnt > 0 {
+        format!("零件明细表（共 {} 项，余项见左侧续表）", bom.rows.len())
+    } else if omitted > 0 {
+        format!(
+            "设备总净重合计：{:.1} kg（共 {} 项，余 {} 项见配套BOM）",
+            bom.total_weight_kg,
+            bom.rows.len(),
+            omitted
+        )
+    } else {
+        format!(
+            "设备总净重合计：{:.1} kg（共 {} 项）",
+            bom.total_weight_kg,
+            bom.rows.len()
+        )
+    };
+    let top_y = draw_bom_column(
+        sheet,
+        &bom.rows[..primary_cnt],
+        x,
+        base_y,
+        w,
+        row_h,
+        scale,
+        text_h,
+        &primary_footer,
+    );
+
+    if cont_cnt > 0 {
+        let cont_x = x - w - 6.0 * scale;
+        let cont_footer = if omitted > 0 {
+            format!(
+                "明细表（续）总净重 {:.1} kg（余 {} 项见配套BOM）",
+                bom.total_weight_kg, omitted
+            )
+        } else {
+            format!(
+                "明细表（续）设备总净重合计：{:.1} kg（共 {} 项）",
+                bom.total_weight_kg,
+                bom.rows.len()
+            )
+        };
+        let _ = draw_bom_column(
+            sheet,
+            &bom.rows[primary_cnt..primary_cnt + cont_cnt],
+            cont_x,
+            base_y,
+            w,
+            row_h,
+            scale,
+            text_h,
+            &cont_footer,
+        );
+        return (top_y, true);
+    }
+
+    (top_y, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_bom_column(
+    sheet: &mut DrawingSheet,
+    rows: &[crate::dto::ExportBomRow],
+    x: f64,
+    base_y: f64,
+    w: f64,
+    row_h: f64,
+    scale: f64,
+    text_h: f64,
+    summary_text: &str,
+) -> f64 {
     // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
-    let total_rows = max_rows + 2;
+    let total_rows = rows.len() + 2;
     let total_h = row_h * (total_rows as f64);
-    let data_top_y = base_y + row_h * ((max_rows + 1) as f64);
+    let data_top_y = base_y + row_h * ((rows.len() + 1) as f64);
 
     sheet.add_rect("PV_TABLE", x, base_y, w, total_h);
     sheet.add_line("PV_TABLE", x, base_y + row_h, x + w, base_y + row_h);
@@ -354,15 +450,15 @@ fn draw_bom_table(
         sheet.add_text(
             "PV_TEXT",
             cx,
-            base_y + 2.0 * scale,
-            text_h * 0.74,
+            base_y + row_h * 0.28,
+            text_h * 0.72,
             0.0,
             TextAlign::Center,
             *hdr,
         );
     }
 
-    for (i, row) in bom.rows.iter().take(max_rows).enumerate() {
+    for (i, row) in rows.iter().enumerate() {
         let ry = base_y + row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry + row_h, x + w, ry + row_h);
         let short_std: String = row.standard_or_drawing.chars().take(15).collect();
@@ -386,8 +482,8 @@ fn draw_bom_table(
             sheet.add_text(
                 "PV_TEXT",
                 tx,
-                ry + 2.0 * scale,
-                text_h * 0.70,
+                ry + row_h * 0.28,
+                text_h * 0.68,
                 0.0,
                 *align,
                 val,
@@ -395,15 +491,14 @@ fn draw_bom_table(
         }
     }
 
-    let sum_y = data_top_y;
     sheet.add_text(
         "PV_TEXT",
         x + 3.0 * scale,
-        sum_y + 2.0 * scale,
-        text_h * 0.78,
+        data_top_y + row_h * 0.28,
+        text_h * 0.74,
         0.0,
         TextAlign::Left,
-        format!("设备总净重合计：{:.1} kg（共 {} 项）", bom.total_weight_kg, bom.rows.len()),
+        summary_text,
     );
 
     base_y + total_h
@@ -605,6 +700,7 @@ fn draw_nozzle_table(
     }
 
     let shown = nozzles.len().min(24);
+    let omitted_noz = nozzles.len().saturating_sub(shown);
     let row_h = if shown > 12 { 5.0 * scale } else { 6.5 * scale };
     // 标题行「管口表」+ 列头行 + 数据行
     let total_h = row_h * ((shown + 2) as f64);
@@ -614,6 +710,11 @@ fn draw_nozzle_table(
     sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
     sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
 
+    let title = if omitted_noz > 0 {
+        format!("管  口  表（其余 {omitted_noz} 项见配套管口清单）")
+    } else {
+        "管  口  表".to_string()
+    };
     sheet.add_text(
         "PV_TEXT",
         x + w * 0.5,
@@ -621,7 +722,7 @@ fn draw_nozzle_table(
         text_h * 0.82,
         0.0,
         TextAlign::Center,
-        "管  口  表",
+        title,
     );
 
     // 5 列真实竖向分隔线：符号 | 公称直径 | 公称压力 | 外伸高度 | 方位角

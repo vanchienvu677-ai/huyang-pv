@@ -241,7 +241,7 @@ impl DrawingSheet {
         });
     }
 
-    /// 绘制标准水平线性尺寸标注（尺寸界线 + 尺寸线 + 斜线箭头 + 居中数值，R12 零样式依赖）
+    /// 绘制标准水平线性尺寸标注（尺寸界线 + 尺寸线 + GB/T 4458.4 机械实心轮廓箭头 + 居中数值）
     #[allow(clippy::too_many_arguments)]
     pub fn add_horizontal_dim(
         &mut self,
@@ -252,21 +252,40 @@ impl DrawingSheet {
         text_height: f64,
         label: impl Into<String>,
     ) {
-        let tick = text_height * 0.55;
+        let (xa, xb) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+        let span = (xb - xa).abs();
+        let arrow_l = (text_height * 0.95).min(span * 0.28).max(text_height * 0.35);
+        let arrow_w = arrow_l * 0.22;
         let ext_over = text_height * 0.6;
         let dir = if dim_y >= ref_y { 1.0 } else { -1.0 };
         // 尺寸界线
-        self.add_line("PV_DIM", x1, ref_y, x1, dim_y + dir * ext_over);
-        self.add_line("PV_DIM", x2, ref_y, x2, dim_y + dir * ext_over);
+        self.add_line("PV_DIM", xa, ref_y, xa, dim_y + dir * ext_over);
+        self.add_line("PV_DIM", xb, ref_y, xb, dim_y + dir * ext_over);
         // 尺寸线
-        self.add_line("PV_DIM", x1, dim_y, x2, dim_y);
-        // 45° 建筑/工程短斜线起止符
-        self.add_line("PV_DIM", x1 - tick, dim_y - tick, x1 + tick, dim_y + tick);
-        self.add_line("PV_DIM", x2 - tick, dim_y - tick, x2 + tick, dim_y + tick);
+        self.add_line("PV_DIM", xa, dim_y, xb, dim_y);
+        // GB/T 4458.4 细长机械箭头（闭合尖角轮廓）
+        self.add_polyline(
+            "PV_DIM",
+            vec![
+                (xa, dim_y),
+                (xa + arrow_l, dim_y + arrow_w),
+                (xa + arrow_l, dim_y - arrow_w),
+            ],
+            true,
+        );
+        self.add_polyline(
+            "PV_DIM",
+            vec![
+                (xb, dim_y),
+                (xb - arrow_l, dim_y + arrow_w),
+                (xb - arrow_l, dim_y - arrow_w),
+            ],
+            true,
+        );
         // 居中尺寸数字
         self.add_text(
             "PV_DIM",
-            0.5 * (x1 + x2),
+            0.5 * (xa + xb),
             dim_y + text_height * 0.35,
             text_height,
             0.0,
@@ -275,7 +294,7 @@ impl DrawingSheet {
         );
     }
 
-    /// 绘制标准竖直线性尺寸标注
+    /// 绘制标准竖直线性尺寸标注（GB/T 4458.4 机械箭头）
     #[allow(clippy::too_many_arguments)]
     pub fn add_vertical_dim(
         &mut self,
@@ -286,20 +305,69 @@ impl DrawingSheet {
         text_height: f64,
         label: impl Into<String>,
     ) {
-        let tick = text_height * 0.55;
+        let (ya, yb) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
+        let span = (yb - ya).abs();
+        let arrow_l = (text_height * 0.95).min(span * 0.28).max(text_height * 0.35);
+        let arrow_w = arrow_l * 0.22;
         let ext_over = text_height * 0.6;
         let dir = if dim_x >= ref_x { 1.0 } else { -1.0 };
-        self.add_line("PV_DIM", ref_x, y1, dim_x + dir * ext_over, y1);
-        self.add_line("PV_DIM", ref_x, y2, dim_x + dir * ext_over, y2);
-        self.add_line("PV_DIM", dim_x, y1, dim_x, y2);
-        self.add_line("PV_DIM", dim_x - tick, y1 - tick, dim_x + tick, y1 + tick);
-        self.add_line("PV_DIM", dim_x - tick, y2 - tick, dim_x + tick, y2 + tick);
+        self.add_line("PV_DIM", ref_x, ya, dim_x + dir * ext_over, ya);
+        self.add_line("PV_DIM", ref_x, yb, dim_x + dir * ext_over, yb);
+        self.add_line("PV_DIM", dim_x, ya, dim_x, yb);
+        self.add_polyline(
+            "PV_DIM",
+            vec![
+                (dim_x, ya),
+                (dim_x - arrow_w, ya + arrow_l),
+                (dim_x + arrow_w, ya + arrow_l),
+            ],
+            true,
+        );
+        self.add_polyline(
+            "PV_DIM",
+            vec![
+                (dim_x, yb),
+                (dim_x - arrow_w, yb - arrow_l),
+                (dim_x + arrow_w, yb - arrow_l),
+            ],
+            true,
+        );
         self.add_text(
             "PV_DIM",
             dim_x - text_height * 0.4,
-            0.5 * (y1 + y2),
+            0.5 * (ya + yb),
             text_height,
             90.0,
+            TextAlign::Center,
+            label,
+        );
+    }
+
+    /// 绘制化工设备装配图零件件号指引线（起始圆点 + 斜引线 + 水平横线 + 件号圆圈）
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_leader_balloon(
+        &mut self,
+        px: f64,
+        py: f64,
+        tx: f64,
+        ty: f64,
+        text_height: f64,
+        label: impl Into<String>,
+    ) {
+        let dir = if tx >= px { 1.0 } else { -1.0 };
+        let shelf = text_height * 1.4;
+        let r = text_height * 0.95;
+        let cx = tx + dir * (shelf + r);
+        self.add_circle("PV_DIM", px, py, (text_height * 0.16).max(1.0));
+        self.add_line("PV_DIM", px, py, tx, ty);
+        self.add_line("PV_DIM", tx, ty, tx + dir * shelf, ty);
+        self.add_circle("PV_DIM", cx, ty, r);
+        self.add_text(
+            "PV_DIM",
+            cx,
+            ty - text_height * 0.35,
+            text_height * 0.85,
+            0.0,
             TextAlign::Center,
             label,
         );

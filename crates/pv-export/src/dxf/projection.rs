@@ -22,10 +22,10 @@ pub struct VesselEnvelope2D {
     pub is_vertical: bool,
 }
 
-/// 计算首装配点在主视图中的 2D 包络范围
+/// 计算整机（含多装配点组合设备）在主视图中的 2D 包络范围
 #[must_use]
 pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
-    let Some(ap) = doc.assemblies.first() else {
+    let Some(first_ap) = doc.assemblies.first() else {
         return VesselEnvelope2D {
             axial_length_mm: 2000.0,
             radial_span_mm: 1200.0,
@@ -34,49 +34,59 @@ pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
         };
     };
 
-    let is_vertical = matches!(ap.orientation, Orientation::Vertical);
-    let mut axial = 0.0_f64;
+    let is_vertical = matches!(first_ap.orientation, Orientation::Vertical);
+    let base_o = first_ap.origin_mm;
+    let mut max_axial = 0.0_f64;
     let mut max_od = 0.0_f64;
     let mut max_radial = 0.0_f64;
 
-    for (idx, mc) in ap.main_chain.iter().enumerate() {
-        let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
-        if !pv_model::is_skirt_nested_bottom_head(prev, mc) {
-            axial += mc.kind.axial_advance_mm();
-        }
-        let od = main_outer_diameter_mm(&mc.kind);
-        max_od = max_od.max(od);
-        max_radial = max_radial.max(od * 0.5);
-        if let MainComponentKind::Skirt {
-            base_ring_od_mm, ..
-        } = mc.kind
-        {
-            max_radial = max_radial.max(base_ring_od_mm * 0.5);
-        }
-        for att in &mc.attachments {
-            match att.kind {
-                AttachmentKind::Nozzle { projection_mm, .. } => {
-                    max_radial = max_radial.max(projection_mm);
+    for ap in &doc.assemblies {
+        let mut axial = 0.0_f64;
+        let dx = (ap.origin_mm[0] - base_o[0]).abs();
+        let dy = (ap.origin_mm[1] - base_o[1]).abs();
+        let dz = (ap.origin_mm[2] - base_o[2]).abs();
+        let radial_shift = if is_vertical { dx.max(dy) } else { dy.max(dz) };
+        let axial_shift = if is_vertical { dz } else { dx };
+        for (idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            if !pv_model::is_skirt_nested_bottom_head(prev, mc) {
+                axial += mc.kind.axial_advance_mm();
+            }
+            let od = main_outer_diameter_mm(&mc.kind);
+            max_od = max_od.max(od);
+            max_radial = max_radial.max(od * 0.5 + radial_shift);
+            if let MainComponentKind::Skirt {
+                base_ring_od_mm, ..
+            } = mc.kind
+            {
+                max_radial = max_radial.max(base_ring_od_mm * 0.5 + radial_shift);
+            }
+            for att in &mc.attachments {
+                match att.kind {
+                    AttachmentKind::Nozzle { projection_mm, .. } => {
+                        max_radial = max_radial.max(projection_mm + radial_shift);
+                    }
+                    AttachmentKind::Saddle {
+                        center_height_mm, ..
+                    } => {
+                        max_radial = max_radial.max(center_height_mm + radial_shift);
+                    }
+                    _ => {}
                 }
-                AttachmentKind::Saddle {
-                    center_height_mm, ..
-                } => {
-                    max_radial = max_radial.max(center_height_mm);
-                }
-                _ => {}
             }
         }
+        max_axial = max_axial.max(axial + axial_shift);
     }
 
     VesselEnvelope2D {
-        axial_length_mm: axial.max(500.0),
+        axial_length_mm: max_axial.max(500.0),
         radial_span_mm: (max_radial * 2.0).max(max_od).max(500.0),
         max_shell_od_mm: max_od.max(400.0),
         is_vertical,
     }
 }
 
-/// 在图纸上绘制主视图（中心位于 `(center_x, center_y)`）
+/// 在图纸上绘制主视图（支持多装配点组合设备，首装配点中心位于 `(center_x, center_y)`）
 pub fn project_front_view(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -84,9 +94,35 @@ pub fn project_front_view(
     center_y: f64,
     text_h: f64,
 ) {
-    let Some(ap) = doc.assemblies.first() else {
+    let Some(first_ap) = doc.assemblies.first() else {
         return;
     };
+    let base_o = first_ap.origin_mm;
+    let primary_vertical = matches!(first_ap.orientation, Orientation::Vertical);
+    for (idx, ap) in doc.assemblies.iter().enumerate() {
+        let (ox, oy) = if idx == 0 {
+            (0.0, 0.0)
+        } else if primary_vertical {
+            (ap.origin_mm[0] - base_o[0], ap.origin_mm[2] - base_o[2])
+        } else {
+            let dx = ap.origin_mm[0] - base_o[0];
+            let dy = ap.origin_mm[1] - base_o[1];
+            let dz = ap.origin_mm[2] - base_o[2];
+            (dx, if dz.abs() > dy.abs() { dz } else { dy })
+        };
+        project_assembly_front_view(sheet, doc, ap, center_x + ox, center_y + oy, idx == 0, text_h);
+    }
+}
+
+fn project_assembly_front_view(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    ap: &pv_model::AssemblyPoint,
+    center_x: f64,
+    center_y: f64,
+    is_primary: bool,
+    text_h: f64,
+) {
     let is_vertical = matches!(ap.orientation, Orientation::Vertical);
     let total_len: f64 = ap
         .main_chain
@@ -121,6 +157,9 @@ pub fn project_front_view(
     let mut chain_cursor = 0.0_f64;
     let mut max_od = 0.0_f64;
     let mut course_spans: Vec<(f64, f64)> = Vec::new();
+    let mut saddle_zs: Vec<f64> = Vec::new();
+    let mut nozzle_elevs: Vec<(f64, String)> = Vec::new();
+    let mut part_balloons: Vec<(f64, f64, usize)> = Vec::new();
 
     for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
         let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
@@ -445,38 +484,93 @@ pub fn project_front_view(
                     pn_mpa,
                     ..
                 } => {
-                    let z_noz = cursor + axial_offset_mm;
                     let r_pipe = dn_mm * 0.5 + wall_thickness_mm;
-                    let sign = azimuth_side_sign(*angle_deg);
-                    let r0 = sign * parent_r;
-                    let r1 = sign * projection_mm.max(parent_r + 120.0);
-                    let (a0x, a0y) = to_xy(z_noz - r_pipe, r0);
-                    let (a1x, a1y) = to_xy(z_noz - r_pipe, r1);
-                    let (b0x, b0y) = to_xy(z_noz + r_pipe, r0);
-                    let (b1x, b1y) = to_xy(z_noz + r_pipe, r1);
-                    sheet.add_line("PV_OUTLINE", a0x, a0y, a1x, a1y);
-                    sheet.add_line("PV_OUTLINE", b0x, b0y, b1x, b1y);
-                    // 仅当公称压力 > 0 时绘制管法兰端线；无焊法兰套管绘平口封端线
-                    if *pn_mpa > 0.0 {
-                        let flg_r = r_pipe * 1.45;
-                        let (f0x, f0y) = to_xy(z_noz - flg_r, r1);
-                        let (f1x, f1y) = to_xy(z_noz + flg_r, r1);
-                        sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                    let local_r = cone_local_outer_radius(&mc.kind, *axial_offset_mm, parent_r);
+                    if let Some(dir_z) = is_axial_head_mount(&mc.kind, *axial_offset_mm) {
+                        // 封头/罐顶轴向中心接管：沿容器主轴向伸出，而非横甩至侧壁
+                        let z_start = if dir_z > 0.0 { cursor + adv } else { cursor };
+                        let stub = (*projection_mm).clamp(150.0, 900.0);
+                        let z_end = z_start + dir_z * stub;
+                        let (a0x, a0y) = to_xy(z_start, -r_pipe);
+                        let (a1x, a1y) = to_xy(z_end, -r_pipe);
+                        let (b0x, b0y) = to_xy(z_start, r_pipe);
+                        let (b1x, b1y) = to_xy(z_end, r_pipe);
+                        sheet.add_line("PV_OUTLINE", a0x, a0y, a1x, a1y);
+                        sheet.add_line("PV_OUTLINE", b0x, b0y, b1x, b1y);
+                        if *pn_mpa > 0.0 {
+                            let flg_r = r_pipe * 1.45;
+                            let (f0x, f0y) = to_xy(z_end, -flg_r);
+                            let (f1x, f1y) = to_xy(z_end, flg_r);
+                            sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                        } else {
+                            sheet.add_line("PV_OUTLINE", a1x, a1y, b1x, b1y);
+                        }
+                        let (tx, ty) = to_xy(z_end + dir_z * (text_h * 1.8), 0.0);
+                        sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
                     } else {
-                        sheet.add_line("PV_OUTLINE", a1x, a1y, b1x, b1y);
+                        let z_noz = cursor + axial_offset_mm;
+                        nozzle_elevs.push((z_noz, att.name.clone()));
+                        match nozzle_front_mode(is_vertical, *angle_deg) {
+                            NozzleFrontMode::FrontFace | NozzleFrontMode::BackFace => {
+                                let is_back = matches!(
+                                    nozzle_front_mode(is_vertical, *angle_deg),
+                                    NozzleFrontMode::BackFace
+                                );
+                                let layer = if is_back { "PV_HIDDEN" } else { "PV_OUTLINE" };
+                                let (cx_n, cy_n) = to_xy(z_noz, 0.0);
+                                sheet.add_circle(layer, cx_n, cy_n, r_pipe);
+                                sheet.add_circle("PV_HIDDEN", cx_n, cy_n, (dn_mm * 0.5).max(8.0));
+                                if *pn_mpa > 0.0 {
+                                    sheet.add_circle(layer, cx_n, cy_n, r_pipe * 1.45);
+                                }
+                                let cr = r_pipe * 1.65;
+                                sheet.add_line("PV_CENTER", cx_n - cr, cy_n, cx_n + cr, cy_n);
+                                sheet.add_line("PV_CENTER", cx_n, cy_n - cr, cx_n, cy_n + cr);
+                                let tag_lbl = if is_back {
+                                    format!("{}(背)", att.name)
+                                } else {
+                                    att.name.clone()
+                                };
+                                sheet.add_text(
+                                    "PV_NOZZLE_TAG",
+                                    cx_n + cr * 0.75,
+                                    cy_n + cr * 0.75,
+                                    text_h * 0.9,
+                                    0.0,
+                                    TextAlign::Left,
+                                    tag_lbl,
+                                );
+                            }
+                            NozzleFrontMode::Side(sign) => {
+                                let r0 = sign * local_r;
+                                let r1 = sign * projection_mm.max(local_r + 120.0);
+                                let (a0x, a0y) = to_xy(z_noz - r_pipe, r0);
+                                let (a1x, a1y) = to_xy(z_noz - r_pipe, r1);
+                                let (b0x, b0y) = to_xy(z_noz + r_pipe, r0);
+                                let (b1x, b1y) = to_xy(z_noz + r_pipe, r1);
+                                sheet.add_line("PV_OUTLINE", a0x, a0y, a1x, a1y);
+                                sheet.add_line("PV_OUTLINE", b0x, b0y, b1x, b1y);
+                                if *pn_mpa > 0.0 {
+                                    let flg_r = r_pipe * 1.45;
+                                    let (f0x, f0y) = to_xy(z_noz - flg_r, r1);
+                                    let (f1x, f1y) = to_xy(z_noz + flg_r, r1);
+                                    sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                                } else {
+                                    sheet.add_line("PV_OUTLINE", a1x, a1y, b1x, b1y);
+                                }
+                                let (c0x, c0y) = to_xy(z_noz, r0 * 0.9);
+                                let (c1x, c1y) = to_xy(z_noz, r1 + sign * 40.0);
+                                sheet.add_line("PV_CENTER", c0x, c0y, c1x, c1y);
+                                if *has_repad {
+                                    let (p0x, p0y) = to_xy(z_noz - r_pipe * 1.55, r0);
+                                    let (p1x, p1y) = to_xy(z_noz + r_pipe * 1.55, r0);
+                                    sheet.add_line("PV_HATCH", p0x, p0y, p1x, p1y);
+                                }
+                                let (tx, ty) = to_xy(z_noz, r1 + sign * (text_h * 1.6));
+                                sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
+                            }
+                        }
                     }
-                    // 接管中心线
-                    let (c0x, c0y) = to_xy(z_noz, r0 * 0.9);
-                    let (c1x, c1y) = to_xy(z_noz, r1 + sign * 40.0);
-                    sheet.add_line("PV_CENTER", c0x, c0y, c1x, c1y);
-                    if *has_repad {
-                        let (p0x, p0y) = to_xy(z_noz - r_pipe * 1.55, r0);
-                        let (p1x, p1y) = to_xy(z_noz + r_pipe * 1.55, r0);
-                        sheet.add_line("PV_HATCH", p0x, p0y, p1x, p1y);
-                    }
-                    // 管口位号标注
-                    let (tx, ty) = to_xy(z_noz, r1 + sign * (text_h * 1.6));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
                 }
                 AttachmentKind::Saddle {
                     axial_offset_mm,
@@ -485,6 +579,7 @@ pub fn project_front_view(
                     ..
                 } => {
                     let z_s = cursor + axial_offset_mm;
+                    saddle_zs.push(z_s);
                     let hw = width_mm * 0.5;
                     let (s0x, s0y) = to_xy(z_s - hw, -parent_r * 0.85);
                     let (s1x, s1y) = to_xy(z_s - hw, -center_height_mm);
@@ -1046,6 +1141,10 @@ pub fn project_front_view(
             }
         }
 
+        if is_primary && adv >= 120.0 {
+            part_balloons.push((cursor + adv * 0.5, od * 0.5, mc_idx + 1));
+        }
+
         if !nested_in_skirt {
             if adv >= 500.0 {
                 course_spans.push((chain_cursor, chain_cursor + adv));
@@ -1054,7 +1153,44 @@ pub fn project_front_view(
         }
     }
 
-    // 总长 / 总高与筒节分段高度尺寸链
+    if !is_primary {
+        return;
+    }
+
+    // 主构件件号指引线（Balloon，与右下角 BOM 明细表呼应）
+    for (idx, &(z_mid, r_part, item_no)) in part_balloons.iter().take(12).enumerate() {
+        let side = if idx % 2 == 0 { 1.0 } else { -1.0 };
+        let (px, py) = to_xy(z_mid, side * r_part);
+        let (tx, ty) = to_xy(z_mid + text_h * 1.2, side * (r_part + text_h * 4.2));
+        sheet.add_leader_balloon(px, py, tx, ty, text_h * 0.85, format!("{item_no}"));
+    }
+
+    // 管口中心标高引出标注（按轴向位置去重，避免高密管口文字重叠）
+    nozzle_elevs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut last_el = f64::NEG_INFINITY;
+    let min_el_gap = (text_h * 2.8).max(160.0);
+    for (z_el, _) in &nozzle_elevs {
+        if (*z_el - last_el).abs() < min_el_gap {
+            continue;
+        }
+        last_el = *z_el;
+        if is_vertical {
+            let rx = center_x + max_od * 0.5 + text_h * 3.0;
+            let ey = center_y - half_len + *z_el;
+            sheet.add_line("PV_DIM", center_x + max_od * 0.5, ey, rx + text_h * 1.4, ey);
+            sheet.add_text(
+                "PV_DIM",
+                rx + text_h * 1.8,
+                ey - text_h * 0.35,
+                text_h * 0.78,
+                0.0,
+                TextAlign::Left,
+                format!("EL{z_el:.0}"),
+            );
+        }
+    }
+
+    // 总长 / 总高、筒节分段尺寸链与卧式双鞍座中心距标注
     let offset = max_od * 0.5 + text_h * 7.5;
     if is_vertical {
         if course_spans.len() >= 2 {
@@ -1087,6 +1223,21 @@ pub fn project_front_view(
             format!("Φ{max_od:.0}"),
         );
     } else {
+        if saddle_zs.len() >= 2 {
+            saddle_zs.sort_by(|a, b| a.total_cmp(b));
+            if let (Some(&zs0), Some(&zs1)) = (saddle_zs.first(), saddle_zs.last())
+                && (zs1 - zs0) > 100.0
+            {
+                sheet.add_horizontal_dim(
+                    center_x - half_len + zs0,
+                    center_x - half_len + zs1,
+                    center_y - max_od * 0.5,
+                    center_y - max_od * 0.5 - text_h * 3.8,
+                    text_h * 0.85,
+                    format!("鞍距 {:.0}", zs1 - zs0),
+                );
+            }
+        }
         sheet.add_horizontal_dim(
             center_x - half_len,
             center_x + half_len,
@@ -1406,6 +1557,76 @@ pub fn project_unfold_plate_layout(
                 _ => {}
             }
         }
+    }
+}
+
+/// 径向管口在主视图中的正交投影模式
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NozzleFrontMode {
+    /// 朝向观察者正面（绘实线同心圆）
+    FrontFace,
+    /// 背向观察者背面（绘虚线同心圆）
+    BackFace,
+    /// 朝向左右（立式）或上下（卧式）侧壁投影
+    Side(f64),
+}
+
+/// 根据立/卧姿态与方位角判定主视图投影模式
+fn nozzle_front_mode(is_vertical: bool, angle_deg: f64) -> NozzleFrontMode {
+    let a = angle_deg.rem_euclid(360.0);
+    if is_vertical {
+        if a <= 10.0 || a >= 350.0 {
+            NozzleFrontMode::FrontFace
+        } else if (a - 180.0).abs() <= 10.0 {
+            NozzleFrontMode::BackFace
+        } else if a > 180.0 {
+            NozzleFrontMode::Side(-1.0)
+        } else {
+            NozzleFrontMode::Side(1.0)
+        }
+    } else if (a - 90.0).abs() <= 10.0 {
+        NozzleFrontMode::FrontFace
+    } else if (a - 270.0).abs() <= 10.0 {
+        NozzleFrontMode::BackFace
+    } else if a < 90.0 || a > 270.0 {
+        NozzleFrontMode::Side(1.0)
+    } else {
+        NozzleFrontMode::Side(-1.0)
+    }
+}
+
+/// 判断接管是否安装在封头/平盖/罐顶轴向中心，返回轴向伸出方向 (`+1.0` 向上/右，`-1.0` 向下/左)
+fn is_axial_head_mount(kind: &MainComponentKind, axial_offset_mm: f64) -> Option<f64> {
+    if axial_offset_mm.abs() > 80.0 {
+        return None;
+    }
+    match kind {
+        MainComponentKind::EllipticalHead { flipped, .. }
+        | MainComponentKind::SphericalDishedHead { flipped, .. } => {
+            Some(if *flipped { -1.0 } else { 1.0 })
+        }
+        MainComponentKind::TankRoof { .. } | MainComponentKind::FlatCover { .. } => Some(1.0),
+        _ => None,
+    }
+}
+
+/// 锥壳接管按轴向位置线性插值局部外半径，避免锥壳小端接管悬空
+fn cone_local_outer_radius(
+    kind: &MainComponentKind,
+    axial_offset_mm: f64,
+    fallback_r: f64,
+) -> f64 {
+    if let MainComponentKind::Cone {
+        d1_mm,
+        d2_mm,
+        thickness_mm,
+        length_mm,
+    } = kind
+    {
+        let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
+        0.5 * (d1_mm + (d2_mm - d1_mm) * t) + thickness_mm
+    } else {
+        fallback_r
     }
 }
 

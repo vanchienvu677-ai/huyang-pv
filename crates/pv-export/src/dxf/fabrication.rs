@@ -669,12 +669,14 @@ fn draw_shell_unfold_course(
         );
     }
 
-    // 按钢板幅宽自动分带（B 类环缝 + 错开 A 类纵缝示意）
-    let bands = ((h / plate_width_mm).ceil() as usize).max(1);
-    let band_h = h / (bands as f64);
-    for b in 1..bands {
-        let by = y0 + band_h * (b as f64);
+    // 按钢板幅宽自动分带（B 类环缝自动避让开孔 + 错开 A 类纵缝自动避让开孔）
+    let ring_zs = compute_safe_ring_seam_zs(&course.openings, h, plate_width_mm);
+    let bands = ring_zs.len() + 1;
+    for &bz in &ring_zs {
+        let by = y0 + bz;
+        let hit_opening = ring_seam_conflicts_opening(&course.openings, bz, 50.0);
         sheet.add_line("PV_WELD", x0, by, x0 + w, by);
+        let warn_suffix = if hit_opening { " (邻近开孔100%RT)" } else { "" };
         sheet.add_text(
             "PV_WELD",
             x0 + w + text_h * 0.6,
@@ -682,21 +684,48 @@ fn draw_shell_unfold_course(
             text_h * 0.68,
             0.0,
             TextAlign::Left,
-            format!("B缝 EL{:.0}", course.elev_start_mm + band_h * (b as f64)),
+            format!("B缝 EL{:.0}{warn_suffix}", course.elev_start_mm + bz),
         );
     }
-    // 在各板带上标注错开的内部 A 类纵缝位置（防十字焊缝，满足错缝 ≥ stagger_mm）
+
+    // 在各板带上布置满足错缝 >= stagger_mm 且自动避让开孔的内部 A 类纵缝
     if bands >= 2 {
+        let mut band_edges = Vec::with_capacity(bands + 1);
+        band_edges.push(0.0);
+        band_edges.extend(ring_zs.iter().copied());
+        band_edges.push(h);
+        let mut prev_seam: Option<f64> = None;
         for b in 0..bands {
-            let seam_offset = if b % 2 == 0 {
+            let z_lo = band_edges[b];
+            let z_hi = band_edges[b + 1];
+            let preferred = if b % 2 == 0 {
                 w * 0.5
             } else {
                 (w * 0.5 + stagger_mm.max(400.0)).min(w - 250.0)
             };
+            let (seam_offset, has_conflict) = choose_safe_long_seam_x(
+                &course.openings,
+                z_lo,
+                z_hi,
+                w,
+                preferred,
+                prev_seam,
+                stagger_mm,
+            );
+            prev_seam = Some(seam_offset);
             let sx = x0 + seam_offset;
-            let sy0 = y0 + band_h * (b as f64);
-            let sy1 = sy0 + band_h;
-            sheet.add_line("PV_WELD", sx, sy0, sx, sy1);
+            sheet.add_line("PV_WELD", sx, y0 + z_lo, sx, y0 + z_hi);
+            if has_conflict {
+                sheet.add_text(
+                    "PV_WELD",
+                    sx + text_h * 0.4,
+                    y0 + 0.5 * (z_lo + z_hi),
+                    text_h * 0.62,
+                    0.0,
+                    TextAlign::Left,
+                    "A缝近孔100%RT",
+                );
+            }
         }
     }
 
@@ -743,7 +772,115 @@ fn draw_shell_unfold_course(
     );
 }
 
-/// 在展开板上绘制柱-柱相贯开孔真实展开曲线（含跨 0°/360° 纵缝自动处理）
+fn ring_seam_conflicts_opening(openings: &[UnfoldOpening], z_seam: f64, min_clear: f64) -> bool {
+    openings.iter().any(|op| {
+        let r_eff = op.hole_dia_mm * 0.5 * if op.has_repad { 1.42 } else { 1.0 };
+        (z_seam - op.local_z_mm).abs() < r_eff + min_clear
+    })
+}
+
+/// 计算 B 类环缝标高，在板宽允许范围内自动微调以避开开孔边缘（>= 50mm）
+fn compute_safe_ring_seam_zs(
+    openings: &[UnfoldOpening],
+    length_mm: f64,
+    plate_width_mm: f64,
+) -> Vec<f64> {
+    let bands = ((length_mm / plate_width_mm).ceil() as usize).max(1);
+    if bands <= 1 {
+        return Vec::new();
+    }
+    let band_h = length_mm / (bands as f64);
+    let mut zs = Vec::with_capacity(bands - 1);
+    let max_shift = (plate_width_mm - band_h).max(200.0).min(band_h * 0.35);
+
+    for b in 1..bands {
+        let nominal = band_h * (b as f64);
+        let mut chosen = nominal;
+        if ring_seam_conflicts_opening(openings, nominal, 50.0) {
+            let steps = (max_shift / 50.0).ceil() as i32;
+            'search: for step in 1..=steps {
+                let delta = f64::from(step) * 50.0;
+                for dir in [1.0_f64, -1.0_f64] {
+                    let cand = nominal + dir * delta;
+                    let prev_z = zs.last().copied().unwrap_or(0.0);
+                    if cand > prev_z + 300.0
+                        && cand < length_mm - 300.0
+                        && (cand - prev_z) <= plate_width_mm
+                        && !ring_seam_conflicts_opening(openings, cand, 50.0)
+                    {
+                        chosen = cand;
+                        break 'search;
+                    }
+                }
+            }
+        }
+        zs.push(chosen);
+    }
+    zs
+}
+
+fn long_seam_conflicts_opening(
+    openings: &[UnfoldOpening],
+    z_lo: f64,
+    z_hi: f64,
+    s_seam: f64,
+    unfold_w: f64,
+) -> bool {
+    openings.iter().any(|op| {
+        let r_eff = op.hole_dia_mm * 0.5 * if op.has_repad { 1.42 } else { 1.0 };
+        if op.local_z_mm + r_eff + 50.0 < z_lo || op.local_z_mm - r_eff - 50.0 > z_hi {
+            return false;
+        }
+        let min_clear = if op.hole_dia_mm >= 600.0 { 100.0 } else { 50.0 };
+        let direct = (s_seam - op.arc_s_mm).abs();
+        let circ_dist = direct.min((unfold_w - direct).abs());
+        circ_dist < r_eff + min_clear
+    })
+}
+
+/// 为当前板带自动寻找避开所有开孔且与相邻板带错缝 >= stagger_mm 的 A 类纵缝弧长位置
+fn choose_safe_long_seam_x(
+    openings: &[UnfoldOpening],
+    z_lo: f64,
+    z_hi: f64,
+    unfold_w: f64,
+    preferred: f64,
+    prev_seam: Option<f64>,
+    stagger_mm: f64,
+) -> (f64, bool) {
+    let valid_stagger = |cand: f64| -> bool {
+        match prev_seam {
+            Some(p) => {
+                let d = (cand - p).abs();
+                d.min((unfold_w - d).abs()) >= stagger_mm
+            }
+            None => true,
+        }
+    };
+    let margin = 200.0_f64.min(unfold_w * 0.1);
+    if !long_seam_conflicts_opening(openings, z_lo, z_hi, preferred, unfold_w)
+        && valid_stagger(preferred)
+    {
+        return (preferred, false);
+    }
+    let steps = ((unfold_w * 0.5) / 50.0).ceil() as i32;
+    for step in 1..=steps {
+        let delta = f64::from(step) * 50.0;
+        for dir in [1.0_f64, -1.0_f64] {
+            let cand = preferred + dir * delta;
+            if cand >= margin
+                && cand <= unfold_w - margin
+                && valid_stagger(cand)
+                && !long_seam_conflicts_opening(openings, z_lo, z_hi, cand, unfold_w)
+            {
+                return (cand, false);
+            }
+        }
+    }
+    (preferred, true)
+}
+
+/// 在展开板上绘制柱-柱相贯开孔真实展开曲线（跨 0°/360° 纵缝自动分瓣绕回，杜绝压扁失真）
 fn draw_developed_opening(
     sheet: &mut DrawingSheet,
     op: &UnfoldOpening,
@@ -754,48 +891,115 @@ fn draw_developed_opening(
     text_h: f64,
 ) {
     let r_hole = (op.hole_dia_mm * 0.5).clamp(15.0, shell_r * 0.96);
-    let cx = x0 + op.arc_s_mm;
     let cy = y0 + op.local_z_mm;
     let segs = if op.hole_dia_mm >= 500.0 { 48 } else { 24 };
 
-    let mut pts = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let phi = (i as f64 / segs as f64) * TAU;
-        let ratio = ((r_hole * phi.cos()) / shell_r.max(1.0)).clamp(-0.999, 0.999);
-        let ds = shell_r * ratio.asin();
-        let dz = r_hole * phi.sin();
-        let px = (cx + ds).clamp(x0, x0 + unfold_w);
-        pts.push((px, cy + dz));
-    }
-    sheet.add_polyline("PV_OUTLINE", pts, true);
+    let crossed_seam = draw_saddle_loop_split(
+        sheet,
+        "PV_OUTLINE",
+        x0,
+        cy,
+        unfold_w,
+        op.arc_s_mm,
+        r_hole,
+        shell_r,
+        segs,
+    );
 
     if op.has_repad {
         let r_pad = (r_hole * 1.42).min(shell_r * 0.98);
-        let mut ppts = Vec::with_capacity(segs + 1);
-        for i in 0..=segs {
-            let phi = (i as f64 / segs as f64) * TAU;
-            let ratio = ((r_pad * phi.cos()) / shell_r.max(1.0)).clamp(-0.999, 0.999);
-            let ds = shell_r * ratio.asin();
-            let dz = r_pad * phi.sin();
-            let px = (cx + ds).clamp(x0, x0 + unfold_w);
-            ppts.push((px, cy + dz));
-        }
-        sheet.add_polyline("PV_HIDDEN", ppts, true);
+        let _ = draw_saddle_loop_split(
+            sheet,
+            "PV_HIDDEN",
+            x0,
+            cy,
+            unfold_w,
+            op.arc_s_mm,
+            r_pad,
+            shell_r,
+            segs,
+        );
     }
 
     // 十字中心线 + 位号与坐标标注
+    let cx = x0 + op.arc_s_mm;
     let cross = (r_hole * 1.25).max(text_h * 1.5);
-    sheet.add_line("PV_CENTER", (cx - cross).max(x0), cy, (cx + cross).min(x0 + unfold_w), cy);
+    sheet.add_line(
+        "PV_CENTER",
+        (cx - cross).max(x0),
+        cy,
+        (cx + cross).min(x0 + unfold_w),
+        cy,
+    );
     sheet.add_line("PV_CENTER", cx, cy - cross, cx, cy + cross);
+    let label = if crossed_seam {
+        format!("{} Φ{:.0}(跨0°分瓣)", op.tag, op.hole_dia_mm)
+    } else {
+        format!("{} Φ{:.0}", op.tag, op.hole_dia_mm)
+    };
     sheet.add_text(
         "PV_NOZZLE_TAG",
-        cx,
+        cx.clamp(x0 + text_h * 2.0, x0 + unfold_w - text_h * 2.0),
         cy + r_hole + text_h * 0.5,
         text_h * 0.78,
         0.0,
         TextAlign::Center,
-        format!("{} Φ{:.0}", op.tag, op.hole_dia_mm),
+        label,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_saddle_loop_split(
+    sheet: &mut DrawingSheet,
+    layer: &'static str,
+    x0: f64,
+    cy: f64,
+    unfold_w: f64,
+    arc_s_mm: f64,
+    r_curve: f64,
+    shell_r: f64,
+    segs: usize,
+) -> bool {
+    let mut raw_pts = Vec::with_capacity(segs + 1);
+    let mut crosses = false;
+    for i in 0..=segs {
+        let phi = (i as f64 / segs as f64) * TAU;
+        let ratio = ((r_curve * phi.cos()) / shell_r.max(1.0)).clamp(-0.999, 0.999);
+        let ds = shell_r * ratio.asin();
+        let dz = r_curve * phi.sin();
+        let s = arc_s_mm + ds;
+        if s < 0.0 || s > unfold_w {
+            crosses = true;
+        }
+        raw_pts.push((s, cy + dz));
+    }
+
+    if !crosses {
+        let pts = raw_pts.into_iter().map(|(s, y)| (x0 + s, y)).collect();
+        sheet.add_polyline(layer, pts, true);
+        return false;
+    }
+
+    // 跨 0°/360° 边界时按区段切分为独立开放曲线，避免跨幅连线或压扁
+    let mut current: Vec<(f64, f64)> = Vec::new();
+    let mut prev_wrapped: Option<f64> = None;
+    for (s, y) in raw_pts {
+        let sw = s.rem_euclid(unfold_w);
+        if let Some(pw) = prev_wrapped
+            && (sw - pw).abs() > unfold_w * 0.4
+        {
+            if current.len() >= 2 {
+                sheet.add_polyline(layer, current, false);
+            }
+            current = Vec::new();
+        }
+        current.push((x0 + sw, y));
+        prev_wrapped = Some(sw);
+    }
+    if current.len() >= 2 {
+        sheet.add_polyline(layer, current, false);
+    }
+    true
 }
 
 fn select_fab_paper_and_scale(

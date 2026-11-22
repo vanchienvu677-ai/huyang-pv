@@ -24,12 +24,12 @@ pub fn write_r12_dxf(
     pair(&mut out, 9, "$ACADVER");
     pair(&mut out, 1, "AC1009");
     pair(&mut out, 9, "$DWGCODEPAGE");
-    // TODO: 接入 encoding_rs::GBK 字节编码器后可输出 ANSI_936 原生 GBK 字节流；当前默认 UTF-8 / ASCII 安全输出
     pair(
         &mut out,
         3,
         match encoding {
-            DxfTextEncoding::Utf8 => "ANSI_936",
+            DxfTextEncoding::Utf8 => "UTF-8",
+            DxfTextEncoding::AutoCadUnicode => "ANSI_936",
             DxfTextEncoding::AsciiSafe => "ANSI_1252",
         },
     );
@@ -242,6 +242,19 @@ fn sanitize_dxf_text(raw: &str, encoding: DxfTextEncoding, fallback_count: &mut 
         }
         match encoding {
             DxfTextEncoding::Utf8 => out.push(ch),
+            DxfTextEncoding::AutoCadUnicode => {
+                if ch.is_ascii() {
+                    out.push(ch);
+                } else {
+                    let cp = ch as u32;
+                    if cp <= 0xFFFF {
+                        let _ = write!(out, "\\U+{cp:04X}");
+                    } else {
+                        *fallback_count += 1;
+                        out.push('?');
+                    }
+                }
+            }
             DxfTextEncoding::AsciiSafe => {
                 if ch.is_ascii() {
                     out.push(ch);

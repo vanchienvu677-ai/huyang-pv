@@ -45,9 +45,11 @@ impl PaperSize {
 /// DXF 文本输出编码策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum DxfTextEncoding {
-    /// 标准 UTF-8 文本流（保留完整中文工程字符，现代 CAD 秒开）
+    /// 标准 UTF-8 文本流（现代 CAD / 矢量预览直接可读）
     #[default]
     Utf8,
+    /// AutoCAD 通用 `\U+XXXX` 纯 ASCII Unicode 转义模式（Windows 版 AutoCAD / 中望 CAD / 浩辰 CAD 打开 R12 零乱码）
+    AutoCadUnicode,
     /// 纯 ASCII 安全回退模式（用于仅支持英文 ASCII 的老旧数控套料机）
     AsciiSafe,
 }
@@ -277,6 +279,21 @@ mod tests {
         assert!(fab_dxf.contains("N2(烟气进口DN1800)"));
         assert!(fab_dxf.contains("基础环"));
         assert!(fab_dxf.contains("抗风圈1"));
+
+        // 3. AutoCadUnicode 编码模式校验：全文件纯 ASCII 且含 \U+XXXX 中文转义
+        let (uni_dxf, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::AutoCadUnicode,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&uni_dxf);
+        assert!(uni_dxf.is_ascii(), "AutoCadUnicode 模式必须全文件纯 ASCII 避免代码页乱码");
+        assert!(uni_dxf.contains("\\U+"), "AutoCadUnicode 模式应包含 \\U+XXXX 中文转义");
         Ok(())
     }
 }
