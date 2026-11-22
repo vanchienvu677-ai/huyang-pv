@@ -25,7 +25,7 @@ members = [
 version = "2.1.0"
 edition = "2024"
 license-file = "LICENSE-PROPRIETARY.txt"
-authors = ["HuyangPV Team"]
+authors = ["PVStudio Team"]
 rust-version = "1.88"
 
 [workspace.lints.rust]

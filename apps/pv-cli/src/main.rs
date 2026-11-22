@@ -12,8 +12,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn print_usage() {
-    println!("PVStudio CLI & MCP Server");
+    println!("PVStudio CLI & MCP Server v{}", env!("CARGO_PKG_VERSION"));
     println!("用法:");
+    println!("  pv-cli --version | -v       显示软件版本并退出");
     println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
     println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
@@ -54,6 +55,10 @@ fn run(args: &[String]) -> Result<(), String> {
     };
 
     match cmd {
+        "version" | "-v" | "--version" => {
+            println!("PVStudio CLI v{} (Edition 2024)", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         "help" | "-h" | "--help" => {
             print_usage();
             Ok(())

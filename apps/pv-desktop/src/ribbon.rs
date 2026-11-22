@@ -326,7 +326,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
         ui.painter().text(
             row1_rect.center(),
             egui::Align2::CENTER_CENTER,
-            format!("{doc_title} — PVStudio V2.1"),
+            format!("{doc_title} — PVStudio v{}", env!("CARGO_PKG_VERSION")),
             egui::FontId::proportional(11.5),
             theme::TEXT_SECONDARY,
         );

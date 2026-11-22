@@ -141,6 +141,186 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
     }
 }
 
+/// 语义化升级类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BumpLevel {
+    None,
+    Patch,
+    Minor,
+    Major,
+}
+
+/// 解析语义化版本字符串 (例如 "2.1.0")
+fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
+    let clean = s.trim().trim_start_matches('v');
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// 读取根目录 Cargo.toml 中的 workspace version
+fn read_workspace_version(root: &Path) -> Result<String, String> {
+    let toml_path = root.join("Cargo.toml");
+    let content = fs::read_to_string(&toml_path)
+        .map_err(|e| format!("无法读取 {}: {e}", toml_path.display()))?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("version")
+            && let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == "version"
+        {
+            return Ok(v.trim().trim_matches('"').to_string());
+        }
+    }
+    Err("根目录 Cargo.toml 中未找到 version 字段".to_string())
+}
+
+/// 将新版本写入根目录 Cargo.toml
+fn write_workspace_version(root: &Path, new_version: &str) -> Result<(), String> {
+    let toml_path = root.join("Cargo.toml");
+    let content = fs::read_to_string(&toml_path)
+        .map_err(|e| format!("无法读取 {}: {e}", toml_path.display()))?;
+    let mut new_lines = Vec::new();
+    let mut in_workspace_pkg = false;
+    let mut replaced = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[workspace.package]" {
+            in_workspace_pkg = true;
+            new_lines.push(line.to_string());
+            continue;
+        }
+        if in_workspace_pkg && trimmed.starts_with('[') {
+            in_workspace_pkg = false;
+        }
+        if in_workspace_pkg && trimmed.starts_with("version") && !replaced {
+            new_lines.push(format!("version = \"{new_version}\""));
+            replaced = true;
+            continue;
+        }
+        new_lines.push(line.to_string());
+    }
+
+    if !replaced {
+        return Err("未成功替换 [workspace.package] 下的 version".to_string());
+    }
+    fs::write(&toml_path, new_lines.join("\n") + "\n")
+        .map_err(|e| format!("写入 {}: {e}", toml_path.display()))?;
+    Ok(())
+}
+
+/// 分析 Git 提交决定升版级别
+fn analyze_git_commits() -> Result<(BumpLevel, Vec<String>), String> {
+    let last_tag_output = std::process::Command::new("git")
+        .args(["describe", "--tags", "--abbrev=0"])
+        .output();
+    let git_log_range = match last_tag_output {
+        Ok(out) if out.status.success() => {
+            let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            format!("{tag}..HEAD")
+        }
+        _ => "HEAD".to_string(),
+    };
+
+    let log_args = if git_log_range == "HEAD" {
+        vec!["log", "-n", "30", "--oneline"]
+    } else {
+        vec!["log", &git_log_range, "--oneline"]
+    };
+
+    let output = std::process::Command::new("git")
+        .args(&log_args)
+        .output()
+        .map_err(|e| format!("执行 git log 失败: {e}"))?;
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut max_level = BumpLevel::None;
+    let mut commit_summaries = Vec::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        commit_summaries.push(trimmed.to_string());
+        let lower = trimmed.to_lowercase();
+        if lower.contains("breaking change") || lower.contains("!:") {
+            max_level = max_level.max(BumpLevel::Major);
+        } else if lower.contains("feat(") || lower.contains("feat:") {
+            max_level = max_level.max(BumpLevel::Minor);
+        } else if lower.contains("fix(")
+            || lower.contains("fix:")
+            || lower.contains("perf(")
+            || lower.contains("refactor(")
+            || lower.contains("chore(")
+        {
+            max_level = max_level.max(BumpLevel::Patch);
+        }
+    }
+
+    Ok((max_level, commit_summaries))
+}
+
+/// 自动升版执行逻辑
+fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
+    let cur_ver_str = read_workspace_version(root)?;
+    let (major, minor, patch) = parse_semver(&cur_ver_str)
+        .ok_or_else(|| format!("无法解析当前版本号: {cur_ver_str}"))?;
+
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let explicit_level = if args.iter().any(|a| a == "--major") {
+        Some(BumpLevel::Major)
+    } else if args.iter().any(|a| a == "--minor") {
+        Some(BumpLevel::Minor)
+    } else if args.iter().any(|a| a == "--patch") {
+        Some(BumpLevel::Patch)
+    } else {
+        None
+    };
+
+    let (analyzed_level, commits) = analyze_git_commits()?;
+    println!("🔍 PVStudio 自动版本分析（已扫描近 {} 条提交）...", commits.len());
+    for c in commits.iter().take(5) {
+        println!("   • {c}");
+    }
+    if commits.len() > 5 {
+        println!("   • ... 及其余 {} 条提交", commits.len() - 5);
+    }
+
+    let final_level = explicit_level.unwrap_or(if analyzed_level == BumpLevel::None {
+        BumpLevel::Patch
+    } else {
+        analyzed_level
+    });
+
+    let (new_major, new_minor, new_patch) = match final_level {
+        BumpLevel::Major => (major + 1, 0, 0),
+        BumpLevel::Minor => (major, minor + 1, 0),
+        BumpLevel::Patch | BumpLevel::None => (major, minor, patch + 1),
+    };
+
+    let new_ver_str = format!("{new_major}.{new_minor}.{new_patch}");
+    println!("\n📦 版本流转计算结果:");
+    println!("   当前版本: v{cur_ver_str}");
+    println!("   升级类型: {final_level:?}");
+    println!("   目标版本: v{new_ver_str}");
+
+    if dry_run {
+        println!("\n[--dry-run 试运行模式] 未实际修改 Cargo.toml");
+    } else {
+        write_workspace_version(root, &new_ver_str)?;
+        println!("\n✅ 已自动更新 Cargo.toml [workspace.package] version = \"{new_ver_str}\"");
+        println!("💡 建议提交并创建标准发布标签：");
+        println!("   git commit -am \"chore(release): 升级版本至 v{new_ver_str}\"");
+        println!("   git tag -a v{new_ver_str} -m \"release: PVStudio v{new_ver_str} 商业版\"");
+    }
+
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -159,9 +339,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "bump" => match run_bump(root, &args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("❌ 自动升版失败: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
-            println!("HuyangPV 工作区工具用法:");
-            println!("  cargo run -p xtask -- layers   校验 L0→L5 架构分层与服务器端无头边界");
+            println!("PVStudio 工作区工程工具 (xtask):");
+            println!("  cargo run -p xtask -- layers           校验 L0→L5 架构分层与服务器端无头边界");
+            println!("  cargo run -p xtask -- bump [--dry-run] 依据 Git Conventional Commits 自动计算升版");
+            println!("  cargo run -p xtask -- bump --patch     显式升级补丁版本 (Z+1)");
+            println!("  cargo run -p xtask -- bump --minor     显式升级次版本 (Y+1)");
+            println!("  cargo run -p xtask -- bump --major     显式升级主版本 (X+1)");
             ExitCode::SUCCESS
         }
     }

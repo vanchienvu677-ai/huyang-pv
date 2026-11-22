@@ -779,7 +779,7 @@ impl eframe::App for HuyangPvApp {
                 show_viewport_toolbar(self, ui);
             });
 
-        // 2. 底部状态栏（整机三态重量、重心、TSG 21 划类、湖阳估价、万管统计与操作提示）
+        // 2. 底部状态栏（整机三态重量、重心、TSG 21 划类、设备估价、万管统计与操作提示）
         egui::Panel::bottom("ghpv_status_bar")
             .exact_size(25.0)
             .frame(
@@ -1216,7 +1216,7 @@ impl HuyangPvApp {
                     );
                 });
                 ui.label(
-                    egui::RichText::new("版权所有 © 2026 新疆湖阳工业设备有限公司（专有许可，保留所有权利）")
+                    egui::RichText::new("版权所有 © 2026 PVStudio Software. 保留所有权利。（专有商业许可）")
                         .size(11.0)
                         .color(theme::TEXT_MUTED),
                 );
@@ -1226,7 +1226,7 @@ impl HuyangPvApp {
                 for line in [
                     "• 三维参数化建模：筒体、封头、锥壳、设备法兰、接管人孔、鞍座/裙座/支腿、换热器管束（2 万管 GPU 实例化渲染）与梯子平台",
                     "• 2D 工程图与制造排板：自动图幅/比例、主视图、管口方位图、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览及 AC1009 DXF 导出",
-                    "• 工程校核与特种防腐：GB/T 150-2024 强度初算、TSG 21 划类、开孔等面积补强与湖阳特种防腐内衬门禁",
+                    "• 工程校核与特种防腐：GB/T 150-2024 强度初算、TSG 21 划类、开孔等面积补强与工业特种防腐内衬门禁",
                     "• 报价与制造协同：14 列精细报价、标准化三视图 BOM、CAPP 工艺过程卡、STEP AP214 / FEA / PDMS / 离线 HTML 交付包与双轨插件扩展",
                 ] {
                     ui.label(egui::RichText::new(line).size(11.5));

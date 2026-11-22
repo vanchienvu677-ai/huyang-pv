@@ -1935,7 +1935,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "pv-calc"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-geom",
  "pv-lining",
@@ -1948,7 +1948,7 @@ dependencies = [
 
 [[package]]
 name = "pv-cli"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-engine",
  "pv-export",
@@ -1964,7 +1964,7 @@ dependencies = [
 
 [[package]]
 name = "pv-desktop"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "eframe",
  "egui",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "pv-engine"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-calc",
  "pv-export",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "pv-export"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "glam",
  "pv-calc",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "pv-fab-quote"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-calc",
  "pv-geom",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "pv-geom"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "pv-kernel"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "glam",
  "pv-geom",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "pv-lining"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-geom",
  "schemars",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "pv-model"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-geom",
  "schemars",
@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "pv-server"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "image",
  "pv-engine",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "pv-standards"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "pv-storage"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "pv-geom",
  "pv-model",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "pv-ui-kit"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "egui",
  "resvg",
@@ -2121,7 +2121,7 @@ dependencies = [
 
 [[package]]
 name = "pv-viewport"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "glam",
  "image",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "pv-viewport-egui"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "pv-viewport-gpu"
-version = "0.1.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -3662,7 +3662,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "2.1.0"
 
 [[package]]
 name = "zerocopy"

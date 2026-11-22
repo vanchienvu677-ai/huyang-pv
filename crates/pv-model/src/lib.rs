@@ -1,9 +1,18 @@
-//! L1 高惠搭积木装配点文档模型（Model + Data）
+//! L1 压力容器三维装配点文档模型（Model + Data）
 //!
-//! 1:1 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
-//! 并融合 GHPV View 制造报工状态、湖阳 8 大特种防腐内衬配方及 SolidCraft 检查点/批注能力。
+//! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
+//! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
 pub mod presets;
+
+/// PVStudio 统一版本号（继承自根目录 Cargo.toml）
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 获取软件规范展示全称，例如 "PVStudio v2.1.0"
+#[must_use]
+pub fn app_full_title() -> String {
+    format!("PVStudio v{VERSION}")
+}
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

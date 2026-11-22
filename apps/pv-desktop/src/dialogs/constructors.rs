@@ -650,11 +650,11 @@ impl ActiveDialog {
                     *material = preset.internal_part.clone();
                 }
             }
-            Self::BatchNozzles { rows, .. } => {
-                if !preset.nozzle_pipe.trim().is_empty() {
-                    for r in rows.iter_mut() {
-                        r.material = preset.nozzle_pipe.clone();
-                    }
+            Self::BatchNozzles { rows, .. }
+                if !preset.nozzle_pipe.trim().is_empty() =>
+            {
+                for r in rows.iter_mut() {
+                    r.material = preset.nozzle_pipe.clone();
                 }
             }
             _ => {}

@@ -270,7 +270,7 @@ pub fn parse_nozzle_csv_text(
         let wt = parts
             .get(3)
             .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or_else(|| if dn >= 450.0 { 12.0 } else if dn >= 200.0 { 10.0 } else { 6.0 });
+            .unwrap_or(if dn >= 450.0 { 12.0 } else if dn >= 200.0 { 10.0 } else { 6.0 });
         let ax = parts
             .get(4)
             .and_then(|v| v.parse::<f64>().ok())
@@ -3311,9 +3311,10 @@ fn render_delivery_bundle_index_html(
             btn_txt,
         );
     }
-    out.push_str(
-        "</div>\n<div class=\"footer\">由 PVStudio V2.1 压力容器参数化与数字化交付平台离线生成 · 全部打印版 HTML 支持浏览器 Cmd+P / Ctrl+P 另存为 PDF</div>\n</div>\n</body>\n</html>\n",
-    );
+    out.push_str(&format!(
+        "</div>\n<div class=\"footer\">由 PVStudio v{} 压力容器三维参数化与数字化交付平台离线生成 · 全部打印版 HTML 支持浏览器 Cmd+P / Ctrl+P 另存为 PDF</div>\n</div>\n</body>\n</html>\n",
+        env!("CARGO_PKG_VERSION")
+    ));
     out
 }
 
