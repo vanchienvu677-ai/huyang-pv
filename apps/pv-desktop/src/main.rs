@@ -153,6 +153,7 @@ impl HuyangPvApp {
             .map(|t| t.doc.meta.equipment_tag.clone())
             .unwrap_or_else(|| "vessel".to_string());
         self.project_dialog = Some(ProjectDialog::ExportConfig {
+            bundle_dir: format!("output/{tag}_工程交付包"),
             dxf_path: format!("output/{tag}.dxf"),
             dxf_opts: pv_engine::DxfExportOptions::default(),
             step_path: format!("output/{tag}.stp"),
@@ -522,6 +523,20 @@ impl HuyangPvApp {
                         default_workshop_mode: is_ws,
                         ..Default::default()
                     },
+                });
+            }
+            "export.delivery_bundle" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportDeliveryBundle {
+                    output_dir: format!("output/{tag}_工程交付包"),
+                    dxf_opts: pv_engine::DxfExportOptions::default(),
+                    step_opts: pv_engine::StepExportOptions::default(),
+                    high_hazard_medium: false,
+                    check_full_vacuum: false,
                 });
             }
             "capp.generate" => {

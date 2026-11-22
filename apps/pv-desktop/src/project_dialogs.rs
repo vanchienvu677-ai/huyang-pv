@@ -143,8 +143,9 @@ pub enum ProjectDialog {
         hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
     },
-    /// 2D DXF 工程图 & STEP AP214 三维装配导出选项配置弹窗
+    /// 2D DXF 工程图 & STEP AP214 三维装配与全套交付包导出配置弹窗
     ExportConfig {
+        bundle_dir: String,
         dxf_path: String,
         dxf_opts: DxfExportOptions,
         step_path: String,
@@ -1315,16 +1316,63 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                 });
         }
         ProjectDialog::ExportConfig {
+            bundle_dir,
             dxf_path,
             dxf_opts,
             step_path,
             step_opts,
         } => {
-            egui::Window::new("2D DXF 工程图 & STEP AP214 三维装配导出配置")
+            egui::Window::new("全套工程交付包 & 2D DXF / STEP AP214 导出配置")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([680.0, 440.0])
+                .default_size(clamp_sz(720.0, 540.0))
                 .show(ctx, |ui| {
+                    // 零、一键全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）
+                    Frame::new()
+                        .fill(Color32::from_rgb(238, 245, 254))
+                        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("零、一键导出全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.label(
+                                RichText::new("自动同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、高惠 BOM、CAPP 工艺卡、GHPV View 3D 看图包与 .pvdoc 源文档。")
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label("交付目录:");
+                                ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(390.0));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("一键导出全套工程交付包").color(Color32::WHITE),
+                                            )
+                                            .fill(theme::ACCENT_BLUE),
+                                        )
+                                        .clicked()
+                                    {
+                                        cmds.push(EngineCommand::ExportDeliveryBundle {
+                                            output_dir: bundle_dir.clone(),
+                                            dxf_opts: dxf_opts.clone(),
+                                            step_opts: step_opts.clone(),
+                                            high_hazard_medium: false,
+                                            check_full_vacuum: false,
+                                        });
+                                    }
+                                });
+                            });
+                        });
+
+                    ui.add_space(8.0);
+
                     // 一、2D DXF 配置
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
