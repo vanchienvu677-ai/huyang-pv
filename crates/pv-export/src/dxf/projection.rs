@@ -1588,7 +1588,7 @@ fn nozzle_front_mode(is_vertical: bool, angle_deg: f64) -> NozzleFrontMode {
         NozzleFrontMode::FrontFace
     } else if (a - 270.0).abs() <= 10.0 {
         NozzleFrontMode::BackFace
-    } else if a < 90.0 || a > 270.0 {
+    } else if !(90.0..=270.0).contains(&a) {
         NozzleFrontMode::Side(1.0)
     } else {
         NozzleFrontMode::Side(-1.0)

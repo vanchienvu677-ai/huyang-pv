@@ -1149,18 +1149,27 @@ fn draw_opening_coord_table(
         "开孔展开坐标表 (制造下料基准)",
     );
 
-    // 7 列：位号 | 所属筒节 | 开孔Φ | 方位° | 弧长S | 本节Z | 总标高EL
-    let fracs: [f64; 7] = [0.20, 0.18, 0.12, 0.10, 0.13, 0.13, 0.14];
-    let mut cx = [0.0_f64; 8];
+    // 8 列：位号 | 所属筒节 | 开孔Φ | 方位° | 弧长S | 本节Z | 总标高EL | 备注
+    let fracs: [f64; 8] = [0.17, 0.15, 0.10, 0.08, 0.11, 0.11, 0.12, 0.16];
+    let mut cx = [0.0_f64; 9];
     cx[0] = x;
-    for i in 0..7 {
+    for i in 0..8 {
         cx[i + 1] = cx[i] + w * fracs[i];
     }
-    for &lx in &cx[1..7] {
+    for &lx in &cx[1..8] {
         sheet.add_line("PV_TABLE", lx, bot_y, lx, col_hdr_top);
     }
 
-    let hdrs = ["位号", "所属筒节", "孔径Φ", "方位", "弧长S", "本节Z", "标高EL"];
+    let hdrs = [
+        "位号",
+        "所属筒节",
+        "孔径Φ",
+        "方位",
+        "弧长S",
+        "本节Z",
+        "标高EL",
+        "备注",
+    ];
     for (ci, h) in hdrs.iter().enumerate() {
         sheet.add_text(
             "PV_TEXT",
@@ -1178,6 +1187,7 @@ fn draw_opening_coord_table(
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
         let short_tag: String = op.tag.chars().take(10).collect();
         let short_par: String = op.parent_name.chars().take(8).collect();
+        let short_note: String = op.note.chars().take(12).collect();
         let vals = [
             short_tag,
             short_par,
@@ -1186,6 +1196,7 @@ fn draw_opening_coord_table(
             format!("{:.0}", op.arc_s_mm),
             format!("{:.0}", op.local_z_mm),
             format!("{:.0}", op.global_el_mm),
+            short_note,
         ];
         for (ci, v) in vals.iter().enumerate() {
             sheet.add_text(

@@ -994,13 +994,12 @@ fn build_attachment(
                 let (ca, sa) = (ang.cos(), ang.sin());
                 // 显式右手正交基：局部 X = 母壳切向 (-sin, cos, 0)，局部 Y = 母壳轴向 (0, 0, 1)，局部 Z = 径向 (cos, sin, 0)
                 // 使母壳柱面在接管局部系中严格满足 x^2 + z^2 = R^2
-                let basis = Mat4::from_cols(
+                Mat4::from_cols(
                     glam::Vec4::new(-sa, ca, 0.0, 0.0),
                     glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
                     glam::Vec4::new(ca, sa, 0.0, 0.0),
                     glam::Vec4::new(0.0, 0.0, *axial_offset_mm as f32, 1.0),
-                );
-                basis
+                )
             };
 
             let xform = parent_to_world * local_xform;
