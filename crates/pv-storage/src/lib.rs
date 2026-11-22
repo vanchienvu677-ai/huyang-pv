@@ -12,9 +12,10 @@ pub mod repository;
 
 pub use error::StorageError;
 pub use ghpv::{
-    is_ghpv_file, load_ghpv, load_ghpv_with_preview, parse_ghpv_archive, parse_ghpv_bytes,
+    export_ghpv_bytes, is_ghpv_file, load_ghpv, load_ghpv_with_preview, parse_ghpv_archive,
+    parse_ghpv_bytes, save_ghpv,
 };
-pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_pvdoc};
+pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc};
 pub use repository::{
     StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog, WorkspaceStore,
 };
@@ -109,6 +110,34 @@ mod tests {
         let generic_doc = load_document(attachment_path)?;
         assert_eq!(generic_doc.assemblies[0].main_chain.len(), 17);
 
+        Ok(())
+    }
+
+    #[test]
+    fn ghpv_export_and_reimport_roundtrip_succeeds() -> Result<(), StorageError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let bytes = export_ghpv_bytes(&doc)?;
+        assert!(bytes.len() > 100);
+        assert_eq!(&bytes[0..2], b"PK");
+
+        let (reimported, _) = parse_ghpv_bytes(&bytes, &doc.meta.equipment_tag)?;
+        assert_eq!(reimported.meta.equipment_tag, doc.meta.equipment_tag);
+        assert_eq!(reimported.meta.equipment_name, doc.meta.equipment_name);
+        assert_eq!(reimported.assemblies.len(), doc.assemblies.len());
+        assert_eq!(
+            reimported.assemblies[0].main_chain.len(),
+            doc.assemblies[0].main_chain.len()
+        );
+
+        // 测试通过 save_document / load_document 自动按扩展名路由
+        let root = unique_test_dir("ghpv_roundtrip");
+        let file_path = root.join("V-1101.ghpv");
+        let written = save_document(&file_path, &doc)?;
+        assert!(written > 100);
+        assert!((written as i64 - bytes.len() as i64).abs() < 50);
+        let loaded = load_document(&file_path)?;
+        assert_eq!(loaded.assemblies[0].main_chain.len(), doc.assemblies[0].main_chain.len());
+        let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
 }

@@ -37,7 +37,7 @@ pub use pv_fab_quote::{
     QuoteEngine, WeldClass, WeightSource, round_cent,
 };
 use pv_fab_quote::{FabQuoteError, QuoteReport, WeldConsumableEngine};
-use pv_storage::{load_pvdoc, save_pvdoc};
+use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
@@ -484,14 +484,19 @@ pub enum EngineCommand {
         /// 制造图导出配置
         options: FabricationDxfOptions,
     },
-    /// 将当前文档原子保存为 `.pvdoc` 文件
+    /// 将当前文档原子保存为 `.pvdoc` 或高惠 `.ghpv` 文件
     SaveDocument {
         /// 目标保存路径
         path: String,
     },
-    /// 从磁盘加载 `.pvdoc` 文档并作为新标签页打开
+    /// 将当前文档导出为高惠 V2.1 兼容 `.ghpv` 工程归档包
+    ExportGhpv {
+        /// 目标 `.ghpv` 文件路径（如 `output/V-1101.ghpv`）
+        path: String,
+    },
+    /// 从磁盘加载 `.pvdoc` 或高惠 `.ghpv` 文档并作为新标签页打开
     LoadDocument {
-        /// 源 `.pvdoc` 文件路径
+        /// 源 `.pvdoc` / `.ghpv` 文件路径
         path: String,
     },
     /// 批量生成多层塔器平台与交错直梯（HG/T 21543，10 秒批量 20 层）
@@ -2169,6 +2174,20 @@ impl PvEngine {
                         }
                         Err(err) => {
                             self.status_message = format!("保存文档失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportGhpv { path } => {
+                if let Some(tab) = self.current() {
+                    match save_ghpv(&path, &tab.doc) {
+                        Ok(bytes) => {
+                            self.status_message = format!(
+                                "高惠 .ghpv 工程模型已导出至 {path}（{bytes} 字节，支持双向重新导入）"
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("导出高惠 .ghpv 模型失败：{err}");
                         }
                     }
                 }

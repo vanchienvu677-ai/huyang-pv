@@ -8,9 +8,12 @@ use std::path::Path;
 /// 当前支持的 `.pvdoc` 最大模式版本号
 pub const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
-/// 将 `PvDocument` 原子保存为格式化 `.pvdoc` JSON 文件
+/// 将 `PvDocument` 原子保存为 `.pvdoc` 或高惠 `.ghpv` 文件（按扩展名自动分发）
 pub fn save_pvdoc(path: impl AsRef<Path>, doc: &PvDocument) -> Result<usize, StorageError> {
     let target = path.as_ref();
+    if crate::ghpv::is_ghpv_file(target) {
+        return crate::ghpv::save_ghpv(target, doc);
+    }
     if let Some(parent) = target.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -65,4 +68,9 @@ pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
 /// 通用设备文档加载器：支持 `.pvdoc` 与高惠 `.ghpv` 格式
 pub fn load_document(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
     load_pvdoc(path)
+}
+
+/// 通用设备文档保存器：支持 `.pvdoc` 与高惠 `.ghpv` 格式
+pub fn save_document(path: impl AsRef<Path>, doc: &PvDocument) -> Result<usize, StorageError> {
+    save_pvdoc(path, doc)
 }

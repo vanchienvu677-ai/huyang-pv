@@ -89,8 +89,19 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button("保存 / 打开本地项目 (.pvdoc)...").clicked() {
+                        if ui.button("导入 / 保存本地项目 (.pvdoc / .ghpv)...").clicked() {
                             app.open_project_file_io_dialog();
+                            ui.close();
+                        }
+                        if ui.button("导出高惠模型 (.ghpv)").clicked() {
+                            let tag = app
+                                .engine
+                                .current()
+                                .map(|t| t.doc.meta.equipment_tag.clone())
+                                .unwrap_or_else(|| "vessel".to_string());
+                            app.engine.dispatch(EngineCommand::ExportGhpv {
+                                path: format!("output/{tag}.ghpv"),
+                            });
                             ui.close();
                         }
                         if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
@@ -1005,6 +1016,16 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
             app.engine.dispatch(EngineCommand::ExportStep {
                 path: format!("output/{tag}.stp"),
                 options: pv_engine::StepExportOptions::default(),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::SaveAs, "导出GHPV", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportGhpv {
+                path: format!("output/{tag}.ghpv"),
             });
         }
         if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D图预览", false, None).clicked() {

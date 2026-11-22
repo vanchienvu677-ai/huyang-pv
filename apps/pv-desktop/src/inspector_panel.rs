@@ -312,6 +312,46 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                     prop_row(ui, "规格描述", &att.kind.spec_description());
                 }
             });
+
+        let ghpv_remark = tab
+            .doc
+            .find_main(sel_id)
+            .map(|mc| mc.mfg.remark.as_str())
+            .or_else(|| tab.doc.find_attachment(sel_id).map(|att| att.mfg.remark.as_str()))
+            .unwrap_or("");
+        if let Some(rest) = ghpv_remark.strip_prefix("[GHPV:") {
+            let (part_type_str, body) = match rest.split_once(']') {
+                Some((pt, b)) => (pt.trim(), b.trim()),
+                None => (rest.trim(), ""),
+            };
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(
+                RichText::new(format!("高惠 .ghpv 原始全量属性 (partType={part_type_str})"))
+                    .size(11.5)
+                    .strong()
+                    .color(theme::ACCENT_DARK),
+            )
+            .id_salt(("ghpv_raw_meta_hdr", sel_id))
+            .default_open(true)
+            .show(ui, |ui| {
+                Grid::new(("ghpv_raw_meta_grid", sel_id))
+                    .num_columns(2)
+                    .striped(true)
+                    .spacing([10.0, 3.0])
+                    .min_col_width(88.0)
+                    .max_col_width(172.0)
+                    .show(ui, |ui| {
+                        prop_row(ui, "高惠类型码", part_type_str);
+                        for entry in body.split(" | ").map(str::trim).filter(|s| !s.is_empty()) {
+                            if let Some((k, v)) = entry.split_once(':') {
+                                prop_row(ui, k.trim(), v.trim());
+                            } else {
+                                prop_row(ui, "原始记录", entry);
+                            }
+                        }
+                    });
+            });
+        }
     }
 
     ui.add_space(10.0);

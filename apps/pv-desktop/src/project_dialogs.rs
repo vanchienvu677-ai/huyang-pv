@@ -1543,6 +1543,43 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 });
                             });
                         });
+
+                    ui.add_space(8.0);
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("三、高惠 GHPV V2.1 工程模型导出 (.ghpv)")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(theme::ACCENT_DARK),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("导出高惠 .ghpv 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                        .clicked()
+                                    {
+                                        let ghpv_out = if let Some(stem) = step_path.strip_suffix(".stp") {
+                                            format!("{stem}.ghpv")
+                                        } else if let Some(stem) = step_path.strip_suffix(".step") {
+                                            format!("{stem}.ghpv")
+                                        } else {
+                                            format!("{step_path}.ghpv")
+                                        };
+                                        cmds.push(EngineCommand::ExportGhpv { path: ghpv_out });
+                                    }
+                                });
+                            });
+                            ui.label(
+                                RichText::new("导出符合高惠 V2.1 归档结构的 .ghpv 工程包（含整机技术特性表 contrast、装配点、主构件与附属件全量参数）。")
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                        });
                 });
         }
         ProjectDialog::ProjectFileIo {
@@ -1550,10 +1587,10 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             load_path,
             scanned_files,
         } => {
-            egui::Window::new("本地项目文件管理 (.pvdoc 保存 / 打开)")
+            egui::Window::new("本地项目文件管理 (.pvdoc / .ghpv 导入与导出)")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([640.0, 400.0])
+                .default_size([660.0, 420.0])
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -1562,14 +1599,14 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("一、保存当前激活设备文档 (.pvdoc)")
+                                RichText::new("一、保存 / 导出当前激活设备文档 (.pvdoc / .ghpv)")
                                     .size(12.5)
                                     .strong()
                                     .color(theme::ACCENT_DARK),
                             );
                             ui.horizontal(|ui| {
                                 ui.label("保存路径:");
-                                ui.add(egui::TextEdit::singleline(save_path).desired_width(380.0));
+                                ui.add(egui::TextEdit::singleline(save_path).desired_width(310.0));
                                 if ui
                                     .add(egui::Button::new(RichText::new("保存文档").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                     .clicked()
@@ -1577,6 +1614,17 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     cmds.push(EngineCommand::SaveDocument {
                                         path: save_path.clone(),
                                     });
+                                    *scanned_files = scan_local_pvdoc_files();
+                                }
+                                if ui.button("导出高惠 .ghpv").clicked() {
+                                    let ghpv_path = if save_path.to_lowercase().ends_with(".ghpv") {
+                                        save_path.clone()
+                                    } else if let Some(stem) = save_path.strip_suffix(".pvdoc") {
+                                        format!("{stem}.ghpv")
+                                    } else {
+                                        format!("{save_path}.ghpv")
+                                    };
+                                    cmds.push(EngineCommand::ExportGhpv { path: ghpv_path });
                                     *scanned_files = scan_local_pvdoc_files();
                                 }
                             });
