@@ -2,6 +2,7 @@
 
 #![allow(clippy::collapsible_if)]
 
+mod dialog_helpers;
 mod dialogs;
 mod inspector_panel;
 mod project_dialogs;
@@ -238,12 +239,12 @@ impl HuyangPvApp {
                             let mc_di = di.max(300.0);
                             ui.menu_button("在此构件上添加附属件", |ui| {
                                 if ui.button("工艺接管...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_nozzle(false)));
+                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, false)));
                                     close_menu = true;
                                     ui.close();
                                 }
                                 if ui.button("法兰人孔...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_nozzle(true)));
+                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, true)));
                                     close_menu = true;
                                     ui.close();
                                 }
@@ -383,7 +384,7 @@ impl HuyangPvApp {
                 self.active_dialog = Some(ActiveDialog::new_flange(di));
             }
             "attach.add_nozzle" => {
-                self.active_dialog = Some(ActiveDialog::new_nozzle(false));
+                self.active_dialog = Some(ActiveDialog::new_nozzle_smart(self, false));
             }
             "attach.add_saddle" => {
                 self.active_dialog = Some(ActiveDialog::new_saddle(di));

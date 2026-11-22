@@ -7,8 +7,8 @@
 
 pub use pv_calc::{
     ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase,
-    NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine, TowerWindSeismicEngine,
-    TowerWindSeismicInput, TowerWindSeismicResult,
+    NozzleReinforcementCheck, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
+    TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,

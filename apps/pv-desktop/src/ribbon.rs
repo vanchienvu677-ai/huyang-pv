@@ -556,54 +556,15 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
             app.active_dialog = Some(ActiveDialog::new_flange(di));
         }
         if ribbon_large_btn(ui, CadIcon::Gasket, "垫片", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
-                name: "垫片".to_string(),
-                material: "金属缠绕垫".to_string(),
-                kind: pv_model::MainComponentKind::Gasket {
-                    inner_diameter_mm: di,
-                    outer_diameter_mm: di + 80.0,
-                    thickness_mm: 12.0,
-                },
-                visual: pv_model::PartVisual::rgb(228, 76, 112),
-            });
+            app.active_dialog = Some(ActiveDialog::new_gasket(di));
         }
         if ribbon_large_btn(ui, CadIcon::Tubesheet, "固定管板", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
-                name: "固定管板".to_string(),
-                material: "16MnIII".to_string(),
-                kind: pv_model::MainComponentKind::Tubesheet {
-                    outer_diameter_mm: di + 160.0,
-                    thickness_mm: 65.0,
-                    tube_od_mm: 25.0,
-                    tube_pitch_mm: 36.0,
-                    hole_count: 520,
-                },
-                visual: pv_model::PartVisual::rgb(212, 54, 98),
-            });
+            app.active_dialog = Some(ActiveDialog::new_tubesheet(di));
         }
     });
     ribbon_group(ui, "支承与特种防腐", |ui| {
         if ribbon_large_btn(ui, CadIcon::Skirt, "裙座", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
-                name: "裙座".to_string(),
-                material: "Q345R".to_string(),
-                kind: pv_model::MainComponentKind::Skirt {
-                    top_diameter_mm: di,
-                    bottom_diameter_mm: di + 180.0,
-                    thickness_mm: 14.0,
-                    height_mm: 1500.0,
-                    overlap_bottom_head: true,
-                    base_ring_od_mm: di + 360.0,
-                    base_ring_thickness_mm: 24.0,
-                    anchor_bolt_count: 16,
-                    anchor_bolt_size: "M36".to_string(),
-                    anchor_bolt_circle_mm: di + 240.0,
-                },
-                visual: pv_model::PartVisual::rgb(112, 148, 186),
-            });
+            app.active_dialog = Some(ActiveDialog::new_skirt(di));
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "湖阳内衬", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
@@ -620,10 +581,10 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "接管与人孔", |ui| {
         if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺接管", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_nozzle(false));
+            app.active_dialog = Some(ActiveDialog::new_nozzle_smart(app, false));
         }
         if ribbon_large_btn(ui, CadIcon::Manhole, "法兰人孔", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_nozzle(true));
+            app.active_dialog = Some(ActiveDialog::new_nozzle_smart(app, true));
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
@@ -634,35 +595,10 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
             app.active_dialog = Some(ActiveDialog::new_saddle(di));
         }
         if ribbon_large_btn(ui, CadIcon::SupportLug, "立式耳座", false, None).clicked() {
-            if let Some(parent_id) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: parent_id,
-                    name: "耳座×4".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::SupportLug {
-                        axial_offset_mm: 900.0,
-                        count: 4,
-                        start_angle_deg: 45.0,
-                        slotted_hole: true,
-                    },
-                    visual: pv_model::PartVisual::rgb(166, 186, 56),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_support_lug());
         }
         if ribbon_large_btn(ui, CadIcon::StiffeningRing, "外加强圈", false, None).clicked() {
-            if let Some(parent_id) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: parent_id,
-                    name: "外加强圈".to_string(),
-                    material: "Q345R".to_string(),
-                    kind: pv_model::AttachmentKind::StiffeningRing {
-                        axial_offset_mm: 800.0,
-                        height_mm: 95.0,
-                        thickness_mm: 14.0,
-                    },
-                    visual: pv_model::PartVisual::rgb(232, 168, 48),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_stiffening_ring());
         }
     });
     ribbon_group(ui, "支腿/吊耳/视镜/塔内件", |ui| {
@@ -786,76 +722,16 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
 fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "塔器与卧式梯子平台 (HG/T 21543)", |ui| {
         if ribbon_large_btn(ui, CadIcon::TowerPlatform, "塔器平台", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "塔器操作平台".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::Platform {
-                        elevation_mm: 2400.0,
-                        start_angle_deg: 0.0,
-                        sweep_angle_deg: 150.0,
-                        width_mm: 900.0,
-                        guardrail_height_mm: 1050.0,
-                        is_horizontal_vessel: false,
-                    },
-                    visual: pv_model::PartVisual::rgb(172, 198, 56),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_platform(false));
         }
         if ribbon_large_btn(ui, CadIcon::HorizPlatform, "卧式平台", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "卧式顶部平台".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::Platform {
-                        elevation_mm: 1200.0,
-                        start_angle_deg: 330.0,
-                        sweep_angle_deg: 60.0,
-                        width_mm: 850.0,
-                        guardrail_height_mm: 1050.0,
-                        is_horizontal_vessel: true,
-                    },
-                    visual: pv_model::PartVisual::rgb(152, 194, 72),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_platform(true));
         }
         if ribbon_large_btn(ui, CadIcon::StraightLadder, "直梯", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "钢直梯(带护笼)".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::Ladder {
-                        start_elevation_mm: 0.0,
-                        end_elevation_mm: 4200.0,
-                        angle_deg: 45.0,
-                        width_mm: 450.0,
-                        is_spiral: false,
-                        has_safety_cage: true,
-                    },
-                    visual: pv_model::PartVisual::rgb(232, 178, 48),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_ladder(false));
         }
         if ribbon_large_btn(ui, CadIcon::LadderPlatform, "盘梯", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "外沿螺旋盘梯".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::Ladder {
-                        start_elevation_mm: 0.0,
-                        end_elevation_mm: 6000.0,
-                        angle_deg: 180.0,
-                        width_mm: 750.0,
-                        is_spiral: true,
-                        has_safety_cage: false,
-                    },
-                    visual: pv_model::PartVisual::rgb(228, 162, 52),
-                });
-            }
+            app.active_dialog = Some(ActiveDialog::new_ladder(true));
         }
         if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量20层", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {

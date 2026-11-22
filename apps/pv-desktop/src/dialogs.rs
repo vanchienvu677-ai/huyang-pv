@@ -2,10 +2,18 @@
 //! 以及 SolidCraft 风格快捷命令面板（按 S 呼出）
 
 use crate::HuyangPvApp;
+use crate::dialog_helpers::{
+    DialogAction, approx_allowable_stress_mpa, dialog_footer_ui, material_picker_ui,
+    next_incremented_tag, primary_shell_material, render_parent_el_banner, resolve_parent_context,
+    show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog, show_platform_dialog,
+    show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog, show_tubesheet_dialog,
+    suggest_next_nozzle_tag,
+};
 use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::{
-    BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, WizardEquipmentType,
+    BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, StrengthEstimator,
+    WizardEquipmentType,
 };
 use pv_geom::formulas;
 use pv_model::{
@@ -330,6 +338,94 @@ pub enum ActiveDialog {
     TriClip,
     /// 1:1 复刻高惠手册第 25 页：换热器 2D 交互式布管画布弹窗
     TubeLayout(Box<TubeLayoutDialogState>),
+    /// 塔器裙座参数对话框（NB/T 47041，支持圆筒/圆锥与搭接下封头）
+    Skirt {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        top_diameter_mm: f64,
+        bottom_diameter_mm: f64,
+        thickness_mm: f64,
+        height_mm: f64,
+        overlap_bottom_head: bool,
+        base_ring_od_mm: f64,
+        base_ring_thickness_mm: f64,
+        anchor_bolt_count: u32,
+        anchor_bolt_size: String,
+        anchor_bolt_circle_mm: f64,
+    },
+    /// 法兰垫片参数对话框（对齐高惠 4.3e 径向扩大）
+    Gasket {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        inner_diameter_mm: f64,
+        outer_diameter_mm: f64,
+        thickness_mm: f64,
+        radial_expand_mm: f64,
+    },
+    /// 固定管板参数对话框（对齐高惠 4.5a 实心毛重/开孔净重）
+    Tubesheet {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        outer_diameter_mm: f64,
+        thickness_mm: f64,
+        tube_od_mm: f64,
+        tube_pitch_mm: f64,
+        hole_count: u32,
+    },
+    /// 平盖封头参数对话框
+    FlatCover {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        outer_diameter_mm: f64,
+        thickness_mm: f64,
+    },
+    /// 立式耳座参数对话框（NB/T 47065.3）
+    SupportLug {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_offset_mm: f64,
+        count: u32,
+        start_angle_deg: f64,
+        slotted_hole: bool,
+    },
+    /// 外压加强圈参数对话框（GB/T 150.3）
+    StiffeningRing {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_offset_mm: f64,
+        height_mm: f64,
+        thickness_mm: f64,
+    },
+    /// 塔器/卧式操作平台参数对话框（HG/T 21543）
+    Platform {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        elevation_mm: f64,
+        start_angle_deg: f64,
+        sweep_angle_deg: f64,
+        width_mm: f64,
+        guardrail_height_mm: f64,
+        is_horizontal_vessel: bool,
+    },
+    /// 钢直梯/螺旋盘梯参数对话框（GB 4053.1 / HG/T 21543）
+    Ladder {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        start_elevation_mm: f64,
+        end_elevation_mm: f64,
+        angle_deg: f64,
+        width_mm: f64,
+        is_spiral: bool,
+        has_safety_cage: bool,
+    },
     /// 3D 干涉与 50mm 安全净距检查报告
     ClashReport,
 }
@@ -724,6 +820,144 @@ impl ActiveDialog {
         }
     }
 
+    /// 智能上下文新建接管/人孔弹窗（自动递增位号、继承主壳体材料与合理外伸高度）
+    #[must_use]
+    pub fn new_nozzle_smart(app: &HuyangPvApp, is_manhole: bool) -> Self {
+        let di = app.suggested_diameter_mm();
+        let mat = primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string());
+        let tag = suggest_next_nozzle_tag(app, is_manhole);
+        let proj = (di * 0.5 + 260.0).max(500.0);
+        Self::Nozzle {
+            edit_id: None,
+            name: tag,
+            material: mat,
+            dn_mm: if is_manhole { 450.0 } else { 150.0 },
+            projection_mm: proj,
+            wall_thickness_mm: if is_manhole { 12.0 } else { 8.0 },
+            axial_offset_mm: 600.0,
+            angle_deg: 0.0,
+            has_repad: is_manhole,
+            pn_mpa: 1.6,
+            is_manhole,
+        }
+    }
+
+    /// 新建塔器裙座弹窗
+    #[must_use]
+    pub fn new_skirt(di_mm: f64) -> Self {
+        Self::Skirt {
+            edit_id: None,
+            name: "裙座".to_string(),
+            material: "Q345R".to_string(),
+            top_diameter_mm: di_mm,
+            bottom_diameter_mm: di_mm + 180.0,
+            thickness_mm: 14.0,
+            height_mm: 1500.0,
+            overlap_bottom_head: true,
+            base_ring_od_mm: di_mm + 360.0,
+            base_ring_thickness_mm: 24.0,
+            anchor_bolt_count: 16,
+            anchor_bolt_size: "M36".to_string(),
+            anchor_bolt_circle_mm: di_mm + 240.0,
+        }
+    }
+
+    /// 新建垫片弹窗
+    #[must_use]
+    pub fn new_gasket(di_mm: f64) -> Self {
+        Self::Gasket {
+            edit_id: None,
+            name: "垫片".to_string(),
+            material: "金属缠绕垫".to_string(),
+            inner_diameter_mm: di_mm,
+            outer_diameter_mm: di_mm + 80.0,
+            thickness_mm: 4.5,
+            radial_expand_mm: 0.0,
+        }
+    }
+
+    /// 新建固定管板弹窗
+    #[must_use]
+    pub fn new_tubesheet(di_mm: f64) -> Self {
+        Self::Tubesheet {
+            edit_id: None,
+            name: "固定管板".to_string(),
+            material: "16MnIII".to_string(),
+            outer_diameter_mm: di_mm + 160.0,
+            thickness_mm: 65.0,
+            tube_od_mm: 25.0,
+            tube_pitch_mm: 32.0,
+            hole_count: ((di_mm / 42.0).powi(2) * 0.72).round().max(36.0) as u32,
+        }
+    }
+
+    /// 新建立式耳座弹窗
+    #[must_use]
+    pub fn new_support_lug() -> Self {
+        Self::SupportLug {
+            edit_id: None,
+            name: "耳座×4".to_string(),
+            material: "Q235B".to_string(),
+            axial_offset_mm: 900.0,
+            count: 4,
+            start_angle_deg: 45.0,
+            slotted_hole: true,
+        }
+    }
+
+    /// 新建外压加强圈弹窗
+    #[must_use]
+    pub fn new_stiffening_ring() -> Self {
+        Self::StiffeningRing {
+            edit_id: None,
+            name: "外加强圈".to_string(),
+            material: "Q345R".to_string(),
+            axial_offset_mm: 800.0,
+            height_mm: 95.0,
+            thickness_mm: 14.0,
+        }
+    }
+
+    /// 新建操作平台弹窗
+    #[must_use]
+    pub fn new_platform(is_horizontal_vessel: bool) -> Self {
+        Self::Platform {
+            edit_id: None,
+            name: if is_horizontal_vessel {
+                "卧式顶部平台".to_string()
+            } else {
+                "塔器操作平台".to_string()
+            },
+            material: "Q235B".to_string(),
+            elevation_mm: if is_horizontal_vessel { 1200.0 } else { 2400.0 },
+            start_angle_deg: if is_horizontal_vessel { 330.0 } else { 0.0 },
+            sweep_angle_deg: if is_horizontal_vessel { 60.0 } else { 150.0 },
+            width_mm: if is_horizontal_vessel { 850.0 } else { 900.0 },
+            guardrail_height_mm: 1050.0,
+            is_horizontal_vessel,
+        }
+    }
+
+    /// 新建钢直梯/螺旋盘梯弹窗
+    #[must_use]
+    pub fn new_ladder(is_spiral: bool) -> Self {
+        Self::Ladder {
+            edit_id: None,
+            name: if is_spiral {
+                "外沿螺旋盘梯".to_string()
+            } else {
+                "钢直梯(带护笼)".to_string()
+            },
+            material: "Q235B".to_string(),
+            start_elevation_mm: 0.0,
+            end_elevation_mm: if is_spiral { 6000.0 } else { 4200.0 },
+            angle_deg: if is_spiral { 180.0 } else { 45.0 },
+            width_mm: if is_spiral { 750.0 } else { 450.0 },
+            is_spiral,
+            has_safety_cage: !is_spiral,
+        }
+    }
+
     /// 新建鞍座弹窗
     #[must_use]
     pub fn new_saddle(di_mm: f64) -> Self {
@@ -1113,6 +1347,68 @@ impl ActiveDialog {
                 pn_mpa: *pn_mpa,
                 has_siphon_or_elbow: *has_siphon_or_elbow,
             }),
+            AttachmentKind::SupportLug {
+                axial_offset_mm,
+                count,
+                start_angle_deg,
+                slotted_hole,
+            } => Some(Self::SupportLug {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                count: *count,
+                start_angle_deg: *start_angle_deg,
+                slotted_hole: *slotted_hole,
+            }),
+            AttachmentKind::StiffeningRing {
+                axial_offset_mm,
+                height_mm,
+                thickness_mm,
+            } => Some(Self::StiffeningRing {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                height_mm: *height_mm,
+                thickness_mm: *thickness_mm,
+            }),
+            AttachmentKind::Platform {
+                elevation_mm,
+                start_angle_deg,
+                sweep_angle_deg,
+                width_mm,
+                guardrail_height_mm,
+                is_horizontal_vessel,
+            } => Some(Self::Platform {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                elevation_mm: *elevation_mm,
+                start_angle_deg: *start_angle_deg,
+                sweep_angle_deg: *sweep_angle_deg,
+                width_mm: *width_mm,
+                guardrail_height_mm: *guardrail_height_mm,
+                is_horizontal_vessel: *is_horizontal_vessel,
+            }),
+            AttachmentKind::Ladder {
+                start_elevation_mm,
+                end_elevation_mm,
+                angle_deg,
+                width_mm,
+                is_spiral,
+                has_safety_cage,
+            } => Some(Self::Ladder {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                start_elevation_mm: *start_elevation_mm,
+                end_elevation_mm: *end_elevation_mm,
+                angle_deg: *angle_deg,
+                width_mm: *width_mm,
+                is_spiral: *is_spiral,
+                has_safety_cage: *has_safety_cage,
+            }),
             AttachmentKind::TubeBundle { .. } => {
                 TubeLayoutDialogState::from_attachment(att).map(|s| Self::TubeLayout(Box::new(s)))
             }
@@ -1236,6 +1532,71 @@ impl ActiveDialog {
                 ply_count: *ply_count,
                 standard: standard.clone(),
             },
+            MainComponentKind::Skirt {
+                top_diameter_mm,
+                bottom_diameter_mm,
+                thickness_mm,
+                height_mm,
+                overlap_bottom_head,
+                base_ring_od_mm,
+                base_ring_thickness_mm,
+                anchor_bolt_count,
+                anchor_bolt_size,
+                anchor_bolt_circle_mm,
+            } => Self::Skirt {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                top_diameter_mm: *top_diameter_mm,
+                bottom_diameter_mm: *bottom_diameter_mm,
+                thickness_mm: *thickness_mm,
+                height_mm: *height_mm,
+                overlap_bottom_head: *overlap_bottom_head,
+                base_ring_od_mm: *base_ring_od_mm,
+                base_ring_thickness_mm: *base_ring_thickness_mm,
+                anchor_bolt_count: *anchor_bolt_count,
+                anchor_bolt_size: anchor_bolt_size.clone(),
+                anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
+            },
+            MainComponentKind::Gasket {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                thickness_mm,
+            } => Self::Gasket {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                inner_diameter_mm: *inner_diameter_mm,
+                outer_diameter_mm: *outer_diameter_mm,
+                thickness_mm: *thickness_mm,
+                radial_expand_mm: 0.0,
+            },
+            MainComponentKind::Tubesheet {
+                outer_diameter_mm,
+                thickness_mm,
+                tube_od_mm,
+                tube_pitch_mm,
+                hole_count,
+            } => Self::Tubesheet {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                outer_diameter_mm: *outer_diameter_mm,
+                thickness_mm: *thickness_mm,
+                tube_od_mm: *tube_od_mm,
+                tube_pitch_mm: *tube_pitch_mm,
+                hole_count: *hole_count,
+            },
+            MainComponentKind::FlatCover {
+                outer_diameter_mm,
+                thickness_mm,
+            } => Self::FlatCover {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                outer_diameter_mm: *outer_diameter_mm,
+                thickness_mm: *thickness_mm,
+            },
             _ => Self::new_cylinder(mc.kind.end_diameter_mm()),
         }
     }
@@ -1246,8 +1607,21 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
     let Some(mut dlg) = app.active_dialog.take() else {
         return;
     };
+    let shell_mat = primary_shell_material(app);
+    let (design_p, design_t, corr_a, weld_phi) = app
+        .engine
+        .current()
+        .map(|t| {
+            (
+                t.doc.meta.design_pressure_a_mpa,
+                t.doc.meta.design_temp_a_c,
+                t.doc.meta.corr_allow_a_mm,
+                t.doc.meta.weld_joint_efficiency,
+            )
+        })
+        .unwrap_or((0.6, 100.0, 2.0, 0.85));
     let mut keep_open = true;
-    let mut close_clicked = false;
+    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut submit_cmd: Option<EngineCommand> = None;
     let mut extra_cmds: Vec<EngineCommand> = Vec::new();
     let mut apply_bg: Option<BackgroundConfig> = None;
@@ -1268,7 +1642,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("椭圆封头 — 参数设置与规范查询")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([590.0, 395.0])
+                .fixed_size([605.0, 425.0])
                 .show(ctx, |ui| {
                     let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
                     let inner_area =
@@ -1284,17 +1658,27 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         *straight_flange_mm,
                         *thickness_mm,
                     );
+                    let allow_s = approx_allowable_stress_mpa(material, design_t);
+                    let head_calc = StrengthEstimator::estimate_elliptical_head_thickness(
+                        design_p,
+                        *di_mm,
+                        allow_s,
+                        weld_phi,
+                        corr_a,
+                        0.3,
+                    );
+                    let head_ok = min_formed >= head_calc.design_thickness_mm;
 
                     ui.horizontal(|ui| {
                         // 左段：参数表单
                         ui.vertical(|ui| {
-                            ui.set_width(250.0);
+                            ui.set_width(265.0);
                             Grid::new("eh_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                 ui.label("元件名称:");
                                 ui.text_edit_singleline(name);
                                 ui.end_row();
                                 ui.label("材料牌号:");
-                                ui.text_edit_singleline(material);
+                                material_picker_ui(ui, "eh_mat", material, shell_mat.as_deref(), 108.0);
                                 ui.end_row();
                                 ui.label("上下翻转:");
                                 ui.checkbox(flipped, "作为左/下封头");
@@ -1338,7 +1722,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
 
                     ui.add_space(6.0);
-                    // 底段：实时规范查询结果栏（1:1 对齐手册第 9 页底部框 + GB/T 25198 原表查表）
+                    // 底段：实时规范查询结果栏 + GB/T 150.3 内压初算
                     let std_head = StandardsCatalog::find_head_eha(di_mm.round() as u32);
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -1347,7 +1731,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("查询结果（依据 GB/T 25198-2023 《压力容器封头》，曲面面积 = 1.084·Di²）").size(11.0).strong());
+                                ui.label(RichText::new("查询结果（GB/T 25198-2023 + GB/T 150.3 内压初算）").size(11.0).strong());
                                 if let Some(rec) = std_head {
                                     if ui.small_button(format!("套用标准直边 h={:.0}mm", rec.straight_flange_h)).clicked() {
                                         *straight_flange_mm = rec.straight_flange_h;
@@ -1355,59 +1739,70 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label(format!("封头容积: {vol_m3:.4} m³"));
+                                ui.label(format!("容积: {vol_m3:.4} m³"));
                                 ui.separator();
-                                ui.label(format!("封头质量: {mass_kg:.2} kg"));
+                                ui.label(format!("质量: {mass_kg:.2} kg"));
                                 ui.separator();
-                                ui.label(format!("曲面高度: {:.1} mm", *di_mm * 0.25));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(format!("内表面积: {inner_area:.4} m²"));
-                                ui.separator();
-                                ui.label(format!("外表面积: {outer_area:.4} m²"));
+                                ui.label(format!("内面积: {inner_area:.3} m²"));
                                 ui.separator();
                                 let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
-                                ui.label(format!("展开毛坯径: {std_d0:.0} mm"));
+                                ui.label(format!("毛坯径: {std_d0:.0} mm"));
+                            });
+                            ui.horizontal(|ui| {
+                                let (tag, col) = if head_ok {
+                                    ("合格", Color32::from_rgb(16, 132, 58))
+                                } else {
+                                    ("成形厚度不足", Color32::from_rgb(206, 42, 42))
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "内压校核 (P={design_p:.2}MPa, [σ]ᵗ={allow_s:.0}): 设计δd={:.1}mm → 推荐δn={:.0}mm [{tag}]",
+                                        head_calc.design_thickness_mm,
+                                        head_calc.recommended_nominal_mm,
+                                    ))
+                                    .size(10.8)
+                                    .color(col),
+                                );
+                                if !head_ok && ui.small_button("套用推荐厚").clicked() {
+                                    *thickness_mm = head_calc.recommended_nominal_mm;
+                                    *blank_thickness_mm = (head_calc.recommended_nominal_mm + 2.0).max(*blank_thickness_mm);
+                                }
                             });
                         });
 
-                    ui.add_space(6.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("取消").clicked() {
+                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                        let kind = MainComponentKind::EllipticalHead {
+                            inner_diameter_mm: *di_mm,
+                            thickness_mm: *thickness_mm,
+                            blank_thickness_mm: *blank_thickness_mm,
+                            min_formed_thickness_mm: min_formed,
+                            straight_flange_mm: *straight_flange_mm,
+                            flipped: *flipped,
+                            standard: standard.clone(),
+                        };
+                        submit_cmd = Some(if let Some(id) = *edit_id {
+                            EngineCommand::UpdateMainComponent {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            }
+                        } else {
+                            EngineCommand::AppendMainComponent {
+                                assembly_index: 0,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgb(78, 152, 218),
+                            }
+                        });
+                        if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
-                        if ui
-                            .add(egui::Button::new(RichText::new("确定").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                            .clicked()
-                        {
-                            let kind = MainComponentKind::EllipticalHead {
-                                inner_diameter_mm: *di_mm,
-                                thickness_mm: *thickness_mm,
-                                blank_thickness_mm: *blank_thickness_mm,
-                                min_formed_thickness_mm: min_formed,
-                                straight_flange_mm: *straight_flange_mm,
-                                flipped: *flipped,
-                                standard: standard.clone(),
-                            };
-                            submit_cmd = Some(if let Some(id) = *edit_id {
-                                EngineCommand::UpdateMainComponent {
-                                    node_id: id,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                }
-                            } else {
-                                EngineCommand::AppendMainComponent {
-                                    assembly_index: 0,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                    visual: PartVisual::rgb(78, 152, 218),
-                                }
-                            });
-                            close_clicked = true;
-                        }
-                    });
+                    }
                 });
         }
         ActiveDialog::Cylinder {
@@ -1427,22 +1822,32 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([560.0, 325.0])
+                .fixed_size([585.0, 358.0])
                 .show(ctx, |ui| {
                     let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
                     let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
                     let weight = vol * 7850.0;
                     let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
+                    let allow_s = approx_allowable_stress_mpa(material, design_t);
+                    let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
+                        design_p,
+                        *di_mm,
+                        allow_s,
+                        weld_phi,
+                        corr_a,
+                        0.3,
+                    );
+                    let cyl_ok = *thickness_mm >= cyl_calc.design_thickness_mm;
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(240.0);
+                            ui.set_width(265.0);
                             Grid::new("cyl_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                                 ui.label("元件名:");
                                 ui.text_edit_singleline(name);
                                 ui.end_row();
                                 ui.label("材料:");
-                                ui.text_edit_singleline(material);
+                                material_picker_ui(ui, "cyl_mat", material, shell_mat.as_deref(), 108.0);
                                 ui.end_row();
                                 ui.label("筒体内径 Di(mm):");
                                 ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
@@ -1473,50 +1878,66 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 ui.separator();
                                 ui.label(format!("下料展开长: {unfold:.1} mm"));
                             });
-                        });
-
-                    ui.add_space(6.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("取消").clicked() {
-                            close_clicked = true;
-                        }
-                        if ui
-                            .add(egui::Button::new(RichText::new("确定").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                            .clicked()
-                        {
-                            let kind = MainComponentKind::Cylinder {
-                                inner_diameter_mm: *di_mm,
-                                thickness_mm: *thickness_mm,
-                                length_mm: *length_mm,
-                            };
-                            submit_cmd = Some(if let Some(id) = *edit_id {
-                                EngineCommand::UpdateMainComponent {
-                                    node_id: id,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                }
-                            } else if let Some((ap_idx, ins_idx)) = *insert_before {
-                                EngineCommand::InsertMainComponent {
-                                    assembly_index: ap_idx,
-                                    insert_index: ins_idx,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                    visual: PartVisual::rgba(82, 182, 224, 210),
-                                }
-                            } else {
-                                EngineCommand::AppendMainComponent {
-                                    assembly_index: 0,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                    visual: PartVisual::rgba(82, 182, 224, 210),
+                            ui.horizontal(|ui| {
+                                let (tag, col) = if cyl_ok {
+                                    ("合格", Color32::from_rgb(16, 132, 58))
+                                } else {
+                                    ("壁厚不足", Color32::from_rgb(206, 42, 42))
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "GB/T 150.3 内压初算 (P={design_p:.2}MPa, [σ]ᵗ={allow_s:.0}, φ={weld_phi:.2}): 计算δ={:.2} / 设计δd={:.2} → 推荐δn={:.0}mm [{tag}]",
+                                        cyl_calc.calculated_thickness_mm,
+                                        cyl_calc.design_thickness_mm,
+                                        cyl_calc.recommended_nominal_mm,
+                                    ))
+                                    .size(10.8)
+                                    .color(col),
+                                );
+                                if !cyl_ok && ui.small_button("套用推荐 δn").clicked() {
+                                    *thickness_mm = cyl_calc.recommended_nominal_mm;
                                 }
                             });
+                        });
+
+                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                        let kind = MainComponentKind::Cylinder {
+                            inner_diameter_mm: *di_mm,
+                            thickness_mm: *thickness_mm,
+                            length_mm: *length_mm,
+                        };
+                        submit_cmd = Some(if let Some(id) = *edit_id {
+                            EngineCommand::UpdateMainComponent {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            }
+                        } else if let Some((ap_idx, ins_idx)) = *insert_before {
+                            EngineCommand::InsertMainComponent {
+                                assembly_index: ap_idx,
+                                insert_index: ins_idx,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgba(82, 182, 224, 210),
+                            }
+                        } else {
+                            EngineCommand::AppendMainComponent {
+                                assembly_index: 0,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgba(82, 182, 224, 210),
+                            }
+                        });
+                        if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
-                    });
+                    }
                 });
         }
         ActiveDialog::Cone {
@@ -3526,41 +3947,83 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             is_manhole,
         } => {
             let title = if *is_manhole {
-                "法兰人孔 — 参数设置"
+                "法兰人孔 — HG/T 21515~21527 参数设置"
             } else {
-                "工艺接管 — 参数设置"
+                "工艺接管 — HG/T 20592 参数设置"
             };
+            let pctx = resolve_parent_context(app, *edit_id);
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([540.0, 345.0])
+                .fixed_size([635.0, 425.0])
                 .show(ctx, |ui| {
-                    let std_flg = StandardsCatalog::find_flange_20592_wn(*pn_mpa * 10.0, *dn_mm);
+                    render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
+                    ui.add_space(4.0);
+                    let std_flg = if *pn_mpa > 0.0 {
+                        StandardsCatalog::find_flange_20592_wn(*pn_mpa * 10.0, *dn_mm)
+                    } else {
+                        None
+                    };
                     ui.horizontal(|ui| {
-                        Grid::new("noz_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                            ui.label("位号:");
-                            ui.text_edit_singleline(name);
-                            ui.end_row();
-                            ui.label("材料:");
-                            ui.text_edit_singleline(material);
-                            ui.end_row();
-                            ui.label("公称直径 DN(mm):");
-                            ui.add(egui::DragValue::new(dn_mm).range(25.0..=1200.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("外伸高度 H(mm):");
-                            ui.add(egui::DragValue::new(projection_mm).range(200.0..=4000.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("轴向距离 (mm):");
-                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=15000.0).speed(20.0));
-                            ui.end_row();
-                            ui.label("方位角 (°):");
-                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                            ui.end_row();
-                            ui.label("补强圈:");
-                            ui.checkbox(has_repad, "自动添加补强圈");
-                            ui.end_row();
+                        ui.vertical(|ui| {
+                            ui.set_width(370.0);
+                            Grid::new("noz_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                ui.label("位号:");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                                    ui.checkbox(is_manhole, "标记为人孔");
+                                });
+                                ui.end_row();
+                                ui.label("材料:");
+                                material_picker_ui(ui, "noz_mat", material, shell_mat.as_deref(), 125.0);
+                                ui.end_row();
+                                ui.label("公称直径 DN:");
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::DragValue::new(dn_mm).range(15.0..=1600.0).speed(10.0));
+                                    for d in [50.0, 80.0, 100.0, 150.0, 200.0, 300.0, 450.0, 500.0] {
+                                        if ui.small_button(format!("{d:.0}")).clicked() {
+                                            *dn_mm = d;
+                                            if d >= 450.0 {
+                                                *has_repad = true;
+                                            }
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                                ui.label("PN(MPa) / 壁厚:");
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::DragValue::new(pn_mpa).range(0.0..=25.0).speed(0.1));
+                                    for (lbl, p) in [("无焊", 0.0), ("0.6", 0.6), ("1.0", 1.0), ("1.6", 1.6), ("2.5", 2.5), ("4.0", 4.0)] {
+                                        if ui.small_button(lbl).clicked() {
+                                            *pn_mpa = p;
+                                        }
+                                    }
+                                    ui.label("δ:");
+                                    ui.add(egui::DragValue::new(wall_thickness_mm).range(3.0..=60.0).speed(0.5));
+                                });
+                                ui.end_row();
+                                ui.label("外伸高度 H(mm):");
+                                ui.add(egui::DragValue::new(projection_mm).range(150.0..=5000.0).speed(10.0));
+                                ui.end_row();
+                                ui.label("轴向距离 (mm):");
+                                ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0));
+                                ui.end_row();
+                                ui.label("方位角 (°):");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                                    for a in [0.0, 90.0, 180.0, 270.0] {
+                                        if ui.small_button(format!("{a:.0}°")).clicked() {
+                                            *angle_deg = a;
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                                ui.label("开孔补强圈:");
+                                ui.checkbox(has_repad, "自动添加补强圈");
+                                ui.end_row();
+                            });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 170.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 190.0), egui::Sense::hover());
                         diagrams::draw_nozzle_diagram(
                             ui.painter(),
                             rect,
@@ -3582,55 +4045,56 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             .size(11.0)
                             .color(theme::ACCENT_DARK),
                         );
+                    } else if *pn_mpa <= 0.0 {
+                        ui.label(
+                            RichText::new("无焊法兰直管套管（PN=0，不计管法兰与螺栓）")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("取消").clicked() {
+                    let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                    let act = dialog_footer_ui(ui, edit_id.is_some(), true, btn_lbl);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(
+                        act,
+                        DialogAction::ApplyKeepOpen
+                            | DialogAction::ConfirmAndContinue
+                            | DialogAction::ConfirmClose
+                    ) {
+                        let kind = AttachmentKind::Nozzle {
+                            dn_mm: *dn_mm,
+                            projection_mm: *projection_mm,
+                            wall_thickness_mm: *wall_thickness_mm,
+                            axial_offset_mm: *axial_offset_mm,
+                            angle_deg: *angle_deg,
+                            has_repad: *has_repad,
+                            pn_mpa: *pn_mpa,
+                            is_manhole: *is_manhole,
+                        };
+                        if let Some(id) = *edit_id {
+                            submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            });
+                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                            submit_cmd = Some(EngineCommand::AttachToMain {
+                                parent_main_id: pid,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgb(46, 198, 92),
+                            });
+                        }
+                        if act == DialogAction::ConfirmAndContinue {
+                            *name = next_incremented_tag(name);
+                            *axial_offset_mm += 400.0;
+                        } else if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
-                        let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                        if ui.button(btn_lbl).clicked() {
-                            let kind = AttachmentKind::Nozzle {
-                                dn_mm: *dn_mm,
-                                projection_mm: *projection_mm,
-                                wall_thickness_mm: *wall_thickness_mm,
-                                axial_offset_mm: *axial_offset_mm,
-                                angle_deg: *angle_deg,
-                                has_repad: *has_repad,
-                                pn_mpa: *pn_mpa,
-                                is_manhole: *is_manhole,
-                            };
-                            if let Some(id) = *edit_id {
-                                submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                    node_id: id,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                });
-                            } else {
-                                let parent_id = app.engine.current().and_then(|t| {
-                                    t.selected_node
-                                        .filter(|id| t.doc.find_main(*id).is_some())
-                                        .or_else(|| {
-                                            t.doc
-                                                .assemblies
-                                                .first()
-                                                .and_then(|a| a.main_chain.first())
-                                                .map(|m| m.id)
-                                        })
-                                });
-                                if let Some(pid) = parent_id {
-                                    submit_cmd = Some(EngineCommand::AttachToMain {
-                                        parent_main_id: pid,
-                                        name: name.clone(),
-                                        material: material.clone(),
-                                        kind,
-                                        visual: PartVisual::rgb(46, 198, 92),
-                                    });
-                                }
-                            }
-                            close_clicked = true;
-                        }
-                    });
+                    }
                 });
         }
         ActiveDialog::Saddle {
@@ -3642,12 +4106,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             wrap_angle_deg,
             width_mm,
         } => {
+            let pctx = resolve_parent_context(app, *edit_id);
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([580.0, 295.0])
+                .fixed_size([595.0, 335.0])
                 .show(ctx, |ui| {
-                    let parent_di = app.suggested_diameter_mm();
+                    render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
+                    ui.add_space(4.0);
+                    let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or_else(|| app.suggested_diameter_mm());
                     let angle_u32 = wrap_angle_deg.round() as u32;
                     let std_sad = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32)
                         .or_else(|| StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32))
@@ -3658,7 +4125,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.text_edit_singleline(name);
                             ui.end_row();
                             ui.label("材料:");
-                            ui.text_edit_singleline(material);
+                            material_picker_ui(ui, "sad_mat", material, shell_mat.as_deref(), 120.0);
                             ui.end_row();
                             ui.label("轴向位置 (mm):");
                             ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
@@ -3699,50 +4166,44 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("取消").clicked() {
+                    let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                    let act = dialog_footer_ui(ui, edit_id.is_some(), true, btn_lbl);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(
+                        act,
+                        DialogAction::ApplyKeepOpen
+                            | DialogAction::ConfirmAndContinue
+                            | DialogAction::ConfirmClose
+                    ) {
+                        let kind = AttachmentKind::Saddle {
+                            axial_offset_mm: *axial_offset_mm,
+                            center_height_mm: *center_height_mm,
+                            wrap_angle_deg: *wrap_angle_deg,
+                            width_mm: *width_mm,
+                        };
+                        if let Some(id) = *edit_id {
+                            submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            });
+                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                            submit_cmd = Some(EngineCommand::AttachToMain {
+                                parent_main_id: pid,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgb(138, 184, 52),
+                            });
+                        }
+                        if act == DialogAction::ConfirmAndContinue {
+                            *axial_offset_mm += 2000.0;
+                        } else if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
-                        let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                        if ui.button(btn_lbl).clicked() {
-                            let kind = AttachmentKind::Saddle {
-                                axial_offset_mm: *axial_offset_mm,
-                                center_height_mm: *center_height_mm,
-                                wrap_angle_deg: *wrap_angle_deg,
-                                width_mm: *width_mm,
-                            };
-                            if let Some(id) = *edit_id {
-                                submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                    node_id: id,
-                                    name: name.clone(),
-                                    material: material.clone(),
-                                    kind,
-                                });
-                            } else {
-                                let parent_id = app.engine.current().and_then(|t| {
-                                    t.selected_node
-                                        .filter(|id| t.doc.find_main(*id).is_some())
-                                        .or_else(|| {
-                                            t.doc
-                                                .assemblies
-                                                .first()
-                                                .and_then(|a| a.main_chain.first())
-                                                .map(|m| m.id)
-                                        })
-                                });
-                                if let Some(pid) = parent_id {
-                                    submit_cmd = Some(EngineCommand::AttachToMain {
-                                        parent_main_id: pid,
-                                        name: name.clone(),
-                                        material: material.clone(),
-                                        kind,
-                                        visual: PartVisual::rgb(138, 184, 52),
-                                    });
-                                }
-                            }
-                            close_clicked = true;
-                        }
-                    });
+                    }
                 });
         }
         ActiveDialog::AssemblyPointEditor {
@@ -4129,6 +4590,237 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                 close_clicked = true;
             }
             submit_cmd = cmd;
+        }
+        ActiveDialog::Skirt {
+            edit_id,
+            name,
+            material,
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+            overlap_bottom_head,
+            base_ring_od_mm,
+            base_ring_thickness_mm,
+            anchor_bolt_count,
+            anchor_bolt_size,
+            anchor_bolt_circle_mm,
+        } => {
+            let (act, cmd) = show_skirt_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                *edit_id,
+                name,
+                material,
+                top_diameter_mm,
+                bottom_diameter_mm,
+                thickness_mm,
+                height_mm,
+                overlap_bottom_head,
+                base_ring_od_mm,
+                base_ring_thickness_mm,
+                anchor_bolt_count,
+                anchor_bolt_size,
+                anchor_bolt_circle_mm,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::Gasket {
+            edit_id,
+            name,
+            material,
+            inner_diameter_mm,
+            outer_diameter_mm,
+            thickness_mm,
+            radial_expand_mm,
+        } => {
+            let (act, cmd) = show_gasket_dialog(
+                ctx,
+                &mut keep_open,
+                *edit_id,
+                name,
+                material,
+                inner_diameter_mm,
+                outer_diameter_mm,
+                thickness_mm,
+                radial_expand_mm,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::Tubesheet {
+            edit_id,
+            name,
+            material,
+            outer_diameter_mm,
+            thickness_mm,
+            tube_od_mm,
+            tube_pitch_mm,
+            hole_count,
+        } => {
+            let (act, cmd) = show_tubesheet_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                *edit_id,
+                name,
+                material,
+                outer_diameter_mm,
+                thickness_mm,
+                tube_od_mm,
+                tube_pitch_mm,
+                hole_count,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::FlatCover {
+            edit_id,
+            name,
+            material,
+            outer_diameter_mm,
+            thickness_mm,
+        } => {
+            let (act, cmd) = show_flat_cover_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                *edit_id,
+                name,
+                material,
+                outer_diameter_mm,
+                thickness_mm,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::SupportLug {
+            edit_id,
+            name,
+            material,
+            axial_offset_mm,
+            count,
+            start_angle_deg,
+            slotted_hole,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let (act, cmd) = show_support_lug_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                pctx.as_ref(),
+                *edit_id,
+                name,
+                material,
+                axial_offset_mm,
+                count,
+                start_angle_deg,
+                slotted_hole,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::StiffeningRing {
+            edit_id,
+            name,
+            material,
+            axial_offset_mm,
+            height_mm,
+            thickness_mm,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let (act, cmd) = show_stiffening_ring_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                pctx.as_ref(),
+                *edit_id,
+                name,
+                material,
+                axial_offset_mm,
+                height_mm,
+                thickness_mm,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::Platform {
+            edit_id,
+            name,
+            material,
+            elevation_mm,
+            start_angle_deg,
+            sweep_angle_deg,
+            width_mm,
+            guardrail_height_mm,
+            is_horizontal_vessel,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let (act, cmd) = show_platform_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                pctx.as_ref(),
+                *edit_id,
+                name,
+                material,
+                elevation_mm,
+                start_angle_deg,
+                sweep_angle_deg,
+                width_mm,
+                guardrail_height_mm,
+                is_horizontal_vessel,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
+        }
+        ActiveDialog::Ladder {
+            edit_id,
+            name,
+            material,
+            start_elevation_mm,
+            end_elevation_mm,
+            angle_deg,
+            width_mm,
+            is_spiral,
+            has_safety_cage,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let (act, cmd) = show_ladder_dialog(
+                ctx,
+                &mut keep_open,
+                shell_mat.as_deref(),
+                pctx.as_ref(),
+                *edit_id,
+                name,
+                material,
+                start_elevation_mm,
+                end_elevation_mm,
+                angle_deg,
+                width_mm,
+                is_spiral,
+                has_safety_cage,
+            );
+            submit_cmd = cmd;
+            if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                close_clicked = true;
+            }
         }
         ActiveDialog::ClashReport => {
             egui::Window::new("3D 干涉与 50mm 安全净距检查报告")
