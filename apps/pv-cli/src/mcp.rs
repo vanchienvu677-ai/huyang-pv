@@ -7,10 +7,14 @@
 //! - `compute_quote`：执行湖阳 14 列报价与焊材定额核算
 //! - `export_step`：导出 STEP AP214（支持 `PipingSimplified` / `AssemblyInstanced` / `FullExpanded`）
 //! - `export_dxf`：导出 AutoCAD R12 (`AC1009`) 2D DXF 工程图
+//! - `export_fabrication_dxf`：导出独立车间制造排板与开孔下料图 DXF (`AC1009`)
 //! - `screenshot`：调用 `pv-viewport` 纯 Rust CPU 软光栅化器无头输出 PNG 预览图
 //! - `execute`：直接分派任意 `EngineCommand` JSON 至 `PvEngine`
 
-use pv_engine::{DxfExportOptions, EngineCommand, PvEngine, StepExportMode, StepExportOptions};
+use pv_engine::{
+    DxfExportOptions, EngineCommand, FabricationDxfOptions, PvEngine, StepExportMode,
+    StepExportOptions,
+};
 use pv_fab_quote::PricingProfile;
 use pv_viewport::save_headless_png;
 use serde_json::{Value, json};
@@ -145,6 +149,19 @@ fn mcp_tool_definitions() -> Value {
             }
         },
         {
+            "name": "export_fabrication_dxf",
+            "description": "导出 AutoCAD R12 (AC1009) 独立车间制造排板与开孔下料图 DXF（壳体/裙座按板宽分幅、纵环缝错缝、马鞍相贯开孔曲线、封头与环板下料）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "plate_width_mm": { "type": "number", "description": "钢板标准幅宽（mm，默认 2000）" },
+                    "min_long_seam_stagger_mm": { "type": "number", "description": "相邻筒节 A 类纵缝最小错缝弧长（mm，默认 300）" }
+                }
+            }
+        },
+        {
             "name": "screenshot",
             "description": "使用纯 Rust 无头 CPU 软光栅化器渲染当前设备 PNG 预览图",
             "inputSchema": {
@@ -273,6 +290,24 @@ fn dispatch_tool_call(
                     include_unfold_sheet: include_unfold,
                     ..Default::default()
                 },
+            });
+            json!({ "path": path, "status": engine.status_message })
+        }
+        "export_fabrication_dxf" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+            let mut options = FabricationDxfOptions::default();
+            if let Some(pw) = args.get("plate_width_mm").and_then(Value::as_f64) {
+                options.plate_width_mm = pw;
+            }
+            if let Some(st) = args.get("min_long_seam_stagger_mm").and_then(Value::as_f64) {
+                options.min_long_seam_stagger_mm = st;
+            }
+            engine.dispatch(EngineCommand::ExportFabricationDxf {
+                path: path.to_string(),
+                options,
             });
             json!({ "path": path, "status": engine.status_message })
         }

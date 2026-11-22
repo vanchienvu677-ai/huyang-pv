@@ -20,12 +20,13 @@ use pv_calc::{
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
-    DxfExportOptions, DxfTextEncoding, FeaExportOptions, HtmlDeliveryOptions, PaperSize,
-    PdmsExportOptions, StepExportMode, StepExportOptions,
+    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
+    HtmlDeliveryOptions, PaperSize, PdmsExportOptions, StepExportMode, StepExportOptions,
 };
 use pv_export::{
-    ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fea_inp_to_file,
-    export_html_delivery_to_file, export_pdms_macro_to_file, export_step_ap214,
+    ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fabrication_dxf_r12,
+    export_fea_inp_to_file, export_html_delivery_to_file, export_pdms_macro_to_file,
+    export_step_ap214,
 };
 pub use pv_fab_quote::{
     BomCategory, CappEngine, MaterialProcurementRow, NozzleGroupSummary, PricingProfile,
@@ -381,6 +382,13 @@ pub enum EngineCommand {
         path: String,
         /// DXF 导出配置
         options: DxfExportOptions,
+    },
+    /// 导出独立车间制造排板与开孔下料图 DXF（壳体/裙座按板宽分幅、纵环缝错缝、马鞍开孔与环板下料）
+    ExportFabricationDxf {
+        /// 目标输出文件路径（如 `output/Y-101_制造图.dxf`）
+        path: String,
+        /// 制造图导出配置
+        options: FabricationDxfOptions,
     },
     /// 将当前文档原子保存为 `.pvdoc` 文件
     SaveDocument {
@@ -748,6 +756,15 @@ impl DocumentTab {
         .map_err(|e| e.to_string())
     }
 
+    /// 生成用于桌面端所见即所得 2D 制造排板与开孔下料图预览的矢量 `DrawingSheet`
+    pub fn build_fabrication_dxf_preview_sheet(
+        &self,
+        options: &FabricationDxfOptions,
+    ) -> Result<DrawingSheet, String> {
+        pv_export::dxf::fabrication::build_fabrication_sheet(&self.doc, &self.scene, options)
+            .map_err(|e| e.to_string())
+    }
+
     /// 一键导出全套工程与商务交付包至目标目录，并生成离线可点击总目录 `index.html`
     pub fn export_delivery_bundle(
         &self,
@@ -827,7 +844,7 @@ impl DocumentTab {
             total_weight_kg: quote_rep.bom.total_net_weight_kg,
         };
 
-        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> = Vec::with_capacity(8);
+        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> = Vec::with_capacity(9);
         let mut total_bytes = 0_usize;
 
         // 1. 2D DXF 工程施工图
@@ -849,6 +866,26 @@ impl DocumentTab {
             "AutoCAD AC1009 标准图框、主视图、管口方位图、展开排板与四大工程表",
             dxf_name,
             dxf_rep.stats.byte_len,
+            false,
+        ));
+
+        // 1b. 独立车间制造排板与开孔下料图 (DXF R12)
+        let fab_dxf_name = format!("{safe_tag}_制造图.dxf");
+        let fab_dxf_path = dir.join(&fab_dxf_name);
+        let fab_dxf_str = fab_dxf_path.to_string_lossy().to_string();
+        let fab_opts = FabricationDxfOptions {
+            encoding: dxf_opts.encoding,
+            ..Default::default()
+        };
+        let fab_dxf_rep =
+            export_fabrication_dxf_r12(&fab_dxf_str, &self.doc, &self.scene, &fab_opts)
+                .map_err(|e| format!("导出制造排板 DXF 失败：{e}"))?;
+        total_bytes += fab_dxf_rep.stats.byte_len;
+        entries.push((
+            "制造排板与开孔下料图 (DXF R12)",
+            "筒体/裙座按板宽分幅排板、A/B类纵环缝错缝、马鞍相贯开孔曲线与封头/环板下料图",
+            fab_dxf_name,
+            fab_dxf_rep.stats.byte_len,
             false,
         ));
 
@@ -1204,6 +1241,13 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成含主视图、管口方位图、展开排板与四大工程表的 R12 DXF 图纸",
+            },
+            RegisteredCommand {
+                id: "export.fabrication_dxf",
+                title: "导出：独立车间制造排板与开孔下料图 (DXF R12)",
+                category: "输出",
+                shortcut: "",
+                description: "生成筒体/裙座按板宽分幅排板、纵环缝错缝、马鞍开孔曲线与封头/环板下料图",
             },
             RegisteredCommand {
                 id: "file.save",
@@ -1963,6 +2007,21 @@ impl PvEngine {
                         }
                         Err(err) => {
                             self.status_message = format!("DXF 导出失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportFabricationDxf { path, options } => {
+                if let Some(tab) = self.current() {
+                    match export_fabrication_dxf_r12(&path, &tab.doc, &tab.scene, &options) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "AC1009 制造排板与开孔下料图 DXF 已导出至 {}（{} 图元，{} 字节）",
+                                path, report.stats.entity_count, report.stats.byte_len,
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("制造图 DXF 导出失败：{err}");
                         }
                     }
                 }
@@ -3090,7 +3149,7 @@ mod tests {
             MediumHazardGroup::Group2General,
             false,
         )?;
-        assert_eq!(summary.exported_files.len(), 9);
+        assert_eq!(summary.exported_files.len(), 10);
         assert!(summary.total_bytes > 5000);
         let index_content = std::fs::read_to_string(&summary.index_html_path)
             .map_err(|e| format!("read index.html failed: {e}"))?;
@@ -3099,6 +3158,7 @@ mod tests {
         assert!(index_content.contains("_高惠BOM_打印版.html"));
         assert!(index_content.contains("_CAPP工艺过程卡_打印版.html"));
         assert!(index_content.contains("_施工图.dxf"));
+        assert!(index_content.contains("_制造图.dxf"));
         assert!(index_content.contains("_三维装配.stp"));
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())

@@ -1,12 +1,16 @@
-//! AutoCAD R12 (AC1009) 2D 工程图导出子模块
+//! AutoCAD R12 (AC1009) 2D 工程图与制造排板图导出子模块
 
+pub mod fabrication;
 pub mod layers;
 pub mod layout;
 pub mod projection;
 pub mod r12_writer;
 pub mod sheet;
 
+pub use fabrication::FabricationDxfOptions;
+
 use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
+use crate::dxf::fabrication::build_fabrication_sheet;
 use crate::dxf::layout::build_engineering_sheet;
 use crate::dxf::r12_writer::write_r12_dxf;
 use crate::error::ExportError;
@@ -133,6 +137,51 @@ pub fn export_dxf_to_file(
     Ok(report)
 }
 
+/// 内存导出独立车间制造图（展开排板 + 马鞍开孔下料 + 环板/封头下料 + 开孔坐标表）AC1009 DXF
+pub fn export_fabrication_dxf_to_string(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    options: &FabricationDxfOptions,
+) -> Result<(String, ExportReport), ExportError> {
+    let sheet = build_fabrication_sheet(doc, scene, options)?;
+    let entity_count = sheet.entities.len();
+    let (content, warnings) = write_r12_dxf(&sheet, options.encoding);
+
+    let report = ExportReport {
+        format: "DXF AC1009 (R12) 制造图".to_string(),
+        output_path: None,
+        stats: ExportStats {
+            byte_len: content.len(),
+            entity_count,
+            instanced_tube_count: 0,
+            tube_prototype_count: 0,
+        },
+        warnings,
+    };
+    Ok((content, report))
+}
+
+/// 导出独立车间制造图 AC1009 (R12) DXF 文件至指定路径
+pub fn export_fabrication_dxf_to_file(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    options: &FabricationDxfOptions,
+) -> Result<ExportReport, ExportError> {
+    let (content, mut report) = export_fabrication_dxf_to_string(doc, scene, options)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
+    }
+    std::fs::write(path_ref, content.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入制造图 DXF 文件失败: {e}")))?;
+    report.output_path = Some(path_ref.display().to_string());
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +239,44 @@ mod tests {
         assert!(dxf.contains("下料"));
         assert!(dxf.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
         assert!(dxf.contains("GB/T 25198-2023 《压力容器封头》"));
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_r12_y101_spray_tower_assembly_and_fabrication_drawings_are_complete()
+    -> Result<(), ExportError> {
+        let doc = presets::preset_y101_spray_tower();
+        let scene = evaluate_document(&doc);
+
+        // 1. 2D 工程总图校核：15 年年限、常压非监检、地脚螺栓方位图、EL14720 平台标高
+        let (ga_dxf, ga_rep) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions::default(),
+        )?;
+        assert_valid_ac1009_pairs(&ga_dxf);
+        assert!(ga_rep.stats.entity_count > 300);
+        assert!(ga_dxf.contains("15 年"));
+        assert!(ga_dxf.contains("常压非监检容器"));
+        assert!(ga_dxf.contains("地脚螺栓孔方位图"));
+        assert!(ga_dxf.contains("EL14720"));
+
+        // 2. 独立车间制造图校核：筒体/裙座展开、N2 大开孔、开孔展开坐标表、抗风圈与基础环下料
+        let (fab_dxf, fab_rep) = export_fabrication_dxf_to_string(
+            &doc,
+            &scene,
+            &FabricationDxfOptions::default(),
+        )?;
+        assert_valid_ac1009_pairs(&fab_dxf);
+        assert!(fab_rep.stats.entity_count > 200);
+        assert!(fab_dxf.contains("制造排板与开孔下料图"));
+        assert!(fab_dxf.contains("开孔展开坐标表"));
+        assert!(fab_dxf.contains("塔器裙座(件6)"));
+        assert!(fab_dxf.contains("N2(烟气进口DN1800)"));
+        assert!(fab_dxf.contains("基础环"));
+        assert!(fab_dxf.contains("抗风圈1"));
         Ok(())
     }
 }

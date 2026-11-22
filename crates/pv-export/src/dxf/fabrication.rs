@@ -1,0 +1,1039 @@
+//! 车间制造图 / 展开排板与下料图 DXF (AC1009 R12) 生成引擎
+//!
+//! 面向下料、卷板、开孔、组对与无损检测车间，独立输出带 GB/T 14689 标准图框与标题栏的制造图：
+//! 1. 筒体 + 裙座全展开排板图（按钢板幅宽自动分圈、标注 A/B 类纵环缝与错缝距离 ≥300mm）；
+//! 2. 精确开孔展开投影（采用柱-柱相贯线 `ΔS = R·asin(r·cosφ/R), ΔZ = r·sinφ` 绘出含 DN1800 大开孔马鞍轮廓）；
+//! 3. 开孔展开坐标表（位号 / 所属筒节 / 开孔直径 / 方位角 / 弧长 S / 本节高度 Z / 总标高 EL）；
+//! 4. 封头毛坯下料圆 + 基础环/抗风圈下料环板图 + 制造焊接工艺要求。
+
+use crate::dxf::sheet::{DrawingSheet, TextAlign};
+use crate::dxf::{DxfTextEncoding, PaperSize};
+use crate::error::ExportError;
+use pv_geom::formulas::elliptical_head_blank_diameter_mm;
+use pv_kernel::EvaluatedScene;
+use pv_model::{AttachmentKind, MainComponent, MainComponentKind, PvDocument};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::f64::consts::{PI, TAU};
+
+const FAB_SCALES: [f64; 10] = [10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0];
+
+/// 独立车间制造图（展开排板 + 开孔下料）DXF 导出选项
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FabricationDxfOptions {
+    /// 可选指定图幅（为空时自动匹配 A1 / A0）
+    pub paper_size: Option<PaperSize>,
+    /// 可选强制比例分母（为空时按排板总包络自动匹配）
+    pub forced_scale: Option<f64>,
+    /// 文本编码策略
+    pub encoding: DxfTextEncoding,
+    /// 钢板标准幅宽（mm，默认 2000mm，用于长筒节自动分圈排板）
+    pub plate_width_mm: f64,
+    /// 相邻筒节 A 类纵缝最小错开弧长（mm，默认 300mm）
+    pub min_long_seam_stagger_mm: f64,
+}
+
+impl Default for FabricationDxfOptions {
+    fn default() -> Self {
+        Self {
+            paper_size: None,
+            forced_scale: None,
+            encoding: DxfTextEncoding::Utf8,
+            plate_width_mm: 2000.0,
+            min_long_seam_stagger_mm: 300.0,
+        }
+    }
+}
+
+/// 展开板上的单个开孔特征
+#[derive(Debug, Clone)]
+struct UnfoldOpening {
+    tag: String,
+    parent_name: String,
+    hole_dia_mm: f64,
+    angle_deg: f64,
+    arc_s_mm: f64,
+    local_z_mm: f64,
+    global_el_mm: f64,
+    has_repad: bool,
+    note: String,
+}
+
+/// 单段圆筒/裙座展开排板数据
+#[derive(Debug, Clone)]
+struct ShellUnfoldCourse {
+    name: String,
+    material: String,
+    inner_diameter_mm: f64,
+    thickness_mm: f64,
+    length_mm: f64,
+    unfold_length_mm: f64,
+    elev_start_mm: f64,
+    openings: Vec<UnfoldOpening>,
+}
+
+/// 封头毛坯下料圆数据
+#[derive(Debug, Clone)]
+struct HeadBlankItem {
+    name: String,
+    material: String,
+    thickness_mm: f64,
+    blank_diameter_mm: f64,
+}
+
+/// 环板类下料件（基础环 / 抗风圈 / 加强环）
+#[derive(Debug, Clone)]
+struct RingBlankItem {
+    name: String,
+    material: String,
+    inner_diameter_mm: f64,
+    outer_diameter_mm: f64,
+    thickness_mm: f64,
+    bolt_circle_mm: Option<f64>,
+    bolt_count: u32,
+}
+
+/// 组装完整独立车间制造图 `DrawingSheet`
+pub fn build_fabrication_sheet(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    options: &FabricationDxfOptions,
+) -> Result<DrawingSheet, ExportError> {
+    if doc.assemblies.is_empty() {
+        return Err(ExportError::EmptyScene(
+            "当前文档无任何装配点，无法生成制造图 DXF".to_string(),
+        ));
+    }
+
+    let plate_w = options.plate_width_mm.clamp(800.0, 4000.0);
+    let stagger = options.min_long_seam_stagger_mm.clamp(100.0, 1200.0);
+    let (courses, heads, rings, all_openings) = collect_fabrication_items(doc, scene);
+
+    if courses.is_empty() && heads.is_empty() && rings.is_empty() {
+        return Err(ExportError::EmptyScene(
+            "当前文档无可展开排板的筒体、裙座或封头构件".to_string(),
+        ));
+    }
+
+    // 估算 2 行排板网格所需总宽高（模型空间 mm）
+    let gap_x = 1200.0;
+    let gap_y = 1800.0;
+    let cols_per_row = if courses.len() > 3 {
+        courses.len().div_ceil(2)
+    } else {
+        courses.len().max(1)
+    };
+    let mut row0_w = 0.0_f64;
+    let mut row0_h = 0.0_f64;
+    let mut row1_w = 0.0_f64;
+    let mut row1_h = 0.0_f64;
+    for (idx, c) in courses.iter().enumerate() {
+        if idx < cols_per_row {
+            row0_w += c.unfold_length_mm + gap_x;
+            row0_h = row0_h.max(c.length_mm);
+        } else {
+            row1_w += c.unfold_length_mm + gap_x;
+            row1_h = row1_h.max(c.length_mm);
+        }
+    }
+    let blanks_w: f64 = heads
+        .iter()
+        .map(|h| h.blank_diameter_mm + 900.0)
+        .chain(rings.iter().map(|r| r.outer_diameter_mm + 900.0))
+        .sum();
+    let blanks_h: f64 = heads
+        .iter()
+        .map(|h| h.blank_diameter_mm)
+        .chain(rings.iter().map(|r| r.outer_diameter_mm))
+        .fold(0.0_f64, f64::max);
+
+    let req_draw_w = row0_w.max(row1_w).max(blanks_w).max(4000.0) + 1800.0;
+    let req_draw_h = row0_h
+        + (if row1_h > 0.0 { row1_h + gap_y } else { 0.0 })
+        + (if blanks_h > 0.0 { blanks_h + gap_y } else { 0.0 })
+        + 2600.0;
+
+    let (paper, scale) = select_fab_paper_and_scale(req_draw_w, req_draw_h, options)?;
+    let (pw, ph) = paper.dimensions_mm();
+    let mut sheet = DrawingSheet::new(pw, ph, scale);
+
+    let frame_w = pw * scale;
+    let frame_h = ph * scale;
+    let text_h = 3.5 * scale;
+    let title_h = 4.8 * scale;
+
+    // 1. GB/T 14689 制造图标准图框
+    sheet.add_rect("PV_FRAME", 0.0, 0.0, frame_w, frame_h);
+    let ix0 = 25.0 * scale;
+    let iy0 = 10.0 * scale;
+    let ix1 = frame_w - 10.0 * scale;
+    let iy1 = frame_h - 10.0 * scale;
+    sheet.add_rect("PV_FRAME", ix0, iy0, ix1 - ix0, iy1 - iy0);
+
+    // 2. 右下角制造图标题栏（180×56 mm）
+    let tb_w = 180.0 * scale;
+    let tb_h = 56.0 * scale;
+    let tb_x = ix1 - tb_w;
+    let tb_y = iy0;
+    draw_fab_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h);
+
+    // 3. 右上角开孔展开坐标表（向下生长）
+    let tbl_bot_y = draw_opening_coord_table(
+        &mut sheet,
+        &all_openings,
+        tb_x,
+        iy1,
+        tb_w,
+        scale,
+        text_h,
+    );
+
+    // 4. 制造与焊接工艺要求（位于开孔表与标题栏之间）
+    let notes_y = (tbl_bot_y - 8.0 * scale).max(tb_y + tb_h + 42.0 * scale);
+    draw_fab_tech_notes(&mut sheet, doc, plate_w, stagger, tb_x, notes_y, text_h);
+
+    // 5. 左侧绘图区：筒体 + 裙座全展开排板图（按 2 行自顶向下排布）
+    let top_row_top = iy1 - 14.0 * scale;
+    let mut cur_x = ix0 + 18.0 * scale;
+    let row0_base_y = top_row_top - row0_h;
+    let row1_base_y = row0_base_y - gap_y - row1_h;
+
+    for (idx, course) in courses.iter().enumerate() {
+        let is_row1 = idx >= cols_per_row;
+        if idx == cols_per_row {
+            cur_x = ix0 + 18.0 * scale;
+        }
+        let base_y = if is_row1 { row1_base_y } else { row0_base_y };
+        draw_shell_unfold_course(
+            &mut sheet,
+            course,
+            cur_x,
+            base_y,
+            plate_w,
+            stagger,
+            text_h,
+        );
+        cur_x += course.unfold_length_mm + gap_x;
+    }
+
+    // 6. 左下方：封头毛坯下料圆 + 基础环/抗风圈下料环板图
+    let blanks_base_y = iy0 + 18.0 * scale;
+    let mut bx = ix0 + 18.0 * scale;
+    for hb in &heads {
+        let r = hb.blank_diameter_mm * 0.5;
+        let cx = bx + r;
+        let cy = blanks_base_y + r;
+        sheet.add_circle("PV_OUTLINE", cx, cy, r);
+        sheet.add_line("PV_CENTER", cx - r - 80.0, cy, cx + r + 80.0, cy);
+        sheet.add_line("PV_CENTER", cx, cy - r - 80.0, cx, cy + r + 80.0);
+        sheet.add_horizontal_dim(
+            cx - r,
+            cx + r,
+            cy - r,
+            cy - r - text_h * 2.5,
+            text_h * 0.85,
+            format!("Φ{:.0}", hb.blank_diameter_mm),
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy + text_h * 0.5,
+            text_h * 0.9,
+            0.0,
+            TextAlign::Center,
+            format!("{} 封头下料", hb.name),
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy - text_h * 1.1,
+            text_h * 0.8,
+            0.0,
+            TextAlign::Center,
+            format!("δ={:.0}  {}", hb.thickness_mm, hb.material),
+        );
+        bx += hb.blank_diameter_mm + 900.0;
+    }
+
+    for rb in &rings {
+        let ro = rb.outer_diameter_mm * 0.5;
+        let ri = (rb.inner_diameter_mm * 0.5).max(ro * 0.25);
+        let cx = bx + ro;
+        let cy = blanks_base_y + ro;
+        sheet.add_circle("PV_OUTLINE", cx, cy, ro);
+        sheet.add_circle("PV_OUTLINE", cx, cy, ri);
+        if let Some(bcd) = rb.bolt_circle_mm {
+            let r_bcd = bcd * 0.5;
+            sheet.add_circle("PV_CENTER", cx, cy, r_bcd);
+            let n = rb.bolt_count.clamp(4, 48);
+            let hole_r = (text_h * 0.35).clamp(18.0, 36.0);
+            for i in 0..n {
+                let ang = ((f64::from(i) + 0.5) / f64::from(n)) * TAU;
+                sheet.add_circle("PV_OUTLINE", cx + r_bcd * ang.cos(), cy + r_bcd * ang.sin(), hole_r);
+            }
+        }
+        sheet.add_line("PV_CENTER", cx - ro - 80.0, cy, cx + ro + 80.0, cy);
+        sheet.add_line("PV_CENTER", cx, cy - ro - 80.0, cx, cy + ro + 80.0);
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy + text_h * 0.4,
+            text_h * 0.82,
+            0.0,
+            TextAlign::Center,
+            &rb.name,
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy - text_h * 1.1,
+            text_h * 0.76,
+            0.0,
+            TextAlign::Center,
+            format!(
+                "Φ{:.0}/Φ{:.0} δ={:.0} {}",
+                rb.outer_diameter_mm, rb.inner_diameter_mm, rb.thickness_mm, rb.material
+            ),
+        );
+        bx += rb.outer_diameter_mm + 900.0;
+    }
+
+    Ok(sheet)
+}
+
+fn collect_fabrication_items(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+) -> (
+    Vec<ShellUnfoldCourse>,
+    Vec<HeadBlankItem>,
+    Vec<RingBlankItem>,
+    Vec<UnfoldOpening>,
+) {
+    let mut courses = Vec::new();
+    let mut heads = Vec::new();
+    let mut rings = Vec::new();
+    let mut all_openings = Vec::new();
+
+    for ap in &doc.assemblies {
+        let mut chain_cursor = 0.0_f64;
+        for (idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested = pv_model::is_skirt_nested_bottom_head(prev, mc);
+            let adv = mc.kind.axial_advance_mm();
+            let elev_start = if nested { chain_cursor - adv } else { chain_cursor };
+
+            match &mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let unfold_len = scene
+                        .props_by_id
+                        .get(&mc.id)
+                        .map(|p| p.unfold_length_mm)
+                        .filter(|&v| v > 1.0)
+                        .unwrap_or(PI * (inner_diameter_mm + thickness_mm));
+                    let openings = collect_course_openings(
+                        mc,
+                        *inner_diameter_mm,
+                        *thickness_mm,
+                        unfold_len,
+                        elev_start,
+                    );
+                    all_openings.extend(openings.clone());
+
+                    // 采集筒节上的抗风圈 / 加强环下料环板
+                    for att in &mc.attachments {
+                        if let AttachmentKind::StiffeningRing {
+                            height_mm,
+                            thickness_mm: ring_t,
+                            ..
+                        } = att.kind
+                        {
+                            let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
+                            rings.push(RingBlankItem {
+                                name: att.name.clone(),
+                                material: att.material.clone(),
+                                inner_diameter_mm: shell_od,
+                                outer_diameter_mm: shell_od + 2.0 * height_mm,
+                                thickness_mm: ring_t,
+                                bolt_circle_mm: None,
+                                bolt_count: 0,
+                            });
+                        }
+                    }
+
+                    courses.push(ShellUnfoldCourse {
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        inner_diameter_mm: *inner_diameter_mm,
+                        thickness_mm: *thickness_mm,
+                        length_mm: *length_mm,
+                        unfold_length_mm: unfold_len,
+                        elev_start_mm: elev_start,
+                        openings,
+                    });
+                }
+                MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    height_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
+                    anchor_bolt_count,
+                    anchor_bolt_circle_mm,
+                    ..
+                } => {
+                    let unfold_len = PI * (bottom_diameter_mm + thickness_mm);
+                    let mut openings = collect_course_openings(
+                        mc,
+                        *bottom_diameter_mm,
+                        *thickness_mm,
+                        unfold_len,
+                        elev_start,
+                    );
+                    // 检查紧随裙座的套入下封头是否有穿裙座底排液弯管（如 N3）
+                    if let Some(next_mc) = ap.main_chain.get(idx + 1)
+                        && pv_model::is_skirt_nested_bottom_head(Some(mc), next_mc)
+                    {
+                        for att in &next_mc.attachments {
+                            if let AttachmentKind::DrainAndVentSet {
+                                dn_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                has_siphon_or_elbow: true,
+                                ..
+                            } = att.kind
+                            {
+                                let drop_h = if axial_offset_mm > 80.0 {
+                                    axial_offset_mm.clamp(180.0, 950.0)
+                                } else {
+                                    380.0
+                                };
+                                let head_bottom_z =
+                                    (*height_mm - next_mc.kind.axial_advance_mm()).max(0.0);
+                                let hole_z = (head_bottom_z - drop_h).max(200.0);
+                                let ang = angle_deg.rem_euclid(360.0);
+                                let arc_s = unfold_len * (ang / 360.0);
+                                let sleeve_dia = dn_mm + 58.0;
+                                openings.push(UnfoldOpening {
+                                    tag: format!("{}(穿裙套管)", att.name),
+                                    parent_name: mc.name.clone(),
+                                    hole_dia_mm: sleeve_dia,
+                                    angle_deg: ang,
+                                    arc_s_mm: arc_s,
+                                    local_z_mm: hole_z,
+                                    global_el_mm: elev_start + hole_z,
+                                    has_repad: true,
+                                    note: "SH/T3096 穿裙座加强套管".to_string(),
+                                });
+                            }
+                        }
+                    }
+                    all_openings.extend(openings.clone());
+
+                    if *base_ring_od_mm > bottom_diameter_mm + 2.0 * thickness_mm
+                        && *base_ring_thickness_mm > 0.0
+                    {
+                        let radial_out =
+                            (base_ring_od_mm - (bottom_diameter_mm + 2.0 * thickness_mm)) * 0.5;
+                        let inner_d = (bottom_diameter_mm - 2.0 * radial_out.clamp(40.0, 140.0))
+                            .max(bottom_diameter_mm * 0.84);
+                        rings.push(RingBlankItem {
+                            name: format!("{}-基础环", mc.name),
+                            material: mc.material.clone(),
+                            inner_diameter_mm: inner_d,
+                            outer_diameter_mm: *base_ring_od_mm,
+                            thickness_mm: *base_ring_thickness_mm,
+                            bolt_circle_mm: (*anchor_bolt_count > 0)
+                                .then_some(*anchor_bolt_circle_mm),
+                            bolt_count: *anchor_bolt_count,
+                        });
+                    }
+
+                    courses.push(ShellUnfoldCourse {
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        inner_diameter_mm: *bottom_diameter_mm,
+                        thickness_mm: *thickness_mm,
+                        length_mm: *height_mm,
+                        unfold_length_mm: unfold_len,
+                        elev_start_mm: elev_start,
+                        openings,
+                    });
+                }
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let blank_d = elliptical_head_blank_diameter_mm(
+                        *inner_diameter_mm,
+                        *straight_flange_mm,
+                        *thickness_mm,
+                    );
+                    heads.push(HeadBlankItem {
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        thickness_mm: *thickness_mm,
+                        blank_diameter_mm: blank_d,
+                    });
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let dome_h = pv_model::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    );
+                    let r_in = inner_diameter_mm * 0.5;
+                    let blank_d = 2.0 * (r_in * r_in + dome_h * dome_h).sqrt()
+                        + 2.0 * straight_flange_mm
+                        + thickness_mm;
+                    heads.push(HeadBlankItem {
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        thickness_mm: *thickness_mm,
+                        blank_diameter_mm: blank_d,
+                    });
+                }
+                _ => {}
+            }
+
+            if !nested {
+                chain_cursor += adv;
+            }
+        }
+    }
+
+    (courses, heads, rings, all_openings)
+}
+
+fn collect_course_openings(
+    mc: &MainComponent,
+    inner_diameter_mm: f64,
+    _thickness_mm: f64,
+    unfold_len: f64,
+    elev_start_mm: f64,
+) -> Vec<UnfoldOpening> {
+    let mut out = Vec::new();
+    for att in &mc.attachments {
+        match att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                wall_thickness_mm,
+                axial_offset_mm,
+                angle_deg,
+                has_repad,
+                pn_mpa,
+                ..
+            } => {
+                let hole_d = dn_mm + 2.0 * wall_thickness_mm;
+                let ang = angle_deg.rem_euclid(360.0);
+                let ratio = dn_mm / inner_diameter_mm.max(1.0);
+                let note = if ratio > 0.5 {
+                    format!("马鞍大开孔 d/Di={ratio:.2}")
+                } else if pn_mpa <= 0.0 {
+                    "无焊法兰套管".to_string()
+                } else if has_repad {
+                    "带补强圈".to_string()
+                } else {
+                    "常规开孔".to_string()
+                };
+                out.push(UnfoldOpening {
+                    tag: att.name.clone(),
+                    parent_name: mc.name.clone(),
+                    hole_dia_mm: hole_d,
+                    angle_deg: ang,
+                    arc_s_mm: unfold_len * (ang / 360.0),
+                    local_z_mm: axial_offset_mm,
+                    global_el_mm: elev_start_mm + axial_offset_mm,
+                    has_repad,
+                    note,
+                });
+            }
+            AttachmentKind::Handhole {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            }
+            | AttachmentKind::SightGlass {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            }
+            | AttachmentKind::SafetyReliefDevice {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            }
+            | AttachmentKind::BreatherAndArrestor {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            }
+            | AttachmentKind::DrainAndVentSet {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let ang = angle_deg.rem_euclid(360.0);
+                out.push(UnfoldOpening {
+                    tag: att.name.clone(),
+                    parent_name: mc.name.clone(),
+                    hole_dia_mm: dn_mm + 16.0,
+                    angle_deg: ang,
+                    arc_s_mm: unfold_len * (ang / 360.0),
+                    local_z_mm: axial_offset_mm,
+                    global_el_mm: elev_start_mm + axial_offset_mm,
+                    has_repad: false,
+                    note: att.kind.type_label().to_string(),
+                });
+            }
+            AttachmentKind::LevelGauge {
+                dn_mm,
+                center_distance_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let ang = angle_deg.rem_euclid(360.0);
+                for (suffix, z_loc) in [("下口", axial_offset_mm), ("上口", axial_offset_mm + center_distance_mm)] {
+                    out.push(UnfoldOpening {
+                        tag: format!("{}-{suffix}", att.name),
+                        parent_name: mc.name.clone(),
+                        hole_dia_mm: dn_mm + 12.0,
+                        angle_deg: ang,
+                        arc_s_mm: unfold_len * (ang / 360.0),
+                        local_z_mm: z_loc,
+                        global_el_mm: elev_start_mm + z_loc,
+                        has_repad: false,
+                        note: "液位计引出".to_string(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_shell_unfold_course(
+    sheet: &mut DrawingSheet,
+    course: &ShellUnfoldCourse,
+    x0: f64,
+    y0: f64,
+    plate_width_mm: f64,
+    stagger_mm: f64,
+    text_h: f64,
+) {
+    let w = course.unfold_length_mm;
+    let h = course.length_mm;
+    let r_mid = (course.inner_diameter_mm + course.thickness_mm) * 0.5;
+
+    // 外框下料边界
+    sheet.add_rect("PV_OUTLINE", x0, y0, w, h);
+    // 左右两端 A 类纵缝边线
+    sheet.add_line("PV_WELD", x0, y0, x0, y0 + h);
+    sheet.add_line("PV_WELD", x0 + w, y0, x0 + w, y0 + h);
+
+    // 0° / 90° / 180° / 270° / 360° 展开基准方位线
+    for (deg, lbl) in [(0.0, "0°"), (90.0, "90°"), (180.0, "180°"), (270.0, "270°"), (360.0, "360°")] {
+        let gx = x0 + w * (deg / 360.0);
+        sheet.add_line("PV_CENTER", gx, y0 - text_h * 1.4, gx, y0 + h + text_h * 0.8);
+        sheet.add_text(
+            "PV_TEXT",
+            gx,
+            y0 - text_h * 2.5,
+            text_h * 0.72,
+            0.0,
+            TextAlign::Center,
+            lbl,
+        );
+    }
+
+    // 按钢板幅宽自动分带（B 类环缝 + 错开 A 类纵缝示意）
+    let bands = ((h / plate_width_mm).ceil() as usize).max(1);
+    let band_h = h / (bands as f64);
+    for b in 1..bands {
+        let by = y0 + band_h * (b as f64);
+        sheet.add_line("PV_WELD", x0, by, x0 + w, by);
+        sheet.add_text(
+            "PV_WELD",
+            x0 + w + text_h * 0.6,
+            by - text_h * 0.35,
+            text_h * 0.68,
+            0.0,
+            TextAlign::Left,
+            format!("B缝 EL{:.0}", course.elev_start_mm + band_h * (b as f64)),
+        );
+    }
+    // 在各板带上标注错开的内部 A 类纵缝位置（防十字焊缝，满足错缝 ≥ stagger_mm）
+    if bands >= 2 {
+        for b in 0..bands {
+            let seam_offset = if b % 2 == 0 {
+                w * 0.5
+            } else {
+                (w * 0.5 + stagger_mm.max(400.0)).min(w - 250.0)
+            };
+            let sx = x0 + seam_offset;
+            let sy0 = y0 + band_h * (b as f64);
+            let sy1 = sy0 + band_h;
+            sheet.add_line("PV_WELD", sx, sy0, sx, sy1);
+        }
+    }
+
+    // 精确绘制展开板上的每一个开孔（柱-柱马鞍相贯展开曲线）
+    for op in &course.openings {
+        draw_developed_opening(sheet, op, x0, y0, w, r_mid, text_h);
+    }
+
+    // 展开总宽 / 总高尺寸标注
+    sheet.add_horizontal_dim(
+        x0,
+        x0 + w,
+        y0 + h,
+        y0 + h + text_h * 2.8,
+        text_h * 0.85,
+        format!("L={w:.0} (π·Dm)"),
+    );
+    sheet.add_vertical_dim(
+        y0,
+        y0 + h,
+        x0,
+        x0 - text_h * 3.0,
+        text_h * 0.85,
+        format!("H={h:.0} ({bands}幅)"),
+    );
+
+    // 筒节排板标题
+    sheet.add_text(
+        "PV_TEXT",
+        x0 + w * 0.5,
+        y0 + h + text_h * 5.0,
+        text_h * 0.95,
+        0.0,
+        TextAlign::Center,
+        format!(
+            "{} 展开排板  Di{:.0}×δ{:.0}  {}  (EL{:.0}~{:.0})",
+            course.name,
+            course.inner_diameter_mm,
+            course.thickness_mm,
+            course.material,
+            course.elev_start_mm,
+            course.elev_start_mm + h
+        ),
+    );
+}
+
+/// 在展开板上绘制柱-柱相贯开孔真实展开曲线（含跨 0°/360° 纵缝自动处理）
+fn draw_developed_opening(
+    sheet: &mut DrawingSheet,
+    op: &UnfoldOpening,
+    x0: f64,
+    y0: f64,
+    unfold_w: f64,
+    shell_r: f64,
+    text_h: f64,
+) {
+    let r_hole = (op.hole_dia_mm * 0.5).clamp(15.0, shell_r * 0.96);
+    let cx = x0 + op.arc_s_mm;
+    let cy = y0 + op.local_z_mm;
+    let segs = if op.hole_dia_mm >= 500.0 { 48 } else { 24 };
+
+    let mut pts = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let phi = (i as f64 / segs as f64) * TAU;
+        let ratio = ((r_hole * phi.cos()) / shell_r.max(1.0)).clamp(-0.999, 0.999);
+        let ds = shell_r * ratio.asin();
+        let dz = r_hole * phi.sin();
+        let px = (cx + ds).clamp(x0, x0 + unfold_w);
+        pts.push((px, cy + dz));
+    }
+    sheet.add_polyline("PV_OUTLINE", pts, true);
+
+    if op.has_repad {
+        let r_pad = (r_hole * 1.42).min(shell_r * 0.98);
+        let mut ppts = Vec::with_capacity(segs + 1);
+        for i in 0..=segs {
+            let phi = (i as f64 / segs as f64) * TAU;
+            let ratio = ((r_pad * phi.cos()) / shell_r.max(1.0)).clamp(-0.999, 0.999);
+            let ds = shell_r * ratio.asin();
+            let dz = r_pad * phi.sin();
+            let px = (cx + ds).clamp(x0, x0 + unfold_w);
+            ppts.push((px, cy + dz));
+        }
+        sheet.add_polyline("PV_HIDDEN", ppts, true);
+    }
+
+    // 十字中心线 + 位号与坐标标注
+    let cross = (r_hole * 1.25).max(text_h * 1.5);
+    sheet.add_line("PV_CENTER", (cx - cross).max(x0), cy, (cx + cross).min(x0 + unfold_w), cy);
+    sheet.add_line("PV_CENTER", cx, cy - cross, cx, cy + cross);
+    sheet.add_text(
+        "PV_NOZZLE_TAG",
+        cx,
+        cy + r_hole + text_h * 0.5,
+        text_h * 0.78,
+        0.0,
+        TextAlign::Center,
+        format!("{} Φ{:.0}", op.tag, op.hole_dia_mm),
+    );
+}
+
+fn select_fab_paper_and_scale(
+    req_w: f64,
+    req_h: f64,
+    options: &FabricationDxfOptions,
+) -> Result<(PaperSize, f64), ExportError> {
+    if let (Some(paper), Some(scale)) = (options.paper_size, options.forced_scale) {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(ExportError::InvalidParameter(format!(
+                "强制出图比例必须为正数: {scale}"
+            )));
+        }
+        return Ok((paper, scale));
+    }
+
+    let papers: &[PaperSize] = match options.paper_size {
+        Some(PaperSize::A3) => &[PaperSize::A3],
+        Some(PaperSize::A2) => &[PaperSize::A2],
+        Some(PaperSize::A1) => &[PaperSize::A1],
+        Some(PaperSize::A0) => &[PaperSize::A0],
+        None => &[PaperSize::A1, PaperSize::A0],
+    };
+
+    for &paper in papers {
+        let (pw, ph) = paper.dimensions_mm();
+        let usable_w = (pw - 235.0).max(200.0);
+        let usable_h = (ph - 45.0).max(200.0);
+        for &scale in &FAB_SCALES {
+            if let Some(forced) = options.forced_scale
+                && (scale - forced).abs() > 1e-6
+            {
+                continue;
+            }
+            if req_w <= usable_w * scale && req_h <= usable_h * scale {
+                return Ok((paper, scale));
+            }
+        }
+    }
+
+    Ok((
+        options.paper_size.unwrap_or(PaperSize::A0),
+        options.forced_scale.unwrap_or(100.0),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_fab_title_block(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    scale: f64,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    text_h: f64,
+    title_h: f64,
+) {
+    sheet.add_rect("PV_TABLE", x, y, w, h);
+    let row1_y = y + 18.0 * scale;
+    let row2_y = y + 36.0 * scale;
+    let split_x = x + 70.0 * scale;
+    sheet.add_line("PV_TABLE", split_x, row1_y, x + w, row1_y);
+    sheet.add_line("PV_TABLE", split_x, row2_y, x + w, row2_y);
+    sheet.add_line("PV_TABLE", split_x, y, split_x, y + h);
+    let sign_lbl_x = x + 22.0 * scale;
+    let sign_date_x = x + 50.0 * scale;
+    sheet.add_line("PV_TABLE", sign_lbl_x, y, sign_lbl_x, y + h);
+    sheet.add_line("PV_TABLE", sign_date_x, y, sign_date_x, y + h);
+
+    let sign_row_h = h / 4.0;
+    for (idx, lbl) in ["审定", "审核", "工艺", "下料"].iter().enumerate() {
+        let ry = y + (idx as f64) * sign_row_h;
+        if idx > 0 {
+            sheet.add_line("PV_TABLE", x, ry, split_x, ry);
+        }
+        sheet.add_text(
+            "PV_TEXT",
+            x + 11.0 * scale,
+            ry + sign_row_h * 0.30,
+            text_h * 0.80,
+            0.0,
+            TextAlign::Center,
+            *lbl,
+        );
+    }
+
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + (w - 70.0 * scale) * 0.5,
+        row2_y + 7.0 * scale,
+        text_h,
+        0.0,
+        TextAlign::Center,
+        &doc.meta.company_name,
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + (w - 70.0 * scale) * 0.5,
+        row1_y + 6.0 * scale,
+        title_h,
+        0.0,
+        TextAlign::Center,
+        format!("{} 制造排板与开孔下料图", doc.meta.equipment_tag),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        split_x + 4.0 * scale,
+        y + 6.0 * scale,
+        text_h * 0.82,
+        0.0,
+        TextAlign::Left,
+        format!(
+            "比例 1:{scale:.0} | 设备总净重 {:.0}kg | 制造图",
+            scene.summary.dry_weight_kg
+        ),
+    );
+}
+
+fn draw_opening_coord_table(
+    sheet: &mut DrawingSheet,
+    openings: &[UnfoldOpening],
+    x: f64,
+    top_y: f64,
+    w: f64,
+    scale: f64,
+    text_h: f64,
+) -> f64 {
+    let shown = openings.len().min(32);
+    let row_h = if shown > 18 { 4.8 * scale } else { 6.2 * scale };
+    let total_h = row_h * ((shown + 2) as f64);
+    let bot_y = top_y - total_h;
+    let col_hdr_top = top_y - row_h;
+
+    sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
+    sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
+    sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
+
+    sheet.add_text(
+        "PV_TEXT",
+        x + w * 0.5,
+        col_hdr_top + 1.6 * scale,
+        text_h * 0.82,
+        0.0,
+        TextAlign::Center,
+        "开孔展开坐标表 (制造下料基准)",
+    );
+
+    // 7 列：位号 | 所属筒节 | 开孔Φ | 方位° | 弧长S | 本节Z | 总标高EL
+    let fracs: [f64; 7] = [0.20, 0.18, 0.12, 0.10, 0.13, 0.13, 0.14];
+    let mut cx = [0.0_f64; 8];
+    cx[0] = x;
+    for i in 0..7 {
+        cx[i + 1] = cx[i] + w * fracs[i];
+    }
+    for &lx in &cx[1..7] {
+        sheet.add_line("PV_TABLE", lx, bot_y, lx, col_hdr_top);
+    }
+
+    let hdrs = ["位号", "所属筒节", "孔径Φ", "方位", "弧长S", "本节Z", "标高EL"];
+    for (ci, h) in hdrs.iter().enumerate() {
+        sheet.add_text(
+            "PV_TEXT",
+            0.5 * (cx[ci] + cx[ci + 1]),
+            col_hdr_top - row_h + 1.5 * scale,
+            text_h * 0.68,
+            0.0,
+            TextAlign::Center,
+            *h,
+        );
+    }
+
+    for (i, op) in openings.iter().take(shown).enumerate() {
+        let ry = col_hdr_top - row_h * ((i + 2) as f64);
+        sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        let short_tag: String = op.tag.chars().take(10).collect();
+        let short_par: String = op.parent_name.chars().take(8).collect();
+        let vals = [
+            short_tag,
+            short_par,
+            format!("{:.0}", op.hole_dia_mm),
+            format!("{:.0}°", op.angle_deg),
+            format!("{:.0}", op.arc_s_mm),
+            format!("{:.0}", op.local_z_mm),
+            format!("{:.0}", op.global_el_mm),
+        ];
+        for (ci, v) in vals.iter().enumerate() {
+            sheet.add_text(
+                "PV_TEXT",
+                0.5 * (cx[ci] + cx[ci + 1]),
+                ry + 1.4 * scale,
+                text_h * 0.64,
+                0.0,
+                TextAlign::Center,
+                v,
+            );
+        }
+    }
+
+    bot_y
+}
+
+fn draw_fab_tech_notes(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    plate_w: f64,
+    stagger: f64,
+    x: f64,
+    start_y: f64,
+    text_h: f64,
+) {
+    let ndt_note = doc
+        .meta
+        .extra_params
+        .get("无损检测")
+        .cloned()
+        .unwrap_or_else(|| "A/B类焊缝 20% RT-III，C/D类 100% MT-I".to_string());
+    let lines = [
+        "制造与排板工艺要求:".to_string(),
+        format!(
+            "1. 筒节按钢板幅宽 <= {plate_w:.0}mm 分带排板，相邻筒节 A 类纵缝错开弧长 >= {stagger:.0}mm（且 >= 3δ）。"
+        ),
+        "2. 展开基准弧长按中径 Dm = Di + δ 计算；0° 线为展开左起点，逆时针方向增大。".to_string(),
+        "3. 大口径开孔（d/Di > 0.5）按马鞍相贯展开曲线数控下料，严禁与纵环焊缝重合。".to_string(),
+        "4. 焊缝坡口按 GB/T 985.1-2008 执行，焊接按 NB/T 47015-2023 执行。".to_string(),
+        format!("5. 无损检测：{ndt_note}（NB/T 47013.2~5-2015）。"),
+    ];
+    let step = text_h * 1.55;
+    for (i, line) in lines.iter().enumerate() {
+        sheet.add_text(
+            "PV_TEXT",
+            x,
+            start_y - step * (i as f64),
+            text_h * 0.78,
+            0.0,
+            TextAlign::Left,
+            line,
+        );
+    }
+}

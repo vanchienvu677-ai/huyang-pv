@@ -63,40 +63,10 @@ pub fn build_engineering_sheet(
     // 5. 管口表（紧贴设计数据表下方）
     let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, tech_bot_y - 6.0 * scale, tb_w, scale, text_h);
 
-    // 6. 技术要求（置于管口表与 BOM 表之间或左下角空余区）
-    let notes_x = if noz_bot_y - bom_top_y > 45.0 * scale {
-        tb_x
-    } else {
-        ix0 + 8.0 * scale
-    };
-    let notes_y = if noz_bot_y - bom_top_y > 45.0 * scale {
-        noz_bot_y - 8.0 * scale
-    } else {
-        iy0 + 55.0 * scale
-    };
-    draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
-
-    // 7. 左侧绘图区：主视图 + 管口方位图
+    // 6. 左侧/中部绘图区布局（立式高塔采用左主视 + 中列上下方位图/地脚模板/技术要求，杜绝视图重叠）
     let draw_area_w = (tb_x - ix0).max(100.0 * scale);
     let draw_area_h = (iy1 - iy0).max(100.0 * scale);
-    let front_cx = ix0 + draw_area_w * 0.44;
-    let front_cy = iy0 + draw_area_h * 0.62;
-    project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
 
-    if options.include_nozzle_orientation_view {
-        let noz_cx = ix0 + draw_area_w * 0.25;
-        let noz_cy = iy0 + draw_area_h * 0.22;
-        project_nozzle_orientation_view(
-            &mut sheet,
-            doc,
-            noz_cx,
-            noz_cy,
-            env.max_shell_od_mm * 0.5,
-            text_h,
-        );
-    }
-
-    // 若存在带地脚螺栓的塔器裙座，自动在左下绘图区右侧附加基础地脚螺栓定位模板图
     let skirt_bolt_info = doc.assemblies.iter().find_map(|ap| {
         ap.main_chain.iter().find_map(|mc| match &mc.kind {
             MainComponentKind::Skirt {
@@ -117,19 +87,89 @@ pub fn build_engineering_sheet(
             _ => None,
         })
     });
-    if let Some((skirt_od, br_od, bcd, bolt_cnt, bolt_size)) = skirt_bolt_info {
-        let tpl_cx = ix0 + draw_area_w * 0.68;
-        let tpl_cy = iy0 + draw_area_h * 0.22;
-        let max_tpl_r = (draw_area_w * 0.16).min(draw_area_h * 0.14);
-        let spec = AnchorBoltTemplateSpec {
-            skirt_od_mm: skirt_od,
-            base_ring_od_mm: br_od,
-            bcd_mm: bcd,
-            bolt_count: bolt_cnt,
-            bolt_size: &bolt_size,
-            max_draw_radius: Some(max_tpl_r),
+
+    if env.is_vertical {
+        let front_cx = ix0 + draw_area_w * 0.25;
+        let front_cy = iy0 + draw_area_h * 0.52;
+        project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
+
+        let mid_cx = ix0 + draw_area_w * 0.72;
+        if options.include_nozzle_orientation_view {
+            let noz_cy = iy0 + draw_area_h * 0.74;
+            project_nozzle_orientation_view(
+                &mut sheet,
+                doc,
+                mid_cx,
+                noz_cy,
+                env.max_shell_od_mm * 0.5,
+                text_h,
+            );
+        }
+
+        if let Some((skirt_od, br_od, bcd, bolt_cnt, bolt_size)) = skirt_bolt_info {
+            let tpl_cy = iy0 + draw_area_h * 0.38;
+            let max_tpl_r = (draw_area_w * 0.14).min(draw_area_h * 0.12);
+            let spec = AnchorBoltTemplateSpec {
+                skirt_od_mm: skirt_od,
+                base_ring_od_mm: br_od,
+                bcd_mm: bcd,
+                bolt_count: bolt_cnt,
+                bolt_size: &bolt_size,
+                max_draw_radius: Some(max_tpl_r),
+            };
+            project_anchor_bolt_template_view(&mut sheet, mid_cx, tpl_cy, &spec, text_h);
+        }
+
+        let (notes_x, notes_y) = if noz_bot_y - bom_top_y > 45.0 * scale {
+            (tb_x, noz_bot_y - 8.0 * scale)
+        } else {
+            (ix0 + draw_area_w * 0.46, iy0 + draw_area_h * 0.18)
         };
-        project_anchor_bolt_template_view(&mut sheet, tpl_cx, tpl_cy, &spec, text_h);
+        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
+    } else {
+        let front_cx = ix0 + draw_area_w * 0.44;
+        let front_cy = iy0 + draw_area_h * 0.62;
+        project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
+
+        if options.include_nozzle_orientation_view {
+            let noz_cx = ix0 + draw_area_w * 0.25;
+            let noz_cy = iy0 + draw_area_h * 0.22;
+            project_nozzle_orientation_view(
+                &mut sheet,
+                doc,
+                noz_cx,
+                noz_cy,
+                env.max_shell_od_mm * 0.5,
+                text_h,
+            );
+        }
+
+        if let Some((skirt_od, br_od, bcd, bolt_cnt, bolt_size)) = skirt_bolt_info {
+            let tpl_cx = ix0 + draw_area_w * 0.68;
+            let tpl_cy = iy0 + draw_area_h * 0.22;
+            let max_tpl_r = (draw_area_w * 0.16).min(draw_area_h * 0.14);
+            let spec = AnchorBoltTemplateSpec {
+                skirt_od_mm: skirt_od,
+                base_ring_od_mm: br_od,
+                bcd_mm: bcd,
+                bolt_count: bolt_cnt,
+                bolt_size: &bolt_size,
+                max_draw_radius: Some(max_tpl_r),
+            };
+            project_anchor_bolt_template_view(&mut sheet, tpl_cx, tpl_cy, &spec, text_h);
+        }
+
+        let notes_x = if noz_bot_y - bom_top_y > 45.0 * scale {
+            tb_x
+        } else {
+            ix0 + 8.0 * scale
+        };
+        let notes_y = if noz_bot_y - bom_top_y > 45.0 * scale {
+            noz_bot_y - 8.0 * scale
+        } else {
+            iy0 + 55.0 * scale
+        };
+        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
     }
 
     // 8. 可选展开排板图（置于图幅右侧外独立参考区，不与总图图框重叠）
@@ -281,8 +321,14 @@ fn draw_bom_table(
     scale: f64,
     text_h: f64,
 ) -> f64 {
-    let max_rows = bom.rows.len().min(26);
-    let row_h = if max_rows > 18 { 5.5 * scale } else { 7.0 * scale };
+    let max_rows = bom.rows.len().min(44);
+    let row_h = if max_rows > 30 {
+        4.3 * scale
+    } else if max_rows > 18 {
+        5.4 * scale
+    } else {
+        7.0 * scale
+    };
     // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
     let total_rows = max_rows + 2;
     let total_h = row_h * (total_rows as f64);
@@ -413,13 +459,21 @@ fn draw_design_data_table(
         },
     ));
     rows.push(("设计规范".to_string(), doc.meta.design_code.clone()));
-    rows.push(("介质".to_string(), doc.meta.medium.clone()));
     rows.push((
-        "TSG 21-2016 类别".to_string(),
-        tech.map(|t| t.tsg21_category.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
+        "设计使用年限 (年)".to_string(),
+        format!("{} 年", doc.meta.design_life_years),
     ));
+    rows.push(("介质".to_string(), doc.meta.medium.clone()));
+    if doc.meta.design_pressure_a_mpa <= 0.0 {
+        rows.push(("容器类别".to_string(), "常压非监检容器".to_string()));
+    } else {
+        rows.push((
+            "TSG 21-2016 类别".to_string(),
+            tech.map(|t| t.tsg21_category.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
+        ));
+    }
     rows.push((
         "焊接接头系数 / 腐蚀裕量".to_string(),
         format!("{:.2} / {:.1}mm", doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm),
@@ -550,8 +604,8 @@ fn draw_nozzle_table(
         }
     }
 
-    let shown = nozzles.len().min(20);
-    let row_h = if shown > 12 { 5.2 * scale } else { 6.5 * scale };
+    let shown = nozzles.len().min(24);
+    let row_h = if shown > 12 { 5.0 * scale } else { 6.5 * scale };
     // 标题行「管口表」+ 列头行 + 数据行
     let total_h = row_h * ((shown + 2) as f64);
     let bot_y = top_y - total_h;

@@ -120,6 +120,7 @@ pub fn project_front_view(
 
     let mut chain_cursor = 0.0_f64;
     let mut max_od = 0.0_f64;
+    let mut course_spans: Vec<(f64, f64)> = Vec::new();
 
     for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
         let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
@@ -446,11 +447,7 @@ pub fn project_front_view(
                 } => {
                     let z_noz = cursor + axial_offset_mm;
                     let r_pipe = dn_mm * 0.5 + wall_thickness_mm;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 {
-                        -1.0
-                    } else {
-                        1.0
-                    };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 120.0);
                     let (a0x, a0y) = to_xy(z_noz - r_pipe, r0);
@@ -526,35 +523,65 @@ pub fn project_front_view(
                     thickness_mm,
                 } => {
                     let zr = cursor + axial_offset_mm;
-                    let ht = thickness_mm * 0.5;
+                    let ht = (thickness_mm * 0.5).max(5.0);
                     let ro_ring = parent_r + height_mm;
-                    draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, zr - ht, zr + ht, ro_ring, ro_ring);
+                    for side in [-1.0_f64, 1.0_f64] {
+                        let r0 = side * parent_r;
+                        let r1 = side * ro_ring;
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![
+                                to_xy(zr - ht, r0),
+                                to_xy(zr - ht, r1),
+                                to_xy(zr + ht, r1),
+                                to_xy(zr + ht, r0),
+                            ],
+                            false,
+                        );
+                    }
                 }
                 AttachmentKind::Platform {
                     elevation_mm,
+                    start_angle_deg,
+                    sweep_angle_deg,
                     width_mm,
                     guardrail_height_mm,
                     ..
                 } => {
                     let z_p = cursor + elevation_mm;
-                    let r0 = parent_r;
-                    let r1 = parent_r + width_mm;
-                    let (a0x, a0y) = to_xy(z_p, r0);
-                    let (a1x, a1y) = to_xy(z_p, r1);
-                    let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
-                    let (a3x, a3y) = to_xy(z_p + guardrail_height_mm, r0);
-                    sheet.add_polyline("PV_OUTLINE", vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)], false);
-                    // 中栏杆与 100mm 踢脚板
-                    let (m0x, m0y) = to_xy(z_p + guardrail_height_mm * 0.52, r0);
-                    let (m1x, m1y) = to_xy(z_p + guardrail_height_mm * 0.52, r1);
-                    sheet.add_line("PV_OUTLINE", m0x, m0y, m1x, m1y);
-                    let (k0x, k0y) = to_xy(z_p + 100.0, r0);
-                    let (k1x, k1y) = to_xy(z_p + 100.0, r1);
-                    sheet.add_line("PV_OUTLINE", k0x, k0y, k1x, k1y);
-                    // 下方 SJ 三角形悬臂托架斜撑
+                    let (draw_left, draw_right) = platform_visible_sides(*start_angle_deg, *sweep_angle_deg);
                     let brk_drop = (width_mm * 0.72).clamp(420.0, 900.0);
-                    let (b0x, b0y) = to_xy(z_p - brk_drop, r0);
-                    sheet.add_line("PV_OUTLINE", b0x, b0y, a1x, a1y);
+                    for (visible, side) in [(draw_left, -1.0_f64), (draw_right, 1.0_f64)] {
+                        if !visible {
+                            continue;
+                        }
+                        let r0 = side * parent_r;
+                        let r1 = side * (parent_r + width_mm);
+                        let (a0x, a0y) = to_xy(z_p, r0);
+                        let (a1x, a1y) = to_xy(z_p, r1);
+                        let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
+                        let (a3x, a3y) = to_xy(z_p + guardrail_height_mm, r0);
+                        sheet.add_polyline("PV_OUTLINE", vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)], false);
+                        let (m0x, m0y) = to_xy(z_p + guardrail_height_mm * 0.52, r0);
+                        let (m1x, m1y) = to_xy(z_p + guardrail_height_mm * 0.52, r1);
+                        sheet.add_line("PV_OUTLINE", m0x, m0y, m1x, m1y);
+                        let (k0x, k0y) = to_xy(z_p + 100.0, r0);
+                        let (k1x, k1y) = to_xy(z_p + 100.0, r1);
+                        sheet.add_line("PV_OUTLINE", k0x, k0y, k1x, k1y);
+                        let (b0x, b0y) = to_xy(z_p - brk_drop, r0);
+                        sheet.add_line("PV_OUTLINE", b0x, b0y, a1x, a1y);
+                    }
+                    let lbl_side = if draw_right { 1.0 } else { -1.0 };
+                    let (tx, ty) = to_xy(z_p + guardrail_height_mm + text_h * 0.6, lbl_side * (parent_r + width_mm * 0.5));
+                    sheet.add_text(
+                        "PV_DIM",
+                        tx,
+                        ty,
+                        text_h * 0.85,
+                        0.0,
+                        TextAlign::Center,
+                        format!("EL{:.0}", z_p),
+                    );
                 }
                 AttachmentKind::Ladder {
                     start_elevation_mm,
@@ -593,7 +620,7 @@ pub fn project_front_view(
                     ..
                 } => {
                     let z_sg = cursor + axial_offset_mm;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let half_span = if *slot_length_mm > 1.0 {
                         slot_length_mm * 0.5
                     } else {
@@ -768,7 +795,7 @@ pub fn project_front_view(
                     ..
                 } => {
                     let z_np = cursor + axial_offset_mm;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let standoff = (insulation_thickness_mm + 45.0).clamp(45.0, 260.0);
                     let r0 = sign * parent_r;
                     let r1 = sign * (parent_r + standoff);
@@ -792,7 +819,7 @@ pub fn project_front_view(
                 } => {
                     let z0 = cursor + axial_offset_mm;
                     let z1 = z0 + center_distance_mm;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 180.0);
                     // 上下引出管与主体测量筒
@@ -817,7 +844,7 @@ pub fn project_front_view(
                 } => {
                     let z_h = cursor + axial_offset_mm;
                     let r_pipe = dn_mm * 0.5 + 8.0;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 120.0);
                     let (a0x, a0y) = to_xy(z_h - r_pipe, r0);
@@ -855,7 +882,7 @@ pub fn project_front_view(
                     ..
                 } => {
                     let z_b = cursor + axial_offset_mm;
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let r_in = sign * (parent_r - 90.0).max(20.0);
                     let hs = (size_mm * 0.5).min(parent_r * 0.8);
                     let (p0x, p0y) = to_xy(z_b - hs, r_in);
@@ -901,7 +928,7 @@ pub fn project_front_view(
                 } => {
                     let z_n = cursor + axial_offset_mm;
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 140.0);
                     let (a0x, a0y) = to_xy(z_n - r_p, r0);
@@ -925,7 +952,7 @@ pub fn project_front_view(
                     ..
                 } => {
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
-                    let sign = if (*angle_deg - 180.0).abs() < 45.0 { -1.0 } else { 1.0 };
+                    let sign = azimuth_side_sign(*angle_deg);
                     let is_bottom_head = matches!(
                         mc.kind,
                         MainComponentKind::EllipticalHead { flipped: true, .. }
@@ -1020,13 +1047,29 @@ pub fn project_front_view(
         }
 
         if !nested_in_skirt {
+            if adv >= 500.0 {
+                course_spans.push((chain_cursor, chain_cursor + adv));
+            }
             chain_cursor += adv;
         }
     }
 
-    // 总长 / 总高与筒体内径总尺寸链
-    let offset = max_od * 0.5 + text_h * 5.0;
+    // 总长 / 总高与筒节分段高度尺寸链
+    let offset = max_od * 0.5 + text_h * 7.5;
     if is_vertical {
+        if course_spans.len() >= 2 {
+            let seg_dim_x = center_x - max_od * 0.5 - text_h * 3.8;
+            for &(z0, z1) in &course_spans {
+                sheet.add_vertical_dim(
+                    center_y - half_len + z0,
+                    center_y - half_len + z1,
+                    center_x - max_od * 0.5,
+                    seg_dim_x,
+                    text_h * 0.85,
+                    format!("{:.0}", z1 - z0),
+                );
+            }
+        }
         sheet.add_vertical_dim(
             center_y - half_len,
             center_y + half_len,
@@ -1364,6 +1407,31 @@ pub fn project_unfold_plate_layout(
             }
         }
     }
+}
+
+/// 立式/卧式主视图左右投影方向：`[180°, 360°)` 投向左/下侧 (`-1.0`)，`[0°, 180°)` 投向右/上侧 (`+1.0`)
+fn azimuth_side_sign(angle_deg: f64) -> f64 {
+    let a = angle_deg.rem_euclid(360.0);
+    if a >= 180.0 { -1.0 } else { 1.0 }
+}
+
+/// 判断环形平台在主视图中是否跨越左半球 `(180°~360°)` 与右半球 `(0°~180°)`
+fn platform_visible_sides(start_angle_deg: f64, sweep_angle_deg: f64) -> (bool, bool) {
+    if sweep_angle_deg >= 359.0 {
+        return (true, true);
+    }
+    let steps = ((sweep_angle_deg.abs() / 10.0).ceil() as usize).clamp(4, 36);
+    let mut left = false;
+    let mut right = false;
+    for i in 0..=steps {
+        let a = (start_angle_deg + sweep_angle_deg * (i as f64 / steps as f64)).rem_euclid(360.0);
+        if a >= 180.0 {
+            left = true;
+        } else {
+            right = true;
+        }
+    }
+    (left, right)
 }
 
 fn draw_symmetric_segment(

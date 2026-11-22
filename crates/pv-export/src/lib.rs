@@ -15,7 +15,8 @@ pub mod step;
 
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 pub use dxf::{
-    DxfExportOptions, DxfTextEncoding, PaperSize, export_dxf_to_file, export_dxf_to_string,
+    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, PaperSize, export_dxf_to_file,
+    export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
@@ -52,4 +53,14 @@ pub fn export_dxf_r12(
     options: &DxfExportOptions,
 ) -> Result<ExportReport, ExportError> {
     export_dxf_to_file(path, doc, scene, bom, tech, options)
+}
+
+/// 快捷导出 AutoCAD R12 (AC1009) 独立车间制造图 DXF（筒节/裙座展开排板 + 马鞍开孔下料 + 环板/封头下料）
+pub fn export_fabrication_dxf_r12(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    options: &FabricationDxfOptions,
+) -> Result<ExportReport, ExportError> {
+    export_fabrication_dxf_to_file(path, doc, scene, options)
 }
