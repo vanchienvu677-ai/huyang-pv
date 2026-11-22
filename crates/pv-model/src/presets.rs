@@ -2523,7 +2523,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
             ],
         },
-        // 2. 下椭圆封头（件7，EHA2500×12，套入裙座顶部搭接焊 + Detail II/III 穿裙座排液弯管 N3）
+        // 2. 下椭圆封头（件7，EHA2500×14(11.62)，套入裙座顶部搭接焊 + Detail II/III 穿裙座排液弯管 N3）
         MainComponent {
             id: doc.alloc_id(),
             name: "下椭圆封头(件7)".to_string(),
@@ -2531,9 +2531,9 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             density_kg_m3: 7850.0,
             kind: MainComponentKind::EllipticalHead {
                 inner_diameter_mm: 2500.0,
-                thickness_mm: 12.0,
+                thickness_mm: 14.0,
                 blank_thickness_mm: 14.0,
-                min_formed_thickness_mm: 10.5,
+                min_formed_thickness_mm: 11.62,
                 straight_flange_mm: 40.0,
                 flipped: true,
                 standard: "GB/T 25198-2023 《压力容器封头》".to_string(),
@@ -2785,11 +2785,11 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Platform {
                         elevation_mm: 3220.0,
-                        // 按 Y-101-04：270° 入口逆时针扫角 234°（R1410~R3410，W=2000mm，面积 ≈19.69m²），LG-1/3 栏杆 H=1230mm
+                        // 按 Y-101-04：270° 入口逆时针扫角 234°（R1410~R3410，W=2000mm，面积 ≈19.69m²）；EL14.720 < 20m 按规范统一为 1050mm 以平顺衔接盘梯扶手
                         start_angle_deg: 270.0,
                         sweep_angle_deg: 234.0,
                         width_mm: 2000.0,
-                        guardrail_height_mm: 1230.0,
+                        guardrail_height_mm: 1050.0,
                         is_horizontal_vessel: false,
                     },
                     visual: PartVisual::rgb(176, 198, 56),
