@@ -58,6 +58,8 @@ pub struct HuyangPvApp {
     pub tree_expand_override: Option<bool>,
     /// 本地 plugins/ 目录扫描到的双轨插件注册表
     pub plugins: plugins::PluginRegistry,
+    /// 「关于 PVStudio / 软件说明」弹窗开关
+    pub show_about_dialog: bool,
 }
 
 impl HuyangPvApp {
@@ -90,6 +92,7 @@ impl HuyangPvApp {
             show_inspector_panel: true,
             tree_expand_override: None,
             plugins: plugins::PluginRegistry::discover_default(),
+            show_about_dialog: false,
         };
 
         // 若命令行传入文件路径（如 `projects/3E-128.ghpv`），启动时自动加载并激活
@@ -1176,18 +1179,97 @@ impl eframe::App for HuyangPvApp {
                 }
             });
 
-        // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗 & 命令面板 (S)
+        // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S) & 软件说明
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx);
         show_project_dialog(self, &ctx);
         show_command_palette(self, &ctx);
+        self.show_about_window(&ctx);
+    }
+}
+
+impl HuyangPvApp {
+    /// 渲染「关于 PVStudio / 软件说明」弹窗
+    fn show_about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about_dialog {
+            return;
+        }
+        let mut open = self.show_about_dialog;
+        let version = env!("CARGO_PKG_VERSION");
+        egui::Window::new(format!("关于 PVStudio v{version} — 软件说明"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size([540.0, 410.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("PVStudio v{version}"))
+                            .size(18.0)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
+                    ui.label(
+                        egui::RichText::new("压力容器三维参数化与数字化交付平台")
+                            .size(12.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new("版权所有 © 2026 新疆湖阳工业设备有限公司（专有许可，保留所有权利）")
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.separator();
+
+                ui.label(egui::RichText::new("一、核心功能模块").size(12.5).strong().color(theme::ACCENT_DARK));
+                for line in [
+                    "• 三维参数化建模：筒体、封头、锥壳、设备法兰、接管人孔、鞍座/裙座/支腿、换热器管束（2 万管 GPU 实例化渲染）与梯子平台",
+                    "• 2D 工程图与制造排板：自动图幅/比例、主视图、管口方位图、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览及 AC1009 DXF 导出",
+                    "• 工程校核与特种防腐：GB/T 150-2024 强度初算、TSG 21 划类、开孔等面积补强与湖阳特种防腐内衬门禁",
+                    "• 报价与制造协同：14 列精细报价、标准化三视图 BOM、CAPP 工艺过程卡、STEP AP214 / FEA / PDMS / 离线 HTML 交付包与双轨插件扩展",
+                ] {
+                    ui.label(egui::RichText::new(line).size(11.5));
+                }
+
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("二、常用操作与快捷键").size(12.5).strong().color(theme::ACCENT_DARK));
+                ui.label(
+                    egui::RichText::new(
+                        "左键拖动：旋转 | 右键上下拖/滚轮：缩放 | 中键或 Shift+左键：平移 | 单击：拾取构件 | 双击：编辑参数\n快捷键：S 命令面板 | F 适配全机 | X 壳体透视 | W 车间看板模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/O 项目存取",
+                    )
+                    .size(11.2)
+                    .color(theme::TEXT_SECONDARY),
+                );
+
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(theme::SURFACE_TOP)
+                    .stroke(egui::Stroke::new(0.8, theme::BORDER_LIGHT))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "工程免责声明：本软件生成的强度计算书、报价测算与 2D 排板图供前期方案设计与成本估算参考；正式压力容器设计及制造须由具备相应特种设备设计资质的单位依据现行国家标准及法定审图程序复核签章。",
+                            )
+                            .size(10.8)
+                            .color(theme::TEXT_MUTED),
+                        );
+                    });
+            });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
+        self.show_about_dialog = open;
     }
 }
 
 fn main() -> eframe::Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("PVStudio V2.1 — 压力容器三维参数化与数字化交付桌面端")
+            .with_title(format!("PVStudio v{version} — 压力容器三维参数化与数字化交付桌面端"))
             .with_inner_size([1480.0, 920.0])
             .with_min_inner_size([1080.0, 680.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -1195,7 +1277,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "PVStudio V2.1",
+        &format!("PVStudio v{version}"),
         options,
         Box::new(|cc| Ok(Box::new(HuyangPvApp::new(cc)))),
     )

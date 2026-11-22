@@ -1,0 +1,49 @@
+# PVStudio v2.1.0 — 压力容器三维参数化与数字化交付平台
+
+**出品与版权**：新疆湖阳工业设备有限公司（Xinjiang Huyang Industrial Equipment Co., Ltd.）  
+**当前版本**：`v2.1.0`  
+**许可方式**：专有商业许可（详见 [LICENSE-PROPRIETARY.txt](LICENSE-PROPRIETARY.txt)）
+
+## 一、软件简介
+
+PVStudio 是一款基于纯 Rust 与原生 `wgpu` 硬件图形管线构建的压力容器三维参数化设计、工艺排板、成本报价与数字化交付平台，面向化工与压力容器制造企业的售前技术澄清、快速方案建模、BOM/报价测算及车间制造协同。
+
+## 二、核心功能模块
+
+- **三维参数化建模与硬件渲染**：支持筒体、椭圆/球冠/碟形封头、锥壳、设备法兰、管板、裙座、鞍座、支腿、工艺接管/人孔、视镜、塔内件、螺旋抗风板、梯子平台与换热器管束（支持 20,000+ 根换热管 GPU Instancing 60fps 抽芯渲染、三向剖切、爆炸动画与车间完工看板）。
+- **2D 工程施工图与制造排板**：支持自动图幅/比例匹配、主视图、管口方位图、地脚螺栓模板、环纵焊缝分带错缝排板与马鞍开孔展开实时矢量预览（11 标准工程图层独立显隐），支持导出 AutoCAD R12 (AC1009) DXF。
+- **工程校核与特种防腐内衬**：内置 GB/T 150-2024 强度初算、TSG 21-2016 划类、开孔等面积补强、塔器风震初算及湖阳特种防腐内衬工艺门禁。
+- **精细报价与全套数字化交付**：支持 14 列设备成本报价（缺失厂内单价严格标 TBD）、三视图标准化 BOM、规则驱动 CAPP 制造工艺过程卡，以及一键打包输出 DXF、STEP AP214、ABAQUS `.inp`、PDMS `.mac`、离线 HTML 3D 看图包与 `.pvdoc`/`.ghpv` 双向工程文件。
+- **双轨插件扩展**：支持 `plugins/` 目录下的 JSON 数据规则包（厂内单价模板）与跨语言子进程命令插件（Python/Rust/Go/Node），详见 [plugins/README.md](plugins/README.md)。
+
+## 三、架构分层
+
+项目采用严格的 L0–L5 纯 Rust 无 `unsafe` 分层架构：
+
+- **L0–L3 核心与计算层**：`pv-geom`、`pv-standards`、`pv-model`、`pv-lining`、`pv-kernel`、`pv-calc`、`pv-viewport`、`pv-fab-quote`、`pv-export`、`pv-storage`
+- **L4 统一命令引擎**：`pv-engine`（多文档、Undo/Redo、命令注册表）
+- **L5 交互与服务端应用**：`apps/pv-desktop`（原生桌面端）、`apps/pv-cli`（命令行/MCP）、`apps/pv-server`（Linux 无头协同 API 服务）
+
+## 四、快速构建与运行
+
+需要 Rust `1.88+` 工具链：
+
+```bash
+# 运行全仓单元测试
+cargo test --workspace
+
+# 启动原生桌面端（推荐 release 模式获得最佳 2D/3D 性能）
+cargo run --release -p pv-desktop
+
+# 启动无头协同 API 服务
+cargo run --release -p pv-server
+```
+
+## 五、常用快捷键（桌面端）
+
+- **3D 视口**：左键旋转 ｜ 右键上下拖/滚轮缩放 ｜ 中键或 `Shift`+左键平移 ｜ 单击拾取 ｜ 双击编辑参数
+- **快捷指令**：`S` 命令面板 ｜ `F` 适配全机 ｜ `X` 壳体半透明透视 ｜ `W` 切换车间看板 ｜ `Ctrl+Z/Y` 撤销/重做 ｜ `Ctrl+S/O` 项目存取
+
+## 六、工程免责声明
+
+本软件生成的强度计算书、报价测算与 2D 排板图供前期方案设计与成本估算参考；正式压力容器设计及制造须由具备相应特种设备设计资质的单位依据现行国家标准及法定审图程序复核签章。

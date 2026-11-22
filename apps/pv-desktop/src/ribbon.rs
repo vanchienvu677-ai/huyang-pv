@@ -230,12 +230,22 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                     });
 
                     ui.menu_button("帮助", |ui| {
+                        if ui.button("关于 PVStudio / 软件说明...").clicked() {
+                            app.show_about_dialog = true;
+                            ui.close();
+                        }
                         if ui.button("鼠标手势说明").clicked() {
                             app.engine.status_message =
                                 "三维视口鼠标操作：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
                                     .to_string();
                             ui.close();
                         }
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("当前版本：v{}", env!("CARGO_PKG_VERSION")))
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
                     });
                 });
 
