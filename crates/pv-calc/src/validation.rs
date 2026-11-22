@@ -372,7 +372,6 @@ impl DocumentValidator {
                             }
                         }
                     }
-                    }
                     MainComponentKind::Cone {
                         d1_mm,
                         d2_mm,
