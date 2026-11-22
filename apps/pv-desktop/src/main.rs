@@ -70,7 +70,7 @@ impl HuyangPvApp {
                 .insert(gpu_res);
         }
 
-        Self {
+        let mut app = Self {
             engine: PvEngine::new(),
             active_ribbon: RibbonTab::MainParts,
             tree_search: String::new(),
@@ -85,7 +85,16 @@ impl HuyangPvApp {
             show_tree_panel: true,
             show_inspector_panel: true,
             tree_expand_override: None,
+        };
+
+        // 若命令行传入文件路径（如 `projects/3E-128.ghpv`），启动时自动加载并激活
+        if let Some(arg) = std::env::args().nth(1)
+            && std::path::Path::new(&arg).exists()
+        {
+            app.engine.dispatch(EngineCommand::LoadDocument { path: arg });
         }
+
+        app
     }
 
     /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
