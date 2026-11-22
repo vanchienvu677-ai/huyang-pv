@@ -2846,39 +2846,18 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "抗风圈1(件12,160×10)".to_string(),
+                    name: "三头螺旋抗风板(件12,160×10 L=23200)".to_string(),
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
-                    kind: AttachmentKind::StiffeningRing {
-                        axial_offset_mm: 2000.0,
-                        height_mm: 160.0,
+                    kind: AttachmentKind::HelicalStrake {
+                        // 对标 Y-101-01 件12：3条 120° 均布螺旋上升破风板 160×10，单条展开长 ≈23200mm，单重 291.4kg，总重 874.2kg
+                        axial_start_mm: -1900.0,
+                        height_mm: 10900.0,
+                        pitch_mm: 4480.0,
+                        starts: 3,
+                        width_mm: 160.0,
                         thickness_mm: 10.0,
-                    },
-                    visual: PartVisual::rgb(232, 168, 48),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "抗风圈2(件12,160×10)".to_string(),
-                    material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: AttachmentKind::StiffeningRing {
-                        axial_offset_mm: 4200.0,
-                        height_mm: 160.0,
-                        thickness_mm: 10.0,
-                    },
-                    visual: PartVisual::rgb(232, 168, 48),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "抗风圈3(件12,160×10)".to_string(),
-                    material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: AttachmentKind::StiffeningRing {
-                        axial_offset_mm: 6400.0,
-                        height_mm: 160.0,
-                        thickness_mm: 10.0,
+                        start_angle_deg: 0.0,
                     },
                     visual: PartVisual::rgb(232, 168, 48),
                     mfg: MfgStatus::default(),

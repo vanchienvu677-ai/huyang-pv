@@ -1443,6 +1443,41 @@ impl BomBuilder {
                                 extended_bolt_length_mm: None,
                             });
                         }
+                        AttachmentKind::HelicalStrake {
+                            starts,
+                            width_mm,
+                            thickness_mm,
+                            ..
+                        } => {
+                            let n = (*starts).max(1);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!(
+                                    "螺旋破风板 {width_mm:.0}×{thickness_mm:.0} L={:.0} ×{n}条",
+                                    att_props.unfold_length_mm
+                                ),
+                                quantity: n,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg / f64::from(n),
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "NB/T 47041-2014 《塔式容器》 螺旋破风板".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "数控下料→螺旋煨弯→双面角焊".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
                         AttachmentKind::InternalBaffleOrPipe {
                             baffle_kind,
                             size_mm,

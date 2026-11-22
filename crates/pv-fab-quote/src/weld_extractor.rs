@@ -695,6 +695,32 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
+                        AttachmentKind::HelicalStrake {
+                            height_mm,
+                            pitch_mm,
+                            starts,
+                            thickness_mm,
+                            ..
+                        } => {
+                            let turns = (*height_mm / (*pitch_mm).max(500.0)).max(0.25);
+                            let r_shell = (parent_di + 2.0 * parent_thk) * 0.5;
+                            let single_len = height_mm.hypot(turns * 2.0 * PI * r_shell);
+                            let weld_len = 2.0 * f64::from((*starts).max(1)) * single_len;
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} E类双面螺旋角焊缝", att.name),
+                                weld_class: WeldClass::ClassE,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                thickness_mm: (*thickness_mm).max(6.0),
+                                length_mm: weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
                         AttachmentKind::InternalBaffleOrPipe {
                             size_mm,
                             thickness_mm,

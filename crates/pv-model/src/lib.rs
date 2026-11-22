@@ -1184,6 +1184,23 @@ pub enum AttachmentKind {
         /// 支承圈厚度（mm，常用 6~8）
         ring_thickness_mm: f64,
     },
+    /// 塔器防风振螺旋破风板 / 三头螺旋抗风板（NB/T 47041）
+    HelicalStrake {
+        /// 螺旋起始轴向偏移（mm，相对所属筒节底端，可为负值以向下跨筒节）
+        axial_start_mm: f64,
+        /// 螺旋覆罩总高度（mm）
+        height_mm: f64,
+        /// 螺距（mm，单圈上升高度）
+        pitch_mm: f64,
+        /// 螺旋头数（常用 3 条，沿圆周 120° 均布）
+        starts: u32,
+        /// 破风板外伸宽度（mm，如 160）
+        width_mm: f64,
+        /// 破风板厚度（mm，如 10）
+        thickness_mm: f64,
+        /// 起始方位角（度）
+        start_angle_deg: f64,
+    },
     /// 入口防冲板 / 破涡器 / 液体分布管（GB/T 151 / HG/T 20583）
     InternalBaffleOrPipe {
         /// 内部防冲/导流件型式
@@ -1603,6 +1620,7 @@ impl AttachmentKind {
             Self::Handhole { is_quick_open: true, .. } => "快开手孔",
             Self::Handhole { is_quick_open: false, .. } => "法兰手孔",
             Self::InsulationSupportRing { .. } => "保温支承圈",
+            Self::HelicalStrake { .. } => "螺旋破风板",
             Self::InternalBaffleOrPipe { baffle_kind, .. } => baffle_kind.label(),
             Self::BracketSupport { .. } => "支承式支座",
             Self::SafetyReliefDevice { device_kind, .. } => device_kind.label(),
@@ -1773,6 +1791,16 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "保温支承圈 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈 间距{ring_spacing_mm:.0}"
+            ),
+            Self::HelicalStrake {
+                height_mm,
+                pitch_mm,
+                starts,
+                width_mm,
+                thickness_mm,
+                ..
+            } => format!(
+                "{starts}头螺旋破风板 {width_mm:.0}×{thickness_mm:.0} H={height_mm:.0} 螺距{pitch_mm:.0}"
             ),
             Self::InternalBaffleOrPipe {
                 baffle_kind,

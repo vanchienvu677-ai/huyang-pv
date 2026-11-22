@@ -5,7 +5,7 @@
 
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_geom::formulas::elliptical_head_blank_diameter_mm;
-use pv_kernel::EvaluatedScene;
+use pv_kernel::{EvaluatedScene, bolt_hole_angle_deg};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
 use std::f64::consts::PI;
 
@@ -975,6 +975,40 @@ fn project_assembly_front_view(
                         }
                     }
                 }
+                AttachmentKind::HelicalStrake {
+                    axial_start_mm,
+                    height_mm,
+                    pitch_mm,
+                    starts,
+                    width_mm,
+                    start_angle_deg,
+                    ..
+                } => {
+                    let n_starts = (*starts).clamp(1, 6);
+                    let turns = (*height_mm / (*pitch_mm).max(500.0)).max(0.25);
+                    let steps = ((turns * 32.0).ceil() as usize).clamp(16, 128);
+                    let r_out = parent_r + width_mm;
+                    for s in 0..n_starts {
+                        let s_ang = start_angle_deg.to_radians()
+                            + (f64::from(s) / f64::from(n_starts)) * 2.0 * PI;
+                        let mut seg_pts: Vec<(f64, f64)> = Vec::new();
+                        for k in 0..=steps {
+                            let f = k as f64 / steps as f64;
+                            let ang = s_ang + f * turns * 2.0 * PI;
+                            let z = cursor + axial_start_mm + f * height_mm;
+                            if ang.cos() >= 0.0 {
+                                seg_pts.push(to_xy(z, r_out * ang.sin()));
+                            } else if seg_pts.len() >= 2 {
+                                sheet.add_polyline("PV_OUTLINE", std::mem::take(&mut seg_pts), false);
+                            } else {
+                                seg_pts.clear();
+                            }
+                        }
+                        if seg_pts.len() >= 2 {
+                            sheet.add_polyline("PV_OUTLINE", seg_pts, false);
+                        }
+                    }
+                }
                 AttachmentKind::InternalBaffleOrPipe {
                     axial_offset_mm,
                     angle_deg,
@@ -1481,8 +1515,8 @@ pub fn project_anchor_bolt_template_view(
     let n = spec.bolt_count.clamp(4, 64);
     let hole_r = (text_h * 0.45).clamp(16.0, 40.0);
     for i in 0..n {
-        // 跨中心线均布（避开 0°/90°/180°/270° 主轴）
-        let deg = ((f64::from(i) + 0.5) / f64::from(n)) * 360.0;
+        // 跨中心线均布（SEC-17：避开 0°/90°/180°/270° 主轴）
+        let deg = bolt_hole_angle_deg(n, i);
         let rad = (90.0 - deg).to_radians();
         let bx = cx + r_bcd * rad.cos();
         let by = cy + r_bcd * rad.sin();

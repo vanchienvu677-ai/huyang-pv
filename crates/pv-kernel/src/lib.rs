@@ -27,6 +27,52 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SCENE_REVISION: AtomicU64 = AtomicU64::new(1);
 
+/// SEC-17 / HG/T 20592-2009 第 4.0.3 条：法兰（及地脚）螺栓孔跨正交轴最优基准偏角，单位**度**。
+///
+/// 化工设备配管强制规范要求螺栓孔中心严禁坐落于法兰投影截面的主对称正交轴
+/// （即 `0°–180°` 水平轴与 `90°–270°` 铅垂轴）上。设节圆上均布 `n` 个孔（`n` 为正偶数），
+/// 孔位角向集合为 `φ_m = θ₀ + m·(360°/n)`，则需对任意 `m` 与 `k ∈ {0,1,2,3}` 恒满足
+/// `φ_m ≠ k·90°`。
+///
+/// # 解析解
+///
+/// * `n = 4p`（4 的倍数，如 4/8/12/16/20/24）：取 `θ₀* = 180°/n = 45°/p`。
+///   此时离主正交轴的最小角裕度均为 `180°/n`。
+/// * `n = 4p + 2`（非 4 倍数偶数孔，如 6/10/14/18）：**若套用 `180°/n`，则 `m = p` 时
+///   必有 `φ_p = 90°` 精确命中铅垂正交轴**（由 `180 + 360m = 90n ⟺ n = 4m + 2` 可证）。
+///   故改用最大对称避让相位偏角 `θ₀* = 90°/n = 45°/(2p+1)`。
+///   验算：`n = 6` 时孔位 `{15°, 75°, 135°, 195°, 255°, 315°}`，距所有正交轴均为 `15°`；
+///   `n = 10` 时孔位 `{9°, 45°, …}`，距所有正交轴均为 `9°`。
+///
+/// # 奇孔数
+///
+/// 奇孔数（如 5/7/9）不存在对称跨中解，返回 `0.0`，交由责任工程师人工指定基准面。
+///
+/// # 返回值边界
+///
+/// `n < 2` 时退化为 `0.0`，避免除零产生 `NaN`/`inf` 污染后续几何变换。
+pub fn bolt_hole_straddle_offset_deg(n: u32) -> f64 {
+    if n < 2 {
+        return 0.0;
+    }
+    match n % 4 {
+        0 => 180.0 / f64::from(n),
+        2 => 90.0 / f64::from(n),
+        _ => 0.0,
+    }
+}
+
+/// SEC-17：节圆上第 `index`（0 起）个螺栓孔的角向位置，单位**度**，自基准水平轴逆时针计量。
+///
+/// 等价于 `bolt_hole_straddle_offset_deg(n) + index · (360°/n)`，可直接 `.to_radians()` 后
+/// 用于二维 `cos/sin` 或三维 `Mat4::from_rotation_z`。
+pub fn bolt_hole_angle_deg(n: u32, index: u32) -> f64 {
+    if n < 2 {
+        return 0.0;
+    }
+    bolt_hole_straddle_offset_deg(n) + f64::from(index) * 360.0 / f64::from(n)
+}
+
 /// 单个可渲染/可拾取构件单元
 #[derive(Debug, Clone)]
 pub struct RenderPart {
@@ -290,8 +336,8 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                     (98, 206, 128),
                 ];
                 for bi in 0..n_bolts {
-                    // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布（偏移 π/n）
-                    let ang = ((bi as f32 + 0.5) / n_bolts as f32) * TAU;
+                    // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布
+                    let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
                     let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
                     let bx = bcd_r * local_dir.x;
                     let by = bcd_r * local_dir.y;
@@ -731,7 +777,8 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                     let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
                     let bolt_mesh = make_solid_cylinder(bolt_r, chair_h + br_t * 2.2, 8);
                     for i in 0..n_bolts {
-                        let ang = ((i as f32 + 0.5) / (n_bolts as f32)) * TAU;
+                        // SEC-17：裙座基础环地脚螺栓孔严格跨对称轴均布（NB/T 47041）
+                        let ang = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
                         let rot = Mat4::from_rotation_z(ang);
                         let r_mid = r1 + t + rib_w * 0.5;
                         for dy in [-rib_span_y, rib_span_y] {
@@ -1006,8 +1053,8 @@ fn build_attachment(
                 let bolt_mesh = make_solid_cylinder(bolt_r.clamp(5.0, 14.0), flg_thk * 1.45, 6);
                 let bcd = (r_out + flg_ro) * 0.52;
                 for i in 0..n_bolts {
-                    // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布（偏移 π/n）
-                    let a = ((i as f32 + 0.5) / n_bolts as f32) * TAU;
+                    // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布
+                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
                     let bxform = Mat4::from_translation(Vec3::new(
                         bcd * a.cos(),
                         bcd * a.sin(),
@@ -2746,6 +2793,110 @@ fn build_attachment(
                 nozzle_label: None,
             });
         }
+        AttachmentKind::HelicalStrake {
+            axial_start_mm,
+            height_mm,
+            pitch_mm,
+            starts,
+            width_mm,
+            thickness_mm,
+            start_angle_deg,
+        } => {
+            let shell_thk = match &parent.kind {
+                MainComponentKind::Cylinder { thickness_mm, .. } => *thickness_mm as f32,
+                _ => 8.0,
+            };
+            let r_shell = parent_radius_mm as f32 + shell_thk;
+            let w = (*width_mm as f32).clamp(40.0, 450.0);
+            let thk = (*thickness_mm as f32).clamp(4.0, 30.0);
+            let h = (*height_mm as f32).max(500.0);
+            let pitch = (*pitch_mm as f32).max(500.0);
+            let n_starts = (*starts).clamp(1, 6);
+            let turns = (h / pitch).max(0.25);
+            let r_mid = r_shell + w * 0.5;
+            let steps = ((turns * 36.0).ceil() as usize).clamp(24, 180);
+            let base_ang0 = (*start_angle_deg as f32).to_radians();
+
+            let mut local_mesh = CadMesh::default();
+            for s in 0..n_starts {
+                let s_ang = base_ang0 + (s as f32 / n_starts as f32) * TAU;
+                for k in 0..steps {
+                    let f0 = k as f32 / steps as f32;
+                    let f1 = (k + 1) as f32 / steps as f32;
+                    let fm = 0.5 * (f0 + f1);
+                    let a0 = s_ang + f0 * turns * TAU;
+                    let a1 = s_ang + f1 * turns * TAU;
+                    let am = s_ang + fm * turns * TAU;
+                    let z0 = *axial_start_mm as f32 + f0 * h;
+                    let z1 = *axial_start_mm as f32 + f1 * h;
+                    let zm = 0.5 * (z0 + z1);
+                    let p0 = Vec3::new(r_mid * a0.cos(), r_mid * a0.sin(), z0);
+                    let p1 = Vec3::new(r_mid * a1.cos(), r_mid * a1.sin(), z1);
+                    let seg_vec = p1 - p0;
+                    let seg_len = seg_vec.length().max(1.0);
+                    let t_dir = seg_vec / seg_len;
+                    let r_dir = Vec3::new(am.cos(), am.sin(), 0.0);
+                    let n_dir = t_dir.cross(r_dir).normalize_or_zero();
+                    let center = Vec3::new(r_mid * am.cos(), r_mid * am.sin(), zm);
+                    let seg_xf = Mat4::from_cols(
+                        glam::Vec4::new(r_dir.x, r_dir.y, r_dir.z, 0.0),
+                        glam::Vec4::new(n_dir.x, n_dir.y, n_dir.z, 0.0),
+                        glam::Vec4::new(t_dir.x, t_dir.y, t_dir.z, 0.0),
+                        glam::Vec4::new(center.x, center.y, center.z, 1.0),
+                    );
+                    let seg_box = make_box(w, thk, seg_len * 1.05);
+                    local_mesh.append_transformed(&seg_box, seg_xf);
+                }
+            }
+
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+
+            let single_len_mm =
+                f64::from(h).hypot(f64::from(turns) * std::f64::consts::TAU * f64::from(r_mid));
+            let solid_vol = f64::from(n_starts)
+                * (f64::from(w) / 1000.0)
+                * (f64::from(thk) / 1000.0)
+                * (single_len_mm / 1000.0);
+            let weight = solid_vol * rho;
+            let outer_area =
+                f64::from(n_starts) * 2.0 * (f64::from(w) / 1000.0) * (single_len_mm / 1000.0);
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: outer_area,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_start_mm + f64::from(h) * 0.5,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: single_len_mm,
+            };
+            *dry_weight += weight;
+            *total_outer += outer_area;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + Vec3::Z * 180.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
         AttachmentKind::InternalBaffleOrPipe {
             baffle_kind,
             axial_offset_mm,
@@ -4257,6 +4408,113 @@ fn make_expansion_joint_mesh(
 mod tests {
     use super::*;
     use pv_model::presets::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
+
+    /// SEC-17 回归：任意偶数孔数下，所有螺栓孔必须避开主正交轴（0/90/180/270°）。
+    ///
+    /// 本测试为 BUG-3（`n = 4p+2` 时旧公式 `θ₀ = 180°/n` 精确命中 90°/270°）的防回归门禁。
+    #[test]
+    fn sec17_bolt_holes_never_land_on_orthogonal_axes() {
+        for n in (2..=64u32).step_by(2) {
+            for m in 0..n {
+                let phi = bolt_hole_angle_deg(n, m);
+                // 归一化到 [0, 360)
+                let phi = phi.rem_euclid(360.0);
+                for axis in [0.0, 90.0, 180.0, 270.0] {
+                    let delta = (phi - axis).abs().min(360.0 - (phi - axis).abs());
+                    assert!(
+                        delta >= 1.0,
+                        "SEC-17 违例：n={n} 第 {m} 孔 φ={phi:.3}° 距正交轴 {axis}° 仅 {delta:.3}°"
+                    );
+                }
+            }
+        }
+    }
+
+    /// SEC-17：`n = 4p+2`（6/10/14/18…）必须采用 `90°/n` 而非 `180°/n`。
+    #[test]
+    fn sec17_offset_deg_matches_number_theory_solution() {
+        // n = 4p：沿用 180°/n
+        for n in [4u32, 8, 12, 16, 20, 24, 32, 48] {
+            let expected = 180.0 / f64::from(n);
+            assert!(
+                (bolt_hole_straddle_offset_deg(n) - expected).abs() < 1e-12,
+                "n={n} 期望 θ₀*={expected}°"
+            );
+        }
+        // n = 4p+2：必须改用 90°/n
+        for n in [6u32, 10, 14, 18, 22, 26, 30] {
+            let expected = 90.0 / f64::from(n);
+            assert!(
+                (bolt_hole_straddle_offset_deg(n) - expected).abs() < 1e-12,
+                "n={n} 期望 θ₀*={expected}°（旧公式 180°/n 会命中正交轴）"
+            );
+        }
+        // 奇孔数不适用跨中规范，退化为 0
+        for n in [3u32, 5, 7, 9, 11] {
+            assert_eq!(bolt_hole_straddle_offset_deg(n), 0.0, "奇孔数 n={n} 应返回 0");
+        }
+    }
+
+    /// SEC-17 实盘验算：`n = 6` 与 `n = 10` 的孔位集合与最小角裕度。
+    #[test]
+    fn sec17_known_hole_sets_for_n6_and_n10() {
+        let holes6: Vec<f64> = (0..6).map(|m| bolt_hole_angle_deg(6, m)).collect();
+        for expect in [15.0, 75.0, 135.0, 195.0, 255.0, 315.0] {
+            assert!(
+                holes6.iter().any(|h| (h - expect).abs() < 1e-9),
+                "n=6 孔位应含 {expect}°，实际 {holes6:?}"
+            );
+        }
+        assert!((holes6.iter().map(|h| h.rem_euclid(90.0)).fold(90.0, f64::min) - 15.0).abs() < 1e-9);
+
+        let holes10: Vec<f64> = (0..10).map(|m| bolt_hole_angle_deg(10, m)).collect();
+        for expect in [9.0, 45.0, 81.0, 117.0, 153.0, 189.0, 225.0, 261.0, 297.0, 333.0] {
+            assert!(
+                holes10.iter().any(|h| (h - expect).abs() < 1e-9),
+                "n=10 孔位应含 {expect}°，实际 {holes10:?}"
+            );
+        }
+    }
+
+    /// SEC-17 退化输入：`n < 2` 不得产生 NaN/inf。
+    #[test]
+    fn sec17_degenerate_inputs_stay_finite() {
+        for n in [0u32, 1] {
+            assert!(bolt_hole_straddle_offset_deg(n).is_finite());
+            for m in 0..4 {
+                assert!(bolt_hole_angle_deg(n, m).is_finite());
+            }
+        }
+    }
+
+    /// SEC-17：3D 设备法兰与管法兰螺栓孔数在实盘预置中必须全部通过跨中约束。
+    #[test]
+    fn sec17_preset_flange_bolt_counts_all_compliant() {
+        for doc in [
+            preset_3e_128_kettle_exchanger(),
+            preset_u_tube_exchanger(),
+        ] {
+            let mut checked = 0usize;
+            for mc in &doc.assembly {
+                let count = match &mc.kind {
+                    MainComponentKind::EquipmentFlange { bolt_count, .. } => Some(*bolt_count),
+                    _ => None,
+                };
+                if let Some(n) = count {
+                    let n = n.clamp(8, 48);
+                    for m in 0..n {
+                        let phi = bolt_hole_angle_deg(n, m).rem_euclid(360.0);
+                        for axis in [0.0, 90.0, 180.0, 270.0] {
+                            let d = (phi - axis).abs().min(360.0 - (phi - axis).abs());
+                            assert!(d >= 1.0, "预置法兰 n={n} 第 {m} 孔距主轴 {axis}° 仅 {d:.3}°");
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "预置工程应至少包含一个设备法兰");
+        }
+    }
 
     #[test]
     fn evaluate_3e_128_builds_parts_and_instanced_tubes() {
