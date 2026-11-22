@@ -4,12 +4,14 @@
 //! - `compliance`：TSG 21-2016 图 A-1/A-2 精确查图划类、GB/T 150.3 内压/外压初算、耐压试验压力与液柱静压叠加
 //! - `liquid`：立/卧容器椭球缺/球缺/圆筒/锥壳解析液位体积与 Antoine 水饱和蒸气压
 //! - `validation`：GB/T 150 / NB/T 47023 TG 勘误 / 湖阳特种内衬工程门禁自检
+//! - `nozzle_drc`：SEC-13 焊缝避让分层判定 与 SEC-15 动态扳手/螺柱行程包络模型
 //! - 同时作为 L2 桥接层，把 `pv-model::PvDocument` 映射至 `pv-lining` 核算整机衬里面积与工艺卡。
 
 pub mod compliance;
 pub mod handbook;
 pub mod ladder_platform;
 pub mod liquid;
+pub mod nozzle_drc;
 pub mod silo;
 pub mod spherical_tank;
 pub mod storage_tank;

@@ -354,7 +354,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                         type_label: "法兰紧固件".to_string(),
                         spec: format!("M{:.0}×{n_bolts}", bolt_r * 2.0),
                         is_shell: false,
-                        visual: pv_model::PartVisual {
+                        visual: PartVisual {
                             r: br,
                             g: bg,
                             b: bb,
@@ -1172,7 +1172,7 @@ fn build_attachment(
                     type_label: "接管法兰".to_string(),
                     spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
                     is_shell: false,
-                    visual: pv_model::PartVisual {
+                    visual: PartVisual {
                         r: 78,
                         g: 188,
                         b: 118,
@@ -1201,7 +1201,7 @@ fn build_attachment(
                     type_label: "补强圈".to_string(),
                     spec: format!("JB/T 4736 DN{dn_mm:.0}"),
                     is_shell: false,
-                    visual: pv_model::PartVisual {
+                    visual: PartVisual {
                         r: 72,
                         g: 168,
                         b: 232,
@@ -1348,7 +1348,7 @@ fn build_attachment(
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: pv_model::PartVisual {
+                visual: PartVisual {
                     r: 132,
                     g: 74,
                     b: 152,
@@ -1369,7 +1369,7 @@ fn build_attachment(
                 type_label: "鞍座腹板".to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: pv_model::PartVisual {
+                visual: PartVisual {
                     r: 228,
                     g: 146,
                     b: 68,
@@ -1390,7 +1390,7 @@ fn build_attachment(
                 type_label: "鞍座筋板".to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: pv_model::PartVisual {
+                visual: PartVisual {
                     r: 86,
                     g: 192,
                     b: 148,
@@ -1411,7 +1411,7 @@ fn build_attachment(
                 type_label: "鞍座底板".to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: pv_model::PartVisual {
+                visual: PartVisual {
                     r: 176,
                     g: 212,
                     b: 78,
@@ -4495,21 +4495,23 @@ mod tests {
             preset_u_tube_exchanger(),
         ] {
             let mut checked = 0usize;
-            for mc in &doc.assembly {
-                let count = match &mc.kind {
-                    MainComponentKind::EquipmentFlange { bolt_count, .. } => Some(*bolt_count),
-                    _ => None,
-                };
-                if let Some(n) = count {
-                    let n = n.clamp(8, 48);
-                    for m in 0..n {
-                        let phi = bolt_hole_angle_deg(n, m).rem_euclid(360.0);
-                        for axis in [0.0, 90.0, 180.0, 270.0] {
-                            let d = (phi - axis).abs().min(360.0 - (phi - axis).abs());
-                            assert!(d >= 1.0, "预置法兰 n={n} 第 {m} 孔距主轴 {axis}° 仅 {d:.3}°");
+            for ap in &doc.assemblies {
+                for mc in &ap.main_chain {
+                    let count = match &mc.kind {
+                        MainComponentKind::EquipmentFlange { bolt_count, .. } => Some(*bolt_count),
+                        _ => None,
+                    };
+                    if let Some(raw) = count {
+                        let n = raw.clamp(8, 48);
+                        for m in 0..n {
+                            let phi = bolt_hole_angle_deg(n, m).rem_euclid(360.0);
+                            for axis in [0.0, 90.0, 180.0, 270.0] {
+                                let d = (phi - axis).abs().min(360.0 - (phi - axis).abs());
+                                assert!(d >= 1.0, "预置法兰 n={n} 第 {m} 孔距主轴 {axis}° 仅 {d:.3}°");
+                            }
                         }
+                        checked += 1;
                     }
-                    checked += 1;
                 }
             }
             assert!(checked > 0, "预置工程应至少包含一个设备法兰");

@@ -2578,7 +2578,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1462.0,
+                        projection_mm: 1492.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 1400.0,
                         angle_deg: 0.0,
@@ -2731,7 +2731,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1462.0,
+                        projection_mm: 1492.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 2600.0,
                         angle_deg: 90.0,
@@ -2749,7 +2749,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1462.0,
+                        projection_mm: 1492.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 4600.0,
                         angle_deg: 0.0,
@@ -2767,7 +2767,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1462.0,
+                        projection_mm: 1492.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 6200.0,
                         angle_deg: 0.0,
@@ -2833,7 +2833,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1462.0,
+                        projection_mm: 1492.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 3200.0,
                         angle_deg: 180.0,
@@ -2850,8 +2850,8 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::HelicalStrake {
-                        // 对标 Y-101-01 件12：3条 120° 均布螺旋上升破风板 160×10，单条展开长 ≈23200mm，单重 291.4kg，总重 874.2kg
-                        axial_start_mm: -1900.0,
+                        // 对标 Y-101-01 件12：3条 120° 均布螺旋上升破风板 160×10，覆盖塔顶上部 EL19100~30000，单条展开长 ≈23200mm，总重 ≈874.2kg
+                        axial_start_mm: 100.0,
                         height_mm: 10900.0,
                         pitch_mm: 4480.0,
                         starts: 3,
@@ -2877,25 +2877,9 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     visual: PartVisual::rgb(192, 168, 92),
                     mfg: MfgStatus::default(),
                 },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "轴耳AXB-6-12.5-14(件14)".to_string(),
-                    material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: AttachmentKind::LiftingLug {
-                        lug_kind: LiftingLugKind::TrunnionShaft,
-                        count: 2,
-                        rated_load_ton: 12.5,
-                        axial_offset_mm: 7600.0,
-                        start_angle_deg: 0.0,
-                        projection_mm: 240.0,
-                    },
-                    visual: PartVisual::rgb(228, 148, 52),
-                    mfg: MfgStatus::default(),
-                },
             ],
         },
-        // 6. 顶段加强筒体4（件15，δ=14, L=2000, EL 28000~30000，敞口烟囱顶）
+        // 6. 顶段加强筒体4（件15，δ=14, L=2000, EL 28000~30000，承载轴耳 AXB-6-12.5-14 与顶口加强环）
         MainComponent {
             id: doc.alloc_id(),
             name: "顶段加强筒体(件15,δ14)".to_string(),
@@ -2908,19 +2892,37 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             },
             visual: PartVisual::rgb(66, 138, 204),
             mfg: MfgStatus::default(),
-            attachments: vec![Attachment {
-                id: doc.alloc_id(),
-                name: "顶口加强环".to_string(),
-                material: "Q235B".to_string(),
-                density_kg_m3: 7850.0,
-                kind: AttachmentKind::StiffeningRing {
-                    axial_offset_mm: 1960.0,
-                    height_mm: 120.0,
-                    thickness_mm: 12.0,
+            attachments: vec![
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "轴耳AXB-6-12.5-14(件14)".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::LiftingLug {
+                        lug_kind: LiftingLugKind::TrunnionShaft,
+                        count: 2,
+                        rated_load_ton: 12.5,
+                        axial_offset_mm: 1000.0,
+                        start_angle_deg: 0.0,
+                        projection_mm: 240.0,
+                    },
+                    visual: PartVisual::rgb(228, 148, 52),
+                    mfg: MfgStatus::default(),
                 },
-                visual: PartVisual::rgb(232, 168, 48),
-                mfg: MfgStatus::default(),
-            }],
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "顶口加强环".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::StiffeningRing {
+                        axial_offset_mm: 1960.0,
+                        height_mm: 120.0,
+                        thickness_mm: 12.0,
+                    },
+                    visual: PartVisual::rgb(232, 168, 48),
+                    mfg: MfgStatus::default(),
+                },
+            ],
         },
     ];
 

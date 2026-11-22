@@ -9,6 +9,7 @@
 
 use crate::handbook::lookup_gb150_material;
 use crate::lining_spec_to_system;
+use crate::nozzle_drc;
 use pv_lining::LiningSystem;
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
 use schemars::JsonSchema;
@@ -173,7 +174,6 @@ impl DocumentValidator {
                         }
 
                         let shell_r_out = inner_diameter_mm * 0.5 + thickness_mm;
-                        let min_weld_clear = (2.0 * thickness_mm).max(40.0);
 
                         for att in &mc.attachments {
                             if let AttachmentKind::Nozzle {
@@ -232,40 +232,83 @@ impl DocumentValidator {
                                     }
                                 }
 
-                                // SEC-13 (DRC-1): 焊缝与开孔/补强圈边缘最小安全净距 >= max(2δ, 40mm)
+                                // SEC-13 (DRC-1): 焊缝避让分层判定
+                                //   A. 相贯切孔边缘 / 角焊缝焊脚边缘 —— 必须避开筒节对接环焊缝；
+                                //   B. 补强圈外边缘 —— GB/T 150.3-2011 第 6.1.2 条与 GB/T 150.4 第 10 章
+                                //      明确允许其跨越/覆盖对接焊缝（成熟合规结构），严禁作为绝对阻断，
+                                //      改为自动注入三项强制性工艺与检验门禁。
                                 let r_out = dn_mm * 0.5 + wall_thickness_mm;
+                                let hole_edge_r = hole_dia * 0.5; // 相贯切孔边缘（含焊脚外伸）
                                 let repad_r = if has_repad {
                                     (r_out * 1.48).max(r_out + 45.0)
                                 } else {
-                                    hole_dia * 0.5
+                                    hole_edge_r
                                 };
-                                let edge_to_start = axial_offset_mm - repad_r;
-                                let edge_to_end = (length_mm - axial_offset_mm) - repad_r;
-                                let min_edge = edge_to_start.min(edge_to_end);
-                                if min_edge < min_weld_clear {
+                                // 门禁 A：相贯孔边/焊脚边净距（引入 δ_nozzle 覆盖厚壁整锻接管 HAZ）
+                                let hole_edge_clear = nozzle_drc::weld_avoidance_clearance_mm(
+                                    *thickness_mm,
+                                    wall_thickness_mm,
+                                );
+                                let edge_to_start = axial_offset_mm - hole_edge_r;
+                                let edge_to_end = (length_mm - axial_offset_mm) - hole_edge_r;
+                                let min_hole_edge = edge_to_start.min(edge_to_end);
+                                if min_hole_edge < hole_edge_clear {
                                     issues.push(ValidationIssue {
-                                        severity: if min_edge < 0.0 { IssueSeverity::Error } else { IssueSeverity::Warning },
+                                        severity: if min_hole_edge < 0.0 { IssueSeverity::Error } else { IssueSeverity::Warning },
                                         component_tag: format!("管口 {}", att.name),
-                                        title: "[DRC-1] 开孔/补强圈边缘距环焊缝不足 max(2δ,40mm)".to_string(),
+                                        title: "[DRC-1] 相贯开孔边缘距环焊缝不足 max(2δ_shell,2δ_nozzle,40mm)".to_string(),
                                         message: format!(
-                                            "距相邻环焊缝净距 {min_edge:.1}mm < 安全门禁 {min_weld_clear:.0}mm（GB/T 150.3），请沿轴向避让或加严 100% RT/UT"
+                                            "相贯切孔/角焊缝边缘距相邻环焊缝净距 {min_hole_edge:.1}mm < 安全门禁 {hole_edge_clear:.0}mm（GB/T 150.3）。请沿轴向避让；若确需穿越焊缝，开孔两侧各 100mm 范围须执行 100% RT/UT 并取得总师电子特批授权"
                                         ),
                                     });
                                 }
-
-                                // SEC-15 (DRC-3): 法兰背面扳手紧固操作净距 >= 120mm (DN>=300 为 180mm)
-                                if pn_mpa > 0.0 && *inner_diameter_mm > 0.0 {
-                                    let flg_thk = (r_out * 0.22).clamp(22.0, 46.0);
-                                    let h_clear = projection_mm - shell_r_out - flg_thk;
-                                    let req_clear = if dn_mm >= 300.0 { 180.0 } else { 120.0 };
-                                    if h_clear < req_clear {
-                                        let l_safe = (shell_r_out + flg_thk + req_clear).ceil();
+                                // 门禁 B：补强圈外缘覆盖焊缝 —— 合规放行 + 三门禁注入
+                                if has_repad {
+                                    let pad_to_start = axial_offset_mm - repad_r;
+                                    let pad_to_end = (length_mm - axial_offset_mm) - repad_r;
+                                    let min_pad = pad_to_start.min(pad_to_end);
+                                    if min_pad < hole_edge_clear {
+                                        let gates = nozzle_drc::ReinforcementPadWeldCoverage::default();
                                         issues.push(ValidationIssue {
                                             severity: IssueSeverity::Warning,
                                             component_tag: format!("管口 {}", att.name),
-                                            title: "[DRC-3] 法兰背面扳手操作空间不足".to_string(),
+                                            title: "[SEC-13] 补强圈覆盖环焊缝——须执行三项工艺门禁".to_string(),
                                             message: format!(
-                                                "法兰背距壳体外壁净距 {h_clear:.0}mm < 规范要求 {req_clear:.0}mm，螺栓穿入/扳手紧固困难，建议外伸增至 ≥{l_safe:.0}mm"
+                                                "补强圈外缘距相邻环焊缝净距 {min_pad:.1}mm。GB/T 150.3-2011 第 6.1.2 条与 GB/T 150.4 第 10 章允许补强圈跨越/覆盖对接焊缝，故作合规放行、不作绝对阻断；但必须在图样与制造要求中自动注入三项门禁：{}",
+                                                gates.process_requirement_text()
+                                            ),
+                                        });
+                                    }
+                                }
+
+                                // SEC-15 (DRC-3): 动态扳手/螺柱行程包络模型（废除固定 120/180mm 一刀切常数）
+                                //   L_clearance ≥ max(L_insertion_stroke, H_tool_envelope)
+                                //   L_insertion_stroke = L_stud(NB/T 47027) + 30mm 手持引导净空
+                                if pn_mpa > 0.0 && *inner_diameter_mm > 0.0 {
+                                    let dem = nozzle_drc::nozzle_clearance_demand(
+                                        dn_mm,
+                                        pn_mpa,
+                                        projection_mm,
+                                        shell_r_out,
+                                    );
+                                    if !dem.is_satisfied() {
+                                        let l_safe = dem.recommended_projection_mm(shell_r_out);
+                                        issues.push(ValidationIssue {
+                                            severity: IssueSeverity::Warning,
+                                            component_tag: format!("管口 {}", att.name),
+                                            title: "[DRC-3] 装配净空不足（螺柱穿入/扳手回转）".to_string(),
+                                            message: format!(
+                                                "可用净空 {:.0}mm < 动态需求 {:.0}mm。控制项：{}；M{} 双头螺柱 L={:.0}mm → 穿入行程 {:.0}mm，{}回转包络 {:.0}mm，法兰厚 {:.0}mm。建议外伸增至 ≥{:.0}mm",
+                                                dem.available_clearance_mm,
+                                                dem.required_clearance_mm(),
+                                                dem.governing_constraint(),
+                                                dem.bolt_dia_mm,
+                                                dem.stud_length_mm,
+                                                dem.insertion_stroke_mm,
+                                                dem.tool.label(),
+                                                dem.tool_envelope_mm,
+                                                dem.flange_thickness_mm,
+                                                l_safe
                                             ),
                                         });
                                     }
@@ -523,6 +566,138 @@ mod tests {
         }
         let issues = DocumentValidator::validate(&doc);
         assert!(issues.iter().any(|i| i.title.contains("勘误")));
+    }
+
+    /// SEC-13 回归：补强圈外缘覆盖焊缝必须**放行**（仅告警注入三门禁），
+    /// 而相贯切孔边缘净距不足仍须阻断。
+    ///
+    /// 构造依据（V1101 筒体 Di=1200, δ=12, L=2600，人孔 DN450/壁 12/带补强圈）：
+    /// * 相贯孔边半径 = (450+2×12+2)/2 = 238mm，门禁 = max(2×12, 2×12, 40) = 40mm
+    /// * 补强圈外缘半径 = max(237×1.48, 237+45) = 350.8mm
+    /// * 取 ao = 380mm：孔边净距 142mm ≥ 40mm（合规）；补强圈净距 29.2mm < 40mm（触发门禁 B）
+    #[test]
+    fn sec13_repad_weld_coverage_is_released_with_three_gates() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                if let MainComponentKind::Cylinder { .. } = mc.kind {
+                    for att in &mut mc.attachments {
+                        if let AttachmentKind::Nozzle { axial_offset_mm, has_repad, .. } =
+                            &mut att.kind
+                            && *has_repad
+                        {
+                            *axial_offset_mm = 380.0;
+                        }
+                    }
+                }
+            }
+        }
+
+        let issues = DocumentValidator::validate(&doc);
+
+        // 门禁 B：补强圈覆盖焊缝 —— 必须放行（不得为 Error/Fatal）且注入三项工艺门禁
+        let repad_issue = issues
+            .iter()
+            .find(|i| i.title.contains("[SEC-13]") && i.title.contains("补强圈覆盖"))
+            .unwrap_or_else(|| panic!("应触发 SEC-13 补强圈覆盖门禁，实际：{:?}", issues));
+        assert_eq!(
+            repad_issue.severity,
+            IssueSeverity::Warning,
+            "补强圈覆盖焊缝属合规结构，严禁升级为 Error/Fatal 阻断出图"
+        );
+        assert!(repad_issue.message.contains("GB/T 150.3"), "应引用规范依据");
+        assert!(repad_issue.message.contains("修磨平齐"), "应含余高磨平门禁");
+        assert!(repad_issue.message.contains("100%"), "应含 100% 探伤门禁");
+        assert!(repad_issue.message.contains("M10x1"), "应含试漏螺孔门禁");
+
+        // 门禁 A：相贯孔边净距 142mm ≥ 40mm，不得再报 DRC-1 阻断
+        assert!(
+            !issues.iter().any(|i| i.title.contains("[DRC-1]")),
+            "孔边净距合规时不应触发 DRC-1，实际：{:?}",
+            issues.iter().map(|i| &i.title).collect::<Vec<_>>()
+        );
+    }
+
+    /// SEC-13 回归：相贯切孔边缘净距不足仍必须阻断（分层判定不能把孔边也一起放行）。
+    #[test]
+    fn sec13_hole_edge_violation_still_blocks() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                if let MainComponentKind::Cylinder { .. } = mc.kind {
+                    for att in &mut mc.attachments {
+                        if let AttachmentKind::Nozzle { axial_offset_mm, has_repad, .. } =
+                            &mut att.kind
+                            && *has_repad
+                        {
+                            // 孔边净距 = 100 − 238 < 0，压过筒节环焊缝，必须绝对阻断
+                            *axial_offset_mm = 100.0;
+                        }
+                    }
+                }
+            }
+        }
+
+        let issues = DocumentValidator::validate(&doc);
+        let drc1 = issues
+            .iter()
+            .find(|i| i.title.contains("[DRC-1]"))
+            .unwrap_or_else(|| panic!("应触发 DRC-1 阻断，实际：{:?}", issues));
+        assert_eq!(
+            drc1.severity,
+            IssueSeverity::Error,
+            "开孔直接压焊缝必须为 Error 级绝对阻断"
+        );
+    }
+
+    /// SEC-15 回归：动态包络模型接入后，外伸不足须报 DRC-3 且告警含实盘推导链。
+    #[test]
+    fn sec15_dynamic_drc3_reports_full_derivation_chain() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                if let MainComponentKind::Cylinder { .. } = mc.kind {
+                    for att in &mut mc.attachments {
+                        if let AttachmentKind::Nozzle { projection_mm, .. } = &mut att.kind {
+                            *projection_mm = 660.0; // 可用净空仅 2mm，远不足
+                        }
+                    }
+                }
+            }
+        }
+
+        let issues = DocumentValidator::validate(&doc);
+        let drc3: Vec<_> = issues.iter().filter(|i| i.title.contains("[DRC-3]")).collect();
+        assert!(!drc3.is_empty(), "外伸不足应触发 DRC-3，实际：{:?}", issues);
+
+        // 告警必须包含完整的动态推导链，而非旧式的固定常数
+        let msg = &drc3[0].message;
+        assert!(msg.contains("动态需求"), "应说明为动态需求：{msg}");
+        assert!(msg.contains("控制项"), "应指出控制性约束：{msg}");
+        assert!(msg.contains("穿入行程"), "应给出穿入行程：{msg}");
+        assert!(msg.contains("回转包络"), "应给出工具包络：{msg}");
+        assert!(
+            !msg.contains("120") && !msg.contains("180"),
+            "告警不得再出现旧固定常数 120/180：{msg}"
+        );
+
+        // 外伸恢复到充足值后应不再触发
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                if let MainComponentKind::Cylinder { .. } = mc.kind {
+                    for att in &mut mc.attachments {
+                        if let AttachmentKind::Nozzle { projection_mm, .. } = &mut att.kind {
+                            *projection_mm = 1400.0;
+                        }
+                    }
+                }
+            }
+        }
+        let relaxed = DocumentValidator::validate(&doc);
+        assert!(
+            !relaxed.iter().any(|i| i.title.contains("[DRC-3]")),
+            "外伸充足后不应再触发 DRC-3"
+        );
     }
 
     #[test]

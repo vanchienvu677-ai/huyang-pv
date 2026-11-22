@@ -10,7 +10,7 @@ use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::dxf::{DxfTextEncoding, PaperSize};
 use crate::error::ExportError;
 use pv_geom::formulas::elliptical_head_blank_diameter_mm;
-use pv_kernel::EvaluatedScene;
+use pv_kernel::{EvaluatedScene, bolt_hole_angle_deg};
 use pv_model::{AttachmentKind, MainComponent, MainComponentKind, PvDocument};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -266,12 +266,25 @@ struct TubesheetBlankItem {
     hole_count: u32,
 }
 
+/// 条料/扁钢类下料件（螺旋抗风板 / 补强扁钢）
+#[derive(Debug, Clone)]
+struct StripBlankItem {
+    name: String,
+    material: String,
+    width_mm: f64,
+    thickness_mm: f64,
+    length_mm: f64,
+    count: u32,
+    process_note: String,
+}
+
 struct CollectedFabricationItems {
     courses: Vec<ShellUnfoldCourse>,
     heads: Vec<HeadBlankItem>,
     rings: Vec<RingBlankItem>,
     cones: Vec<ConeBlankItem>,
     tubesheets: Vec<TubesheetBlankItem>,
+    strips: Vec<StripBlankItem>,
     all_openings: Vec<UnfoldOpening>,
 }
 
@@ -295,6 +308,7 @@ pub fn build_fabrication_sheet(
         rings,
         cones,
         tubesheets,
+        strips,
         all_openings,
     } = collect_fabrication_items(doc, scene);
 
@@ -303,6 +317,7 @@ pub fn build_fabrication_sheet(
         && rings.is_empty()
         && cones.is_empty()
         && tubesheets.is_empty()
+        && strips.is_empty()
     {
         return Err(ExportError::EmptyScene(
             "当前文档无可展开排板的筒体、裙座、锥壳、管板或封头构件".to_string(),
@@ -470,7 +485,8 @@ pub fn build_fabrication_sheet(
             let n = rb.bolt_count.clamp(4, 48);
             let hole_r = (text_h * 0.35).clamp(18.0, 36.0);
             for i in 0..n {
-                let ang = ((f64::from(i) + 0.5) / f64::from(n)) * TAU;
+                // SEC-17：螺栓孔跨正交轴均布（n = 4p+2 时须避开 90°/270°）
+                let ang = bolt_hole_angle_deg(n, i).to_radians();
                 sheet.add_circle("PV_OUTLINE", cx + r_bcd * ang.cos(), cy + r_bcd * ang.sin(), hole_r);
             }
         }
@@ -510,6 +526,11 @@ pub fn build_fabrication_sheet(
         bx += tb.outer_diameter_mm + 900.0;
     }
 
+    for sb in &strips {
+        draw_strip_blank(&mut sheet, sb, bx, blanks_base_y, text_h, scale);
+        bx += 1200.0 * scale;
+    }
+
     Ok(sheet)
 }
 
@@ -522,6 +543,7 @@ fn collect_fabrication_items(
     let mut rings = Vec::new();
     let mut cones = Vec::new();
     let mut tubesheets = Vec::new();
+    let mut strips = Vec::new();
     let mut all_openings = Vec::new();
 
     for ap in &doc.assemblies {
@@ -553,24 +575,47 @@ fn collect_fabrication_items(
                     );
                     all_openings.extend(openings.clone());
 
-                    // 采集筒节上的抗风圈 / 加强环下料环板
+                    // 采集筒节上的抗风圈 / 加强环 / 螺旋抗风板下料
                     for att in &mc.attachments {
-                        if let AttachmentKind::StiffeningRing {
-                            height_mm,
-                            thickness_mm: ring_t,
-                            ..
-                        } = att.kind
-                        {
-                            let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
-                            rings.push(RingBlankItem {
-                                name: att.name.clone(),
-                                material: att.material.clone(),
-                                inner_diameter_mm: shell_od,
-                                outer_diameter_mm: shell_od + 2.0 * height_mm,
+                        match &att.kind {
+                            AttachmentKind::StiffeningRing {
+                                height_mm,
                                 thickness_mm: ring_t,
-                                bolt_circle_mm: None,
-                                bolt_count: 0,
-                            });
+                                ..
+                            } => {
+                                let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
+                                rings.push(RingBlankItem {
+                                    name: att.name.clone(),
+                                    material: att.material.clone(),
+                                    inner_diameter_mm: shell_od,
+                                    outer_diameter_mm: shell_od + 2.0 * height_mm,
+                                    thickness_mm: *ring_t,
+                                    bolt_circle_mm: None,
+                                    bolt_count: 0,
+                                });
+                            }
+                            AttachmentKind::HelicalStrake {
+                                height_mm,
+                                pitch_mm,
+                                starts,
+                                width_mm,
+                                thickness_mm: strake_t,
+                                ..
+                            } => {
+                                let turns = (*height_mm / (*pitch_mm).max(500.0)).max(0.25);
+                                let r_shell = (inner_diameter_mm + 2.0 * thickness_mm) * 0.5;
+                                let single_len = height_mm.hypot(turns * 2.0 * PI * r_shell);
+                                strips.push(StripBlankItem {
+                                    name: att.name.clone(),
+                                    material: att.material.clone(),
+                                    width_mm: *width_mm,
+                                    thickness_mm: *strake_t,
+                                    length_mm: single_len,
+                                    count: (*starts).max(1),
+                                    process_note: "数控下料→螺旋煨弯→双面角焊".to_string(),
+                                });
+                            }
+                            _ => {}
                         }
                     }
 
@@ -776,6 +821,7 @@ fn collect_fabrication_items(
         rings,
         cones,
         tubesheets,
+        strips,
         all_openings,
     }
 }
@@ -889,6 +935,47 @@ fn draw_tubesheet_layout_blank(
         format!(
             "管孔Φ{:.0} 管距{:.0} 共{}孔 {}",
             tb.tube_od_mm, tb.tube_pitch_mm, tb.hole_count, tb.material
+        ),
+    );
+}
+
+fn draw_strip_blank(
+    sheet: &mut DrawingSheet,
+    sb: &StripBlankItem,
+    bx: f64,
+    by: f64,
+    text_h: f64,
+    scale: f64,
+) {
+    let w = (800.0 * scale).clamp(400.0, 1600.0);
+    let h = (sb.width_mm * 2.0).clamp(200.0, 600.0);
+    let cx = bx + w * 0.5;
+    let cy = by + h * 0.5;
+
+    sheet.add_line("PV_OUTLINE", bx, by, bx + w, by);
+    sheet.add_line("PV_OUTLINE", bx + w, by, bx + w, by + h);
+    sheet.add_line("PV_OUTLINE", bx + w, by + h, bx, by + h);
+    sheet.add_line("PV_OUTLINE", bx, by + h, bx, by);
+
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy + text_h * 0.4,
+        text_h * 0.82,
+        0.0,
+        TextAlign::Center,
+        &sb.name,
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - text_h * 1.1,
+        text_h * 0.76,
+        0.0,
+        TextAlign::Center,
+        format!(
+            "{}条 {:.0}×{:.0} L={:.0}mm {} ({})",
+            sb.count, sb.width_mm, sb.thickness_mm, sb.length_mm, sb.material, sb.process_note
         ),
     );
 }
