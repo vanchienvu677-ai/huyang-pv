@@ -22,4 +22,5 @@ pv-viewport-egui = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
 egui-wgpu = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }

@@ -3223,7 +3223,7 @@ fn render_delivery_bundle_index_html(
 ) -> String {
     use std::fmt::Write as _;
     let company = if doc.meta.company_name.trim().is_empty() {
-        "新疆湖阳工业设备有限公司"
+        "PVStudio"
     } else {
         doc.meta.company_name.trim()
     };
@@ -3312,7 +3312,7 @@ fn render_delivery_bundle_index_html(
         );
     }
     out.push_str(
-        "</div>\n<div class=\"footer\">由 HuyangPV V2.1 压力容器参数化与数字化交付平台离线生成 · 全部打印版 HTML 支持浏览器 Cmd+P / Ctrl+P 另存为 PDF</div>\n</div>\n</body>\n</html>\n",
+        "</div>\n<div class=\"footer\">由 PVStudio V2.1 压力容器参数化与数字化交付平台离线生成 · 全部打印版 HTML 支持浏览器 Cmd+P / Ctrl+P 另存为 PDF</div>\n</div>\n</body>\n</html>\n",
     );
     out
 }

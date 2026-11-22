@@ -7,6 +7,7 @@ mod dialogs;
 mod drawing_2d_preview;
 mod handbook_dialog;
 mod inspector_panel;
+mod plugins;
 mod project_dialogs;
 mod ribbon;
 mod tree_panel;
@@ -53,8 +54,10 @@ pub struct HuyangPvApp {
     pub show_tree_panel: bool,
     /// 右侧属性与数据面板显隐开关
     pub show_inspector_panel: bool,
-    /// 左侧元件树一键全部展开/收起单帧指令（对齐 GHPV View）
+    /// 左侧元件树一键全部展开/收起单帧指令
     pub tree_expand_override: Option<bool>,
+    /// 本地 plugins/ 目录扫描到的双轨插件注册表
+    pub plugins: plugins::PluginRegistry,
 }
 
 impl HuyangPvApp {
@@ -86,6 +89,7 @@ impl HuyangPvApp {
             show_tree_panel: true,
             show_inspector_panel: true,
             tree_expand_override: None,
+            plugins: plugins::PluginRegistry::discover_default(),
         };
 
         // 若命令行传入文件路径（如 `projects/3E-128.ghpv`），启动时自动加载并激活
@@ -223,6 +227,73 @@ impl HuyangPvApp {
         self.project_dialog = Some(ProjectDialog::Drawing2DPreview(Box::new(
             drawing_2d_preview::Drawing2DPreviewState::new(true),
         )));
+    }
+
+    /// 重新扫描本地 `plugins/` 目录刷新插件清单
+    pub fn reload_plugins(&mut self) {
+        self.plugins = plugins::PluginRegistry::discover_default();
+        let cnt = self.plugins.plugins.len();
+        let warn_cnt = self.plugins.load_warnings.len();
+        self.engine.status_message = if warn_cnt > 0 {
+            format!("已重新扫描 plugins/：加载 {cnt} 个插件（{warn_cnt} 个清单解析告警）")
+        } else {
+            format!("已重新扫描 plugins/：加载 {cnt} 个插件")
+        };
+    }
+
+    /// 按索引运行指定本地插件（数据规则包或子进程命令插件）
+    pub fn run_plugin_by_index(&mut self, idx: usize) {
+        let Some(plugin) = self.plugins.plugins.get(idx).cloned() else {
+            return;
+        };
+        match plugin.manifest.kind {
+            plugins::PluginKind::PricingProfile => {
+                match plugins::load_pricing_profile_plugin(&plugin) {
+                    Ok(profile) => {
+                        self.engine.dispatch(EngineCommand::UpdatePricingProfile {
+                            profile: profile.clone(),
+                        });
+                        self.engine.dispatch(EngineCommand::ComputeQuote {
+                            profile_override: Some(profile),
+                        });
+                    }
+                    Err(err) => {
+                        self.engine.status_message = err;
+                    }
+                }
+            }
+            plugins::PluginKind::Command => {
+                let Some(doc) = self.engine.current().map(|t| t.doc.clone()) else {
+                    self.engine.status_message = "当前无打开的设备文档，无法运行插件".to_string();
+                    return;
+                };
+                match plugins::run_command_plugin(&plugin, &doc) {
+                    Ok(out) => {
+                        let cmd_count = out.commands.len();
+                        for cmd in out.commands {
+                            self.engine.dispatch(cmd);
+                        }
+                        if let Some(msg) = out.status_message {
+                            self.engine.status_message = msg;
+                        } else if !out.exported_files.is_empty() {
+                            self.engine.status_message = format!(
+                                "插件「{}」已导出：{}",
+                                plugin.manifest.name,
+                                out.exported_files.join(", ")
+                            );
+                        } else {
+                            self.engine.status_message = format!(
+                                "插件「{}」执行完成（已派发 {cmd_count} 条命令）",
+                                plugin.manifest.name
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        self.engine.status_message = err;
+                    }
+                }
+            }
+        }
     }
 
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）

@@ -188,6 +188,47 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                         }
                     });
 
+                    ui.menu_button("插件", |ui| {
+                        if app.plugins.plugins.is_empty() {
+                            ui.label(
+                                RichText::new("plugins/ 目录下暂无插件")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        } else {
+                            let items: Vec<(usize, String, String)> = app
+                                .plugins
+                                .plugins
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, p)| {
+                                    (
+                                        idx,
+                                        format!("{} {} (v{})", p.manifest.kind.badge(), p.manifest.name, p.manifest.version),
+                                        p.manifest.description.clone(),
+                                    )
+                                })
+                                .collect();
+                            for (idx, label, desc) in items {
+                                let resp = ui.button(label);
+                                let resp = if desc.is_empty() {
+                                    resp
+                                } else {
+                                    resp.on_hover_text(desc)
+                                };
+                                if resp.clicked() {
+                                    app.run_plugin_by_index(idx);
+                                    ui.close();
+                                }
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("刷新插件列表 (plugins/)").clicked() {
+                            app.reload_plugins();
+                            ui.close();
+                        }
+                    });
+
                     ui.menu_button("帮助", |ui| {
                         if ui.button("鼠标手势说明").clicked() {
                             app.engine.status_message =

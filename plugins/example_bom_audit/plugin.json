@@ -1,0 +1,9 @@
+{
+  "id": "pvstudio.example_bom_audit",
+  "name": "Python 示例：导出构件汇总 CSV",
+  "version": "1.0.0",
+  "description": "读取当前设备模型 JSON，统计主构件与管口数量并导出 CSV 到 output/ 目录",
+  "kind": "command",
+  "program": "python3",
+  "args": ["run.py"]
+}

@@ -1559,8 +1559,8 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
         meta: ProjectMeta {
             equipment_tag: "S-401".to_string(),
             equipment_name: "200m³ 工业散料筒仓".to_string(),
-            client: "湖阳工业粉体储运项目".to_string(),
-            company_name: "湖阳工业装备研究院".to_string(),
+            client: "粉体储运项目".to_string(),
+            company_name: String::new(),
             design_code: "GB 50077-2017 《钢筋混凝土筒仓设计标准》 / GB 50884-2013 《钢筒仓技术规范》".to_string(),
             design_life_years: 20,
             equipment_type: "工业料仓".to_string(),
@@ -1791,8 +1791,8 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
         meta: ProjectMeta {
             equipment_tag: "E-301".to_string(),
             equipment_name: "立式缠绕管式换热器 (SWHE)".to_string(),
-            client: "湖阳工业煤化工低温甲醇洗装置".to_string(),
-            company_name: "湖阳工业装备研究院".to_string(),
+            client: "煤化工低温甲醇洗装置".to_string(),
+            company_name: String::new(),
             design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
             design_life_years: 20,
             equipment_type: "GB绕管换热器".to_string(),
@@ -2024,8 +2024,8 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
         meta: ProjectMeta {
             equipment_tag: "E-208".to_string(),
             equipment_name: "AES 浮头式换热器".to_string(),
-            client: "湖阳化工炼化装置".to_string(),
-            company_name: "新疆湖阳工业设备有限公司".to_string(),
+            client: "化工炼化装置".to_string(),
+            company_name: String::new(),
             design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
             design_life_years: 20,
             equipment_type: "GB浮头式换热器 (AES)".to_string(),
@@ -2355,7 +2355,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             equipment_tag: "Y-101".to_string(),
             equipment_name: "干熄焦除尘喷淋塔".to_string(),
             client: "新疆天雨煤化集团有限公司".to_string(),
-            company_name: "新疆湖阳工业设备有限公司".to_string(),
+            company_name: String::new(),
             design_code: "NB/T 47003.1-2022 《钢制焊接常压容器》 / NB/T 47041-2014 《塔式容器》"
                 .to_string(),
             design_life_years: 15,
