@@ -552,9 +552,9 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(parent_id);
         }
-        app.active_dialog = Some(dlg);
+        app.open_new_dialog(dlg);
     } else if let Some((ap_idx, ins_idx, di)) = open_insert_before {
-        app.active_dialog = Some(crate::dialogs::ActiveDialog::new_cylinder_insert_before(
+        app.open_new_dialog(crate::dialogs::ActiveDialog::new_cylinder_insert_before(
             di, ap_idx, ins_idx,
         ));
     } else if let Some(ap_idx) = open_ap_editor {

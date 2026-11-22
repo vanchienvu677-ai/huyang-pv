@@ -245,16 +245,20 @@ pub fn parse_nozzle_csv_text(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let parts: Vec<&str> = line
-            .split([',', '\t', ';'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-        if parts.len() < 2 {
+        let parts: Vec<&str> = line.split([',', '\t', ';']).map(str::trim).collect();
+        if parts.len() < 2 || parts[0].is_empty() {
             continue;
         }
         // 自动跳过表头行（第 2 列无法解析为数字，如 "DN" / "公称直径"）
-        let dn_clean = parts[1].trim_start_matches("DN").trim_start_matches("dn");
+        let dn_raw = parts[1];
+        let dn_clean = if dn_raw
+            .get(..2)
+            .is_some_and(|p| p.eq_ignore_ascii_case("dn"))
+        {
+            dn_raw[2..].trim()
+        } else {
+            dn_raw
+        };
         let Ok(dn) = dn_clean.parse::<f64>() else {
             continue;
         };
@@ -279,7 +283,14 @@ pub fn parse_nozzle_csv_text(
         });
         let pn = parts
             .get(7)
-            .and_then(|v| v.trim_start_matches("PN").trim_start_matches("pn").parse::<f64>().ok())
+            .and_then(|v| {
+                let cleaned = if v.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("pn")) {
+                    v[2..].trim()
+                } else {
+                    *v
+                };
+                cleaned.parse::<f64>().ok()
+            })
             .unwrap_or(1.6);
         let mat = parts
             .get(8)
@@ -794,6 +805,12 @@ impl DocumentTab {
             max_h_mm,
             1000.0,
         )
+    }
+
+    /// 返回当前文档的最大可充液高度（mm）
+    #[must_use]
+    pub fn max_liquid_level_mm(&self) -> f64 {
+        document_max_level_mm(&self.doc)
     }
 
     /// 核算当前文档指定液位高度下的充液体积与质量
@@ -3347,5 +3364,24 @@ mod tests {
         });
         assert_eq!(engine.current().map(|t| t.doc.assemblies.len()), Some(2));
         Ok(())
+    }
+
+    #[test]
+    fn parse_nozzle_csv_preserves_empty_columns_and_prefixes() {
+        let csv = "位号,公称直径,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料\n\
+                   N1,DN 150,220,8,600,90,,PN 2.5,S30408\n\
+                   M1,dn450,,12,1200,180,0,1.6,\n";
+        let rows = parse_nozzle_csv_text(csv, "20#", 180.0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "N1");
+        assert!((rows[0].dn_mm - 150.0).abs() < 1e-6);
+        assert!(!rows[0].has_repad);
+        assert!((rows[0].pn_mpa - 2.5).abs() < 1e-6);
+        assert_eq!(rows[0].material, "S30408");
+        assert_eq!(rows[1].name, "M1");
+        assert!((rows[1].projection_mm - 180.0).abs() < 1e-6);
+        assert!(rows[1].is_manhole);
+        assert!(rows[1].has_repad);
+        assert_eq!(rows[1].material, "20#");
     }
 }

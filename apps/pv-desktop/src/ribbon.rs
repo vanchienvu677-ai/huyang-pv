@@ -739,16 +739,16 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
 fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "塔器与卧式梯子平台 (HG/T 21543)", |ui| {
         if ribbon_large_btn(ui, CadIcon::TowerPlatform, "塔器平台", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_platform(false));
+            app.open_new_dialog(ActiveDialog::new_platform(false));
         }
         if ribbon_large_btn(ui, CadIcon::HorizPlatform, "卧式平台", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_platform(true));
+            app.open_new_dialog(ActiveDialog::new_platform(true));
         }
         if ribbon_large_btn(ui, CadIcon::StraightLadder, "直梯", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_ladder(false));
+            app.open_new_dialog(ActiveDialog::new_ladder(false));
         }
         if ribbon_large_btn(ui, CadIcon::LadderPlatform, "盘梯", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_ladder(true));
+            app.open_new_dialog(ActiveDialog::new_ladder(true));
         }
         if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量20层", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {

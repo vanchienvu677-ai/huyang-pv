@@ -371,9 +371,9 @@ impl HuyangPvApp {
             if let Some(tab) = self.engine.current_mut() {
                 tab.selected_node = Some(parent_id);
             }
-            self.active_dialog = Some(dlg);
+            self.open_new_dialog(dlg);
         } else if let Some((ai, mi, di)) = open_insert {
-            self.active_dialog = Some(ActiveDialog::new_cylinder_insert_before(di, ai, mi));
+            self.open_new_dialog(ActiveDialog::new_cylinder_insert_before(di, ai, mi));
         } else if open_edit {
             self.open_edit_dialog_for_selected();
         }
@@ -587,7 +587,7 @@ impl HuyangPvApp {
                 ));
             }
             "attach.batch_nozzles" => {
-                self.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
+                self.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
             }
             "assembly.duplicate" => {
                 self.engine.dispatch(EngineCommand::DuplicateAssemblyPoint {

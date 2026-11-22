@@ -52,7 +52,7 @@ pub struct CodeHandbookState {
 impl CodeHandbookState {
     #[must_use]
     pub fn from_app(app: &HuyangPvApp) -> Self {
-        let (mat, temp, pn, max_lvl) = app
+        let (mat, temp, pn, init_lvl, flange_group) = app
             .engine
             .current()
             .map(|t| {
@@ -61,14 +61,37 @@ impl CodeHandbookState {
                 } else {
                     t.doc.meta.material_preset.shell_plate.clone()
                 };
+                let up = m.to_uppercase();
+                let f_grp = if up.contains("316") {
+                    FlangeMatGroup::Stainless316L
+                } else if up.contains("304") || up.contains("321") {
+                    FlangeMatGroup::Stainless304
+                } else {
+                    FlangeMatGroup::CarbonSteel3E0
+                };
+                let max_lvl = t.max_liquid_level_mm();
+                let lvl = if max_lvl > 0.0 {
+                    ((max_lvl * 0.5) / 50.0).round() * 50.0
+                } else {
+                    1000.0
+                };
                 (
                     m,
                     t.doc.meta.design_temp_a_c.clamp(20.0, 400.0),
                     t.doc.meta.design_pressure_a_mpa.max(0.6),
-                    1000.0,
+                    lvl,
+                    f_grp,
                 )
             })
-            .unwrap_or_else(|| ("Q345R".to_string(), 100.0, 1.6, 1000.0));
+            .unwrap_or_else(|| {
+                (
+                    "Q345R".to_string(),
+                    100.0,
+                    1.6,
+                    1000.0,
+                    FlangeMatGroup::CarbonSteel3E0,
+                )
+            });
         Self {
             active_tab: HandbookTab::MaterialStress,
             mat_grade: mat,
@@ -77,12 +100,12 @@ impl CodeHandbookState {
             pipe_dn_mm: 100,
             pipe_pn_mpa: pn,
             pipe_insul_mm: 80.0,
-            flange_group: FlangeMatGroup::CarbonSteel3E0,
+            flange_group,
             flange_pn_bar: 16,
             flange_temp_c: temp,
             insul_thickness_mm: 80.0,
             insul_density_kg_m3: 120.0,
-            liquid_level_mm: max_lvl,
+            liquid_level_mm: init_lvl,
         }
     }
 }
