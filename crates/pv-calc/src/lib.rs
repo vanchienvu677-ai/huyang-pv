@@ -13,6 +13,7 @@ pub mod silo;
 pub mod spherical_tank;
 pub mod storage_tank;
 pub mod strength_report;
+pub mod tower_wind;
 pub mod validation;
 pub mod wound_tube;
 
@@ -50,6 +51,7 @@ pub use storage_tank::{
 pub use strength_report::{
     ComponentStrengthCheck, NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine,
 };
+pub use tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
 pub use wound_tube::{WoundLayerSpec, WoundTubeCalcResult, WoundTubeEngine, WoundTubeInput};
 

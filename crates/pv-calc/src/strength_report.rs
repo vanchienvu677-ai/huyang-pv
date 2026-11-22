@@ -14,8 +14,9 @@ use crate::compliance::{
     Tsg21ClassificationResult, Tsg21Classifier, VacuumStabilityResult,
 };
 use crate::liquid::document_max_level_mm;
+use crate::tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 use crate::validation::{DocumentValidator, ValidationIssue};
-use pv_model::{AttachmentKind, MainComponentKind, PvDocument, SphericalHeadKind};
+use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -304,6 +305,9 @@ pub struct StrengthCalcReport {
     pub pressure_test: PressureTestResult,
     /// 可选主壳体全负压（-0.1 MPa）外压失稳校核
     pub vacuum_check: Option<VacuumStabilityResult>,
+    /// 可选塔式容器风载荷、抗震及裙座/地脚螺栓校核（NB/T 47041-2014）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tower_wind: Option<TowerWindSeismicResult>,
     /// 全部受压主构件逐件强度校核列表
     pub components: Vec<ComponentStrengthCheck>,
     /// 全部工艺接管/人孔开孔补强等面积法校核列表
@@ -314,21 +318,24 @@ pub struct StrengthCalcReport {
     pub all_passed: bool,
 }
 
-/// GB/T 150-2024 强度校核与设计计算书生成引擎
+/// GB/T 150-2024 / NB/T 47003.1-2022 强度校核与设计计算书生成引擎
 pub struct StrengthReportEngine;
 
 impl StrengthReportEngine {
-    /// 对整台 `PvDocument` 执行 GB/T 150.3-2024 逐件壁厚校核、TSG 21-2016 划类、耐压试验与门禁检查
+    /// 对整台 `PvDocument` 执行 GB/T 150.3-2024 / NB/T 47003.1-2022 逐件壁厚校核、TSG 21-2016 划类、耐压/盛水试验、塔器风震与门禁检查
     #[must_use]
     pub fn evaluate(
         doc: &PvDocument,
         hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
     ) -> StrengthCalcReport {
-        let p = doc.meta.design_pressure_a_mpa.max(0.0);
+        let is_atmospheric = doc.meta.design_pressure_a_mpa <= 0.0;
+        let p_gas = doc.meta.design_pressure_a_mpa.max(0.0);
         let temp_c = doc.meta.design_temp_a_c;
         let c2 = doc.meta.corr_allow_a_mm.max(0.0);
         let phi = doc.meta.weld_joint_efficiency.clamp(0.6, 1.0);
+        let fluid_rho = doc.meta.fluid_density_kg_m3.max(1000.0);
+        let max_level_mm = document_max_level_mm(doc);
 
         let tsg21 = Tsg21Classifier::classify_document(
             doc,
@@ -344,7 +351,32 @@ impl StrengthReportEngine {
         let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
 
         for ap in &doc.assemblies {
-            for mc in &ap.main_chain {
+            let mut elev_cursor_mm = 0.0_f64;
+            for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+                let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+                let is_nested_head = pv_model::is_skirt_nested_bottom_head(prev, mc);
+                let advance_mm = mc.kind.axial_advance_mm();
+                let seg_bottom_mm = if is_nested_head {
+                    (elev_cursor_mm - advance_mm).max(0.0)
+                } else {
+                    elev_cursor_mm
+                };
+                // 立式容器按各筒节/下封头标高叠加静液柱压强（NB/T 47003.1-2022 常压容器尤为关键）
+                let p_hydro_mpa = if ap.orientation == Orientation::Vertical && max_level_mm > 0.0 {
+                    let h_head_m = ((max_level_mm - seg_bottom_mm).max(0.0)) / 1000.0;
+                    (fluid_rho * 9.80665 * h_head_m) / 1.0e6
+                } else {
+                    0.0
+                };
+                let p = if is_atmospheric {
+                    p_hydro_mpa
+                } else {
+                    p_gas + p_hydro_mpa
+                };
+                if !is_nested_head {
+                    elev_cursor_mm += advance_mm;
+                }
+
                 let (s20, st, e_mpa, c1, mat_std) = lookup_material_stress(&mc.material, temp_c);
                 match &mc.kind {
                     MainComponentKind::Cylinder {
@@ -378,12 +410,22 @@ impl StrengthReportEngine {
                             primary_shell_for_vacuum = Some((od, eff, *length_mm, e_mpa));
                         }
 
+                        let std_basis = if is_atmospheric {
+                            "NB/T 47003.1-2022 《钢制焊接常压容器》 第5章 圆筒体（含静液柱）"
+                        } else {
+                            "GB/T 150.3-2024 《压力容器 第3部分：设计》 第3章 内压圆筒"
+                        };
+                        let fnote = if p_hydro_mpa > 1e-4 {
+                            format!("δ = pc·Di/(2[σ]^tφ-pc), pc={p:.3}MPa(含静液柱{p_hydro_mpa:.3})")
+                        } else {
+                            "δ = p·Di / (2·[σ]^t·φ - p)".to_string()
+                        };
                         components.push(ComponentStrengthCheck {
                             name: mc.name.clone(),
                             component_type: "圆筒体".to_string(),
                             material: mc.material.clone(),
                             material_standard: mat_std.to_string(),
-                            standard_basis: "GB/T 150.3-2024 《压力容器 第3部分：设计》 第3章 内压圆筒".to_string(),
+                            standard_basis: std_basis.to_string(),
                             calc_diameter_mm: *inner_diameter_mm,
                             allowable_stress_mpa: st,
                             joint_efficiency: phi,
@@ -394,7 +436,7 @@ impl StrengthReportEngine {
                             recommended_nominal_mm: est.recommended_nominal_mm,
                             mawp_mpa: (mawp * 1000.0).round() / 1000.0,
                             passed,
-                            formula_note: "δ = p·Di / (2·[σ]^t·φ - p)".to_string(),
+                            formula_note: fnote,
                         });
                     }
                     MainComponentKind::EllipticalHead {
@@ -423,13 +465,18 @@ impl StrengthReportEngine {
                             0.0
                         };
                         let passed = eff + 1e-6 >= est.calculated_thickness_mm;
+                        let std_basis = if is_atmospheric {
+                            "NB/T 47003.1-2022 《钢制焊接常压容器》 / GB/T 25198-2023 《压力容器封头》"
+                        } else {
+                            "GB/T 150.3-2024 《压力容器 第3部分：设计》 / GB/T 25198-2023 《压力容器封头》"
+                        };
 
                         components.push(ComponentStrengthCheck {
                             name: mc.name.clone(),
                             component_type: "2:1 椭圆封头 (EHA)".to_string(),
                             material: mc.material.clone(),
                             material_standard: mat_std.to_string(),
-                            standard_basis: "GB/T 150.3-2024 《压力容器 第3部分：设计》 / GB/T 25198-2023 《压力容器封头》".to_string(),
+                            standard_basis: std_basis.to_string(),
                             calc_diameter_mm: *inner_diameter_mm,
                             allowable_stress_mpa: st,
                             joint_efficiency: phi,
@@ -440,7 +487,7 @@ impl StrengthReportEngine {
                             recommended_nominal_mm: est.recommended_nominal_mm,
                             mawp_mpa: (mawp * 1000.0).round() / 1000.0,
                             passed,
-                            formula_note: format!("K=1.0, δ=p·Di/(2[σ]^tφ-0.5p); 最小成形厚 {formed:.1}mm"),
+                            formula_note: format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"),
                         });
                     }
                     MainComponentKind::SphericalDishedHead {
@@ -615,14 +662,22 @@ impl StrengthReportEngine {
                             };
                             let self_avail = a1 + a2 + a3;
                             let total_avail = self_avail + ae;
-                            let needs_repad = self_avail + 1e-6 < req_a;
-                            let passed = total_avail + 1e-6 >= req_a;
-                            let std_basis = if has_repad {
+                            let opening_ratio = d_op / shell_chk.calc_diameter_mm.max(1.0);
+                            let is_oversized_opening = opening_ratio > 0.5;
+                            let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
+                            let passed = !is_oversized_opening && (total_avail + 1e-6 >= req_a);
+                            let std_basis = if is_oversized_opening {
+                                "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章（超出 d/Di≤0.5 适用上限） / JB 4732-1995 《钢制压力容器—分析设计标准》"
+                            } else if has_repad {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔补强 / JB/T 4736-2002 《补强圈》"
                             } else {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔和开孔补强（等面积法）"
                             };
-                            let note = if !needs_repad {
+                            let note = if is_oversized_opening {
+                                format!(
+                                    "大开孔预警：开孔比 d/Di = {opening_ratio:.2} > 0.50，超出 GB/T 150.3-2024 第6章等面积法适用范围，须按 JB 4732-1995 或有限元应力分析（FEA）进行大开孔专项加强校核。"
+                                )
+                            } else if !needs_repad {
                                 "壳体与接管自身有效多余面积已满足等面积法，无需另加补强圈".to_string()
                             } else if passed {
                                 "已配置补强圈，A1+A2+A3+Ae ≥ A，等面积补强合格".to_string()
@@ -657,7 +712,7 @@ impl StrengthReportEngine {
         }
 
         let basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
-        let max_h_mm = document_max_level_mm(doc);
+        let max_h_mm = max_level_mm;
         let pressure_test = PressureTestEngine::calculate_with_static_head(
             doc.meta.design_pressure_a_mpa,
             primary_sigma_t,
@@ -667,7 +722,7 @@ impl StrengthReportEngine {
             1000.0,
         );
 
-        let vacuum_check = if check_full_vacuum || doc.meta.design_pressure_a_mpa < 0.0 {
+        let vacuum_check = if !is_atmospheric && (check_full_vacuum || doc.meta.design_pressure_a_mpa < 0.0) {
             primary_shell_for_vacuum.map(|(od, eff, len, e_mpa)| {
                 StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa)
             })
@@ -675,10 +730,14 @@ impl StrengthReportEngine {
             None
         };
 
+        // 若存在带裙座的立式塔式容器，自动联动 NB/T 47041-2014 风载与抗震校核
+        let tower_wind = evaluate_tower_wind_if_applicable(doc, temp_c);
+
         let validation_issues = DocumentValidator::validate(doc);
         let all_passed = components.iter().all(|c| c.passed)
-            && nozzle_checks.iter().all(|n| n.passed)
-            && vacuum_check.as_ref().is_none_or(|v| v.is_stable);
+            && (is_atmospheric || nozzle_checks.iter().all(|n| n.passed))
+            && vacuum_check.as_ref().is_none_or(|v| v.is_stable)
+            && tower_wind.as_ref().is_none_or(|tw| tw.passed);
 
         StrengthCalcReport {
             equipment_tag: doc.meta.equipment_tag.clone(),
@@ -691,6 +750,7 @@ impl StrengthReportEngine {
             tsg21,
             pressure_test,
             vacuum_check,
+            tower_wind,
             components,
             nozzle_checks,
             validation_issues,
@@ -708,10 +768,16 @@ impl StrengthReportEngine {
             rep.equipment_tag, rep.equipment_name
         );
         let _ = writeln!(out, "## 一、设计规范与基本工况参数\n");
+        let is_atm = rep.design_pressure_mpa <= 0.0;
         let _ = writeln!(out, "- **设计规范**：{}", rep.design_code);
         let _ = writeln!(
             out,
-            "- **法定监察依据**：TSG 21-2016 《固定式压力容器安全技术监察规程》"
+            "- **法定监察依据**：{}",
+            if is_atm {
+                "常压非监检容器（NB/T 47003.1-2022 《钢制焊接常压容器》）"
+            } else {
+                "TSG 21-2016 《固定式压力容器安全技术监察规程》"
+            }
         );
         let _ = writeln!(
             out,
@@ -726,10 +792,10 @@ impl StrengthReportEngine {
         let _ = writeln!(
             out,
             "- **整机校核结论**：{}\n",
-            if rep.all_passed { "全部受压主件强度校核合格" } else { "存在壁厚不足或外压失稳项，请核查下表" }
+            if rep.all_passed { "全部受压/承重主件校核合格" } else { "存在壁厚不足、外压失稳或风震超限项，请核查下表" }
         );
 
-        let _ = writeln!(out, "## 二、TSG 21-2016 法定合规划类与耐压试验\n");
+        let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
         let _ = writeln!(out, "- **容器类别**：{}", rep.tsg21.category_name);
         let _ = writeln!(
             out,
@@ -742,11 +808,18 @@ impl StrengthReportEngine {
             "- **推荐 A/B 类焊缝无损检测比例**（NB/T 47013.2~5-2015 《承压设备无损检测》）：{:.0}%",
             rep.tsg21.recommended_ndt_ratio_pct
         );
-        let _ = writeln!(
-            out,
-            "- **耐压试验压力**（GB/T 150.1-2024 《压力容器 第1部分：通用要求》）：{}\n",
-            rep.pressure_test.describe()
-        );
+        if is_atm {
+            let _ = writeln!(
+                out,
+                "- **试验要求**（NB/T 47003.1-2022 《钢制焊接常压容器》）：盛水试漏（充水至最高液位保压检查无渗漏）\n"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "- **耐压试验压力**（GB/T 150.1-2024 《压力容器 第1部分：通用要求》）：{}\n",
+                rep.pressure_test.describe()
+            );
+        }
 
         if let Some(vac) = &rep.vacuum_check {
             let _ = writeln!(out, "## 三、主壳体全负压 (-0.1 MPa) 外压稳定性校核\n");
@@ -758,6 +831,38 @@ impl StrengthReportEngine {
                 vac.max_unsupported_length_mm
             );
             let _ = writeln!(out, "- 校核结论：{}\n", vac.recommendation);
+        }
+
+        if let Some(tw) = &rep.tower_wind {
+            let _ = writeln!(out, "## 塔式容器风载荷、抗震及裙座/地脚螺栓校核（{}）\n", tw.standard);
+            let _ = writeln!(
+                out,
+                "- 有效迎风直径 De：{:.2} m | 风振系数 βz：{:.2} | 底部风剪力 Fw：{:.1} kN | 风弯矩 Mw：{:.1} kN·m",
+                tw.effective_wind_diameter_m,
+                tw.wind_vibration_factor,
+                tw.wind_base_shear_kn,
+                tw.wind_base_moment_knm
+            );
+            let _ = writeln!(
+                out,
+                "- 地震剪力 Fek：{:.1} kN | 地震弯矩 Me：{:.1} kN·m | 控制组合弯矩 Mmax：{:.1} kN·m（{}）",
+                tw.seismic_base_shear_kn,
+                tw.seismic_base_moment_knm,
+                tw.governing_moment_knm,
+                tw.governing_case
+            );
+            let _ = writeln!(
+                out,
+                "- 裙座轴向压应力：{:.1} / {:.1} MPa（{}） | 地脚螺栓最大拉力：{:.1} kN，拉应力：{:.1} / {:.1} MPa（{}）",
+                tw.skirt_compressive_stress_mpa,
+                tw.skirt_allowable_stress_mpa,
+                if tw.skirt_passed { "合格" } else { "超限" },
+                tw.anchor_bolt_tension_kn,
+                tw.anchor_bolt_stress_mpa,
+                tw.bolt_allowable_stress_mpa,
+                if tw.bolts_passed { "合格" } else { "超限" }
+            );
+            let _ = writeln!(out, "- 校核结论：{}\n", tw.note);
         }
 
         let _ = writeln!(out, "## 四、受压主构件壁厚与 MAWP 逐件校核明细\n");
@@ -869,6 +974,23 @@ impl StrengthReportEngine {
                     n.standard_basis,
                 );
             }
+        }
+        if let Some(tw) = &rep.tower_wind {
+            csv.push_str("\n塔器风震校核依据,控制工况,风弯矩Mw(kN·m),地震弯矩Me(kN·m),控制弯矩Mmax(kN·m),裙座压应力(MPa),裙座许用(MPa),螺栓拉应力(MPa),螺栓许用(MPa),结论\n");
+            let _ = writeln!(
+                csv,
+                "{},\"{}\",{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{}",
+                tw.standard,
+                tw.governing_case,
+                tw.wind_base_moment_knm,
+                tw.seismic_base_moment_knm,
+                tw.governing_moment_knm,
+                tw.skirt_compressive_stress_mpa,
+                tw.skirt_allowable_stress_mpa,
+                tw.anchor_bolt_stress_mpa,
+                tw.bolt_allowable_stress_mpa,
+                if tw.passed { "合格" } else { "不合格" },
+            );
         }
         csv
     }
@@ -1030,11 +1152,11 @@ impl StrengthReportEngine {
     <div><span class="badge {status_cls}">{status_txt}</span></div>
   </div>
 
-  <h2>一、设计规范、基本工况与 TSG 21-2016 法定划类</h2>
+  <h2>{sec1_title}</h2>
   <table class="kv-table">
     <tr>
       <td class="k">设计规范</td><td class="v">{code}</td>
-      <td class="k">法定监察规程</td><td class="v">TSG 21-2016 《固定式压力容器安全技术监察规程》</td>
+      <td class="k">法定监察依据</td><td class="v">{reg_basis}</td>
     </tr>
     <tr>
       <td class="k">设计压力 p</td><td class="v">{p:.3} MPa</td>
@@ -1050,7 +1172,7 @@ impl StrengthReportEngine {
     </tr>
     <tr>
       <td class="k">推荐 A/B 类焊缝 NDT</td><td class="v">{ndt:.0}%（NB/T 47013.2~5-2015 《承压设备无损检测》）</td>
-      <td class="k">耐压试验（GB/T 150.1-2024）</td><td class="v">{ptest}</td>
+      <td class="k">{test_label}</td><td class="v">{ptest}</td>
     </tr>
   </table>
 "#,
@@ -1059,7 +1181,17 @@ impl StrengthReportEngine {
             company = html_escape(company),
             status_cls = status_cls,
             status_txt = status_txt,
+            sec1_title = if rep.design_pressure_mpa <= 0.0 {
+                "一、设计规范、基本工况与常压容器划类"
+            } else {
+                "一、设计规范、基本工况与 TSG 21-2016 法定划类"
+            },
             code = html_escape(&rep.design_code),
+            reg_basis = if rep.design_pressure_mpa <= 0.0 {
+                "常压非监检容器（NB/T 47003.1-2022 《钢制焊接常压容器》）"
+            } else {
+                "TSG 21-2016 《固定式压力容器安全技术监察规程》"
+            },
             p = rep.design_pressure_mpa,
             t = rep.design_temp_c,
             c2 = rep.corrosion_allowance_mm,
@@ -1068,7 +1200,16 @@ impl StrengthReportEngine {
             gov = if rep.tsg21.requires_gov_inspection { "需要法定监检" } else { "免监检" },
             lic = html_escape(&rep.tsg21.min_license_level),
             ndt = rep.tsg21.recommended_ndt_ratio_pct,
-            ptest = html_escape(&rep.pressure_test.describe()),
+            test_label = if rep.design_pressure_mpa <= 0.0 {
+                "试验要求（NB/T 47003.1-2022）"
+            } else {
+                "耐压试验（GB/T 150.1-2024）"
+            },
+            ptest = if rep.design_pressure_mpa <= 0.0 {
+                "盛水试漏（充水至最高液位保压检查无渗漏）".to_string()
+            } else {
+                html_escape(&rep.pressure_test.describe())
+            },
         );
 
         if let Some(vac) = &rep.vacuum_check {
@@ -1089,6 +1230,36 @@ impl StrengthReportEngine {
                 pa = vac.allowable_external_pressure_mpa,
                 lmax = vac.max_unsupported_length_mm,
                 rec = html_escape(&vac.recommendation),
+            );
+        }
+
+        if let Some(tw) = &rep.tower_wind {
+            let tcls = if tw.passed { "ok" } else { "fail" };
+            let ttxt = if tw.passed { "风震校核合格" } else { "风震超限" };
+            let _ = write!(
+                h,
+                r#"  <h2>塔式容器风载荷、抗震及裙座/地脚螺栓校核（{std}）</h2>
+  <div class="note-box">
+    <span class="badge {tcls}">{ttxt}</span>&nbsp;
+    控制工况：<strong>{gcase}</strong> &nbsp;|&nbsp;
+    底部风弯矩 Mw：<strong>{mw:.1} kN·m</strong> &nbsp;|&nbsp;
+    地震弯矩 Me：<strong>{me:.1} kN·m</strong> &nbsp;|&nbsp;
+    控制弯矩 Mmax：<strong>{mmax:.1} kN·m</strong><br />
+    裙座压应力：<strong>{sc:.1} / {sa:.1} MPa</strong> &nbsp;|&nbsp;
+    地脚螺栓拉应力：<strong>{sb:.1} / {sba:.1} MPa</strong><br />
+    {note}
+  </div>
+"#,
+                std = html_escape(&tw.standard),
+                gcase = html_escape(&tw.governing_case),
+                mw = tw.wind_base_moment_knm,
+                me = tw.seismic_base_moment_knm,
+                mmax = tw.governing_moment_knm,
+                sc = tw.skirt_compressive_stress_mpa,
+                sa = tw.skirt_allowable_stress_mpa,
+                sb = tw.anchor_bolt_stress_mpa,
+                sba = tw.bolt_allowable_stress_mpa,
+                note = html_escape(&tw.note),
             );
         }
 
@@ -1198,7 +1369,13 @@ impl StrengthReportEngine {
             h.push_str("  </div>\n");
         }
 
-        h.push_str(
+        let footer_basis = if rep.design_pressure_mpa <= 0.0 {
+            "依据 NB/T 47003.1-2022 《钢制焊接常压容器》 及 NB/T 47041-2014 《塔式容器》 生成"
+        } else {
+            "依据 GB/T 150.1~150.4-2024 《压力容器》 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 生成"
+        };
+        let _ = write!(
+            h,
             r#"  <table class="sign-table">
     <thead>
       <tr><th>编制 / 设计</th><th>校核</th><th>审核</th><th>审定</th></tr>
@@ -1208,7 +1385,7 @@ impl StrengthReportEngine {
     </tbody>
   </table>
   <div class="footer-note">
-    <span>依据 GB/T 150.1~150.4-2024 《压力容器》 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 生成</span>
+    <span>{footer_basis}</span>
     <span>HuyangPV 数字化交付平台</span>
   </div>
 </div>
@@ -1218,6 +1395,152 @@ impl StrengthReportEngine {
         );
         h
     }
+}
+
+/// 对带裙座的立式塔式容器自动组装 NB/T 47041-2014 风载与抗震输入并执行校核
+fn evaluate_tower_wind_if_applicable(
+    doc: &PvDocument,
+    temp_c: f64,
+) -> Option<TowerWindSeismicResult> {
+    let ap = doc
+        .assemblies
+        .iter()
+        .find(|a| a.orientation == Orientation::Vertical)?;
+
+    let skirt_mc = ap
+        .main_chain
+        .iter()
+        .find(|mc| matches!(mc.kind, MainComponentKind::Skirt { .. }))?;
+
+    let MainComponentKind::Skirt {
+        bottom_diameter_mm,
+        thickness_mm: skirt_thk,
+        height_mm: skirt_h,
+        anchor_bolt_count,
+        anchor_bolt_size,
+        anchor_bolt_circle_mm,
+        ..
+    } = &skirt_mc.kind
+    else {
+        return None;
+    };
+
+    let (shell_id_mm, shell_thickness_mm) = ap
+        .main_chain
+        .iter()
+        .find_map(|mc| match mc.kind {
+            MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                ..
+            } => Some((inner_diameter_mm, thickness_mm)),
+            _ => None,
+        })
+        .unwrap_or((*bottom_diameter_mm, *skirt_thk));
+
+    // 累计塔体总高（排除套入裙座的下封头重复高度）
+    let mut total_height_mm = 0.0_f64;
+    let mut est_empty_kg = 0.0_f64;
+    for (idx, mc) in ap.main_chain.iter().enumerate() {
+        let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+        let nested = pv_model::is_skirt_nested_bottom_head(prev, mc);
+        if !nested {
+            total_height_mm += mc.kind.axial_advance_mm();
+        }
+        let d_m = mc.kind.end_diameter_mm() / 1000.0;
+        let h_m = mc.kind.axial_advance_mm() / 1000.0;
+        let t_m = match mc.kind {
+            MainComponentKind::Cylinder { thickness_mm, .. }
+            | MainComponentKind::Skirt { thickness_mm, .. }
+            | MainComponentKind::EllipticalHead { thickness_mm, .. }
+            | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm / 1000.0,
+            _ => 0.010,
+        };
+        est_empty_kg += std::f64::consts::PI * d_m * h_m * t_m * mc.density_kg_m3;
+    }
+    let empty_weight_kg = (est_empty_kg * 1.28).max(2000.0);
+    let operating_weight_kg = empty_weight_kg * 1.35;
+
+    let parse_first_f64 = |s: &str| -> Option<f64> {
+        let mut buf = String::new();
+        for ch in s.chars() {
+            if ch.is_ascii_digit() || ch == '.' {
+                buf.push(ch);
+            } else if !buf.is_empty() {
+                break;
+            }
+        }
+        buf.parse::<f64>().ok()
+    };
+
+    let basic_wind_pressure_pa = doc
+        .meta
+        .extra_params
+        .get("基本风压Po(Pa)")
+        .and_then(|s| parse_first_f64(s))
+        .unwrap_or(550.0);
+    let insulation_thickness_mm = doc
+        .meta
+        .extra_params
+        .get("保温层厚度(mm)")
+        .and_then(|s| parse_first_f64(s))
+        .unwrap_or(0.0);
+    let (seismic_intensity_deg, seismic_accel_g) = doc
+        .meta
+        .extra_params
+        .get("抗震设防烈度")
+        .map(|s| {
+            let deg = parse_first_f64(s).map_or(7, |v| (v.round() as u8).clamp(6, 9));
+            let accel = if s.contains("0.30") || s.contains("0.3g") {
+                0.30
+            } else if s.contains("0.20") || s.contains("0.2g") {
+                0.20
+            } else if s.contains("0.15") {
+                0.15
+            } else if s.contains("0.10") || s.contains("0.1g") {
+                0.10
+            } else if s.contains("0.05") {
+                0.05
+            } else {
+                match deg {
+                    9 => 0.40,
+                    8 => 0.20,
+                    7 => 0.10,
+                    _ => 0.05,
+                }
+            };
+            (deg, accel)
+        })
+        .unwrap_or((7, 0.10));
+
+    let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
+    let (_, skirt_st, _, _, _) = lookup_material_stress(&skirt_mc.material, temp_c);
+
+    let input = TowerWindSeismicInput {
+        shell_id_mm,
+        shell_thickness_mm,
+        insulation_thickness_mm,
+        total_height_mm: total_height_mm.max(3000.0),
+        skirt_height_mm: *skirt_h,
+        skirt_od_mm: bottom_diameter_mm + 2.0 * skirt_thk,
+        skirt_thickness_mm: *skirt_thk,
+        basic_wind_pressure_pa,
+        seismic_intensity_deg,
+        seismic_accel_g,
+        site_class: 2,
+        operating_weight_kg,
+        empty_weight_kg,
+        anchor_bolt_count: (*anchor_bolt_count).max(8),
+        anchor_bolt_diameter_mm: bolt_d,
+        anchor_bolt_circle_mm: if *anchor_bolt_circle_mm > *bottom_diameter_mm {
+            *anchor_bolt_circle_mm
+        } else {
+            bottom_diameter_mm + 180.0
+        },
+        skirt_allowable_stress_mpa: skirt_st,
+        bolt_allowable_stress_mpa: 130.0,
+    };
+    Some(TowerWindSeismicEngine::evaluate(&input))
 }
 
 fn html_escape(s: &str) -> String {
@@ -1262,5 +1585,18 @@ mod tests {
             assert!(html.contains("编制 / 设计"));
             assert!(html.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
         }
+    }
+
+    #[test]
+    fn strength_report_evaluates_y101_atmospheric_spray_tower_with_wind_seismic() {
+        let doc = presets::preset_y101_spray_tower();
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(rep.tower_wind.is_some());
+        assert!(rep.components.iter().all(|c| c.standard_basis.contains("NB/T 47003.1-2022")));
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("盛水试漏"));
+        assert!(md.contains("NB/T 47041-2014"));
+        let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
+        assert!(html.contains("NB/T 47041-2014"));
     }
 }

@@ -7,7 +7,8 @@
 
 pub use pv_calc::{
     ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase,
-    NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine,
+    NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine, TowerWindSeismicEngine,
+    TowerWindSeismicInput, TowerWindSeismicResult,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,
@@ -227,7 +228,7 @@ pub enum EngineCommand {
     NewEmptyDocument,
     /// 加载预置设备文档
     OpenPreset {
-        /// 模板键：`3e128` / `v1101` / `sphere`
+        /// 模板键：`3e128` / `e205` / `aes` / `y101` / `v1101` / `tank` / `sphere` / `silo` / `wound`
         key: String,
     },
     /// 新增装配点（+ 加装配点）
@@ -1026,13 +1027,14 @@ impl Default for PvEngine {
 }
 
 impl PvEngine {
-    /// 初始化引擎并预加载 3 套高惠/湖阳经典演示文档（对应多文档标签）
+    /// 初始化引擎并预加载 4 套高惠/湖阳经典演示文档（对应多文档标签）
     #[must_use]
     pub fn new() -> Self {
         let tabs = vec![
             DocumentTab::from_document(presets::preset_3e_128_kettle_exchanger()),
             DocumentTab::from_document(presets::preset_v1101_vertical_ptfe_tank()),
             DocumentTab::from_document(presets::preset_spherical_tank()),
+            DocumentTab::from_document(presets::preset_y101_spray_tower()),
         ];
         Self {
             tabs,
@@ -1424,6 +1426,7 @@ impl PvEngine {
                     "3e128" => presets::preset_3e_128_kettle_exchanger(),
                     "e205" => presets::preset_u_tube_exchanger(),
                     "aes" | "floating" => presets::preset_aes_floating_head_exchanger(),
+                    "y101" | "spray_tower" => presets::preset_y101_spray_tower(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
                     "tank" => presets::preset_t301_atmospheric_storage_tank(),
                     "silo" => presets::preset_s401_industrial_silo(),
@@ -2393,8 +2396,21 @@ impl PvEngine {
                                 AttachmentKind::Nozzle { axial_offset_mm, .. }
                                 | AttachmentKind::Saddle { axial_offset_mm, .. }
                                 | AttachmentKind::SupportLug { axial_offset_mm, .. }
-                                | AttachmentKind::StiffeningRing { axial_offset_mm, .. } => {
+                                | AttachmentKind::StiffeningRing { axial_offset_mm, .. }
+                                | AttachmentKind::NameplateAndGround { axial_offset_mm, .. }
+                                | AttachmentKind::LevelGauge { axial_offset_mm, .. }
+                                | AttachmentKind::Handhole { axial_offset_mm, .. }
+                                | AttachmentKind::InternalBaffleOrPipe { axial_offset_mm, .. }
+                                | AttachmentKind::BracketSupport { axial_offset_mm, .. }
+                                | AttachmentKind::SafetyReliefDevice { axial_offset_mm, .. }
+                                | AttachmentKind::BreatherAndArrestor { axial_offset_mm, .. }
+                                | AttachmentKind::DrainAndVentSet { axial_offset_mm, .. } => {
                                     *axial_offset_mm += 300.0;
+                                }
+                                AttachmentKind::InsulationSupportRing { axial_start_mm, .. }
+                                | AttachmentKind::ExternalJacketOrCoil { axial_start_mm, .. }
+                                | AttachmentKind::CathodicAnode { axial_start_mm, .. } => {
+                                    *axial_start_mm += 300.0;
                                 }
                                 AttachmentKind::Platform { elevation_mm, .. } => {
                                     *elevation_mm += 1500.0;
@@ -2706,6 +2722,12 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 bottom_diameter_mm: di + 160.0,
                 thickness_mm: (thk + 2.0).max(12.0),
                 height_mm: 2400.0,
+                overlap_bottom_head: true,
+                base_ring_od_mm: di + 320.0,
+                base_ring_thickness_mm: 24.0,
+                anchor_bolt_count: 16,
+                anchor_bolt_size: "M36".to_string(),
+                anchor_bolt_circle_mm: di + 200.0,
             },
             visual: PartVisual::rgb(112, 134, 158),
             mfg: MfgStatus::default(),

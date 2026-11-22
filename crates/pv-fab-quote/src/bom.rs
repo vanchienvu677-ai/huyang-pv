@@ -785,122 +785,150 @@ impl BomBuilder {
                             pn_mpa,
                             ..
                         } => {
-                            let pn_bar = (pn_mpa * 10.0).round();
-                            let (flange_wt, src, n_bolts, ext_len) = if let Some(frec) =
-                                StandardsCatalog::find_flange_20592_wn(pn_bar, *dn_mm)
-                            {
-                                let n_b = frec.bolt_count;
-                                total_bolts = total_bolts.saturating_add(n_b);
-                                let ext = extend_bolts.then(|| {
-                                    compute_extended_bolt_length(
-                                        frec.flange_thickness * 2.8,
-                                        doc.lining.thickness_mm,
-                                        2,
-                                    )
-                                    .recommended_bolt_length_mm
-                                });
-                                if let Some(m) = frec.mass_kg {
-                                    (
-                                        m,
-                                        WeightSource::StandardTable {
-                                            standard: format!(
-                                                "HG/T 20592-2009 《钢制管法兰（PN系列）》 WN {} DN{:.0}",
-                                                frec.pressure_str, frec.dn_mm
-                                            ),
-                                        },
-                                        Some(n_b),
-                                        ext,
-                                    )
-                                } else {
-                                    (
-                                        att_props.weight_kg,
-                                        WeightSource::GeometricFallback,
-                                        Some(n_b),
-                                        ext,
-                                    )
-                                }
-                            } else {
-                                (
-                                    att_props.weight_kg,
-                                    WeightSource::GeometricFallback,
-                                    None,
-                                    None,
-                                )
-                            };
-
                             let grp_tag = Some(att.name.clone());
-                            // 若官标查到法兰重且小于整套接管+法兰几何重，则分别拆分接管与外购法兰
-                            if matches!(src, WeightSource::StandardTable { .. })
-                                && att_props.weight_kg > flange_wt
-                            {
-                                let pipe_wt = (att_props.weight_kg - flange_wt).max(0.0);
+                            if *pn_mpa <= 0.0 {
+                                // 无焊法兰套管/裙座检查孔/排气孔：不查 HG/T 20592 法兰标准件，不计螺栓
                                 items.push(BomItem {
                                     node_id: att.id,
-                                    name: format!("{} 接管", att.name),
+                                    name: att.name.clone(),
                                     category: BomCategory::NozzlePipe,
-                                    material: att_cls.normalized_grade.clone(),
-                                    material_group: att_cls.group.clone(),
+                                    material: att_cls.normalized_grade,
+                                    material_group: att_cls.group,
                                     spec: att.kind.spec_description(),
-                                    cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}"),
+                                    cutting_size: format!(
+                                        "Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0} (无焊法兰套管)"
+                                    ),
                                     quantity: 1,
                                     spare_quantity: 0,
-                                    unit_weight_kg: pipe_wt,
-                                    total_weight_kg: pipe_wt,
+                                    unit_weight_kg: att_props.weight_kg,
+                                    total_weight_kg: att_props.weight_kg,
                                     weight_source: WeightSource::GeometricFallback,
                                     outer_area_m2: att_props.outer_area_m2,
                                     inner_area_m2: att_props.inner_area_m2,
                                     internal_volume_m3: att_props.internal_volume_m3,
                                     process_route: "切管→坡口→组焊".to_string(),
-                                    nozzle_group: grp_tag.clone(),
+                                    nozzle_group: grp_tag,
                                     is_standard_purchased: false,
                                     bolt_count: None,
                                     extended_bolt_length_mm: None,
                                 });
-                                items.push(BomItem {
-                                    node_id: att.id,
-                                    name: format!("{} 管法兰", att.name),
-                                    category: BomCategory::StandardFlange,
-                                    material: att_cls.normalized_grade,
-                                    material_group: att_cls.group,
-                                    spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
-                                    cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购标准件"),
-                                    quantity: 1,
-                                    spare_quantity: 0,
-                                    unit_weight_kg: flange_wt,
-                                    total_weight_kg: flange_wt,
-                                    weight_source: src,
-                                    outer_area_m2: 0.0,
-                                    inner_area_m2: 0.0,
-                                    internal_volume_m3: 0.0,
-                                    process_route: "外购入库→复验".to_string(),
-                                    nozzle_group: grp_tag,
-                                    is_standard_purchased: true,
-                                    bolt_count: n_bolts,
-                                    extended_bolt_length_mm: ext_len,
-                                });
                             } else {
-                                items.push(BomItem {
-                                    node_id: att.id,
-                                    name: att.name.clone(),
-                                    category: BomCategory::StandardFlange,
-                                    material: att_cls.normalized_grade,
-                                    material_group: att_cls.group,
-                                    spec: att.kind.spec_description(),
-                                    cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} L={projection_mm:.0}"),
-                                    quantity: 1,
-                                    spare_quantity: 0,
-                                    unit_weight_kg: flange_wt,
-                                    total_weight_kg: flange_wt,
-                                    weight_source: src,
-                                    outer_area_m2: att_props.outer_area_m2,
-                                    inner_area_m2: att_props.inner_area_m2,
-                                    internal_volume_m3: att_props.internal_volume_m3,
-                                    process_route: "外购法兰+切管组焊".to_string(),
-                                    nozzle_group: grp_tag,
-                                    is_standard_purchased: true,
-                                    bolt_count: n_bolts,
-                                    extended_bolt_length_mm: ext_len,
-                                });
+                                let pn_bar = (pn_mpa * 10.0).round();
+                                let (flange_wt, src, n_bolts, ext_len) = if let Some(frec) =
+                                    StandardsCatalog::find_flange_20592_wn(pn_bar, *dn_mm)
+                                {
+                                    let n_b = frec.bolt_count;
+                                    total_bolts = total_bolts.saturating_add(n_b);
+                                    let ext = extend_bolts.then(|| {
+                                        compute_extended_bolt_length(
+                                            frec.flange_thickness * 2.8,
+                                            doc.lining.thickness_mm,
+                                            2,
+                                        )
+                                        .recommended_bolt_length_mm
+                                    });
+                                    if let Some(m) = frec.mass_kg {
+                                        (
+                                            m,
+                                            WeightSource::StandardTable {
+                                                standard: format!(
+                                                    "HG/T 20592-2009 《钢制管法兰（PN系列）》 WN {} DN{:.0}",
+                                                    frec.pressure_str, frec.dn_mm
+                                                ),
+                                            },
+                                            Some(n_b),
+                                            ext,
+                                        )
+                                    } else {
+                                        (
+                                            att_props.weight_kg,
+                                            WeightSource::GeometricFallback,
+                                            Some(n_b),
+                                            ext,
+                                        )
+                                    }
+                                } else {
+                                    (
+                                        att_props.weight_kg,
+                                        WeightSource::GeometricFallback,
+                                        None,
+                                        None,
+                                    )
+                                };
+
+                                // 若官标查到法兰重且小于整套接管+法兰几何重，则分别拆分接管与外购法兰
+                                if matches!(src, WeightSource::StandardTable { .. })
+                                    && att_props.weight_kg > flange_wt
+                                {
+                                    let pipe_wt = (att_props.weight_kg - flange_wt).max(0.0);
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: format!("{} 接管", att.name),
+                                        category: BomCategory::NozzlePipe,
+                                        material: att_cls.normalized_grade.clone(),
+                                        material_group: att_cls.group.clone(),
+                                        spec: att.kind.spec_description(),
+                                        cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}"),
+                                        quantity: 1,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: pipe_wt,
+                                        total_weight_kg: pipe_wt,
+                                        weight_source: WeightSource::GeometricFallback,
+                                        outer_area_m2: att_props.outer_area_m2,
+                                        inner_area_m2: att_props.inner_area_m2,
+                                        internal_volume_m3: att_props.internal_volume_m3,
+                                        process_route: "切管→坡口→组焊".to_string(),
+                                        nozzle_group: grp_tag.clone(),
+                                        is_standard_purchased: false,
+                                        bolt_count: None,
+                                        extended_bolt_length_mm: None,
+                                    });
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: format!("{} 管法兰", att.name),
+                                        category: BomCategory::StandardFlange,
+                                        material: att_cls.normalized_grade,
+                                        material_group: att_cls.group,
+                                        spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
+                                        cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购标准件"),
+                                        quantity: 1,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: flange_wt,
+                                        total_weight_kg: flange_wt,
+                                        weight_source: src,
+                                        outer_area_m2: 0.0,
+                                        inner_area_m2: 0.0,
+                                        internal_volume_m3: 0.0,
+                                        process_route: "外购入库→复验".to_string(),
+                                        nozzle_group: grp_tag,
+                                        is_standard_purchased: true,
+                                        bolt_count: n_bolts,
+                                        extended_bolt_length_mm: ext_len,
+                                    });
+                                } else {
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: att.name.clone(),
+                                        category: BomCategory::StandardFlange,
+                                        material: att_cls.normalized_grade,
+                                        material_group: att_cls.group,
+                                        spec: att.kind.spec_description(),
+                                        cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} L={projection_mm:.0}"),
+                                        quantity: 1,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: flange_wt,
+                                        total_weight_kg: flange_wt,
+                                        weight_source: src,
+                                        outer_area_m2: att_props.outer_area_m2,
+                                        inner_area_m2: att_props.inner_area_m2,
+                                        internal_volume_m3: att_props.internal_volume_m3,
+                                        process_route: "外购法兰+切管组焊".to_string(),
+                                        nozzle_group: grp_tag,
+                                        is_standard_purchased: true,
+                                        bolt_count: n_bolts,
+                                        extended_bolt_length_mm: ext_len,
+                                    });
+                                }
                             }
                         }
                         AttachmentKind::Saddle {
@@ -1067,6 +1095,7 @@ impl BomBuilder {
                                 LiftingLugKind::PlateSide => "SP",
                                 LiftingLugKind::TrunnionShaft => "AX",
                                 LiftingLugKind::TopPlate => "TP",
+                                LiftingLugKind::TailLug => "TL",
                             };
                             let (wt, src) = if let Some(rec) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
                                 (
@@ -1214,9 +1243,15 @@ impl BomBuilder {
                             start_elevation_mm,
                             end_elevation_mm,
                             width_mm,
+                            is_spiral,
                             ..
                         } => {
                             let span = (end_elevation_mm - start_elevation_mm).abs();
+                            let std_text = if *is_spiral {
+                                "GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》 / HG/T 21543-2018 盘梯"
+                            } else {
+                                "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》"
+                            };
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -1230,7 +1265,7 @@ impl BomBuilder {
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
                                 weight_source: WeightSource::StandardTable {
-                                    standard: "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》".to_string(),
+                                    standard: std_text.to_string(),
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
@@ -1265,6 +1300,408 @@ impl BomBuilder {
                                 nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::NameplateAndGround {
+                            insulation_thickness_mm,
+                            has_ground_lug,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!(
+                                    "210×140 支架高{:.0}{}",
+                                    insulation_thickness_mm + 45.0,
+                                    if *has_ground_lug { "+M10接地极" } else { "" }
+                                ),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "TSG 21-2016 《固定式压力容器安全技术监察规程》 铭牌与静电接地".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "标牌刻制→支架组焊".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: true,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::LevelGauge {
+                            dn_mm,
+                            center_distance_mm,
+                            pn_mpa,
+                            is_magnetic,
+                            ..
+                        } => {
+                            let n_bolts = 8_u32;
+                            total_bolts = total_bolts.saturating_add(n_bolts);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::StandardFlange,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} 外购成套"),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: if *is_magnetic {
+                                        "HG/T 21584-2016 《磁性液位计》".to_string()
+                                    } else {
+                                        "HG/T 21584-2016 《玻璃板液位计》".to_string()
+                                    },
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购成套→配对短管组焊".to_string(),
+                                nozzle_group: Some(att.name.clone()),
+                                is_standard_purchased: true,
+                                bolt_count: Some(n_bolts),
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::Handhole {
+                            dn_mm,
+                            pn_mpa,
+                            is_quick_open,
+                            ..
+                        } => {
+                            let n_bolts = if *dn_mm >= 250.0 { 12 } else { 8 };
+                            total_bolts = total_bolts.saturating_add(n_bolts);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::StandardFlange,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购成套"),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: if *is_quick_open {
+                                        "HG/T 21528-2005 《回转盖板式平焊法兰手孔》".to_string()
+                                    } else {
+                                        "HG/T 21528-2005 《板式平焊法兰手孔》".to_string()
+                                    },
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: att_props.inner_area_m2,
+                                internal_volume_m3: att_props.internal_volume_m3,
+                                process_route: "外购成套→开孔组焊".to_string(),
+                                nozzle_group: Some(att.name.clone()),
+                                is_standard_purchased: true,
+                                bolt_count: Some(n_bolts),
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::InsulationSupportRing {
+                            ring_count,
+                            ring_width_mm,
+                            ring_thickness_mm,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("扁钢 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈"),
+                                quantity: *ring_count,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg / f64::from((*ring_count).max(1)),
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 保温支承圈".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→煨圆→间断角焊".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::InternalBaffleOrPipe {
+                            baffle_kind,
+                            size_mm,
+                            thickness_mm,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("{} {size_mm:.0}×{thickness_mm:.0}", baffle_kind.label()),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 内部防冲/导流件".to_string(),
+                                },
+                                outer_area_m2: 0.0,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→成形→壳内组焊".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::BracketSupport {
+                            count,
+                            support_height_mm,
+                            base_width_mm,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("支承式支座 H={support_height_mm:.0} 宽{base_width_mm:.0} ×{count}"),
+                                quantity: *count,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg / f64::from((*count).max(1)),
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "NB/T 47065.4-2018 《容器支座 第4部分：支承式支座》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→组焊→涂装".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::SafetyReliefDevice {
+                            device_kind,
+                            dn_mm,
+                            set_pressure_mpa,
+                            ..
+                        } => {
+                            let n_bolts = 4_u32;
+                            total_bolts = total_bolts.saturating_add(n_bolts);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::StandardFlange,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa 外购成套", device_kind.label()),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "GB/T 12243-2021 《弹簧直接载荷式安全阀》 / GB/T 567-2012 《爆破片安全装置》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购校验→定压铅封→安装".to_string(),
+                                nozzle_group: Some(att.name.clone()),
+                                is_standard_purchased: true,
+                                bolt_count: Some(n_bolts),
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::ExternalJacketOrCoil {
+                            jacket_kind,
+                            jacket_length_mm,
+                            gap_or_pipe_dn_mm,
+                            wall_thickness_mm,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::MainPlate,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("{} L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}×{wall_thickness_mm:.0}", jacket_kind.label()),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "NB/T 47003.1-2022 《常压容器》 / HG/T 20583-2020 夹套与半管".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "下料→卷圆/煨弯→全焊→夹套试压".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: false,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::AgitatorAssembly {
+                            shaft_diameter_mm,
+                            shaft_length_mm,
+                            impeller_diameter_mm,
+                            motor_power_kw,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("{motor_power_kw:.1}kW 轴Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} 桨Φ{impeller_diameter_mm:.0}"),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "HG/T 20569-2013 《机械搅拌设备》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购成套→静平衡→安装试车".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: true,
+                                bolt_count: Some(12),
+                                extended_bolt_length_mm: None,
+                            });
+                            total_bolts = total_bolts.saturating_add(12);
+                        }
+                        AttachmentKind::BreatherAndArrestor {
+                            dn_mm,
+                            has_flame_arrestor,
+                            ..
+                        } => {
+                            let n_bolts = 8_u32;
+                            total_bolts = total_bolts.saturating_add(n_bolts);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::StandardFlange,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!(
+                                    "DN{dn_mm:.0} {} 外购成套",
+                                    if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }
+                                ),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "GB/T 13347-2010 《石油气体管道阻火器》 / SY/T 0511.1-2010 《石油储罐附件 呼吸阀》".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购入库→复验→顶口安装".to_string(),
+                                nozzle_group: Some(att.name.clone()),
+                                is_standard_purchased: true,
+                                bolt_count: Some(n_bolts),
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::CathodicAnode {
+                            count,
+                            anode_length_mm,
+                            unit_weight_kg,
+                            ..
+                        } => {
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::SupportAndRing,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!("阳极块 L={anode_length_mm:.0} ({unit_weight_kg:.1}kg/块)"),
+                                quantity: *count,
+                                spare_quantity: 0,
+                                unit_weight_kg: *unit_weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "GB/T 4948-2002 《铝-锌-铟系合金牺牲阳极》".to_string(),
+                                },
+                                outer_area_m2: 0.0,
+                                inner_area_m2: 0.0,
+                                internal_volume_m3: 0.0,
+                                process_route: "外购阳极→壳内支架焊接".to_string(),
+                                nozzle_group: None,
+                                is_standard_purchased: true,
+                                bolt_count: None,
+                                extended_bolt_length_mm: None,
+                            });
+                        }
+                        AttachmentKind::DrainAndVentSet {
+                            dn_mm,
+                            pn_mpa,
+                            has_siphon_or_elbow,
+                            ..
+                        } => {
+                            let n_bolts = 4_u32;
+                            total_bolts = total_bolts.saturating_add(n_bolts);
+                            items.push(BomItem {
+                                node_id: att.id,
+                                name: att.name.clone(),
+                                category: BomCategory::NozzlePipe,
+                                material: att_cls.normalized_grade,
+                                material_group: att_cls.group,
+                                spec: att.kind.spec_description(),
+                                cutting_size: format!(
+                                    "DN{dn_mm:.0} PN{pn_mpa:.1}{}",
+                                    if *has_siphon_or_elbow { " 含90°弯管" } else { "" }
+                                ),
+                                quantity: 1,
+                                spare_quantity: 0,
+                                unit_weight_kg: att_props.weight_kg,
+                                total_weight_kg: att_props.weight_kg,
+                                weight_source: WeightSource::StandardTable {
+                                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 排净/放空组件".to_string(),
+                                },
+                                outer_area_m2: att_props.outer_area_m2,
+                                inner_area_m2: att_props.inner_area_m2,
+                                internal_volume_m3: att_props.internal_volume_m3,
+                                process_route: "切管/弯头组对→坡口→D类焊".to_string(),
+                                nozzle_group: Some(att.name.clone()),
+                                is_standard_purchased: false,
+                                bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
                             });
                         }
@@ -1400,6 +1837,7 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
             bottom_diameter_mm,
             thickness_mm,
             height_mm,
+            ..
         } => {
             let avg_u = std::f64::consts::PI * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
             format!("{avg_u:.0}×{height_mm:.0}×{thickness_mm:.0}")

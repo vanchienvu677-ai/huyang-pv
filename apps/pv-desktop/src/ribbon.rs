@@ -10,9 +10,20 @@ use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{ribbon_group, ribbon_large_btn, theme, toolbar_icon_btn};
 use pv_viewport::{DisplayMode, StandardView};
 
+/// 绘制通栏水平分割底线（避免 egui Frame 仅按子控件宽度绘制半截边框）
+fn draw_row_bottom_line(ui: &Ui, rect: egui::Rect, color: Color32) {
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left(), rect.bottom()),
+            egui::pos2(rect.right(), rect.bottom()),
+        ],
+        Stroke::new(1.0, color),
+    );
+}
+
 /// 绘制顶部菜单栏 + 独立快速访问栏 + 9 大 Ribbon 页签与按钮区
 pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
-    // 第 1 行：GH 徽标 + 文件/编辑/视图/设置/帮助 菜单 + 居中标题 + 右侧模式切换胶囊 & 面板快捷显隐
+    // 第 1 行：HY 菱形徽标 + 无框纯文本菜单 + 居中标题 + 右侧模式切换胶囊 & 面板快捷显隐
     let doc_title = app
         .engine
         .current()
@@ -23,140 +34,148 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                // 品牌红色胶囊徽标（对齐 GHPV 左上角圆形徽标）
+                // 品牌红白菱形矢量徽标（1:1 对齐 GHPV 左上角菱形徽标）
                 let (badge_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(26.0, 20.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    badge_rect,
-                    CornerRadius::same(10),
-                    Color32::from_rgb(208, 42, 42),
-                );
-                ui.painter().text(
-                    badge_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "HY",
-                    egui::FontId::proportional(10.5),
-                    Color32::WHITE,
-                );
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                pv_ui_kit::icons::paint_icon(ui.painter(), badge_rect, CadIcon::AppLogo, false);
 
-                ui.menu_button("文件", |ui| {
-                    if ui.button("新建空白文档 (Ctrl+N)").clicked() {
-                        app.engine.dispatch(EngineCommand::NewEmptyDocument);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("打开示例：3E-128 卧式扩径换热器").clicked() {
-                        app.engine.dispatch(EngineCommand::OpenPreset {
-                            key: "3e128".to_string(),
-                        });
-                        ui.close();
-                    }
-                    if ui.button("打开示例：V-1101 立式衬氟储罐").clicked() {
-                        app.engine.dispatch(EngineCommand::OpenPreset {
-                            key: "v1101".to_string(),
-                        });
-                        ui.close();
-                    }
-                    if ui.button("打开示例：T-201 400m³ 球形储罐").clicked() {
-                        app.engine.dispatch(EngineCommand::OpenPreset {
-                            key: "sphere".to_string(),
-                        });
-                        ui.close();
-                    }
-                    if ui.button("打开示例：E-208 AES 浮头式换热器").clicked() {
-                        app.engine.dispatch(EngineCommand::OpenPreset {
-                            key: "aes".to_string(),
-                        });
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("保存 / 打开本地项目 (.pvdoc)...").clicked() {
-                        app.open_project_file_io_dialog();
-                        ui.close();
-                    }
-                    if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
-                        if let Some(tab) = app.engine.current()
-                            && let Ok(s) = serde_json::to_string(&tab.doc)
-                        {
-                            app.engine.status_message = format!(
-                                "文档「{}」序列化校验通过（{} 字节，.pvdoc 结构完整）",
-                                tab.doc.title,
-                                s.len()
-                            );
-                        }
-                        ui.close();
-                    }
-                });
+                // 原版无边框纯文本菜单项（仅悬停/展开时浮现淡蓝高亮）
+                ui.scope(|ui| {
+                    let vis = &mut ui.style_mut().visuals;
+                    vis.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    vis.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                    vis.widgets.inactive.bg_stroke = Stroke::NONE;
+                    vis.widgets.hovered.weak_bg_fill = theme::HOVER_FILL;
+                    vis.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::HOVER_BORDER);
+                    vis.widgets.open.weak_bg_fill = theme::ACCENT_FILL;
+                    vis.widgets.open.bg_stroke = Stroke::new(1.0, theme::ACCENT_BLUE);
 
-                ui.menu_button("编辑", |ui| {
-                    if ui.button("撤销 (Ctrl+Z)").clicked() {
-                        app.engine.dispatch(EngineCommand::Undo);
-                        ui.close();
-                    }
-                    if ui.button("重做 (Ctrl+Y)").clicked() {
-                        app.engine.dispatch(EngineCommand::Redo);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("保存命名检查点 (Checkpoint)").clicked() {
-                        app.trigger_registered_command("edit.checkpoint");
-                        ui.close();
-                    }
-                    if ui.button("快捷命令面板 (按 S)").clicked() {
-                        app.show_palette = true;
-                        ui.close();
-                    }
-                });
-
-                ui.menu_button("视图", |ui| {
-                    for sv in [
-                        StandardView::Front,
-                        StandardView::Back,
-                        StandardView::Left,
-                        StandardView::Right,
-                        StandardView::Top,
-                        StandardView::Bottom,
-                        StandardView::Isometric,
-                    ] {
-                        if ui.button(sv.label()).clicked() {
-                            app.engine.apply_standard_view(sv);
+                    ui.menu_button("文件", |ui| {
+                        if ui.button("新建空白文档 (Ctrl+N)").clicked() {
+                            app.engine.dispatch(EngineCommand::NewEmptyDocument);
                             ui.close();
                         }
-                    }
-                    ui.separator();
-                    if ui.button("缩放适配全机 (F)").clicked() {
-                        app.engine.fit_current_view();
-                        ui.close();
-                    }
-                    if ui.button("切换壳体半透明 (X)").clicked() {
-                        app.engine.toggle_xray();
-                        ui.close();
-                    }
-                });
+                        ui.separator();
+                        if ui.button("打开示例：3E-128 卧式扩径换热器").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "3e128".to_string(),
+                            });
+                            ui.close();
+                        }
+                        if ui.button("打开示例：V-1101 立式衬氟储罐").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "v1101".to_string(),
+                            });
+                            ui.close();
+                        }
+                        if ui.button("打开示例：T-201 400m³ 球形储罐").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "sphere".to_string(),
+                            });
+                            ui.close();
+                        }
+                        if ui.button("打开示例：E-208 AES 浮头式换热器").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "aes".to_string(),
+                            });
+                            ui.close();
+                        }
+                        if ui.button("打开示例：Y-101 干熄焦喷淋塔 (Ø2500×30000)").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "y101".to_string(),
+                            });
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("保存 / 打开本地项目 (.pvdoc)...").clicked() {
+                            app.open_project_file_io_dialog();
+                            ui.close();
+                        }
+                        if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
+                            if let Some(tab) = app.engine.current()
+                                && let Ok(s) = serde_json::to_string(&tab.doc)
+                            {
+                                app.engine.status_message = format!(
+                                    "文档「{}」序列化校验通过（{} 字节，.pvdoc 结构完整）",
+                                    tab.doc.title,
+                                    s.len()
+                                );
+                            }
+                            ui.close();
+                        }
+                    });
 
-                ui.menu_button("设置", |ui| {
-                    if ui.button("视口背景色设置 (Dlg_Config)").clicked() {
-                        app.trigger_registered_command("view.config_bg");
-                        ui.close();
-                    }
-                    if ui.button("一键随机区分配色").clicked() {
-                        app.engine.dispatch(EngineCommand::AutoAssignColors);
-                        ui.close();
-                    }
-                    if ui.button("湖阳特种内衬配置").clicked() {
-                        app.inspector_tab = InspectorTab::LiningQuote;
-                        ui.close();
-                    }
-                });
+                    ui.menu_button("编辑", |ui| {
+                        if ui.button("撤销 (Ctrl+Z)").clicked() {
+                            app.engine.dispatch(EngineCommand::Undo);
+                            ui.close();
+                        }
+                        if ui.button("重做 (Ctrl+Y)").clicked() {
+                            app.engine.dispatch(EngineCommand::Redo);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("保存命名检查点 (Checkpoint)").clicked() {
+                            app.trigger_registered_command("edit.checkpoint");
+                            ui.close();
+                        }
+                        if ui.button("快捷命令面板 (按 S)").clicked() {
+                            app.show_palette = true;
+                            ui.close();
+                        }
+                    });
 
-                ui.menu_button("帮助", |ui| {
-                    if ui.button("鼠标手势说明").clicked() {
-                        app.engine.status_message =
-                            "高惠原生鼠标：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
-                                .to_string();
-                        ui.close();
-                    }
+                    ui.menu_button("视图", |ui| {
+                        for sv in [
+                            StandardView::Front,
+                            StandardView::Back,
+                            StandardView::Left,
+                            StandardView::Right,
+                            StandardView::Top,
+                            StandardView::Bottom,
+                            StandardView::Isometric,
+                        ] {
+                            if ui.button(sv.label()).clicked() {
+                                app.engine.apply_standard_view(sv);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("缩放适配全机 (F)").clicked() {
+                            app.engine.fit_current_view();
+                            ui.close();
+                        }
+                        if ui.button("切换壳体半透明 (X)").clicked() {
+                            app.engine.toggle_xray();
+                            ui.close();
+                        }
+                    });
+
+                    ui.menu_button("设置", |ui| {
+                        if ui.button("视口背景色设置 (Dlg_Config)").clicked() {
+                            app.trigger_registered_command("view.config_bg");
+                            ui.close();
+                        }
+                        if ui.button("一键随机区分配色").clicked() {
+                            app.engine.dispatch(EngineCommand::AutoAssignColors);
+                            ui.close();
+                        }
+                        if ui.button("湖阳特种内衬配置").clicked() {
+                            app.inspector_tab = InspectorTab::LiningQuote;
+                            ui.close();
+                        }
+                    });
+
+                    ui.menu_button("帮助", |ui| {
+                        if ui.button("鼠标手势说明").clicked() {
+                            app.engine.status_message =
+                                "高惠原生鼠标：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
+                                    .to_string();
+                            ui.close();
+                        }
+                    });
                 });
 
                 left_end_x = ui.next_widget_position().x;
@@ -228,6 +247,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             });
         });
+    draw_row_bottom_line(ui, row1.response.rect, theme::BORDER_SUBTLE);
 
     // 在第 1 行正中居中绘制当前文档标题（对齐 GHPV V2.1 `3E-128.ghpv - GHPV V2.1`）
     let row1_rect = row1.response.rect;
@@ -241,12 +261,12 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
         );
     }
 
-    // 第 2 行：独立快速访问图标栏 QAT（1:1 对齐 GHPV V2.1 截图第二行纯图标行）
-    Frame::new()
-        .fill(Color32::from_rgb(248, 250, 253))
+    // 第 2 行：通栏独立快速访问图标栏 QAT（1:1 对齐 GHPV V2.1 截图第二行纯图标行）
+    let row2 = Frame::new()
+        .fill(theme::SURFACE_QAT)
         .inner_margin(Margin::symmetric(8, 2))
-        .stroke(Stroke::new(0.6, theme::BORDER_LIGHT))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
@@ -344,16 +364,17 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                 if toolbar_icon_btn(ui, CadIcon::QuotePrice, "湖阳 14 列设备报价单", false).clicked() {
                     app.open_quote14_dialog();
                 }
-                if toolbar_icon_btn(ui, CadIcon::ExportDxf, "2D 施工图实时矢量预览", false).clicked() {
+                if toolbar_icon_btn(ui, CadIcon::DxfPreview, "2D 施工图实时矢量预览", false).clicked() {
                     app.open_dxf_preview_dialog();
                 }
-                if toolbar_icon_btn(ui, CadIcon::CalcTool, "GB/T 150-2024 强度校核与计算书", false)
+                if toolbar_icon_btn(ui, CadIcon::StrengthCalc, "GB/T 150-2024 强度校核与计算书", false)
                     .clicked()
                 {
                     app.open_strength_calc_dialog();
                 }
             });
         });
+    draw_row_bottom_line(ui, row2.response.rect, theme::BORDER_LIGHT);
 
     // GHPV View 车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度，对齐高惠 View 沉浸浏览）
     let is_workshop_view = app
@@ -364,30 +385,38 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
         return;
     }
 
-    // 第 3 行：9 大 GHPV V2.1 Ribbon 页签条（开始 | 主构件 | 附属件 | 换热器 | 梯子平台 | 料仓 | 储罐 | 球罐 | 输出）
-    Frame::new()
+    // 第 3 行：通栏 9 大 GHPV V2.1 Ribbon 页签条（激活页签纯白融合进下方白色 Ribbon）
+    let mut active_tab_rect: Option<egui::Rect> = None;
+    let row3 = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
-        .inner_margin(Margin::symmetric(8, 2))
+        .inner_margin(Margin {
+            left: 8,
+            right: 8,
+            top: 3,
+            bottom: 0,
+        })
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 2.0;
                 for tab in RibbonTab::ALL {
                     let active = app.active_ribbon == tab;
                     let resp = ui.add(
                         egui::Button::new(
-                            RichText::new(tab.label()).size(12.5).color(if active {
+                            RichText::new(tab.label()).size(12.0).color(if active {
                                 theme::ACCENT_DARK
                             } else {
                                 theme::TEXT_PRIMARY
                             }),
                         )
+                        .min_size(egui::vec2(56.0, 25.0))
                         .fill(if active {
                             theme::SURFACE_WHITE
                         } else {
                             Color32::TRANSPARENT
                         })
                         .stroke(if active {
-                            Stroke::new(1.0, theme::ACCENT_BLUE)
+                            Stroke::new(1.0, theme::BORDER_LIGHT)
                         } else {
                             Stroke::NONE
                         })
@@ -398,39 +427,56 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                             se: 0,
                         }),
                     );
+                    if active {
+                        active_tab_rect = Some(resp.rect);
+                    }
                     if resp.clicked() {
                         app.active_ribbon = tab;
                     }
                 }
             });
         });
+    draw_row_bottom_line(ui, row3.response.rect, theme::BORDER_LIGHT);
+    if let Some(r) = active_tab_rect {
+        let y = row3.response.rect.bottom();
+        ui.painter().line_segment(
+            [egui::pos2(r.left() + 1.0, y), egui::pos2(r.right() - 1.0, y)],
+            Stroke::new(2.0, theme::SURFACE_WHITE),
+        );
+    }
 
-    // 第 4 行：当前页签对应的 Ribbon 大图标按钮分组区（严格 1:1 对齐 GHPV V2.1 高度 76px）
-    Frame::new()
+    // 第 4 行：通栏当前页签对应的 Ribbon 大图标按钮分组区（显式顶对齐，彻底消除分组阶梯下沉）
+    let row4 = Frame::new()
         .fill(theme::SURFACE_WHITE)
-        .inner_margin(Margin::symmetric(6, 3))
+        .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             egui::ScrollArea::horizontal()
                 .id_salt("ribbon_scroll")
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| match app.active_ribbon {
-                        RibbonTab::Start => render_tab_start(app, ui),
-                        RibbonTab::MainParts => render_tab_main_parts(app, ui),
-                        RibbonTab::Attachments => render_tab_attachments(app, ui),
-                        RibbonTab::HeatExchanger => render_tab_heat_exchanger(app, ui),
-                        RibbonTab::LadderPlatform => render_tab_ladder(app, ui),
-                        RibbonTab::Silo => render_tab_silo(app, ui),
-                        RibbonTab::StorageTank => render_tab_storage_tank(app, ui),
-                        RibbonTab::SphericalTank => render_tab_spherical_tank(app, ui),
-                        RibbonTab::Export => render_tab_export(app, ui),
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        match app.active_ribbon {
+                            RibbonTab::Start => render_tab_start(app, ui),
+                            RibbonTab::MainParts => render_tab_main_parts(app, ui),
+                            RibbonTab::Attachments => render_tab_attachments(app, ui),
+                            RibbonTab::HeatExchanger => render_tab_heat_exchanger(app, ui),
+                            RibbonTab::LadderPlatform => render_tab_ladder(app, ui),
+                            RibbonTab::Silo => render_tab_silo(app, ui),
+                            RibbonTab::StorageTank => render_tab_storage_tank(app, ui),
+                            RibbonTab::SphericalTank => render_tab_spherical_tank(app, ui),
+                            RibbonTab::Export => render_tab_export(app, ui),
+                        }
                     });
                 });
         });
+    draw_row_bottom_line(ui, row4.response.rect, theme::BORDER_LIGHT);
 }
 
 fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "设备向导", |ui| {
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "向导建模", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Wizard, "向导建模", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::EquipmentWizard(pv_engine::EquipmentWizardSpec::default()));
         }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "换热器模板", false, None).clicked() {
@@ -448,6 +494,11 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
                 key: "sphere".to_string(),
             });
         }
+        if ribbon_large_btn(ui, CadIcon::Cylinder, "Y-101喷淋塔", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "y101".to_string(),
+            });
+        }
         if ribbon_large_btn(ui, CadIcon::NewDoc, "空白设备", false, None).clicked() {
             app.engine.dispatch(EngineCommand::NewEmptyDocument);
         }
@@ -462,7 +513,7 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "14列报价", false, None).clicked() {
             app.open_quote14_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "强度计算书", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "强度计算书", false, None).clicked() {
             app.open_strength_calc_dialog();
         }
     });
@@ -496,7 +547,7 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::SphereHead, "球/碟封头", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_spherical_dished_head(di));
         }
-        if ribbon_large_btn(ui, CadIcon::StiffeningRing, "膨胀节", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::ExpansionJoint, "膨胀节", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_expansion_joint(di));
         }
     });
@@ -544,6 +595,12 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
                     bottom_diameter_mm: di + 180.0,
                     thickness_mm: 14.0,
                     height_mm: 1500.0,
+                    overlap_bottom_head: true,
+                    base_ring_od_mm: di + 360.0,
+                    base_ring_thickness_mm: 24.0,
+                    anchor_bolt_count: 16,
+                    anchor_bolt_size: "M36".to_string(),
+                    anchor_bolt_circle_mm: di + 240.0,
                 },
                 visual: pv_model::PartVisual::rgb(112, 148, 186),
             });
@@ -552,7 +609,7 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
             app.inspector_tab = InspectorTab::LiningQuote;
             app.engine.status_message = "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
-        if ribbon_large_btn(ui, CadIcon::Refresh, "立/卧转换", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::OrientationFlip, "立/卧转换", false, None).clicked() {
             app.engine
                 .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
         }
@@ -568,7 +625,7 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Manhole, "法兰人孔", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_nozzle(true));
         }
-        if ribbon_large_btn(ui, CadIcon::TechTable, "批量管口", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
         }
     });
@@ -609,24 +666,64 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "支腿/吊耳/视镜/塔内件", |ui| {
-        if ribbon_large_btn(ui, CadIcon::SupportLug, "A/C支腿", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::SupportLeg, "A/C支腿", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_support_leg());
         }
-        if ribbon_large_btn(ui, CadIcon::PreWeld, "吊耳/轴耳", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::LiftingLug, "吊耳/轴耳", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_lifting_lug());
         }
-        if ribbon_large_btn(ui, CadIcon::Nozzle, "视镜", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::SightGlass, "视镜", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_sight_glass(di));
         }
-        if ribbon_large_btn(ui, CadIcon::TubeBundle, "塔盘/填料", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TowerInternal, "塔盘/填料", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::new_tower_internal(di));
+        }
+    });
+    ribbon_group(ui, "高频通用附件 & 支承座", |ui| {
+        if ribbon_large_btn(ui, CadIcon::TechTable, "铭牌/接地", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_nameplate_and_ground());
+        }
+        if ribbon_large_btn(ui, CadIcon::SightGlass, "磁翻板液位计", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_level_gauge(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::Manhole, "快开手孔", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_handhole(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::StiffeningRing, "保温支承圈", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_insulation_support_ring());
+        }
+        if ribbon_large_btn(ui, CadIcon::TowerInternal, "防冲板/内件", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_internal_baffle());
+        }
+        if ribbon_large_btn(ui, CadIcon::SupportLug, "支承式支座", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_bracket_support());
+        }
+    });
+    ribbon_group(ui, "安全泄放/夹套/搅拌/防腐", |ui| {
+        if ribbon_large_btn(ui, CadIcon::Nozzle, "安全阀/爆破片", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_safety_relief(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::Cylinder, "夹套/半管", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_external_jacket());
+        }
+        if ribbon_large_btn(ui, CadIcon::TowerInternal, "顶置搅拌器", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_agitator(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "呼吸阀/阻火器", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_breather_arrestor(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::Lining, "牺牲阳极块", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_cathodic_anode());
+        }
+        if ribbon_large_btn(ui, CadIcon::Manhole, "排净/放空口", false, None).clicked() {
+            app.active_dialog = Some(ActiveDialog::new_drain_vent(di));
         }
     });
 }
 
 fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "管壳换热器核心", |ui| {
-        if ribbon_large_btn(ui, CadIcon::Tubesheet, "2D交互布管", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TubeLayout2d, "2D交互布管", false, None).clicked() {
             let existing = app.engine.current().and_then(|tab| {
                 tab.selected_node
                     .and_then(|id| tab.doc.find_attachment(id))
@@ -650,7 +747,7 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
                 key: "3e128".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::Tubesheet, "2万管压测", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TubeStress20k, "2万管压测", false, None).clicked() {
             app.engine.dispatch(EngineCommand::ToggleStressTubeBundle);
         }
         if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked() {
@@ -664,17 +761,17 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "进阶换热器", |ui| {
-        if ribbon_large_btn(ui, CadIcon::TubeBundle, "U形管向导", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::UTubeHx, "U形管向导", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "e205".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::EquipmentFlange, "浮头/填料函", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头/填料函", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "绕管换热器", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管换热器", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "wound".to_string(),
             });
@@ -688,7 +785,7 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
 
 fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
     ribbon_group(ui, "塔器与卧式梯子平台 (HG/T 21543)", |ui| {
-        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "塔器平台", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TowerPlatform, "塔器平台", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
                 app.engine.dispatch(EngineCommand::AttachToMain {
                     parent_main_id: pid,
@@ -706,7 +803,7 @@ fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             }
         }
-        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "卧式平台", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::HorizPlatform, "卧式平台", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
                 app.engine.dispatch(EngineCommand::AttachToMain {
                     parent_main_id: pid,
@@ -724,7 +821,7 @@ fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             }
         }
-        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "直梯", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::StraightLadder, "直梯", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
                 app.engine.dispatch(EngineCommand::AttachToMain {
                     parent_main_id: pid,
@@ -760,7 +857,7 @@ fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             }
         }
-        if ribbon_large_btn(ui, CadIcon::LadderPlatform, "批量20层", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量20层", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
                 app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
                     parent_main_id: pid,
@@ -819,6 +916,12 @@ fn render_tab_silo(app: &mut HuyangPvApp, ui: &mut Ui) {
                     bottom_diameter_mm: di + 200.0,
                     thickness_mm: 12.0,
                     height_mm: 2400.0,
+                    overlap_bottom_head: false,
+                    base_ring_od_mm: di + 400.0,
+                    base_ring_thickness_mm: 24.0,
+                    anchor_bolt_count: 20,
+                    anchor_bolt_size: "M36".to_string(),
+                    anchor_bolt_circle_mm: di + 280.0,
                 },
                 visual: pv_model::PartVisual::rgb(122, 140, 162),
             });
@@ -841,7 +944,7 @@ fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
                 key: "tank".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::StorageTank, "罐底板", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TankBottom, "罐底板", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
                 assembly_index: 0,
                 name: "罐底板".to_string(),
@@ -868,7 +971,7 @@ fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
                 visual: pv_model::PartVisual::rgb(78, 158, 214),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::Cone, "自支撑拱顶", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::TankRoof, "自支撑拱顶", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
                 assembly_index: 0,
                 name: "自支撑拱顶".to_string(),
@@ -882,7 +985,7 @@ fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
                 visual: pv_model::PartVisual::rgb(198, 212, 226),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "GB50341计算", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "GB50341计算", false, None).clicked() {
             app.engine.dispatch(EngineCommand::RunStorageTankCalc {
                 diameter_mm: di,
                 total_height_mm: 8000.0,
@@ -951,7 +1054,7 @@ fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
                 });
             }
         }
-        if ribbon_large_btn(ui, CadIcon::PreWeld, "批量预焊件", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
                 for (label, lat) in [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)] {
                     app.engine.dispatch(EngineCommand::AttachToMain {
@@ -971,7 +1074,7 @@ fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "计算工具 (GB/T 12337)", |ui| {
-        if ribbon_large_btn(ui, CadIcon::EllipticalHead, "瓜瓣尺寸", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::PetalSize, "瓜瓣尺寸", false, None).clicked() {
             let p = app
                 .engine
                 .current()
@@ -1011,7 +1114,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 options: pv_engine::StepExportOptions::default(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D图预览", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D图预览", false, None).clicked() {
             app.open_dxf_preview_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, None).clicked() {
@@ -1039,7 +1142,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {
             app.open_export_config_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::SaveAs, "一键交付包", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "一键交付包", false, None).clicked() {
             app.trigger_registered_command("export.delivery_bundle");
         }
         if ribbon_large_btn(ui, CadIcon::WorkshopMode, "View交付包", false, None).clicked() {
@@ -1056,7 +1159,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
             app.open_capp_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "强度计算书", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "强度计算书", false, None).clicked() {
             app.open_strength_calc_dialog();
         }
     });
@@ -1078,15 +1181,16 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-/// 绘制第 5 行：视口快捷工具条（1:1 复刻 GHPV V2.1 紧凑纯图标行 + 3D 方块视角 + 消隐线框 + 横向防裁切滚动）
+/// 绘制第 5 行：通栏视口快捷工具条（1:1 复刻 GHPV V2.1 紧凑纯图标行 + 3D 方块视角 + 消隐线框）
 pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
-    Frame::new()
+    let row5 = Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
-        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             egui::ScrollArea::horizontal()
                 .id_salt("viewport_toolbar_scroll")
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -1253,7 +1357,7 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
 
                             ui.separator();
 
-                            // 测量 / 空间三轴基准线 / 管口位号(TEXT) / 重心(CG) / 显示全部 / 一键配色 / 背景设置
+                            // 测量 / 三轴 / 管口位号(TEXT) / 重心(CG) / 外形尺寸 / 批注 / 全显 / 自动配色 / 设置
                             if toolbar_icon_btn(
                                 ui,
                                 CadIcon::Measure,
@@ -1322,15 +1426,25 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                             {
                                 tab.viewport.show_cg_marker = !tab.viewport.show_cg_marker;
                             }
-                            if ui
-                                .selectable_label(
-                                    tab.viewport.show_overall_dims,
-                                    RichText::new("外形尺寸").size(11.5),
-                                )
-                                .on_hover_text("显示/隐藏整机包络外形三维工程尺寸标尺 (X/Y/Z mm)")
-                                .clicked()
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::OverallDims,
+                                "显示/隐藏整机包络外形三维工程尺寸标尺 (X/Y/Z mm)",
+                                tab.viewport.show_overall_dims,
+                            )
+                            .clicked()
                             {
                                 tab.viewport.show_overall_dims = !tab.viewport.show_overall_dims;
+                            }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::ReviewNotes,
+                                "在 3D 视口叠加显示/隐藏审图批注气泡",
+                                tab.viewport.show_review_notes,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.show_review_notes = !tab.viewport.show_review_notes;
                             }
                             if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
                                 .clicked()
@@ -1356,6 +1470,7 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                     });
                 });
         });
+    draw_row_bottom_line(ui, row5.response.rect, theme::BORDER_LIGHT);
 }
 
 fn find_target_main_id(app: &mut HuyangPvApp) -> Option<u64> {

@@ -1136,14 +1136,15 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             .strong()
                             .color(status_col),
                         );
+                        let test_desc = if rep.design_pressure_mpa <= 0.0 {
+                            "试验要求 (NB/T 47003.1-2022): 盛水试漏".to_string()
+                        } else {
+                            format!("耐压试验 (GB/T 150.1-2024): {}", rep.pressure_test.describe())
+                        };
                         ui.label(
-                            RichText::new(format!(
-                                "设计规范: {} | 耐压试验 (GB/T 150.1-2024): {}",
-                                rep.design_code,
-                                rep.pressure_test.describe()
-                            ))
-                            .size(11.0)
-                            .color(theme::TEXT_SECONDARY),
+                            RichText::new(format!("设计规范: {} | {test_desc}", rep.design_code))
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
                         );
                         if let Some(vac) = &rep.vacuum_check {
                             let vcol = if vac.is_stable {
@@ -1152,6 +1153,31 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 Color32::from_rgb(206, 42, 42)
                             };
                             ui.label(RichText::new(&vac.recommendation).size(11.0).color(vcol));
+                        }
+                        if let Some(tw) = &rep.tower_wind {
+                            let tw_col = if tw.passed {
+                                Color32::from_rgb(16, 132, 58)
+                            } else {
+                                Color32::from_rgb(206, 42, 42)
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "塔器风震 ({}) | {} | Mw={:.1} / Me={:.1} / Mmax={:.1} kN·m | 裙座压应力 {:.1}/{:.1} MPa | 地脚螺栓 {:.1}/{:.1} MPa | {}",
+                                    tw.standard,
+                                    tw.governing_case,
+                                    tw.wind_base_moment_knm,
+                                    tw.seismic_base_moment_knm,
+                                    tw.governing_moment_knm,
+                                    tw.skirt_compressive_stress_mpa,
+                                    tw.skirt_allowable_stress_mpa,
+                                    tw.anchor_bolt_stress_mpa,
+                                    tw.bolt_allowable_stress_mpa,
+                                    if tw.passed { "合格" } else { "超限" },
+                                ))
+                                .size(11.0)
+                                .strong()
+                                .color(tw_col),
+                            );
                         }
                         ui.separator();
 

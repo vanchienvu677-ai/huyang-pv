@@ -76,6 +76,8 @@ fn load_doc_or_preset(store: &WorkspaceStore, id: &str) -> Result<PvDocument, St
     match id {
         "3e128" => Ok(presets::preset_3e_128_kettle_exchanger()),
         "e205" => Ok(presets::preset_u_tube_exchanger()),
+        "aes" | "floating" => Ok(presets::preset_aes_floating_head_exchanger()),
+        "y101" | "spray_tower" => Ok(presets::preset_y101_spray_tower()),
         "v1101" => Ok(presets::preset_v1101_vertical_ptfe_tank()),
         "tank" => Ok(presets::preset_t301_atmospheric_storage_tank()),
         "sphere" => Ok(presets::preset_spherical_tank()),
@@ -115,7 +117,7 @@ pub fn handle_request(
             Ok(list) => {
                 let val = serde_json::to_value(&list).unwrap_or_else(|_| json!([]));
                 HttpResponse::json_ok(&json!({
-                    "presets": ["3e128", "e205", "v1101", "tank", "sphere", "silo", "wound"],
+                    "presets": ["3e128", "e205", "aes", "y101", "v1101", "tank", "sphere", "silo", "wound"],
                     "stored": val,
                 }))
             }

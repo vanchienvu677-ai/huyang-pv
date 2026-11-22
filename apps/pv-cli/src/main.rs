@@ -14,7 +14,7 @@ use std::process::ExitCode;
 fn print_usage() {
     println!("HuyangPV CLI & MCP Server");
     println!("用法:");
-    println!("  pv-cli inspect [--preset 3e128|e205|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
+    println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
     println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
     println!("  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]");

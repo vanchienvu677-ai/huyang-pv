@@ -2,8 +2,8 @@
 
 use crate::dto::{ExportBomTable, ExportTechSummary};
 use crate::dxf::projection::{
-    measure_primary_envelope, project_front_view, project_nozzle_orientation_view,
-    project_unfold_plate_layout,
+    AnchorBoltTemplateSpec, measure_primary_envelope, project_anchor_bolt_template_view,
+    project_front_view, project_nozzle_orientation_view, project_unfold_plate_layout,
 };
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::dxf::{DxfExportOptions, PaperSize};
@@ -94,6 +94,42 @@ pub fn build_engineering_sheet(
             env.max_shell_od_mm * 0.5,
             text_h,
         );
+    }
+
+    // 若存在带地脚螺栓的塔器裙座，自动在左下绘图区右侧附加基础地脚螺栓定位模板图
+    let skirt_bolt_info = doc.assemblies.iter().find_map(|ap| {
+        ap.main_chain.iter().find_map(|mc| match &mc.kind {
+            MainComponentKind::Skirt {
+                bottom_diameter_mm,
+                thickness_mm,
+                base_ring_od_mm,
+                anchor_bolt_count,
+                anchor_bolt_size,
+                anchor_bolt_circle_mm,
+                ..
+            } if *anchor_bolt_count > 0 => Some((
+                bottom_diameter_mm + 2.0 * thickness_mm,
+                *base_ring_od_mm,
+                *anchor_bolt_circle_mm,
+                *anchor_bolt_count,
+                anchor_bolt_size.clone(),
+            )),
+            _ => None,
+        })
+    });
+    if let Some((skirt_od, br_od, bcd, bolt_cnt, bolt_size)) = skirt_bolt_info {
+        let tpl_cx = ix0 + draw_area_w * 0.68;
+        let tpl_cy = iy0 + draw_area_h * 0.22;
+        let max_tpl_r = (draw_area_w * 0.16).min(draw_area_h * 0.14);
+        let spec = AnchorBoltTemplateSpec {
+            skirt_od_mm: skirt_od,
+            base_ring_od_mm: br_od,
+            bcd_mm: bcd,
+            bolt_count: bolt_cnt,
+            bolt_size: &bolt_size,
+            max_draw_radius: Some(max_tpl_r),
+        };
+        project_anchor_bolt_template_view(&mut sheet, tpl_cx, tpl_cy, &spec, text_h);
     }
 
     // 8. 可选展开排板图（置于图幅右侧外独立参考区，不与总图图框重叠）
@@ -245,8 +281,8 @@ fn draw_bom_table(
     scale: f64,
     text_h: f64,
 ) -> f64 {
-    let row_h = 7.0 * scale;
-    let max_rows = bom.rows.len().min(16);
+    let max_rows = bom.rows.len().min(26);
+    let row_h = if max_rows > 18 { 5.5 * scale } else { 7.0 * scale };
     // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
     let total_rows = max_rows + 2;
     let total_h = row_h * (total_rows as f64);
@@ -392,10 +428,19 @@ fn draw_design_data_table(
         "全容积 (m³)".to_string(),
         format!("{:.2}", scene.summary.total_internal_vol_m3),
     ));
-    if let Some(t) = tech
+    if doc.meta.design_pressure_a_mpa <= 0.0 {
+        rows.push(("试验要求".to_string(), "盛水试验（常压容器）".to_string()));
+    } else if let Some(t) = tech
         && !t.pressure_test_desc.is_empty()
     {
         rows.push(("耐压试验".to_string(), t.pressure_test_desc.clone()));
+    }
+    for key in ["基本风压Po(Pa)", "抗震设防烈度", "保温层厚度(mm)"] {
+        if let Some(val) = doc.meta.extra_params.get(key)
+            && !val.trim().is_empty()
+        {
+            rows.push((key.to_string(), val.clone()));
+        }
     }
     if doc.lining.kind != LiningKind::None {
         rows.push((
@@ -435,26 +480,78 @@ fn draw_nozzle_table(
     scale: f64,
     text_h: f64,
 ) -> f64 {
-    let mut nozzles: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    let mut nozzles: Vec<(String, f64, Option<f64>, f64, f64)> = Vec::new();
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             for att in &mc.attachments {
-                if let AttachmentKind::Nozzle {
-                    dn_mm,
-                    pn_mpa,
-                    projection_mm,
-                    angle_deg,
-                    ..
-                } = att.kind
-                {
-                    nozzles.push((att.name.clone(), dn_mm, pn_mpa, projection_mm, angle_deg));
+                match att.kind {
+                    AttachmentKind::Nozzle {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    }
+                    | AttachmentKind::Handhole {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    }
+                    | AttachmentKind::LevelGauge {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    }
+                    | AttachmentKind::DrainAndVentSet {
+                        dn_mm,
+                        pn_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    } => {
+                        nozzles.push((
+                            att.name.clone(),
+                            dn_mm,
+                            (pn_mpa > 0.0).then_some(pn_mpa),
+                            projection_mm,
+                            angle_deg,
+                        ));
+                    }
+                    AttachmentKind::SafetyReliefDevice {
+                        dn_mm,
+                        set_pressure_mpa,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    } => {
+                        nozzles.push((
+                            att.name.clone(),
+                            dn_mm,
+                            (set_pressure_mpa > 0.0).then_some(set_pressure_mpa),
+                            projection_mm,
+                            angle_deg,
+                        ));
+                    }
+                    AttachmentKind::BreatherAndArrestor {
+                        dn_mm,
+                        projection_mm,
+                        angle_deg,
+                        ..
+                    } => {
+                        nozzles.push((att.name.clone(), dn_mm, None, projection_mm, angle_deg));
+                    }
+                    _ => {}
                 }
             }
         }
     }
 
-    let row_h = 6.5 * scale;
-    let shown = nozzles.len().min(10);
+    let shown = nozzles.len().min(20);
+    let row_h = if shown > 12 { 5.2 * scale } else { 6.5 * scale };
     // 标题行「管口表」+ 列头行 + 数据行
     let total_h = row_h * ((shown + 2) as f64);
     let bot_y = top_y - total_h;
@@ -501,10 +598,14 @@ fn draw_nozzle_table(
     for (i, (tag, dn, pn, proj, ang)) in nozzles.iter().take(shown).enumerate() {
         let ry = col_hdr_top - row_h * ((i + 2) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        let pn_str = match pn {
+            Some(p) => format!("{p:.1}"),
+            None => "无焊法兰".to_string(),
+        };
         let vals = [
             tag.clone(),
             format!("DN{dn:.0}"),
-            format!("{pn:.1}"),
+            pn_str,
             format!("{proj:.0}"),
             format!("{ang:.0}°"),
         ];
@@ -593,11 +694,64 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                     AttachmentKind::Platform { .. } => {
                         push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
                     }
-                    AttachmentKind::Ladder { .. } => {
-                        push_unique("GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》");
+                    AttachmentKind::Ladder { is_spiral, .. } => {
+                        if *is_spiral {
+                            push_unique("GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》");
+                            push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
+                        } else {
+                            push_unique("GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》");
+                        }
                     }
                     AttachmentKind::TubeBundle { .. } => {
                         push_unique("GB/T 151-2014 《热交换器》");
+                    }
+                    AttachmentKind::LevelGauge { is_magnetic, .. } => {
+                        if *is_magnetic {
+                            push_unique("HG/T 21584-2016 《磁性液位计》");
+                        } else {
+                            push_unique("HG/T 21588-1995 《玻璃板液面计》");
+                        }
+                    }
+                    AttachmentKind::Handhole { is_quick_open, .. } => {
+                        if *is_quick_open {
+                            push_unique("HG/T 21528-2005 《回转盖板式平焊法兰手孔》");
+                        } else {
+                            push_unique("HG/T 21527-2005 《板式平焊法兰手孔》");
+                        }
+                    }
+                    AttachmentKind::InsulationSupportRing { .. }
+                    | AttachmentKind::InternalBaffleOrPipe { .. } => {
+                        push_unique("HG/T 20583-2020 《钢制化工容器结构设计规范》");
+                    }
+                    AttachmentKind::BracketSupport { .. } => {
+                        push_unique("NB/T 47065.4-2018 《容器支座 第4部分：支承式支座》");
+                    }
+                    AttachmentKind::NameplateAndGround { .. } => {
+                        if doc.meta.design_pressure_a_mpa <= 0.0 {
+                            push_unique("NB/T 47003.1-2022 《钢制焊接常压容器》");
+                        } else {
+                            push_unique("TSG 21-2016 《固定式压力容器安全技术监察规程》");
+                        }
+                    }
+                    AttachmentKind::SafetyReliefDevice { .. } => {
+                        push_unique("GB/T 12243-2021 《弹簧直接载荷式安全阀》");
+                        push_unique("GB/T 567-2012 《爆破片安全装置》");
+                    }
+                    AttachmentKind::ExternalJacketOrCoil { .. } => {
+                        push_unique("NB/T 47003.1-2022 《常压容器》");
+                    }
+                    AttachmentKind::AgitatorAssembly { .. } => {
+                        push_unique("HG/T 20569-2013 《机械搅拌设备》");
+                    }
+                    AttachmentKind::BreatherAndArrestor { .. } => {
+                        push_unique("GB/T 13347-2010 《石油气体管道阻火器》");
+                        push_unique("SY/T 0511.1-2010 《石油储罐附件 呼吸阀》");
+                    }
+                    AttachmentKind::CathodicAnode { .. } => {
+                        push_unique("GB/T 4948-2002 《铝-锌-铟系合金牺牲阳极》");
+                    }
+                    AttachmentKind::DrainAndVentSet { .. } => {
+                        push_unique("HG/T 20583-2020 《钢制化工容器结构设计规范》");
                     }
                     _ => {}
                 }
@@ -616,12 +770,20 @@ fn draw_tech_notes(
     start_y: f64,
     text_h: f64,
 ) {
-    let mut lines = vec![
-        "技术要求:".to_string(),
+    let note_1 = if doc.meta.design_pressure_a_mpa <= 0.0 {
+        format!(
+            "1. 本设备按 {} 制造、检验和验收，制造完毕后进行盛水试漏。",
+            doc.meta.design_code
+        )
+    } else {
         format!(
             "1. 本设备按 {} 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 制造、检验和验收。",
             doc.meta.design_code
-        ),
+        )
+    };
+    let mut lines = vec![
+        "技术要求:".to_string(),
+        note_1,
         "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5-2015 《承压设备无损检测》 执行。".to_string(),
     ];
 
