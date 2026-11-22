@@ -758,9 +758,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     );
                                 });
                                 ui.horizontal_wrapped(|ui| {
+                                    let hx_suffix = if bom.total_heat_transfer_area_m2 > 0.0 {
+                                        format!("  |  换热管束面积：{:.2} m²", bom.total_heat_transfer_area_m2)
+                                    } else {
+                                        String::new()
+                                    };
                                     ui.label(
                                         RichText::new(format!(
-                                            "衬里内表面积：{:.2} m²  |  油漆外表面积：{:.2} m²  |  设备总容积：{:.3} m³  |  管板钻孔：{} 孔",
+                                            "衬里内表面积：{:.2} m²  |  油漆外表面积：{:.2} m²  |  设备总容积：{:.3} m³  |  管板钻孔：{} 孔{hx_suffix}",
                                             bom.total_lining_inner_area_m2,
                                             bom.total_paint_outer_area_m2,
                                             bom.total_internal_volume_m3,
@@ -784,8 +789,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             ui.add(
                                 egui::TextEdit::singleline(filter_text)
                                     .hint_text("零件名/材料/图号标准/管口位号...")
-                                    .desired_width(210.0),
-                            );
+                                    .desired_width(210.0),                            );
                         });
                         ui.separator();
 
@@ -1044,6 +1048,56 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             if ui.button("导出材料采购汇总表 CSV").clicked() {
                                 let path = format!("output/{}_材料采购汇总表.csv", rep.equipment_tag);
                                 let csv = bom.to_gaohui_material_summary_csv(&rep.equipment_tag);
+                                toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                            if ui.button("导出平铺 BOM 明细表 CSV").clicked() {
+                                let path = format!("output/{}_BOM明细表.csv", rep.equipment_tag);
+                                let mut csv = String::from(
+                                    "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源
+",
+                                );
+                                for (idx, item) in bom.items.iter().enumerate() {
+                                    let src = match &item.weight_source {
+                                        WeightSource::StandardTable { standard } => standard.as_str(),
+                                        WeightSource::GeometricFallback => "3D实体解析重",
+                                    };
+                                    let grp = item.nozzle_group.as_deref().unwrap_or("主体");
+                                    let _ = writeln!(
+                                        csv,
+                                        "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{:.3},{:.3},{:.4},{}",
+                                        idx + 1,
+                                        csv_escape(grp),
+                                        csv_escape(&item.name),
+                                        csv_escape(&item.material),
+                                        csv_escape(&item.spec),
+                                        csv_escape(&item.cutting_size),
+                                        item.quantity,
+                                        item.spare_quantity,
+                                        item.unit_weight_kg,
+                                        item.total_weight_kg,
+                                        csv_escape(&item.process_route),
+                                        item.inner_area_m2,
+                                        item.outer_area_m2,
+                                        item.internal_volume_m3,
+                                        csv_escape(src),
+                                    );
+                                }
+                                let _ = writeln!(
+                                    csv,
+                                    "合计,,,,,,,,,{:.2},,{:.3},{:.3},{:.4},{}",
+                                    bom.total_net_weight_kg,
+                                    bom.total_lining_inner_area_m2,
+                                    bom.total_paint_outer_area_m2,
+                                    bom.total_internal_volume_m3,
+                                    csv_escape(&if bom.total_heat_transfer_area_m2 > 0.0 {
+                                        format!(
+                                            "设备总净重/壳体衬里面积/壳体油漆面积/总容积(另含换热管束面积 {:.2} m2)",
+                                            bom.total_heat_transfer_area_m2
+                                        )
+                                    } else {
+                                        "设备总净重/壳体衬里面积/壳体油漆面积/总容积".to_string()
+                                    }),
+                                );
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
                         });
@@ -1847,6 +1901,14 @@ fn opt_f64_cell(ui: &mut egui::Ui, label: &str, field: &mut Option<f64>, speed: 
         .changed()
     {
         *field = if val > 0.0 { Some(val) } else { None };
+    }
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
     }
 }
 

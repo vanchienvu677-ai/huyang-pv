@@ -251,7 +251,7 @@ mod tests {
         let lines: Vec<&str> = dxf.lines().collect();
         assert!(lines.len() >= 20);
         assert_eq!(lines.len() % 2, 0, "DXF 组码必须严格成对");
-        for pair in lines.chunks_exact(2) {
+        for pair in lines.as_chunks::<2>().0 {
             let code_res = pair[0].trim().parse::<i32>();
             assert!(code_res.is_ok(), "非法组码行: {}", pair[0]);
         }

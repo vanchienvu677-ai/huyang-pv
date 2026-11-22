@@ -1391,6 +1391,21 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             )
                             .clicked()
                             {
+                                // 若此前使用旧版单轴剖切，打开三向弹窗时平滑迁移过去保持状态一致
+                                if tri_cnt == 0 && tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
+                                    let plane = pv_viewport::AxisClipPlane {
+                                        enabled: true,
+                                        ratio: tab.viewport.clip_ratio.clamp(0.02, 0.98),
+                                        invert: false,
+                                    };
+                                    match tab.viewport.clip_axis {
+                                        pv_viewport::ClipAxis::X => tab.viewport.tri_clip.x = plane,
+                                        pv_viewport::ClipAxis::Y => tab.viewport.tri_clip.y = plane,
+                                        pv_viewport::ClipAxis::Z => tab.viewport.tri_clip.z = plane,
+                                        pv_viewport::ClipAxis::Off => {}
+                                    }
+                                    tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                                }
                                 open_tri_clip = true;
                             }
                             if tri_cnt > 0 {

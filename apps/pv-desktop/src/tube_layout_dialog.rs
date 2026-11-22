@@ -6,19 +6,48 @@
 //! - 右栏：选中管坐标卡 + 一键以选中管 Y 坐标反算折流板切口 E1 + 全部换热管 `(X, Y, R)` 滚动坐标表
 
 use crate::PvStudioApp;
+use crate::dialogs::resolve_target_main_id;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Grid, Margin, Pos2, RichText, ScrollArea, Sense,
     Stroke, Vec2, pos2,
 };
 use pv_engine::EngineCommand;
-use pv_kernel::heat_exchanger::{TubeBundleSpec, TubeLayoutResult, solve_tube_layout};
+use pv_kernel::heat_exchanger::{
+    TubeBundleSpec, TubeLayoutResult, baffle_cut_y_mm, baffle_outer_radius_mm, solve_tube_layout,
+};
 use pv_model::{
-    Attachment, AttachmentKind, MainComponentKind, NodeId, PartVisual, TubeBundleKind,
-    TubeLayoutPattern,
+    Attachment, AttachmentKind, NodeId, PartVisual, TubeBundleKind, TubeLayoutPattern,
 };
 use pv_ui_kit::theme;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LayoutCacheKey {
+    bundle_kind: TubeBundleKind,
+    layout_pattern: TubeLayoutPattern,
+    tube_od_bits: u64,
+    pitch_bits: u64,
+    length_bits: u64,
+    outer_limit_dia_bits: u64,
+    pass_partition_lanes: u32,
+    u_bend_min_radius_bits: u64,
+}
+
+impl LayoutCacheKey {
+    fn from_spec(spec: &TubeBundleSpec) -> Self {
+        Self {
+            bundle_kind: spec.bundle_kind,
+            layout_pattern: spec.layout_pattern,
+            tube_od_bits: spec.tube_od_mm.to_bits(),
+            pitch_bits: spec.pitch_mm.to_bits(),
+            length_bits: spec.length_mm.to_bits(),
+            outer_limit_dia_bits: spec.outer_limit_dia_mm.to_bits(),
+            pass_partition_lanes: spec.pass_partition_lanes,
+            u_bend_min_radius_bits: spec.u_bend_min_radius_mm.to_bits(),
+        }
+    }
+}
 
 /// 2D 管排画布交互编辑模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,8 +125,8 @@ pub struct TubeLayoutDialogState {
     pub disabled_indices: BTreeSet<usize>,
     /// 手动转为拉杆的孔位索引集合
     pub tie_rod_indices: BTreeSet<usize>,
-    /// 缓存的布管求解结果（仅当几何规格变化时重新求解，避免每帧重算）
-    cached_layout: Option<(TubeBundleSpec, Arc<TubeLayoutResult>)>,
+    /// 按几何参数签名缓存的基础网格求解结果（避免 60fps 每帧重算）
+    cached_layout: Option<(LayoutCacheKey, Arc<TubeLayoutResult>)>,
 }
 
 impl TubeLayoutDialogState {
@@ -134,7 +163,7 @@ impl TubeLayoutDialogState {
         }
     }
 
-    /// 从已有 `AttachmentKind::TubeBundle` 构造编辑状态
+    /// 从已有 `AttachmentKind::TubeBundle` 构造编辑状态（完整恢复已保存的微调记录）
     #[must_use]
     pub fn from_attachment(att: &Attachment) -> Option<Self> {
         let AttachmentKind::TubeBundle {
@@ -151,11 +180,15 @@ impl TubeLayoutDialogState {
             pass_partition_lanes,
             u_bend_min_radius_mm,
             axial_start_mm,
+            center_exclude_dia_mm,
+            disabled_tube_indices,
+            tie_rod_tube_indices,
         } = &att.kind
         else {
             return None;
         };
 
+        let excl_on = *center_exclude_dia_mm > 0.5;
         Some(Self {
             edit_id: Some(att.id),
             name: att.name.clone(),
@@ -173,14 +206,14 @@ impl TubeLayoutDialogState {
             pass_partition_lanes: *pass_partition_lanes,
             u_bend_min_radius_mm: *u_bend_min_radius_mm,
             axial_start_mm: *axial_start_mm,
-            exclude_center_circle: false,
-            center_exclude_dia_mm: 120.0,
+            exclude_center_circle: excl_on,
+            center_exclude_dia_mm: if excl_on { *center_exclude_dia_mm } else { 120.0 },
             edit_tool: TubeEditTool::Select,
             show_row_counts: true,
             show_baffle_cut_line: true,
             selected_tube_idx: None,
-            disabled_indices: BTreeSet::new(),
-            tie_rod_indices: BTreeSet::new(),
+            disabled_indices: disabled_tube_indices.iter().copied().collect(),
+            tie_rod_indices: tie_rod_tube_indices.iter().copied().collect(),
             cached_layout: None,
         })
     }
@@ -205,22 +238,23 @@ impl TubeLayoutDialogState {
         }
     }
 
+    fn resolve_cached_layout(&mut self) -> Arc<TubeLayoutResult> {
+        let spec = self.to_spec();
+        let key = LayoutCacheKey::from_spec(&spec);
+        if let Some((cached_key, res)) = &self.cached_layout
+            && *cached_key == key
+        {
+            return Arc::clone(res);
+        }
+        let solved = Arc::new(solve_tube_layout(&spec));
+        self.cached_layout = Some((key, Arc::clone(&solved)));
+        solved
+    }
+
     fn clear_manual_edits(&mut self) {
         self.disabled_indices.clear();
         self.tie_rod_indices.clear();
         self.selected_tube_idx = None;
-    }
-
-    fn layout_cached(&mut self) -> Arc<TubeLayoutResult> {
-        let spec = self.to_spec();
-        if let Some((cached_spec, cached_res)) = &self.cached_layout
-            && *cached_spec == spec
-        {
-            return Arc::clone(cached_res);
-        }
-        let solved = Arc::new(solve_tube_layout(&spec));
-        self.cached_layout = Some((spec, Arc::clone(&solved)));
-        solved
     }
 }
 
@@ -234,36 +268,81 @@ pub fn show_tube_layout_window(
     let mut close_clicked = false;
     let mut submit_cmd = None;
 
-    let layout = state.layout_cached();
+    let layout = state.resolve_cached_layout();
     let r_limit = (state.outer_limit_dia_mm * 0.5).max(50.0) as f32;
+    let baffle_r = baffle_outer_radius_mm(state.outer_limit_dia_mm);
     let tube_r = (state.tube_od_mm * 0.5).max(1.0) as f32;
     let center_excl_r = if state.exclude_center_circle {
         (state.center_exclude_dia_mm * 0.5).max(0.0) as f32
     } else {
         0.0
     };
+    let is_center_excl = |x_mm: f32, y_mm: f32| -> bool {
+        center_excl_r > 0.5 && (x_mm * x_mm + y_mm * y_mm).sqrt() < center_excl_r
+    };
 
-    // 统计有效换热管、手动拉杆与按 Y 排分组的每排管数
+    // 统计有效换热管、手动拉杆、精确换热面积与按 Y 排分组的每排管数
     let mut active_tube_count = 0usize;
+    let mut active_u_tube_count = 0usize;
     let mut manual_rod_count = 0usize;
+    let mut active_bend_area_m2 = 0.0_f64;
     let mut row_counts: BTreeMap<i32, usize> = BTreeMap::new();
-    for (idx, tc) in layout.straight_tubes.iter().enumerate() {
-        let in_center_excl = center_excl_r > 0.5
-            && (tc.x_mm * tc.x_mm + tc.y_mm * tc.y_mm).sqrt() < center_excl_r;
-        if in_center_excl || state.disabled_indices.contains(&idx) {
-            continue;
-        }
-        if state.tie_rod_indices.contains(&idx) {
-            manual_rod_count += 1;
-            continue;
-        }
-        active_tube_count += 1;
-        let row_key = (tc.y_mm * 2.0).round() as i32;
-        *row_counts.entry(row_key).or_insert(0) += 1;
-    }
+    let od_m = state.tube_od_mm.max(0.0) / 1000.0;
+    let len_m = state.length_mm.max(0.0) / 1000.0;
 
-    // 折流板切口弦线 Y 坐标（与 pv-kernel make_segmental_baffle 严格一致）
-    let baffle_cut_y_mm = r_limit * (1.0 - 2.0 * (state.baffle_cut_ratio as f32).clamp(0.15, 0.45));
+    match state.bundle_kind {
+        TubeBundleKind::UTube => {
+            for (pair_idx, bend) in layout.u_bends.iter().enumerate() {
+                let idx_a = pair_idx * 2;
+                let idx_b = idx_a + 1;
+                let (Some(ta), Some(tb)) = (
+                    layout.straight_tubes.get(idx_a),
+                    layout.straight_tubes.get(idx_b),
+                ) else {
+                    continue;
+                };
+                if is_center_excl(ta.x_mm, ta.y_mm)
+                    || is_center_excl(tb.x_mm, tb.y_mm)
+                    || state.disabled_indices.contains(&idx_a)
+                    || state.disabled_indices.contains(&idx_b)
+                {
+                    continue;
+                }
+                let rod_a = state.tie_rod_indices.contains(&idx_a);
+                let rod_b = state.tie_rod_indices.contains(&idx_b);
+                if rod_a || rod_b {
+                    manual_rod_count += usize::from(rod_a) + usize::from(rod_b);
+                    continue;
+                }
+                active_u_tube_count += 1;
+                active_tube_count += 2;
+                active_bend_area_m2 += std::f64::consts::PI
+                    * od_m
+                    * (std::f64::consts::PI * f64::from(bend.bend_radius_mm) / 1000.0);
+                *row_counts.entry((ta.y_mm * 2.0).round() as i32).or_insert(0) += 1;
+                *row_counts.entry((tb.y_mm * 2.0).round() as i32).or_insert(0) += 1;
+            }
+        }
+        TubeBundleKind::FixedTubesheet => {
+            for (idx, tc) in layout.straight_tubes.iter().enumerate() {
+                if is_center_excl(tc.x_mm, tc.y_mm) || state.disabled_indices.contains(&idx) {
+                    continue;
+                }
+                if state.tie_rod_indices.contains(&idx) {
+                    manual_rod_count += 1;
+                    continue;
+                }
+                active_tube_count += 1;
+                let row_key = (tc.y_mm * 2.0).round() as i32;
+                *row_counts.entry(row_key).or_insert(0) += 1;
+            }
+        }
+    }
+    let eff_area_m2 =
+        (active_tube_count as f64) * std::f64::consts::PI * od_m * len_m + active_bend_area_m2;
+
+    // 折流板切口弦线 Y 坐标（直接复用 pv-kernel 单一口径，与 3D 折流板 100% 一致）
+    let baffle_cut_y_mm = baffle_cut_y_mm(state.outer_limit_dia_mm, state.baffle_cut_ratio);
     let recommended_shell_len_mm = match state.bundle_kind {
         TubeBundleKind::FixedTubesheet => (state.length_mm - 120.0).max(300.0),
         TubeBundleKind::UTube => state.length_mm + state.outer_limit_dia_mm * 0.5 + 150.0,
@@ -295,11 +374,11 @@ pub fn show_tube_layout_window(
                             ui.label("名称 / 材料:");
                             ui.horizontal(|ui| {
                                 ui.add(
-                                    egui::TextEdit::singleline(&mut state.name).desired_width(98.0),
+                                    egui::TextEdit::singleline(&mut state.name).desired_width(82.0),
                                 );
                                 ui.add(
                                     egui::TextEdit::singleline(&mut state.material)
-                                        .desired_width(52.0),
+                                        .desired_width(60.0),
                                 );
                             });
                             ui.end_row();
@@ -394,31 +473,40 @@ pub fn show_tube_layout_window(
                             ui.end_row();
 
                             ui.label("管程隔板槽:");
-                            egui::ComboBox::from_id_salt("tl_passes")
-                                .width(142.0)
-                                .selected_text(match state.pass_partition_lanes {
-                                    0 => "单管程 (无隔板槽)",
-                                    1 => "双管程 (1道水平槽)",
-                                    _ => "四管程 (十字双槽)",
-                                })
-                                .show_ui(ui, |ui| {
-                                    for (v, lbl) in [
-                                        (0_u32, "单管程 (无隔板槽)"),
-                                        (1_u32, "双管程 (1道水平槽)"),
-                                        (2_u32, "四管程 (十字双槽)"),
-                                    ] {
-                                        if ui
-                                            .selectable_value(
-                                                &mut state.pass_partition_lanes,
-                                                v,
-                                                lbl,
-                                            )
-                                            .clicked()
-                                        {
-                                            geometry_changed = true;
+                            if state.bundle_kind == TubeBundleKind::UTube {
+                                state.pass_partition_lanes = 1;
+                                ui.label(
+                                    RichText::new("双管程 (U形管对称分程)")
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            } else {
+                                egui::ComboBox::from_id_salt("tl_passes")
+                                    .width(142.0)
+                                    .selected_text(match state.pass_partition_lanes {
+                                        0 => "单管程 (无隔板槽)",
+                                        1 => "双管程 (1道水平槽)",
+                                        _ => "四管程 (十字双槽)",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (v, lbl) in [
+                                            (0_u32, "单管程 (无隔板槽)"),
+                                            (1_u32, "双管程 (1道水平槽)"),
+                                            (2_u32, "四管程 (十字双槽)"),
+                                        ] {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut state.pass_partition_lanes,
+                                                    v,
+                                                    lbl,
+                                                )
+                                                .clicked()
+                                            {
+                                                geometry_changed = true;
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                            }
                             ui.end_row();
 
                             ui.label("折流板数 / 切口:");
@@ -495,21 +583,22 @@ pub fn show_tube_layout_window(
                                     .strong()
                                     .color(theme::ACCENT_DARK),
                             );
-                            ui.label(format!(
-                                "有效管数：{active_tube_count} 根（网格 {} 孔）",
-                                layout.straight_leg_count
-                            ));
-                            if manual_rod_count > 0 {
-                                ui.label(format!("画布标记拉杆：{manual_rod_count} 根"));
-                            }
-                            let eff_area = if layout.straight_leg_count > 0 {
-                                layout.heat_transfer_area_m2
-                                    * (active_tube_count as f64 / layout.straight_leg_count as f64)
+                            if state.bundle_kind == TubeBundleKind::UTube {
+                                ui.label(format!(
+                                    "有效 U 管：{active_u_tube_count} 根（{active_tube_count} 腿 / 网格 {} 孔）",
+                                    layout.straight_leg_count
+                                ));
                             } else {
-                                0.0
-                            };
-                            ui.label(format!("有效换热面积：{eff_area:.2} m²"));
-                            ui.label(format!("折流板切口 E1 ≈ ±{baffle_cut_y_mm:.1} mm"));
+                                ui.label(format!(
+                                    "有效管数：{active_tube_count} 根（网格 {} 孔）",
+                                    layout.straight_leg_count
+                                ));
+                            }
+                            if manual_rod_count > 0 {
+                                ui.label(format!("画布指定拉杆：{manual_rod_count} 根（已落盘 3D）"));
+                            }
+                            ui.label(format!("有效换热面积：{eff_area_m2:.2} m²"));
+                            ui.label(format!("折流板切口 E1 = ±{baffle_cut_y_mm:.1} mm"));
                             ui.label(
                                 RichText::new(format!(
                                     "推荐两管板间筒体长：{recommended_shell_len_mm:.0} mm"
@@ -517,20 +606,58 @@ pub fn show_tube_layout_window(
                                 .size(11.0)
                                 .color(theme::ACCENT_DARK),
                             );
-                            let limit_ok = layout.within_outer_limit_circle;
-                            ui.label(
-                                RichText::new(if limit_ok {
-                                    "✓ 全部管孔位于布管限定圆内"
-                                } else {
-                                    "⚠ 存在越界管孔，请增大 DL 或减小管径"
-                                })
-                                .size(11.0)
-                                .color(if limit_ok {
-                                    theme::WORKSHOP_GREEN
-                                } else {
-                                    Color32::from_rgb(206, 42, 42)
-                                }),
-                            );
+
+                            let min_pitch_rec = 1.25 * state.tube_od_mm;
+                            let min_u_r = 2.0 * state.tube_od_mm;
+                            let pitch_overlap = state.pitch_mm <= state.tube_od_mm;
+                            let pitch_tight = !pitch_overlap && state.pitch_mm < min_pitch_rec;
+                            let u_bend_tight = state.bundle_kind == TubeBundleKind::UTube
+                                && state.u_bend_min_radius_mm < min_u_r;
+
+                            if active_tube_count == 0 {
+                                ui.label(
+                                    RichText::new("⚠ 当前参数无有效换热管，请增大 DL 或减小禁布圆")
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(206, 42, 42)),
+                                );
+                            } else if pitch_overlap {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "⚠ 管心距 ≤ 管外径（{:.1} ≤ {:.1} mm），管孔干涉！",
+                                        state.pitch_mm, state.tube_od_mm
+                                    ))
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(206, 42, 42)),
+                                );
+                            } else if !layout.within_outer_limit_circle {
+                                ui.label(
+                                    RichText::new("⚠ 存在越界管孔，请增大 DL 或减小管径")
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(206, 42, 42)),
+                                );
+                            } else if pitch_tight {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "⚠ 管心距 < 1.25 d_o（建议 ≥ {min_pitch_rec:.1} mm）"
+                                    ))
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(198, 128, 18)),
+                                );
+                            } else if u_bend_tight {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "⚠ U 弯半径 < 2 d_o，内核已按 ≥ {min_u_r:.0} mm 保护"
+                                    ))
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(198, 128, 18)),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("✓ 符合 GB/T 151-2014 管心距与限定圆校核")
+                                        .size(11.0)
+                                        .color(theme::WORKSHOP_GREEN),
+                                );
+                            }
                         });
                 });
 
@@ -625,10 +752,10 @@ pub fn show_tube_layout_window(
                         );
                     }
 
-                    // 弓形折流板切口弦线 E1
+                    // 弓形折流板切口弦线 E1（与 pv-kernel 折流板半径 baffle_r = 1.02 * r_limit 严格一致）
                     if state.show_baffle_cut_line {
-                        let y_off = baffle_cut_y_mm.clamp(0.0, r_limit);
-                        let half_chord = (r_limit * r_limit - y_off * y_off).max(0.0).sqrt();
+                        let y_off = baffle_cut_y_mm.clamp(0.0, baffle_r);
+                        let half_chord = (baffle_r * baffle_r - y_off * y_off).max(0.0).sqrt();
                         for sign in [1.0_f32, -1.0_f32] {
                             let p0 = to_screen(-half_chord, sign * y_off);
                             let p1 = to_screen(half_chord, sign * y_off);
@@ -649,27 +776,16 @@ pub fn show_tube_layout_window(
                         );
                     }
 
-                    // 命中测试（先将鼠标坐标反算至世界坐标做 AABB 粗筛与平方距离比较，避免逐管屏幕投影和 sqrt）
+                    // 命中测试
                     let draw_r = (tube_r * scale).max(1.8);
                     let hit_radius = (draw_r + 3.0).max(5.5);
-                    let hit_mm = hit_radius / scale.max(1e-5);
-                    let hit_mm_sq = hit_mm * hit_mm;
                     let hover_idx = resp.hover_pos().and_then(|hp| {
-                        let wx = (hp.x - center.x) / scale.max(1e-5);
-                        let wy = (center.y - hp.y) / scale.max(1e-5);
                         let mut best: Option<(usize, f32)> = None;
                         for (idx, tc) in layout.straight_tubes.iter().enumerate() {
-                            let dx = tc.x_mm - wx;
-                            if dx.abs() > hit_mm {
-                                continue;
-                            }
-                            let dy = tc.y_mm - wy;
-                            if dy.abs() > hit_mm {
-                                continue;
-                            }
-                            let d_sq = dx * dx + dy * dy;
-                            if d_sq <= hit_mm_sq && best.is_none_or(|(_, bd)| d_sq < bd) {
-                                best = Some((idx, d_sq));
+                            let sp = to_screen(tc.x_mm, tc.y_mm);
+                            let d = sp.distance(hp);
+                            if d <= hit_radius && best.is_none_or(|(_, bd)| d < bd) {
+                                best = Some((idx, d));
                             }
                         }
                         best.map(|(i, _)| i)
@@ -678,50 +794,77 @@ pub fn show_tube_layout_window(
                     if resp.clicked()
                         && let Some(idx) = hover_idx
                     {
+                        let clicked_in_excl = layout
+                            .straight_tubes
+                            .get(idx)
+                            .is_some_and(|tc| is_center_excl(tc.x_mm, tc.y_mm));
+                        // U 形管对称双腿成对联动（2*k 与 2*k+1 共享同一 U 形弯管）
+                        let targets: Vec<usize> = if state.bundle_kind == TubeBundleKind::UTube {
+                            let partner = idx ^ 1;
+                            if partner < layout.straight_tubes.len() {
+                                vec![idx, partner]
+                            } else {
+                                vec![idx]
+                            }
+                        } else {
+                            vec![idx]
+                        };
                         match state.edit_tool {
                             TubeEditTool::Select => {
                                 state.selected_tube_idx = Some(idx);
                             }
                             TubeEditTool::DeleteTube => {
-                                if !state.disabled_indices.remove(&idx) {
-                                    state.disabled_indices.insert(idx);
-                                    state.tie_rod_indices.remove(&idx);
+                                if !clicked_in_excl {
+                                    let removing = state.disabled_indices.contains(&idx);
+                                    for t_idx in targets {
+                                        if removing {
+                                            state.disabled_indices.remove(&t_idx);
+                                        } else {
+                                            state.disabled_indices.insert(t_idx);
+                                            state.tie_rod_indices.remove(&t_idx);
+                                        }
+                                    }
                                 }
                                 state.selected_tube_idx = Some(idx);
                             }
                             TubeEditTool::ToggleTieRod => {
-                                if !state.tie_rod_indices.remove(&idx) {
-                                    state.tie_rod_indices.insert(idx);
-                                    state.disabled_indices.remove(&idx);
+                                if !clicked_in_excl {
+                                    let removing = state.tie_rod_indices.contains(&idx);
+                                    for t_idx in targets {
+                                        if removing {
+                                            state.tie_rod_indices.remove(&t_idx);
+                                        } else {
+                                            state.tie_rod_indices.insert(t_idx);
+                                            state.disabled_indices.remove(&t_idx);
+                                        }
+                                    }
                                 }
                                 state.selected_tube_idx = Some(idx);
                             }
                         }
                     }
 
-                    // 绘制所有换热管孔 / 拉杆 / 选中高亮（高密管束自动 LOD 省略极小孔描边以减半 DrawCall）
-                    let center_excl_r_sq = center_excl_r * center_excl_r;
-                    let draw_normal_stroke = draw_r >= 2.4 && layout.straight_tubes.len() <= 2500;
-                    let normal_fill = Color32::from_rgb(206, 222, 238);
-                    let normal_stroke = Stroke::new(0.8, Color32::from_rgb(92, 118, 146));
+                    // 绘制所有换热管孔 / 拉杆 / 选中高亮（超 2000 管降级普通描边保 60fps）
+                    let fast_draw = layout.straight_tubes.len() > 2000;
                     for (idx, tc) in layout.straight_tubes.iter().enumerate() {
                         let sp = to_screen(tc.x_mm, tc.y_mm);
-                        let in_center_excl = center_excl_r > 0.5
-                            && (tc.x_mm * tc.x_mm + tc.y_mm * tc.y_mm) < center_excl_r_sq;
+                        let in_center_excl = is_center_excl(tc.x_mm, tc.y_mm);
                         let is_deleted = in_center_excl || state.disabled_indices.contains(&idx);
                         let is_rod = !is_deleted && state.tie_rod_indices.contains(&idx);
                         let is_sel = state.selected_tube_idx == Some(idx);
                         let is_hov = hover_idx == Some(idx);
 
                         if is_deleted {
-                            painter.circle_stroke(
-                                sp,
-                                draw_r,
-                                Stroke::new(0.7, Color32::from_rgb(208, 214, 222)),
-                            );
+                            if !fast_draw || is_sel || is_hov {
+                                painter.circle_stroke(
+                                    sp,
+                                    draw_r,
+                                    Stroke::new(0.7, Color32::from_rgb(208, 214, 222)),
+                                );
+                            }
                         } else if is_rod {
                             painter.circle_filled(sp, draw_r, Color32::from_rgb(218, 48, 48));
-                            if draw_r >= 2.2 {
+                            if !fast_draw || is_sel || is_hov {
                                 painter.circle_stroke(
                                     sp,
                                     draw_r,
@@ -734,17 +877,22 @@ pub fn show_tube_layout_window(
                             } else if is_hov {
                                 Color32::from_rgb(138, 198, 248)
                             } else {
-                                normal_fill
+                                Color32::from_rgb(206, 222, 238)
                             };
                             painter.circle_filled(sp, draw_r, fill);
-                            if is_sel {
+                            if !fast_draw || is_sel || is_hov {
                                 painter.circle_stroke(
                                     sp,
                                     draw_r,
-                                    Stroke::new(1.4, Color32::from_rgb(186, 98, 12)),
+                                    Stroke::new(
+                                        if is_sel { 1.4 } else { 0.8 },
+                                        if is_sel {
+                                            Color32::from_rgb(186, 98, 12)
+                                        } else {
+                                            Color32::from_rgb(92, 118, 146)
+                                        },
+                                    ),
                                 );
-                            } else if draw_normal_stroke || is_hov {
-                                painter.circle_stroke(sp, draw_r, normal_stroke);
                             }
                         }
                     }
@@ -833,11 +981,11 @@ pub fn show_tube_layout_window(
                                 ui.label(format!("距圆心 R = {:.2} mm", r_mm));
                                 if ui
                                     .small_button("以此管 |Y| 设为折流板切口 E1")
-                                    .on_hover_text("按选中管排坐标自动反算弓形折流板切口率")
+                                    .on_hover_text("按高惠 4.5d 技巧 3 自动反算弓形折流板切口率（对齐 3D 折流板半径）")
                                     .clicked()
                                 {
                                     let ratio = (0.5
-                                        * (1.0 - f64::from(tc.y_mm.abs()) / f64::from(r_limit)))
+                                        * (1.0 - f64::from(tc.y_mm.abs()) / f64::from(baffle_r)))
                                     .clamp(0.15, 0.45);
                                     state.baffle_cut_ratio = ratio;
                                 }
@@ -882,7 +1030,9 @@ pub fn show_tube_layout_window(
                                         layout.straight_tubes.iter().take(400).enumerate()
                                     {
                                         let is_sel = state.selected_tube_idx == Some(idx);
-                                        let tag = if state.disabled_indices.contains(&idx) {
+                                        let tag = if is_center_excl(tc.x_mm, tc.y_mm) {
+                                            "禁布"
+                                        } else if state.disabled_indices.contains(&idx) {
                                             "已删"
                                         } else if state.tie_rod_indices.contains(&idx) {
                                             "拉杆"
@@ -916,18 +1066,28 @@ pub fn show_tube_layout_window(
             });
 
             ui.separator();
+            let target_parent = resolve_target_main_id(app);
+            let can_submit = state.edit_id.is_some() || target_parent.is_some();
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "汇总：{} ({}) | 有效管数 {active_tube_count} 根 | 折流板 {} 块 (切口 {:.0}%)",
-                        state.bundle_kind.label(),
-                        state.layout_pattern.label(),
-                        state.baffle_count,
-                        state.baffle_cut_ratio * 100.0
-                    ))
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                );
+                if !can_submit {
+                    ui.label(
+                        RichText::new("⚠ 当前文档尚无主构件，请先添加筒体/设备主体后再挂载管束")
+                            .size(11.5)
+                            .color(Color32::from_rgb(198, 128, 18)),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(format!(
+                            "汇总：{} ({}) | 有效管数 {active_tube_count} 根 | 折流板 {} 块 (切口 {:.0}%)",
+                            state.bundle_kind.label(),
+                            state.layout_pattern.label(),
+                            state.baffle_count,
+                            state.baffle_cut_ratio * 100.0
+                        ))
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("取消").clicked() {
                         close_clicked = true;
@@ -938,12 +1098,18 @@ pub fn show_tube_layout_window(
                         "生成并挂载三维管束"
                     };
                     if ui
-                        .add(
+                        .add_enabled(
+                            can_submit,
                             egui::Button::new(RichText::new(btn_txt).color(Color32::WHITE))
                                 .fill(theme::ACCENT_BLUE),
                         )
                         .clicked()
                     {
+                        let persisted_rod_count = if manual_rod_count > 0 {
+                            manual_rod_count as u32
+                        } else {
+                            state.tie_rod_count
+                        };
                         let kind = AttachmentKind::TubeBundle {
                             bundle_kind: state.bundle_kind,
                             layout_pattern: state.layout_pattern,
@@ -953,11 +1119,22 @@ pub fn show_tube_layout_window(
                             outer_limit_dia_mm: state.outer_limit_dia_mm,
                             baffle_count: state.baffle_count,
                             baffle_cut_ratio: state.baffle_cut_ratio,
-                            tie_rod_count: state.tie_rod_count,
+                            tie_rod_count: persisted_rod_count,
                             tie_rod_dia_mm: state.tie_rod_dia_mm,
-                            pass_partition_lanes: state.pass_partition_lanes,
+                            pass_partition_lanes: if state.bundle_kind == TubeBundleKind::UTube {
+                                1
+                            } else {
+                                state.pass_partition_lanes
+                            },
                             u_bend_min_radius_mm: state.u_bend_min_radius_mm,
                             axial_start_mm: state.axial_start_mm,
+                            center_exclude_dia_mm: if state.exclude_center_circle {
+                                state.center_exclude_dia_mm
+                            } else {
+                                0.0
+                            },
+                            disabled_tube_indices: state.disabled_indices.iter().copied().collect(),
+                            tie_rod_tube_indices: state.tie_rod_indices.iter().copied().collect(),
                         };
                         if let Some(id) = state.edit_id {
                             submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -966,7 +1143,8 @@ pub fn show_tube_layout_window(
                                 material: state.material.clone(),
                                 kind,
                             });
-                        } else if let Some(pid) = resolve_bundle_parent_id(app) {
+                            close_clicked = true;
+                        } else if let Some(pid) = target_parent {
                             submit_cmd = Some(EngineCommand::AttachToMain {
                                 parent_main_id: pid,
                                 name: state.name.clone(),
@@ -974,31 +1152,12 @@ pub fn show_tube_layout_window(
                                 kind,
                                 visual: PartVisual::rgb(162, 118, 224),
                             });
+                            close_clicked = true;
                         }
-                        close_clicked = true;
                     }
                 });
             });
         });
 
     (keep_open && !close_clicked, submit_cmd)
-}
-
-fn resolve_bundle_parent_id(app: &PvStudioApp) -> Option<NodeId> {
-    app.engine.current().and_then(|t| {
-        t.selected_node
-            .filter(|id| t.doc.find_main(*id).is_some())
-            .or_else(|| {
-                t.doc
-                    .assemblies
-                    .first()
-                    .and_then(|a| {
-                        a.main_chain
-                            .iter()
-                            .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
-                    })
-                    .or_else(|| t.doc.assemblies.first().and_then(|a| a.main_chain.first()))
-                    .map(|m| m.id)
-            })
-    })
 }

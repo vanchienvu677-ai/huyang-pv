@@ -140,9 +140,12 @@ pub struct BomSummary {
     /// 设备内表面积总计（m²，用于衬里/酸洗核算，对齐高惠手册第 14 页）
     #[serde(default)]
     pub total_lining_inner_area_m2: f64,
-    /// 设备外表面积总计（m²，用于油漆/保温核算，对齐高惠手册第 14 页）
+    /// 设备外表面积总计（m²，仅含壳体/封头/外附件油漆保温面积，不含换热管束及塔内件）
     #[serde(default)]
     pub total_paint_outer_area_m2: f64,
+    /// 换热管束理论换热面积总计（m²，与设备外表面油漆面积独立分列）
+    #[serde(default)]
+    pub total_heat_transfer_area_m2: f64,
     /// 设备内容积总计（m³，用于 TSG 21 划类与水压试验核算）
     #[serde(default)]
     pub total_internal_volume_m3: f64,
@@ -573,6 +576,7 @@ impl BomBuilder {
     ) -> Result<BomSummary, FabQuoteError> {
         let mut items = Vec::new();
         let mut warnings = Vec::new();
+        let mut internal_node_ids = std::collections::BTreeSet::new();
         let mut total_tubesheet_holes = 0_u32;
         let mut total_bolts = 0_u32;
 
@@ -715,14 +719,17 @@ impl BomBuilder {
                             ext,
                         )
                     }
-                    MainComponentKind::Gasket { .. } => (
-                        BomCategory::Gasket,
-                        true,
-                        geom_props.weight_kg,
-                        WeightSource::GeometricFallback,
-                        None,
-                        None,
-                    ),
+                    MainComponentKind::Gasket { .. } => {
+                        internal_node_ids.insert(mc.id);
+                        (
+                            BomCategory::Gasket,
+                            true,
+                            geom_props.weight_kg,
+                            WeightSource::GeometricFallback,
+                            None,
+                            None,
+                        )
+                    }
                     MainComponentKind::Tubesheet { hole_count, .. } => {
                         total_tubesheet_holes = total_tubesheet_holes.saturating_add(*hole_count);
                         (
@@ -797,7 +804,7 @@ impl BomBuilder {
                                     material_group: att_cls.group,
                                     spec: att.kind.spec_description(),
                                     cutting_size: format!(
-                                        "Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0} (无焊法兰套管)"
+                                        "DN{dn_mm:.0} 壁厚{wall_thickness_mm:.1} L={projection_mm:.0} (无焊法兰套管)"
                                     ),
                                     quantity: 1,
                                     spare_quantity: 0,
@@ -1108,6 +1115,7 @@ impl BomBuilder {
                             baffle_count,
                             ..
                         } => {
+                            internal_node_ids.insert(att.id);
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -1120,13 +1128,11 @@ impl BomBuilder {
                                 spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,
                                 total_weight_kg: att_props.weight_kg,
-                                weight_source: WeightSource::StandardTable {
-                                    standard: "GB/T 151-2014 《热交换器》 换热管束".to_string(),
-                                },
+                                weight_source: WeightSource::GeometricFallback,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: att_props.inner_area_m2,
                                 internal_volume_m3: att_props.internal_volume_m3,
-                                process_route: "切管→穿管→胀焊→试压".to_string(),
+                                process_route: "切管→穿管→胀焊→试压 (GB/T 151-2014)".to_string(),
                                 nozzle_group: None,
                                 is_standard_purchased: false,
                                 bolt_count: None,
@@ -1302,6 +1308,7 @@ impl BomBuilder {
                             layer_count,
                             ..
                         } => {
+                            internal_node_ids.insert(att.id);
                             let src = if *internal_kind == TowerInternalKind::MeshDemister {
                                 if let Some(rec) = StandardsCatalog::find_demister("SP") {
                                     WeightSource::StandardTable {
@@ -1881,12 +1888,17 @@ impl BomBuilder {
         let mut stainless_surface_area_m2 = 0.0;
         let mut total_lining_inner_area_m2 = 0.0;
         let mut total_paint_outer_area_m2 = 0.0;
+        let mut total_heat_transfer_area_m2 = 0.0;
         let mut total_internal_volume_m3 = 0.0;
 
         for item in &items {
             total_net_weight_kg += item.total_weight_kg;
-            total_lining_inner_area_m2 += item.inner_area_m2;
-            total_paint_outer_area_m2 += item.outer_area_m2;
+            if item.category == BomCategory::TubeBundle {
+                total_heat_transfer_area_m2 += item.outer_area_m2;
+            } else if !internal_node_ids.contains(&item.node_id) {
+                total_lining_inner_area_m2 += item.inner_area_m2;
+                total_paint_outer_area_m2 += item.outer_area_m2;
+            }
             total_internal_volume_m3 += item.internal_volume_m3;
             if item.is_standard_purchased {
                 standard_parts_weight_kg += item.total_weight_kg;
@@ -1925,6 +1937,7 @@ impl BomBuilder {
             stainless_surface_area_m2,
             total_lining_inner_area_m2,
             total_paint_outer_area_m2,
+            total_heat_transfer_area_m2,
             total_internal_volume_m3,
             total_tubesheet_holes,
             total_bolts,
@@ -1971,9 +1984,10 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
         } => {
             let slant = ((0.5 * (d2_mm - d1_mm)).powi(2) + length_mm * length_mm).sqrt();
             let avg_unfold = std::f64::consts::PI * (0.5 * (d1_mm + d2_mm) + thickness_mm);
-            format!("展开{avg_unfold:.0}×斜长{slant:.0}×{thickness_mm:.0}")
+            format!("扇形近似 均展{avg_unfold:.0}×斜长{slant:.0}×{thickness_mm:.0}")
         }
         MainComponentKind::SphericalDishedHead {
+            head_kind,
             inner_diameter_mm,
             thickness_mm,
             ..
@@ -1981,7 +1995,12 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
             let d0 = if unfold_len_mm > 1.0 {
                 unfold_len_mm
             } else {
-                inner_diameter_mm * 1.25
+                let factor = match head_kind {
+                    SphericalHeadKind::Hemispherical => std::f64::consts::SQRT_2,
+                    SphericalHeadKind::Torispherical => 1.22,
+                    SphericalHeadKind::SphericalCap => 1.15,
+                };
+                inner_diameter_mm * factor
             };
             format!("Φ{d0:.0}×{thickness_mm:.0}")
         }
@@ -2001,8 +2020,12 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
             height_mm,
             ..
         } => {
-            let avg_u = std::f64::consts::PI * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
-            format!("{avg_u:.0}×{height_mm:.0}×{thickness_mm:.0}")
+            let slant = ((0.5 * (bottom_diameter_mm - top_diameter_mm)).powi(2)
+                + height_mm * height_mm)
+                .sqrt();
+            let avg_u = std::f64::consts::PI
+                * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
+            format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}")
         }
         MainComponentKind::SphereShell {
             inner_diameter_mm,
@@ -2078,6 +2101,9 @@ mod tests {
             assert!(!bom.items.is_empty());
             assert!(bom.total_lining_inner_area_m2 > 0.0);
             assert!(bom.total_paint_outer_area_m2 > 0.0);
+            assert!(bom.total_heat_transfer_area_m2 > 50.0);
+            // 壳体油漆面积不应被换热管束的数百平米换热面积淹没
+            assert!(bom.total_paint_outer_area_m2 < bom.total_heat_transfer_area_m2);
             assert!(bom.total_internal_volume_m3 > 0.0);
             assert!(bom.items.iter().all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty()));
             assert!(bom.items.iter().any(|it| it.nozzle_group.is_some()));

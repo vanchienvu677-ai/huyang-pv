@@ -1286,6 +1286,15 @@ pub enum AttachmentKind {
         u_bend_min_radius_mm: f64,
         /// 轴向起点偏移（mm）
         axial_start_mm: f64,
+        /// 中心圆禁布直径（mm，0.0 表示不启用中心圆禁布）
+        #[serde(default)]
+        center_exclude_dia_mm: f64,
+        /// 手动删除的换热管孔位索引（对应基础网格顺序，U 形管成对联动）
+        #[serde(default)]
+        disabled_tube_indices: Vec<usize>,
+        /// 手动转为拉杆的孔位索引（非空时 3D 实体直接按指定孔位生成拉杆与定距管）
+        #[serde(default)]
+        tie_rod_tube_indices: Vec<usize>,
     },
     /// 球罐赤道支柱组
     SphereColumns {

@@ -1390,6 +1390,9 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 pass_partition_lanes: 0,
                 u_bend_min_radius_mm: 0.0,
                 axial_start_mm: 0.0,
+                center_exclude_dia_mm: 0.0,
+                disabled_tube_indices: Vec::new(),
+                tie_rod_tube_indices: Vec::new(),
             }
         }
         // 3010: A/C型支腿 (SupportLeg)

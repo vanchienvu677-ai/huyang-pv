@@ -866,7 +866,7 @@ pub fn render_headless_image(
             + part.bundle_pull_offset_mm * state.effective_bundle_pull();
         let verts = &part.mesh.vertices;
 
-        for tri in part.mesh.indices.chunks_exact(3) {
+        for tri in part.mesh.indices.as_chunks::<3>().0 {
             let (Some(v0), Some(v1), Some(v2)) = (
                 verts.get(tri[0] as usize),
                 verts.get(tri[1] as usize),
