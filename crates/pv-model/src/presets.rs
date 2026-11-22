@@ -1,7 +1,7 @@
 //! 内置高保真示例设备模板（1:1 复刻 GHPV V2.1 & GHPV View 经典设备）
 
 use crate::{
-    AssemblyPoint, Attachment, AttachmentKind, InternalBaffleKind, LiftingLugKind, LiningKind,
+    AssemblyPoint, Attachment, AttachmentKind, LiftingLugKind, LiningKind,
     LiningSpec, MainComponent, MainComponentKind, MfgStage, MfgStatus, Orientation, PartVisual,
     ProjectMeta, PvDocument, ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
@@ -2330,7 +2330,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
 pub fn preset_y101_spray_tower() -> PvDocument {
     let mut extra_params = std::collections::BTreeMap::new();
     extra_params.insert("基本风压Po(Pa)".to_string(), "850".to_string());
-    extra_params.insert("抗震设防烈度".to_string(), "7度(0.15g) 二类".to_string());
+    extra_params.insert("抗震设防烈度".to_string(), "7度(0.15g) 第二组".to_string());
     extra_params.insert("保温层厚度(mm)".to_string(), "60".to_string());
     extra_params.insert("试验要求".to_string(), "盛水试漏".to_string());
     extra_params.insert(
@@ -2350,7 +2350,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             company_name: "新疆湖阳工业设备有限公司".to_string(),
             design_code: "NB/T 47003.1-2022 《钢制焊接常压容器》 / NB/T 47041-2014 《塔式容器》"
                 .to_string(),
-            design_life_years: 20,
+            design_life_years: 15,
             equipment_type: "常压塔式容器 (NB/T 47041)".to_string(),
             design_pressure_a_mpa: 0.0,
             design_pressure_b_mpa: 0.0,
@@ -2484,42 +2484,6 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "裙座检查孔1".to_string(),
-                    material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: AttachmentKind::Nozzle {
-                        dn_mm: 500.0,
-                        projection_mm: 1320.0,
-                        wall_thickness_mm: 10.0,
-                        axial_offset_mm: 950.0,
-                        angle_deg: 90.0,
-                        has_repad: false,
-                        pn_mpa: 0.0,
-                        is_manhole: true,
-                    },
-                    visual: PartVisual::rgb(152, 168, 186),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "裙座检查孔2".to_string(),
-                    material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: AttachmentKind::Nozzle {
-                        dn_mm: 500.0,
-                        projection_mm: 1320.0,
-                        wall_thickness_mm: 10.0,
-                        axial_offset_mm: 950.0,
-                        angle_deg: 270.0,
-                        has_repad: false,
-                        pn_mpa: 0.0,
-                        is_manhole: true,
-                    },
-                    visual: PartVisual::rgb(152, 168, 186),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
                     name: "尾部吊耳(件13)".to_string(),
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
@@ -2605,12 +2569,12 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 1400.0,
                         angle_deg: 0.0,
                         has_repad: false,
-                        pn_mpa: 1.6,
+                        pn_mpa: 1.0,
                         is_manhole: false,
                     },
                     visual: PartVisual::rgb(52, 196, 128),
@@ -2628,7 +2592,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         axial_offset_mm: 2500.0,
                         angle_deg: 270.0,
                         has_repad: true,
-                        pn_mpa: 0.25,
+                        pn_mpa: 1.0,
                         is_manhole: false,
                     },
                     visual: PartVisual::rgb(226, 86, 118),
@@ -2641,7 +2605,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 257.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 8.0,
                         axial_offset_mm: 4600.0,
                         angle_deg: 90.0,
@@ -2659,7 +2623,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 257.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 8.0,
                         axial_offset_mm: 7200.0,
                         angle_deg: 270.0,
@@ -2668,23 +2632,6 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         is_manhole: true,
                     },
                     visual: PartVisual::rgb(218, 128, 56),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "LG1(磁翻板液位计)".to_string(),
-                    material: "S30408".to_string(),
-                    density_kg_m3: 7930.0,
-                    kind: AttachmentKind::LevelGauge {
-                        dn_mm: 25.0,
-                        center_distance_mm: 1500.0,
-                        projection_mm: 1520.0,
-                        axial_offset_mm: 400.0,
-                        angle_deg: 45.0,
-                        pn_mpa: 1.6,
-                        is_magnetic: true,
-                    },
-                    visual: PartVisual::rgb(64, 188, 224),
                     mfg: MfgStatus::default(),
                 },
                 Attachment {
@@ -2704,15 +2651,15 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "下段盘梯(EL0~8227)".to_string(),
+                    name: "下段盘梯(EL0~8227,W650)".to_string(),
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Ladder {
                         start_elevation_mm: -2000.0,
                         end_elevation_mm: 6227.0,
-                        // 起始 155° -> 经过 N2(EL4500) 位于 326°~53° 完全避开 N2(270°)，终点 187.4° 精准衔接休息平台
-                        angle_deg: 155.0,
-                        width_mm: 950.0,
+                        // 按 Y-101-02：起始 355° 逆时针扫角 ~331.2°（图纸 330.7°）至 326.2°，经过 N2(EL4500) 位于 176° 完全避开 270°
+                        angle_deg: 355.0,
+                        width_mm: 650.0,
                         is_spiral: true,
                         has_safety_cage: false,
                     },
@@ -2726,10 +2673,10 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Platform {
                         elevation_mm: 6227.0,
-                        start_angle_deg: 175.0,
-                        sweep_angle_deg: 75.0,
-                        width_mm: 1100.0,
-                        guardrail_height_mm: 1230.0,
+                        start_angle_deg: 325.0,
+                        sweep_angle_deg: 46.1,
+                        width_mm: 950.0,
+                        guardrail_height_mm: 1050.0,
                         is_horizontal_vessel: false,
                     },
                     visual: PartVisual::rgb(176, 198, 56),
@@ -2737,15 +2684,15 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "上段盘梯(EL8227~14720)".to_string(),
+                    name: "上段盘梯(EL8227~14720,W650)".to_string(),
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Ladder {
                         start_elevation_mm: 6227.0,
                         end_elevation_mm: 12720.0,
-                        // 起始 240°(休息平台出口) -> 扫角 309.7° -> 终点 189.7° 精准衔接 EL14720 操作平台
-                        angle_deg: 240.0,
-                        width_mm: 950.0,
+                        // 按 Y-101-02/04：从休息平台出口 9° 逆时针扫角 ~261.4°（图纸 261°）至 270.4° 精准衔接 EL14720 平台 270° 入口
+                        angle_deg: 9.0,
+                        width_mm: 650.0,
                         is_spiral: true,
                         has_safety_cage: false,
                     },
@@ -2770,12 +2717,12 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             attachments: vec![
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "N4(喷淋口)".to_string(),
+                    name: "N4(气体入口)".to_string(),
                     material: "20#".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 2600.0,
                         angle_deg: 90.0,
@@ -2788,17 +2735,17 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "N5a(喷淋口)".to_string(),
+                    name: "N5a(手工检测口)".to_string(),
                     material: "20#".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 4600.0,
                         angle_deg: 0.0,
                         has_repad: false,
-                        pn_mpa: 1.6,
+                        pn_mpa: 1.0,
                         is_manhole: false,
                     },
                     visual: PartVisual::rgb(52, 196, 128),
@@ -2806,65 +2753,20 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "N5b(喷淋口)".to_string(),
+                    name: "N5b(手工检测口)".to_string(),
                     material: "20#".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 6200.0,
                         angle_deg: 0.0,
                         has_repad: false,
-                        pn_mpa: 1.6,
+                        pn_mpa: 1.0,
                         is_manhole: false,
                     },
                     visual: PartVisual::rgb(52, 196, 128),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "第一层喷淋分布管(N4)".to_string(),
-                    material: "S30408".to_string(),
-                    density_kg_m3: 7930.0,
-                    kind: AttachmentKind::InternalBaffleOrPipe {
-                        baffle_kind: InternalBaffleKind::DistributorPipe,
-                        axial_offset_mm: 2600.0,
-                        angle_deg: 90.0,
-                        size_mm: 2200.0,
-                        thickness_mm: 6.0,
-                    },
-                    visual: PartVisual::rgb(82, 206, 232),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "第二层喷淋分布管(N5a)".to_string(),
-                    material: "S30408".to_string(),
-                    density_kg_m3: 7930.0,
-                    kind: AttachmentKind::InternalBaffleOrPipe {
-                        baffle_kind: InternalBaffleKind::DistributorPipe,
-                        axial_offset_mm: 4600.0,
-                        angle_deg: 0.0,
-                        size_mm: 2200.0,
-                        thickness_mm: 6.0,
-                    },
-                    visual: PartVisual::rgb(82, 206, 232),
-                    mfg: MfgStatus::default(),
-                },
-                Attachment {
-                    id: doc.alloc_id(),
-                    name: "第三层喷淋分布管(N5b)".to_string(),
-                    material: "S30408".to_string(),
-                    density_kg_m3: 7930.0,
-                    kind: AttachmentKind::InternalBaffleOrPipe {
-                        baffle_kind: InternalBaffleKind::DistributorPipe,
-                        axial_offset_mm: 6200.0,
-                        angle_deg: 0.0,
-                        size_mm: 2200.0,
-                        thickness_mm: 6.0,
-                    },
-                    visual: PartVisual::rgb(82, 206, 232),
                     mfg: MfgStatus::default(),
                 },
                 Attachment {
@@ -2874,10 +2776,10 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Platform {
                         elevation_mm: 3220.0,
-                        // 180°~45° 覆盖上段盘梯出口(189.7°)与 N5a(0°)，将 45°~180° 留空以彻底避让 N4(90°)
-                        start_angle_deg: 180.0,
-                        sweep_angle_deg: 225.0,
-                        width_mm: 1800.0,
+                        // 按 Y-101-04：270° 入口逆时针扫角 234°（R1410~R3410，W=2000mm，面积 ≈19.69m²），LG-1/3 栏杆 H=1230mm
+                        start_angle_deg: 270.0,
+                        sweep_angle_deg: 234.0,
+                        width_mm: 2000.0,
                         guardrail_height_mm: 1230.0,
                         is_horizontal_vessel: false,
                     },
@@ -2917,12 +2819,12 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             attachments: vec![
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "N6(工艺口)".to_string(),
+                    name: "N6(检测口)".to_string(),
                     material: "20#".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Nozzle {
                         dn_mm: 80.0,
-                        projection_mm: 1480.0,
+                        projection_mm: 1462.0,
                         wall_thickness_mm: 7.5,
                         axial_offset_mm: 3200.0,
                         angle_deg: 180.0,
@@ -2935,18 +2837,41 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "丝网除沫器组".to_string(),
-                    material: "S30408".to_string(),
-                    density_kg_m3: 7930.0,
-                    kind: AttachmentKind::TowerInternal {
-                        internal_kind: crate::TowerInternalKind::MeshDemister,
-                        axial_start_mm: 4600.0,
-                        layer_count: 2,
-                        tray_spacing_mm: 800.0,
-                        layer_thickness_mm: 150.0,
-                        diameter_mm: 2480.0,
+                    name: "抗风圈1(件12,160×10)".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::StiffeningRing {
+                        axial_offset_mm: 2000.0,
+                        height_mm: 160.0,
+                        thickness_mm: 10.0,
                     },
-                    visual: PartVisual::rgb(142, 206, 178),
+                    visual: PartVisual::rgb(232, 168, 48),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "抗风圈2(件12,160×10)".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::StiffeningRing {
+                        axial_offset_mm: 4200.0,
+                        height_mm: 160.0,
+                        thickness_mm: 10.0,
+                    },
+                    visual: PartVisual::rgb(232, 168, 48),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "抗风圈3(件12,160×10)".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::StiffeningRing {
+                        axial_offset_mm: 6400.0,
+                        height_mm: 160.0,
+                        thickness_mm: 10.0,
+                    },
+                    visual: PartVisual::rgb(232, 168, 48),
                     mfg: MfgStatus::default(),
                 },
                 Attachment {

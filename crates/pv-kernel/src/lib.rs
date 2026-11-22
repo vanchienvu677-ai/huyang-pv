@@ -1596,13 +1596,15 @@ fn build_attachment(
             let z1 = (*end_elevation_mm as f32).max(z0 + 500.0);
             let height = z1 - z0;
             let r_shell = parent_radius_mm as f32;
-            let r_base = r_shell + 180.0;
+            let r_base = r_shell + 150.0;
             let w = (*width_mm as f32).clamp(350.0, 1000.0);
             let start_ang = (*angle_deg as f32).to_radians();
             let mut local_mesh = CadMesh::default();
             if *is_spiral {
-                let steps = ((height / 215.0).ceil() as usize).clamp(4, 120);
-                let total_arc_rad = (height / (r_base.max(500.0) * 0.84)).min(TAU * 1.5);
+                let steps = ((height / 200.0).ceil() as usize).clamp(4, 120);
+                // 按盘梯中心半径 r_mid 与标准 39.5° 坡度（tan≈0.825）计算扫角，对标 Y-101-02 (330.7° / 261°)
+                let r_mid = (r_base + w * 0.5).max(500.0);
+                let total_arc_rad = (height / (r_mid * 0.825)).min(TAU * 1.5);
                 let step_dz = height / steps as f32;
                 let step_da = total_arc_rad / steps as f32;
                 let r_outer = r_base + w;
@@ -1697,8 +1699,8 @@ fn build_attachment(
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
             let h_m = f64::from(height) / 1000.0;
-            // 校准螺旋盘梯与直梯工程单位重量（对标 Y-101-02 14.72m W=950 重 2095.69 kg -> ~142 kg/m）
-            let width_factor = (*width_mm / 950.0).clamp(0.65, 1.35);
+            // 校准螺旋盘梯与直梯工程单位重量（对标 Y-101-02 14.72m 踏步净宽 650mm 总重 2095.69 kg -> ~142 kg/m）
+            let width_factor = (*width_mm / 650.0).clamp(0.75, 1.45);
             let unit_kg_m = if *is_spiral {
                 142.0 * width_factor
             } else if *has_safety_cage {
@@ -4417,8 +4419,8 @@ mod tests {
         let doc = pv_model::presets::preset_y101_spray_tower();
         let scene = evaluate_document(&doc);
         assert!(scene.parts.len() >= 25);
-        // 验证总高 30m 塔器标杆模型重量在合理工程区间（对标图纸净重 22801.61 kg）
-        assert!(scene.summary.dry_weight_kg > 18_000.0 && scene.summary.dry_weight_kg < 28_000.0);
+        // 验证总高 30m 塔器标杆模型重量在合理工程区间（本体 22801.61 + 盘梯 2095.69 + 平台 1817.86 ≈ 26715 kg）
+        assert!(scene.summary.dry_weight_kg > 20_000.0 && scene.summary.dry_weight_kg < 32_000.0);
         // 验证大口径烟气进口 N2 (DN1800, 270° 沿 -Y, 外伸 1680mm) 采用马鞍口相贯线后不会穿透到塔内中心轴
         let n2 = scene.parts.iter().find(|p| p.name.starts_with("N2"));
         assert!(n2.is_some());
