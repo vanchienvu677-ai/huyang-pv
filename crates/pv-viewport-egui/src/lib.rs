@@ -65,7 +65,7 @@ pub fn show_cad_viewport(
         Vec2::splat(20.0),
     );
     let view_dock_rect = if work_mode == WorkMode::Workshop {
-        let w = 486.0_f32.min((rect.width() - 24.0).max(200.0));
+        let w = 548.0_f32.min((rect.width() - 24.0).max(200.0));
         Some(Rect::from_center_size(
             pos2(rect.center().x, rect.bottom() - 26.0),
             Vec2::new(w, 30.0),
@@ -195,6 +195,16 @@ pub fn show_cad_viewport(
     // 3.5 绘制 3D 空间贯穿三轴基准线与起始原点标记（对齐高惠手册第 8 页 & V2.1 截图）
     if vp_state.show_world_axes {
         draw_world_axes_overlay(&painter, &scene, vp_state, vp_origin, vp_size, rect);
+    }
+
+    // 3.6 绘制三向剖切半透明参考平面与毫米坐标读数（启用剖切时自动可视化）
+    if vp_state.show_clip_planes {
+        draw_clip_planes_overlay(&painter, &scene, vp_state, vp_origin, vp_size, rect);
+    }
+
+    // 3.7 绘制整机外形包络三维工程尺寸标尺（L × W × H，单位 mm）
+    if vp_state.show_overall_dims {
+        draw_overall_dims_overlay(&painter, &scene, vp_state, vp_origin, vp_size, rect);
     }
 
     // 4. 绘制 3D 管口位号浮标（默认高惠 V2.1 无框黑字描边，可选胶囊标牌）
@@ -460,6 +470,9 @@ pub fn show_cad_viewport(
             vp_state.measure_mode = !vp_state.measure_mode;
             vp_state.pending_measure_start = None;
         }
+        if dock_ui.selectable_label(vp_state.show_overall_dims, "外形尺寸").clicked() {
+            vp_state.show_overall_dims = !vp_state.show_overall_dims;
+        }
         if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口黄牌").clicked() {
             if vp_state.show_nozzle_labels && vp_state.nozzle_label_pill {
                 vp_state.show_nozzle_labels = false;
@@ -518,6 +531,179 @@ fn draw_world_axes_overlay(
         let op = pos2(ox, oy);
         painter.circle_filled(op, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 235));
         painter.circle_stroke(op, 4.0, Stroke::new(1.5, theme::ACCENT_DARK));
+    }
+}
+
+/// 绘制当前已启用的 X/Y/Z 剖切半透明参考平面与剖切位置毫米读数
+fn draw_clip_planes_overlay(
+    painter: &egui::Painter,
+    scene: &EvaluatedScene,
+    vp_state: &ViewportState,
+    vp_origin: [f32; 2],
+    vp_size: [f32; 2],
+    clip_rect: Rect,
+) {
+    let aabb = &scene.total_aabb;
+    if !aabb.is_valid() {
+        return;
+    }
+    let planes = vp_state.active_clip_planes(aabb);
+    if planes.iter().all(Option::is_none) {
+        return;
+    }
+    let pad = (aabb.diagonal() * 0.05).max(80.0);
+    let min = Vec3::from(aabb.min) - Vec3::splat(pad);
+    let max = Vec3::from(aabb.max) + Vec3::splat(pad);
+
+    let styles = [
+        ("X", Color32::from_rgb(218, 52, 52), Color32::from_rgba_unmultiplied(218, 52, 52, 28)),
+        ("Y", Color32::from_rgb(32, 162, 68), Color32::from_rgba_unmultiplied(32, 162, 68, 28)),
+        ("Z", Color32::from_rgb(32, 114, 218), Color32::from_rgba_unmultiplied(32, 114, 218, 28)),
+    ];
+
+    for (axis, plane) in planes.iter().enumerate() {
+        let Some((cut_val, invert)) = *plane else {
+            continue;
+        };
+        let (axis_lbl, border_col, fill_col) = styles[axis];
+        let corners: [Vec3; 4] = match axis {
+            0 => [
+                Vec3::new(cut_val, min.y, min.z),
+                Vec3::new(cut_val, max.y, min.z),
+                Vec3::new(cut_val, max.y, max.z),
+                Vec3::new(cut_val, min.y, max.z),
+            ],
+            1 => [
+                Vec3::new(min.x, cut_val, min.z),
+                Vec3::new(max.x, cut_val, min.z),
+                Vec3::new(max.x, cut_val, max.z),
+                Vec3::new(min.x, cut_val, max.z),
+            ],
+            _ => [
+                Vec3::new(min.x, min.y, cut_val),
+                Vec3::new(max.x, min.y, cut_val),
+                Vec3::new(max.x, max.y, cut_val),
+                Vec3::new(min.x, max.y, cut_val),
+            ],
+        };
+
+        // 若四角均可投影，填充半透明剖切面色块
+        let mut proj_pts = Vec::with_capacity(4);
+        for c in corners {
+            if let Some([sx, sy]) = vp_state.camera.project_to_screen(c, vp_origin, vp_size) {
+                proj_pts.push(pos2(sx, sy));
+            }
+        }
+        if proj_pts.len() == 4 {
+            painter.add(egui::Shape::convex_polygon(proj_pts, fill_col, Stroke::NONE));
+        }
+
+        // 四条边框使用近平面裁剪投影，防止相机穿过剖切面时飞线
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            if let Some((p0, p1)) = project_clipped_segment_3d(a, b, &vp_state.camera, vp_origin, vp_size) {
+                painter.line_segment([p0, p1], Stroke::new(1.5, border_col));
+            }
+        }
+
+        // 在剖切面顶边中点标注剖切轴向与毫米位置
+        let label_world = (corners[2] + corners[3]) * 0.5;
+        if let Some([lx, ly]) = vp_state.camera.project_to_screen(label_world, vp_origin, vp_size)
+            && clip_rect.contains(pos2(lx, ly))
+        {
+            let dir_txt = if invert { "反向" } else { "正向" };
+            let txt = format!("{axis_lbl} 剖切: {cut_val:.0} mm ({dir_txt})");
+            let galley = painter.layout_no_wrap(txt, FontId::proportional(10.5), border_col);
+            let tag_r = Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
+            painter.rect(
+                tag_r,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 232),
+                Stroke::new(1.0, border_col),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pos2(tag_r.left() + 5.0, tag_r.top() + 2.0), galley, Color32::BLACK);
+        }
+    }
+}
+
+/// 在 3D 视口叠加绘制整机包络外形三维工程尺寸标尺（L / W / H，单位 mm）
+fn draw_overall_dims_overlay(
+    painter: &egui::Painter,
+    scene: &EvaluatedScene,
+    vp_state: &ViewportState,
+    vp_origin: [f32; 2],
+    vp_size: [f32; 2],
+    clip_rect: Rect,
+) {
+    let aabb = &scene.total_aabb;
+    if !aabb.is_valid() {
+        return;
+    }
+    let min = Vec3::from(aabb.min);
+    let max = Vec3::from(aabb.max);
+    let size = max - min;
+    let off = (aabb.diagonal() * 0.08).clamp(120.0, 900.0);
+
+    let dims = [
+        (
+            format!("X 总长 {:.0} mm", size.x),
+            Vec3::new(min.x, min.y, min.z),
+            Vec3::new(max.x, min.y, min.z),
+            Vec3::new(min.x, min.y - off, min.z),
+            Vec3::new(max.x, min.y - off, min.z),
+            Color32::from_rgb(24, 96, 178),
+        ),
+        (
+            format!("Y 总宽 {:.0} mm", size.y),
+            Vec3::new(max.x, min.y, min.z),
+            Vec3::new(max.x, max.y, min.z),
+            Vec3::new(max.x + off, min.y, min.z),
+            Vec3::new(max.x + off, max.y, min.z),
+            Color32::from_rgb(22, 134, 68),
+        ),
+        (
+            format!("Z 总高 {:.0} mm", size.z),
+            Vec3::new(min.x, min.y, min.z),
+            Vec3::new(min.x, min.y, max.z),
+            Vec3::new(min.x - off, min.y, min.z),
+            Vec3::new(min.x - off, min.y, max.z),
+            Color32::from_rgb(168, 76, 18),
+        ),
+    ];
+
+    let ext_col = Color32::from_rgba_unmultiplied(64, 82, 106, 150);
+    for (label, a_base, b_base, a_dim, b_dim, col) in dims {
+        // 两侧引出线
+        if let Some((p0, p1)) = project_clipped_segment_3d(a_base, a_dim, &vp_state.camera, vp_origin, vp_size) {
+            painter.line_segment([p0, p1], Stroke::new(1.0, ext_col));
+        }
+        if let Some((p0, p1)) = project_clipped_segment_3d(b_base, b_dim, &vp_state.camera, vp_origin, vp_size) {
+            painter.line_segment([p0, p1], Stroke::new(1.0, ext_col));
+        }
+        // 尺寸主线与端点圆点
+        if let Some((p0, p1)) = project_clipped_segment_3d(a_dim, b_dim, &vp_state.camera, vp_origin, vp_size) {
+            painter.line_segment([p0, p1], Stroke::new(1.6, col));
+            painter.circle_filled(p0, 3.0, col);
+            painter.circle_filled(p1, 3.0, col);
+        }
+        // 中点尺寸读数胶囊
+        let mid_world = (a_dim + b_dim) * 0.5;
+        if let Some([mx, my]) = vp_state.camera.project_to_screen(mid_world, vp_origin, vp_size)
+            && clip_rect.contains(pos2(mx, my))
+        {
+            let galley = painter.layout_no_wrap(label, FontId::proportional(10.5), col);
+            let r = Rect::from_center_size(pos2(mx, my), galley.size() + Vec2::new(10.0, 4.0));
+            painter.rect(
+                r,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 238),
+                Stroke::new(1.0, col),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pos2(r.left() + 5.0, r.top() + 2.0), galley, Color32::BLACK);
+        }
     }
 }
 

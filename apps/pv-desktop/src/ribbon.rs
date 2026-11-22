@@ -1322,6 +1322,16 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                             {
                                 tab.viewport.show_cg_marker = !tab.viewport.show_cg_marker;
                             }
+                            if ui
+                                .selectable_label(
+                                    tab.viewport.show_overall_dims,
+                                    RichText::new("外形尺寸").size(11.5),
+                                )
+                                .on_hover_text("显示/隐藏整机包络外形三维工程尺寸标尺 (X/Y/Z mm)")
+                                .clicked()
+                            {
+                                tab.viewport.show_overall_dims = !tab.viewport.show_overall_dims;
+                            }
                             if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
                                 .clicked()
                             {

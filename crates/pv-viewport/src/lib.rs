@@ -407,6 +407,10 @@ pub struct ViewportState {
     pub show_nozzle_labels: bool,
     /// 是否显示整机重心坐标球
     pub show_cg_marker: bool,
+    /// 是否显示整机包络外形三维尺寸标尺（L × W × H，单位 mm）
+    pub show_overall_dims: bool,
+    /// 是否在启用剖切时叠加显示半透明剖切参考平面与位置读数
+    pub show_clip_planes: bool,
     /// 是否显示左下角固定三轴坐标指示器
     pub show_origin_axis: bool,
     /// 是否显示 3D 空间贯穿三轴基准线与起始原点标记（对齐高惠手册第 8 页）
@@ -437,6 +441,8 @@ impl Default for ViewportState {
             liquid_level: 0.0,
             show_nozzle_labels: true,
             show_cg_marker: false,
+            show_overall_dims: false,
+            show_clip_planes: true,
             show_origin_axis: true,
             show_world_axes: true,
             nozzle_label_pill: false,
