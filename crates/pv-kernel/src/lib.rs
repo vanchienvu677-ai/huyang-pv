@@ -224,7 +224,20 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
 
             let seg_center_axial = (seg_cursor_mm + advance * 0.5) as f32;
             let explode_scale = (seg_center_axial - half_len) * 0.35;
-            let explode_offset_mm = axis_dir * explode_scale;
+            // 卧式釜式扩径壳体/管束外筒在爆炸视图中轻微上浮，露出内部彩色管束（对标高惠 PV 3E128 爆炸效果）
+            let has_bundle = mc
+                .attachments
+                .iter()
+                .any(|a| matches!(a.kind, AttachmentKind::TubeBundle { .. }));
+            let shell_lift = if is_shell
+                && ap.orientation == Orientation::Horizontal
+                && (has_bundle || mc.kind.end_diameter_mm() >= 1400.0)
+            {
+                Vec3::Z * 260.0
+            } else {
+                Vec3::ZERO
+            };
+            let explode_offset_mm = axis_dir * explode_scale + shell_lift;
 
             dry_weight += props.weight_kg;
             total_vol += props.internal_volume_m3;
@@ -252,6 +265,65 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 props,
                 nozzle_label: None,
             });
+
+            // 高惠 PV 风格：设备法兰螺栓圈独立成套分色并沿径向炸开成环
+            if let MainComponentKind::EquipmentFlange {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                height_mm,
+                bolt_count,
+                ..
+            } = &mc.kind
+            {
+                let ri = (*inner_diameter_mm * 0.5) as f32;
+                let ro = (*outer_diameter_mm * 0.5) as f32;
+                let h = *height_mm as f32;
+                let bcd_r = (ri + ro) * 0.5 + (ro - ri) * 0.12;
+                let n_bolts = (*bolt_count).clamp(8, 48);
+                let bolt_r = ((ro - ri) * 0.13).clamp(7.0, 20.0);
+                let bolt_unit = make_solid_cylinder(bolt_r, h * 1.15, 6);
+                let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
+                let bolt_palette: [(u8, u8, u8); 4] = [
+                    (228, 198, 56),
+                    (214, 92, 186),
+                    (68, 196, 214),
+                    (98, 206, 128),
+                ];
+                for bi in 0..n_bolts {
+                    let ang = (bi as f32 / n_bolts as f32) * TAU;
+                    let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
+                    let bx = bcd_r * local_dir.x;
+                    let by = bcd_r * local_dir.y;
+                    let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, -h * 0.25));
+                    let mut bolt_world = CadMesh::default();
+                    bolt_world.append_transformed(&bolt_unit, bolt_xform);
+                    let bolt_aabb = bolt_world.compute_aabb();
+                    scene.summary.triangle_count += bolt_world.indices.len() / 3;
+                    let world_radial = local_to_world.transform_vector3(local_dir).normalize_or_zero();
+                    let (br, bg, bb) = bolt_palette[(bi as usize) % bolt_palette.len()];
+                    scene.parts.push(RenderPart {
+                        node_id: mc.id,
+                        name: format!("{}-螺栓{}", mc.name, bi + 1),
+                        type_label: "法兰紧固件".to_string(),
+                        spec: format!("M{:.0}×{n_bolts}", bolt_r * 2.0),
+                        is_shell: false,
+                        visual: pv_model::PartVisual {
+                            r: br,
+                            g: bg,
+                            b: bb,
+                            alpha: 255,
+                            visible: mc.visual.visible,
+                        },
+                        mfg_stage: mc.mfg.stage,
+                        explode_offset_mm: explode_offset_mm + world_radial * radial_explode,
+                        bundle_pull_offset_mm: Vec3::ZERO,
+                        mesh: bolt_world,
+                        aabb: bolt_aabb,
+                        props: PhysicalProps::default(),
+                        nozzle_label: None,
+                    });
+                }
+            }
 
             // 构建寄生在此主构件上的全部附属件
             let parent_radius_mm = mc.kind.end_diameter_mm() * 0.5;
@@ -483,19 +555,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 false,
             );
             mesh.append_transformed(&neck, Mat4::IDENTITY);
-
-            // 在螺栓节圆上添加真实螺栓头细节（高惠 V2.1 截图辨识度拉满）
-            let bcd_r = (ri + ro) * 0.5 + (ro - ri) * 0.12;
-            let n_bolts = (*bolt_count).clamp(8, 64);
-            let bolt_r = ((ro - ri) * 0.14).clamp(8.0, 22.0);
-            let bolt_unit = make_solid_cylinder(bolt_r, h * 0.85, 8);
-            for i in 0..n_bolts {
-                let ang = (i as f32 / n_bolts as f32) * TAU;
-                let bx = bcd_r * ang.cos();
-                let by = bcd_r * ang.sin();
-                let xform = Mat4::from_translation(Vec3::new(bx, by, -h * 0.15));
-                mesh.append_transformed(&bolt_unit, xform);
-            }
+            let _ = bolt_count;
 
             let solid_vol = PI
                 * (((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
@@ -909,16 +969,16 @@ fn build_attachment(
 
             // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（修复大口径 d/Di>0.5 穿入筒体内腔缺陷）
             let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
-            let mut local_mesh = if is_radial_cyl_shell {
+            let pipe_local = if is_radial_cyl_shell {
                 make_saddle_cut_nozzle_pipe(r_in, r_out, shell_r_in, proj, segs, true)
             } else {
                 make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj, segs, true)
             };
-            // 仅当公称压力 > 0 时生成管法兰盘 + 螺栓圈（PN=0 为无焊法兰检查孔/排气孔套管）
+            // 仅当公称压力 > 0 时生成独立管法兰盘 + 螺栓圈（高惠 PV 风格：法兰独立分色并沿接管轴进一步外炸）
             let flg_ro = r_out + (r_out * 0.42).clamp(38.0, 120.0);
             let flg_thk = (r_out * 0.22).clamp(22.0, 46.0);
-            if has_flange {
-                let flange_disc = make_hollow_frustum(
+            let flange_local = if has_flange {
+                let mut flg = make_hollow_frustum(
                     r_in,
                     flg_ro,
                     r_in,
@@ -928,7 +988,6 @@ fn build_attachment(
                     segs.max(32),
                     true,
                 );
-                local_mesh.append_transformed(&flange_disc, Mat4::IDENTITY);
                 let n_bolts = if *dn_mm >= 1200.0 {
                     36
                 } else if *dn_mm >= 800.0 {
@@ -947,16 +1006,19 @@ fn build_attachment(
                 let bcd = (r_out + flg_ro) * 0.52;
                 for i in 0..n_bolts {
                     let a = (i as f32 / n_bolts as f32) * TAU;
-                    let xform = Mat4::from_translation(Vec3::new(
+                    let bxform = Mat4::from_translation(Vec3::new(
                         bcd * a.cos(),
                         bcd * a.sin(),
                         proj - flg_thk * 1.2,
                     ));
-                    local_mesh.append_transformed(&bolt_mesh, xform);
+                    flg.append_transformed(&bolt_mesh, bxform);
                 }
-            }
-            // 可选补强圈：径向接管生成贴合母壳外圆柱曲率的马鞍曲面补强圈
-            if *has_repad {
+                Some(flg)
+            } else {
+                None
+            };
+            // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
+            let repad_local = if *has_repad {
                 let repad_ro = (r_out * 1.48).min(shell_r_out * 0.96).max(r_out + 45.0);
                 let repad = if is_radial_cyl_shell {
                     make_saddle_cut_repad(r_out, repad_ro, shell_r_out, shell_thk.clamp(8.0, 20.0), segs)
@@ -972,8 +1034,10 @@ fn build_attachment(
                         true,
                     )
                 };
-                local_mesh.append_transformed(&repad, Mat4::IDENTITY);
-            }
+                Some(repad)
+            } else {
+                None
+            };
 
             let local_xform = if is_axial_head_nozzle {
                 if (*angle_deg - 180.0).abs() < 1.0 {
@@ -1004,16 +1068,11 @@ fn build_attachment(
 
             let xform = parent_to_world * local_xform;
             let mut world_mesh = CadMesh::default();
-            world_mesh.append_transformed(&local_mesh, xform);
-            let aabb = world_mesh.compute_aabb();
-            scene.total_aabb.union(&aabb);
-
+            world_mesh.append_transformed(&pipe_local, xform);
+            let mut aabb = world_mesh.compute_aabb();
+            let radial_unit = xform.transform_vector3(Vec3::Z).normalize_or_zero();
             let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 85.0));
-            let explode_dir = xform
-                .transform_vector3(Vec3::Z)
-                .normalize_or_zero()
-                * 320.0
-                + parent_explode;
+            let explode_pipe = parent_explode + radial_unit * 260.0;
 
             let saddle_extra = if is_radial_cyl_shell {
                 let r_clamped = (*dn_mm * 0.5).min(parent_radius_mm * 0.95);
@@ -1052,6 +1111,65 @@ fn build_attachment(
             scene.props_by_id.insert(att.id, props);
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
 
+            if let Some(flg) = flange_local {
+                let mut flg_world = CadMesh::default();
+                flg_world.append_transformed(&flg, xform);
+                let flg_aabb = flg_world.compute_aabb();
+                aabb.union(&flg_aabb);
+                scene.summary.triangle_count += flg_world.indices.len() / 3;
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    name: format!("{}-管法兰", att.name),
+                    type_label: "接管法兰".to_string(),
+                    spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
+                    is_shell: false,
+                    visual: pv_model::PartVisual {
+                        r: 78,
+                        g: 188,
+                        b: 118,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible,
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 430.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: flg_world,
+                    aabb: flg_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
+            if let Some(repad) = repad_local {
+                let mut repad_world = CadMesh::default();
+                repad_world.append_transformed(&repad, xform);
+                let repad_aabb = repad_world.compute_aabb();
+                aabb.union(&repad_aabb);
+                scene.summary.triangle_count += repad_world.indices.len() / 3;
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    name: format!("{}-补强圈", att.name),
+                    type_label: "补强圈".to_string(),
+                    spec: format!("JB/T 4736 DN{dn_mm:.0}"),
+                    is_shell: false,
+                    visual: pv_model::PartVisual {
+                        r: 72,
+                        g: 168,
+                        b: 232,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible,
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 135.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: repad_world,
+                    aabb: repad_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
+            scene.total_aabb.union(&aabb);
             scene.parts.push(RenderPart {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1060,7 +1178,7 @@ fn build_attachment(
                 is_shell: false,
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,
-                explode_offset_mm: explode_dir,
+                explode_offset_mm: explode_pipe,
                 bundle_pull_offset_mm: Vec3::ZERO,
                 mesh: world_mesh,
                 aabb,
@@ -1072,47 +1190,79 @@ fn build_attachment(
             axial_offset_mm,
             center_height_mm,
             width_mm,
+            wrap_angle_deg,
             ..
         } => {
             let r = parent_radius_mm as f32;
             let h = (*center_height_mm as f32).max(r + 120.0);
             let w = *width_mm as f32;
             let span_y = r * 1.72;
-            // 在父局部坐标系中：-X 为正下方（卧式时对应世界 -Z 地面），Y 为横向宽度，Z 为轴向
-            let mut local_mesh = CadMesh::default();
-            // 底板
-            let base_plate = make_box(28.0, span_y, w * 1.25);
-            local_mesh.append_transformed(
-                &base_plate,
-                Mat4::from_translation(Vec3::new(-h + 14.0, 0.0, *axial_offset_mm as f32)),
-            );
-            // 腹板主体（高度从底板到筒体下方切入）
             let web_h = h - r * 0.52;
+            let z_ax = *axial_offset_mm as f32;
+            let wrap_rad = (*wrap_angle_deg as f32).clamp(90.0, 150.0).to_radians();
+
+            // 高惠 PV 风格：鞍座按「弧形包角垫板 / 腹板 / 4筋板 / 底板」四子件独立分色并分级向下爆炸
+            // 1. 弧形包角垫板（紫色，贴合筒体下弧面）
+            let mut pad_local = CadMesh::default();
+            let pad_segs = 12_usize;
+            let pad_r = r + 10.0;
+            let seg_arc = (wrap_rad * pad_r / pad_segs as f32) * 1.06;
+            let pad_seg_box = make_box(16.0, seg_arc, w * 1.15);
+            for si in 0..pad_segs {
+                let frac = (si as f32 + 0.5) / pad_segs as f32 - 0.5;
+                let theta = frac * wrap_rad;
+                let seg_xf = Mat4::from_rotation_z(theta)
+                    * Mat4::from_translation(Vec3::new(-pad_r, 0.0, z_ax));
+                pad_local.append_transformed(&pad_seg_box, seg_xf);
+            }
+
+            // 2. 腹板主体（暖橙色）
+            let mut web_local = CadMesh::default();
             let web = make_box(web_h, span_y * 0.92, 22.0);
-            local_mesh.append_transformed(
+            web_local.append_transformed(
                 &web,
-                Mat4::from_translation(Vec3::new(
-                    -h + 28.0 + web_h * 0.5,
-                    0.0,
-                    *axial_offset_mm as f32,
-                )),
+                Mat4::from_translation(Vec3::new(-h + 28.0 + web_h * 0.5, 0.0, z_ax)),
             );
-            // 左右筋板（高惠截图经典 4 筋板鞍座）
+
+            // 3. 左右 4 道筋板（青绿色）
+            let mut ribs_local = CadMesh::default();
             for side in [-1.0_f32, -0.35, 0.35, 1.0] {
                 let rib = make_box(web_h * 0.92, 18.0, w * 1.05);
-                local_mesh.append_transformed(
+                ribs_local.append_transformed(
                     &rib,
                     Mat4::from_translation(Vec3::new(
                         -h + 28.0 + web_h * 0.46,
                         side * span_y * 0.42,
-                        *axial_offset_mm as f32,
+                        z_ax,
                     )),
                 );
             }
 
-            let mut world_mesh = CadMesh::default();
-            world_mesh.append_transformed(&local_mesh, parent_to_world);
-            let aabb = world_mesh.compute_aabb();
+            // 4. 底板（亮草绿色）
+            let mut base_local = CadMesh::default();
+            let base_plate = make_box(28.0, span_y, w * 1.25);
+            base_local.append_transformed(
+                &base_plate,
+                Mat4::from_translation(Vec3::new(-h + 14.0, 0.0, z_ax)),
+            );
+
+            let mut pad_world = CadMesh::default();
+            pad_world.append_transformed(&pad_local, parent_to_world);
+            let mut web_world = CadMesh::default();
+            web_world.append_transformed(&web_local, parent_to_world);
+            let mut ribs_world = CadMesh::default();
+            ribs_world.append_transformed(&ribs_local, parent_to_world);
+            let mut base_world = CadMesh::default();
+            base_world.append_transformed(&base_local, parent_to_world);
+
+            let pad_aabb = pad_world.compute_aabb();
+            let web_aabb = web_world.compute_aabb();
+            let ribs_aabb = ribs_world.compute_aabb();
+            let base_aabb = base_world.compute_aabb();
+            let mut aabb = pad_aabb;
+            aabb.union(&web_aabb);
+            aabb.union(&ribs_aabb);
+            aabb.union(&base_aabb);
             scene.total_aabb.union(&aabb);
 
             let solid_vol =
@@ -1136,7 +1286,11 @@ fn build_attachment(
                 weighted_cg[i] += props.cg_world_mm[i] * weight;
             }
             scene.props_by_id.insert(att.id, props);
-            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.summary.triangle_count += (pad_world.indices.len()
+                + web_world.indices.len()
+                + ribs_world.indices.len()
+                + base_world.indices.len())
+                / 3;
 
             let down = parent_to_world.transform_vector3(-Vec3::X).normalize_or_zero();
             scene.parts.push(RenderPart {
@@ -1145,13 +1299,82 @@ fn build_attachment(
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: att.visual,
+                visual: pv_model::PartVisual {
+                    r: 132,
+                    g: 74,
+                    b: 152,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible,
+                },
                 mfg_stage: att.mfg.stage,
-                explode_offset_mm: parent_explode + down * 340.0,
+                explode_offset_mm: parent_explode + down * 170.0,
                 bundle_pull_offset_mm: Vec3::ZERO,
-                mesh: world_mesh,
-                aabb,
+                mesh: pad_world,
+                aabb: pad_aabb,
                 props,
+                nozzle_label: None,
+            });
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: format!("{}-腹板", att.name),
+                type_label: "鞍座腹板".to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: pv_model::PartVisual {
+                    r: 228,
+                    g: 146,
+                    b: 68,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible,
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + down * 330.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: web_world,
+                aabb: web_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: format!("{}-筋板", att.name),
+                type_label: "鞍座筋板".to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: pv_model::PartVisual {
+                    r: 86,
+                    g: 192,
+                    b: 148,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible,
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + down * 390.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: ribs_world,
+                aabb: ribs_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                name: format!("{}-底板", att.name),
+                type_label: "鞍座底板".to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: pv_model::PartVisual {
+                    r: 176,
+                    g: 212,
+                    b: 78,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible,
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + down * 510.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: base_world,
+                aabb: base_aabb,
+                props: PhysicalProps::default(),
                 nozzle_label: None,
             });
         }
