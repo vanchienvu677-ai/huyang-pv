@@ -1023,15 +1023,17 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.add(egui::DragValue::new(length_mm).range(100.0..=6000.0).speed(10.0));
                             ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 155.0), egui::Sense::hover());
-                        diagrams::draw_generic_part_diagram(
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 165.0), egui::Sense::hover());
+                        diagrams::draw_cone_diagram(
                             ui.painter(),
                             rect,
-                            "锥壳变径段",
-                            &[format!("D1={d1_mm:.0} -> D2={d2_mm:.0}"), format!("重 {:.1}kg | 表面 {:.2}m²", sv * 7850.0, oa)],
+                            *d1_mm,
+                            *d2_mm,
+                            *thickness_mm,
+                            *length_mm,
                         );
                     });
-                    ui.label(format!("计算结果：净重 {:.1} kg | 内容积 {:.3} m³", sv * 7850.0, iv));
+                    ui.label(format!("计算结果：净重 {:.1} kg | 内容积 {:.3} m³ | 外表面积 {:.2} m²", sv * 7850.0, iv, oa));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("取消").clicked() {
                             close_clicked = true;
@@ -1154,15 +1156,16 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 ui.end_row();
                             }
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(210.0, 170.0), egui::Sense::hover());
-                        diagrams::draw_generic_part_diagram(
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
+                        diagrams::draw_flange_diagram(
                             ui.painter(),
                             rect,
-                            "设备法兰与配对螺柱",
-                            &[
-                                format!("DN{di_mm:.0} PN{pn_mpa:.1} {facing}"),
-                                format!("{bolt_count}×M{bolt_dia_mm:.0}×{std_bolt_len:.0}"),
-                            ],
+                            *di_mm,
+                            *do_mm,
+                            *height_mm,
+                            *bolt_count,
+                            *bolt_dia_mm,
+                            std_bolt_len,
                         );
                     });
                     if let Some(vf) = std_vf {
@@ -1338,15 +1341,17 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.checkbox(flipped, "作为左/下封头");
                             ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
-                        diagrams::draw_generic_part_diagram(
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, 185.0), egui::Sense::hover());
+                        diagrams::draw_spherical_dished_head_diagram(
                             ui.painter(),
                             rect,
-                            head_kind.label(),
-                            &[
-                                format!("{} Di={di_mm:.0}×{thickness_mm:.0}", head_kind.code()),
-                                format!("曲面高 {dome_h:.0}mm | 容积 {vol_m3:.3}m³"),
-                            ],
+                            head_kind.code(),
+                            *di_mm,
+                            *thickness_mm,
+                            *crown_radius_mm,
+                            *knuckle_radius_mm,
+                            dome_h,
+                            *straight_flange_mm,
                         );
                     });
                     Frame::new()
@@ -1357,6 +1362,8 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(format!("曲面净高: {dome_h:.1} mm"));
+                                ui.separator();
+                                ui.label(format!("容积: {vol_m3:.3} m³"));
                                 ui.separator();
                                 ui.label(format!("内表面积: {inner_area:.3} m²"));
                                 ui.separator();
@@ -1469,15 +1476,16 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             });
                             ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 165.0), egui::Sense::hover());
-                        diagrams::draw_generic_part_diagram(
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 168.0), egui::Sense::hover());
+                        diagrams::draw_expansion_joint_diagram(
                             ui.painter(),
                             rect,
-                            "波纹管膨胀节",
-                            &[
-                                format!("DN{di_mm:.0} {wave_count}波×{ply_count}层"),
-                                format!("波段长 {bellows_len:.0} | 展开 {developed_len:.0}"),
-                            ],
+                            *di_mm,
+                            *length_mm,
+                            *wave_count,
+                            *wave_height_mm,
+                            *wave_pitch_mm,
+                            *ply_count,
                         );
                     });
                     ui.label(RichText::new(format!("依据 {standard}：波段总长 {bellows_len:.0} mm | 波纹展开长 {developed_len:.0} mm")).size(11.0).color(theme::ACCENT_DARK));
@@ -1982,12 +1990,16 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.checkbox(has_repad, "自动添加补强圈");
                             ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 165.0), egui::Sense::hover());
-                        diagrams::draw_generic_part_diagram(
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 170.0), egui::Sense::hover());
+                        diagrams::draw_nozzle_diagram(
                             ui.painter(),
                             rect,
-                            title,
-                            &[format!("位号 {name} DN{dn_mm:.0} PN{pn_mpa:.1}"), format!("方位 {angle_deg:.0}° | 外伸 {projection_mm:.0}")],
+                            name,
+                            *dn_mm,
+                            *projection_mm,
+                            *angle_deg,
+                            *has_repad,
+                            *is_manhole,
                         );
                     });
                     if let Some(flg) = std_flg {
@@ -2063,32 +2075,43 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([460.0, 275.0])
+                .fixed_size([580.0, 295.0])
                 .show(ctx, |ui| {
                     let parent_di = app.suggested_diameter_mm();
                     let angle_u32 = wrap_angle_deg.round() as u32;
                     let std_sad = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32)
                         .or_else(|| StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32))
                         .or_else(|| StandardsCatalog::find_saddle("A", angle_u32, parent_di.round() as u32));
-                    Grid::new("sad_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label("名称:");
-                        ui.text_edit_singleline(name);
-                        ui.end_row();
-                        ui.label("材料:");
-                        ui.text_edit_singleline(material);
-                        ui.end_row();
-                        ui.label("轴向位置 (mm):");
-                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                        ui.end_row();
-                        ui.label("中心高 H(mm):");
-                        ui.add(egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0));
-                        ui.end_row();
-                        ui.label("包角 (°):");
-                        ui.add(egui::DragValue::new(wrap_angle_deg).range(120.0..=150.0));
-                        ui.end_row();
-                        ui.label("底板宽 (mm):");
-                        ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0));
-                        ui.end_row();
+                    ui.horizontal(|ui| {
+                        Grid::new("sad_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("名称:");
+                            ui.text_edit_singleline(name);
+                            ui.end_row();
+                            ui.label("材料:");
+                            ui.text_edit_singleline(material);
+                            ui.end_row();
+                            ui.label("轴向位置 (mm):");
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.end_row();
+                            ui.label("中心高 H(mm):");
+                            ui.add(egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0));
+                            ui.end_row();
+                            ui.label("包角 (°):");
+                            ui.add(egui::DragValue::new(wrap_angle_deg).range(120.0..=150.0));
+                            ui.end_row();
+                            ui.label("底板宽 (mm):");
+                            ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0));
+                            ui.end_row();
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 175.0), egui::Sense::hover());
+                        diagrams::draw_saddle_diagram(
+                            ui.painter(),
+                            rect,
+                            parent_di,
+                            *center_height_mm,
+                            *wrap_angle_deg,
+                            *width_mm,
+                        );
                     });
                     if let Some(sad) = std_sad {
                         ui.horizontal(|ui| {
