@@ -156,7 +156,7 @@ pub fn primary_shell_material(app: &HuyangPvApp) -> Option<String> {
 #[must_use]
 pub fn approx_allowable_stress_mpa(material: &str, temp_c: f64) -> f64 {
     let m = material.trim().to_uppercase();
-    let base_20 = if m.contains("Q370") {
+    let base_20: f64 = if m.contains("Q370") {
         196.0
     } else if m.contains("Q345") || m.contains("16MN") {
         189.0
@@ -898,30 +898,32 @@ pub fn show_support_lug_dialog(
             action = dialog_footer_ui(ui, edit_id.is_some(), false, btn);
         });
 
-    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).and_then(|| {
-        let kind = AttachmentKind::SupportLug {
-            axial_offset_mm: *axial_offset_mm,
-            count: *count,
-            start_angle_deg: *start_angle_deg,
-            slotted_hole: *slotted_hole,
-        };
-        if let Some(id) = edit_id {
-            Some(EngineCommand::UpdateAttachment {
-                node_id: id,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-            })
-        } else {
-            parent_ctx.map(|p| EngineCommand::AttachToMain {
-                parent_main_id: p.parent_id,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-                visual: PartVisual::rgb(166, 186, 56),
-            })
-        }
-    });
+    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose)
+        .then(|| {
+            let kind = AttachmentKind::SupportLug {
+                axial_offset_mm: *axial_offset_mm,
+                count: *count,
+                start_angle_deg: *start_angle_deg,
+                slotted_hole: *slotted_hole,
+            };
+            if let Some(id) = edit_id {
+                Some(EngineCommand::UpdateAttachment {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind,
+                })
+            } else {
+                parent_ctx.map(|p| EngineCommand::AttachToMain {
+                    parent_main_id: p.parent_id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind,
+                    visual: PartVisual::rgb(166, 186, 56),
+                })
+            }
+        })
+        .flatten();
     (action, cmd)
 }
 
