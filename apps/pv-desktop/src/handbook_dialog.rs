@@ -16,8 +16,8 @@ use pv_engine::{
 };
 use pv_model::MaterialPreset;
 use pv_standards::{
-    BRACKET_SUPPORT_STANDARDS, GASKET_STANDARDS, MANHOLE_HANDHOLE_STANDARDS,
-    REINFORCING_PAD_STANDARDS,
+    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, GASKET_STANDARDS,
+    MANHOLE_HANDHOLE_STANDARDS, REINFORCING_PAD_STANDARDS,
 };
 use pv_ui_kit::theme;
 
@@ -651,6 +651,7 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
             (1, "支承式支座 (NB/T 47065.4)"),
             (2, "补强圈 (JB/T 4736)"),
             (3, "垫片 (HG/T 20610/20606)"),
+            (4, "美标法兰 (HG/T 20615/ASME)"),
         ] {
             ui.selectable_value(&mut state.std_table_idx, idx, lbl);
         }
@@ -725,7 +726,7 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     }
                 });
         }
-        _ => {
+        3 => {
             Grid::new("hb_gasket_grid")
                 .striped(true)
                 .num_columns(8)
@@ -744,6 +745,30 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                         ui.label(format!("{:.0}", r.sealing_od_mm));
                         ui.label(format!("{:.0} / {:.1}mm", r.outer_ring_od_mm, r.thickness_mm));
                         ui.label(format!("{:.2}", r.mass_kg));
+                        ui.end_row();
+                    }
+                });
+        }
+        _ => {
+            Grid::new("hb_asme_flange_grid")
+                .striped(true)
+                .num_columns(9)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "磅级", "NPS/DN", "外径D", "节圆K", "孔数×孔径", "美标螺柱", "厚C/RF", "单重(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in ASME_CLASS_FLANGE_STANDARDS {
+                        ui.label(r.standard);
+                        ui.label(RichText::new(format!("CL{}", r.class_rating)).strong());
+                        ui.label(format!("{} (DN{})", r.nps_label, r.dn_mm));
+                        ui.label(format!("{:.0}", r.flange_od_mm));
+                        ui.label(format!("{:.1}", r.bcd_mm));
+                        ui.label(format!("{}×Φ{:.1}", r.bolt_count, r.bolt_hole_mm));
+                        ui.label(r.stud_spec);
+                        ui.label(format!("{:.1}/{:.1}", r.flange_thk_mm, r.rf_od_mm));
+                        ui.label(format!("{:.1}", r.mass_kg));
                         ui.end_row();
                     }
                 });
