@@ -1544,7 +1544,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("立式腿式支座 — NB/T 47065.2-2018 《容器支座 第2部分：腿式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([540.0, 345.0])
+                .fixed_size([635.0, 355.0])
                 .show(ctx, |ui| {
                     let grp = match leg_type {
                         LegType::TypeA => "A",
@@ -1559,39 +1559,51 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
-                    Grid::new("leg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label("支腿型式:");
-                        ui.horizontal(|ui| {
-                            for lt in LegType::ALL {
-                                ui.radio_value(leg_type, lt, lt.label());
-                            }
+                    ui.horizontal(|ui| {
+                        Grid::new("leg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("支腿型式:");
+                            ui.horizontal(|ui| {
+                                for lt in LegType::ALL {
+                                    ui.radio_value(leg_type, lt, lt.label());
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("名称 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                            });
+                            ui.end_row();
+                            ui.label("数量 / 起始角(°):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(count).range(2..=8));
+                                ui.label("方位:");
+                                ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                            });
+                            ui.end_row();
+                            ui.label("支腿高度 H(mm):");
+                            ui.add(egui::DragValue::new(leg_height_mm).range(300.0..=4500.0).speed(20.0));
+                            ui.end_row();
+                            ui.label("型材规格(mm):");
+                            ui.add(egui::DragValue::new(section_size_mm).range(60.0..=360.0).speed(5.0));
+                            ui.end_row();
+                            ui.label("轴向安装高(mm):");
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=10000.0).speed(20.0));
+                            ui.end_row();
+                            ui.label("补强垫板:");
+                            ui.checkbox(has_repad, "附加支腿壳体补强垫板");
+                            ui.end_row();
                         });
-                        ui.end_row();
-                        ui.label("名称 / 材料:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
-                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
-                        });
-                        ui.end_row();
-                        ui.label("数量 / 起始角(°):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(count).range(2..=8));
-                            ui.label("方位:");
-                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                        });
-                        ui.end_row();
-                        ui.label("支腿高度 H(mm):");
-                        ui.add(egui::DragValue::new(leg_height_mm).range(300.0..=4500.0).speed(20.0));
-                        ui.end_row();
-                        ui.label("型材规格(mm):");
-                        ui.add(egui::DragValue::new(section_size_mm).range(60.0..=360.0).speed(5.0));
-                        ui.end_row();
-                        ui.label("轴向安装高(mm):");
-                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=10000.0).speed(20.0));
-                        ui.end_row();
-                        ui.label("补强垫板:");
-                        ui.checkbox(has_repad, "附加支腿壳体补强垫板");
-                        ui.end_row();
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
+                        diagrams::draw_support_leg_diagram(
+                            ui.painter(),
+                            rect,
+                            leg_type.label(),
+                            *count,
+                            *leg_height_mm,
+                            *section_size_mm,
+                            *has_repad,
+                        );
                     });
                     ui.add_space(8.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1644,7 +1656,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("吊耳 / 轴耳 / 顶板吊耳 — HG/T 21574-2018 《化工设备吊耳设计选用规范》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([545.0, 325.0])
+                .fixed_size([635.0, 335.0])
                 .show(ctx, |ui| {
                     let code = match lug_kind {
                         LiftingLugKind::PlateSide => "SP",
@@ -1660,37 +1672,49 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
-                    Grid::new("lift_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label("吊耳型式:");
-                        ui.horizontal(|ui| {
-                            for lk in LiftingLugKind::ALL {
-                                ui.radio_value(lug_kind, lk, lk.label());
-                            }
+                    ui.horizontal(|ui| {
+                        Grid::new("lift_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("吊耳型式:");
+                            ui.horizontal(|ui| {
+                                for lk in LiftingLugKind::ALL {
+                                    ui.radio_value(lug_kind, lk, lk.label());
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("名称 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                            });
+                            ui.end_row();
+                            ui.label("数量 / 起重量(t):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(count).range(1..=4));
+                                ui.label("Q(t):");
+                                ui.add(egui::DragValue::new(rated_load_ton).range(1.0..=200.0).speed(1.0));
+                            });
+                            ui.end_row();
+                            ui.label("轴向位置(mm):");
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                            ui.end_row();
+                            ui.label("方位角 / 外伸长:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                                ui.label("外伸:");
+                                ui.add(egui::DragValue::new(projection_mm).range(100.0..=600.0).speed(10.0));
+                            });
+                            ui.end_row();
                         });
-                        ui.end_row();
-                        ui.label("名称 / 材料:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
-                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
-                        });
-                        ui.end_row();
-                        ui.label("数量 / 起重量(t):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(count).range(1..=4));
-                            ui.label("Q(t):");
-                            ui.add(egui::DragValue::new(rated_load_ton).range(1.0..=200.0).speed(1.0));
-                        });
-                        ui.end_row();
-                        ui.label("轴向位置(mm):");
-                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                        ui.end_row();
-                        ui.label("方位角 / 外伸长:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                            ui.label("外伸:");
-                            ui.add(egui::DragValue::new(projection_mm).range(100.0..=600.0).speed(10.0));
-                        });
-                        ui.end_row();
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
+                        diagrams::draw_lifting_lug_diagram(
+                            ui.painter(),
+                            rect,
+                            code,
+                            *count,
+                            *rated_load_ton,
+                            *projection_mm,
+                            *start_angle_deg,
+                        );
                     });
                     ui.add_space(8.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1743,7 +1767,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("压力容器视镜 — HG/T 21619~21620-1986 《压力容器视镜》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([545.0, 335.0])
+                .fixed_size([640.0, 345.0])
                 .show(ctx, |ui| {
                     let is_ob = *glass_kind == SightGlassKind::Oblong;
                     if let Some(std_sg) = StandardsCatalog::find_sight_glass(is_ob, dn_mm.round() as u32, (*pn_mpa * 10.0).round() as u32) {
@@ -1758,42 +1782,55 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
-                    Grid::new("sg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label("视镜型式:");
-                        ui.horizontal(|ui| {
-                            for gk in SightGlassKind::ALL {
-                                ui.radio_value(glass_kind, gk, gk.label());
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("位号 / 材料:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(name).desired_width(90.0));
-                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
-                        });
-                        ui.end_row();
-                        ui.label("通径 DN / PN:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(dn_mm).range(50.0..=300.0).speed(5.0));
-                            ui.label("PN:");
-                            ui.add(egui::DragValue::new(pn_mpa).range(0.25..=4.0).speed(0.1));
-                        });
-                        ui.end_row();
-                        if *glass_kind == SightGlassKind::Oblong {
-                            ui.label("长圆视窗长(mm):");
-                            ui.add(egui::DragValue::new(slot_length_mm).range(160.0..=800.0).speed(10.0));
+                    ui.horizontal(|ui| {
+                        Grid::new("sg_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("视镜型式:");
+                            ui.horizontal(|ui| {
+                                for gk in SightGlassKind::ALL {
+                                    ui.radio_value(glass_kind, gk, gk.label());
+                                }
+                            });
                             ui.end_row();
-                        }
-                        ui.label("外伸高度 H(mm):");
-                        ui.add(egui::DragValue::new(projection_mm).range(250.0..=4000.0).speed(10.0));
-                        ui.end_row();
-                        ui.label("轴向距 / 方位角:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                            ui.label("°:");
-                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                            ui.label("位号 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(90.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                            });
+                            ui.end_row();
+                            ui.label("通径 DN / PN:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(dn_mm).range(50.0..=300.0).speed(5.0));
+                                ui.label("PN:");
+                                ui.add(egui::DragValue::new(pn_mpa).range(0.25..=4.0).speed(0.1));
+                            });
+                            ui.end_row();
+                            if *glass_kind == SightGlassKind::Oblong {
+                                ui.label("长圆视窗长(mm):");
+                                ui.add(egui::DragValue::new(slot_length_mm).range(160.0..=800.0).speed(10.0));
+                                ui.end_row();
+                            }
+                            ui.label("外伸高度 H(mm):");
+                            ui.add(egui::DragValue::new(projection_mm).range(250.0..=4000.0).speed(10.0));
+                            ui.end_row();
+                            ui.label("轴向距 / 方位角:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                                ui.label("°:");
+                                ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                            });
+                            ui.end_row();
                         });
-                        ui.end_row();
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 180.0), egui::Sense::hover());
+                        diagrams::draw_sight_glass_diagram(
+                            ui.painter(),
+                            rect,
+                            is_ob,
+                            *dn_mm,
+                            *slot_length_mm,
+                            *projection_mm,
+                            *angle_deg,
+                            *pn_mpa,
+                        );
                     });
                     ui.add_space(8.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1846,7 +1883,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             egui::Window::new("塔盘 / 填料层 / 丝网除沫器 — HG/T 21618-1998 《丝网除沫器》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([540.0, 335.0])
+                .fixed_size([640.0, 345.0])
                 .show(ctx, |ui| {
                     if *internal_kind == TowerInternalKind::MeshDemister
                         && let Some(dem) = StandardsCatalog::find_demister("SP")
@@ -1858,52 +1895,69 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             }
                         });
                     }
-                    Grid::new("ti_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label("内件类型:");
-                        ui.horizontal(|ui| {
-                            for tk in TowerInternalKind::ALL {
-                                if ui.radio_value(internal_kind, tk, tk.label()).clicked() {
-                                    match tk {
-                                        TowerInternalKind::SieveTray => {
-                                            *tray_spacing_mm = 450.0;
-                                            *layer_thickness_mm = 20.0;
-                                        }
-                                        TowerInternalKind::StructuredPacking => {
-                                            *tray_spacing_mm = 1200.0;
-                                            *layer_thickness_mm = 900.0;
-                                        }
-                                        TowerInternalKind::MeshDemister => {
-                                            *layer_count = 1;
-                                            *layer_thickness_mm = 150.0;
+                    let ti_code = match internal_kind {
+                        TowerInternalKind::SieveTray => "TRAY",
+                        TowerInternalKind::StructuredPacking => "PACK",
+                        TowerInternalKind::MeshDemister => "DEMISTER",
+                    };
+                    ui.horizontal(|ui| {
+                        Grid::new("ti_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("内件类型:");
+                            ui.horizontal(|ui| {
+                                for tk in TowerInternalKind::ALL {
+                                    if ui.radio_value(internal_kind, tk, tk.label()).clicked() {
+                                        match tk {
+                                            TowerInternalKind::SieveTray => {
+                                                *tray_spacing_mm = 450.0;
+                                                *layer_thickness_mm = 20.0;
+                                            }
+                                            TowerInternalKind::StructuredPacking => {
+                                                *tray_spacing_mm = 1200.0;
+                                                *layer_thickness_mm = 900.0;
+                                            }
+                                            TowerInternalKind::MeshDemister => {
+                                                *layer_count = 1;
+                                                *layer_thickness_mm = 150.0;
+                                            }
                                         }
                                     }
                                 }
-                            }
+                            });
+                            ui.end_row();
+                            ui.label("名称 / 材料:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
+                                ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                            });
+                            ui.end_row();
+                            ui.label("起始标高(mm):");
+                            ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=25000.0).speed(20.0));
+                            ui.end_row();
+                            ui.label("层数 / 间距(mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(layer_count).range(1..=60));
+                                ui.label("间距:");
+                                ui.add(egui::DragValue::new(tray_spacing_mm).range(120.0..=4000.0).speed(20.0));
+                            });
+                            ui.end_row();
+                            ui.label("单层厚 / 外径(mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(layer_thickness_mm).range(10.0..=2500.0).speed(10.0));
+                                ui.label("Φ:");
+                                ui.add(egui::DragValue::new(diameter_mm).range(200.0..=10000.0).speed(10.0));
+                            });
+                            ui.end_row();
                         });
-                        ui.end_row();
-                        ui.label("名称 / 材料:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
-                            ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
-                        });
-                        ui.end_row();
-                        ui.label("起始标高(mm):");
-                        ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=25000.0).speed(20.0));
-                        ui.end_row();
-                        ui.label("层数 / 间距(mm):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(layer_count).range(1..=60));
-                            ui.label("间距:");
-                            ui.add(egui::DragValue::new(tray_spacing_mm).range(120.0..=4000.0).speed(20.0));
-                        });
-                        ui.end_row();
-                        ui.label("单层厚 / 外径(mm):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(layer_thickness_mm).range(10.0..=2500.0).speed(10.0));
-                            ui.label("Φ:");
-                            ui.add(egui::DragValue::new(diameter_mm).range(200.0..=10000.0).speed(10.0));
-                        });
-                        ui.end_row();
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 180.0), egui::Sense::hover());
+                        diagrams::draw_tower_internal_diagram(
+                            ui.painter(),
+                            rect,
+                            ti_code,
+                            *layer_count,
+                            *tray_spacing_mm,
+                            *layer_thickness_mm,
+                            *diameter_mm,
+                        );
                     });
                     ui.label(RichText::new("提示：按 X 切换壳体半透明模式可清晰透视内部塔盘/填料床层分布").size(11.0).color(theme::TEXT_MUTED));
                     ui.add_space(6.0);

@@ -853,6 +853,487 @@ pub fn draw_saddle_diagram(
     );
 }
 
+/// 绘制立式腿式支座工程剖面图（筒体下段 + 下封头 + 对称支腿/补强垫板/地脚底板 + H 标注）
+pub fn draw_support_leg_diagram(
+    painter: &Painter,
+    rect: Rect,
+    leg_type_label: &str,
+    count: u32,
+    leg_height_mm: f64,
+    section_size_mm: f64,
+    has_repad: bool,
+) {
+    draw_canvas(painter, rect);
+
+    let cx = rect.center().x - 10.0;
+    let top_y = rect.top() + 24.0;
+    let tl_y = top_y + 34.0;
+    let head_ry = 22.0_f32;
+    let shell_rx = (rect.width() * 0.27).clamp(40.0, 56.0);
+    let base_y = rect.bottom() - 28.0;
+    let leg_top_y = top_y + 16.0;
+    let leg_w = 10.0_f32;
+
+    let teal_st = Stroke::new(2.0, theme::GH_TEAL);
+    let blue_st = Stroke::new(1.2, theme::ACCENT_BLUE);
+    let steel_st = Stroke::new(1.5, STEEL_BLUE);
+
+    // 筒体下段 + 底部椭圆封头轮廓
+    let segs = 24;
+    for (idx, off) in [0.0_f32, 4.0_f32].into_iter().enumerate() {
+        let mut pts = Vec::with_capacity(segs + 3);
+        pts.push(pos2(cx - shell_rx + off, top_y));
+        pts.push(pos2(cx - shell_rx + off, tl_y));
+        for i in 0..=segs {
+            let a = std::f32::consts::PI * (1.0 - i as f32 / segs as f32);
+            pts.push(pos2(
+                cx + (shell_rx - off) * a.cos(),
+                tl_y + (head_ry - off * 0.65) * a.sin(),
+            ));
+        }
+        pts.push(pos2(cx + shell_rx - off, top_y));
+        painter.add(Shape::line(pts, if idx == 0 { teal_st } else { blue_st }));
+    }
+
+    // 左右对称支腿立柱 + 补强垫板 + 底板
+    for side in [-1.0_f32, 1.0_f32] {
+        let wall_x = cx + side * shell_rx;
+        if has_repad {
+            let rp_x0 = if side < 0.0 { wall_x - 3.5 } else { wall_x };
+            let rp_x1 = if side < 0.0 { wall_x } else { wall_x + 3.5 };
+            let rp = Rect::from_min_max(pos2(rp_x0, leg_top_y - 4.0), pos2(rp_x1, tl_y + 4.0));
+            painter.rect_filled(rp, 0.5, Color32::from_rgba_premultiplied(58, 110, 165, 70));
+            painter.rect_stroke(rp, 0.5, steel_st, egui::StrokeKind::Inside);
+        }
+        let leg_x0 = if side < 0.0 { wall_x - leg_w - 2.0 } else { wall_x + 2.0 };
+        let leg_x1 = leg_x0 + leg_w;
+        let leg_r = Rect::from_min_max(pos2(leg_x0, leg_top_y), pos2(leg_x1, base_y - 5.0));
+        painter.rect_filled(leg_r, 0.5, WALL_FILL);
+        painter.rect_stroke(leg_r, 0.5, steel_st, egui::StrokeKind::Inside);
+
+        // 支腿底板
+        let foot_r = Rect::from_min_max(
+            pos2(leg_x0 - 4.0, base_y - 5.0),
+            pos2(leg_x1 + 4.0, base_y),
+        );
+        painter.rect_filled(foot_r, 0.5, Color32::from_rgba_premultiplied(58, 110, 165, 65));
+        painter.rect_stroke(foot_r, 0.5, steel_st, egui::StrokeKind::Inside);
+    }
+
+    // 地面线与中心轴线
+    painter.line_segment(
+        [pos2(cx - shell_rx - 22.0, base_y), pos2(cx + shell_rx + 24.0, base_y)],
+        Stroke::new(1.0, DIM_DARK),
+    );
+    draw_centerline(painter, pos2(cx, top_y - 8.0), pos2(cx, base_y + 8.0));
+
+    // 右侧支腿高度 H 尺寸线
+    let dim_x = cx + shell_rx + leg_w + 15.0;
+    painter.line_segment(
+        [pos2(cx + shell_rx + leg_w + 2.0, leg_top_y), pos2(dim_x + 4.0, leg_top_y)],
+        Stroke::new(0.8, DIM_DARK),
+    );
+    draw_dim_v(painter, dim_x, leg_top_y, base_y);
+    painter.text(
+        pos2(dim_x + 4.0, (leg_top_y + base_y) * 0.5),
+        Align2::LEFT_CENTER,
+        format!("H={leg_height_mm:.0}"),
+        FontId::proportional(10.5),
+        theme::TEXT_PRIMARY,
+    );
+
+    // 底部与顶部规格摘要
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        if has_repad { "含壳体补强垫板" } else { "无补强垫板" },
+        FontId::proportional(10.0),
+        STEEL_BLUE,
+    );
+    painter.text(
+        pos2(rect.center().x, base_y + 14.0),
+        Align2::CENTER_CENTER,
+        format!("{leg_type_label} ×{count}  型材 {section_size_mm:.0}"),
+        FontId::proportional(10.5),
+        theme::ACCENT_DARK,
+    );
+}
+
+/// 绘制吊耳 / 轴耳 / 顶板吊耳工程剖面图（SP 侧吊耳 / AX 轴耳 / TP 顶板吊耳）
+pub fn draw_lifting_lug_diagram(
+    painter: &Painter,
+    rect: Rect,
+    lug_code: &str,
+    count: u32,
+    rated_load_ton: f64,
+    projection_mm: f64,
+    start_angle_deg: f64,
+) {
+    draw_canvas(painter, rect);
+
+    let teal_st = Stroke::new(2.0, theme::GH_TEAL);
+    let blue_st = Stroke::new(1.2, theme::ACCENT_BLUE);
+    let steel_st = Stroke::new(1.6, STEEL_BLUE);
+
+    match lug_code {
+        "TP" => {
+            // 顶板吊耳：底部弧形封头 + 顶部带销孔圆头耳板
+            let cx = rect.center().x - 6.0;
+            let arc_y = rect.bottom() - 40.0;
+            let arc_w = (rect.width() * 0.36).min(70.0);
+            for (idx, dy) in [0.0_f32, 5.0_f32].into_iter().enumerate() {
+                let mut pts = Vec::with_capacity(21);
+                for i in 0..=20 {
+                    let u = -1.0 + 2.0 * (i as f32 / 20.0);
+                    pts.push(pos2(cx + u * arc_w, arc_y + dy + u * u * 14.0));
+                }
+                painter.add(Shape::line(pts, if idx == 0 { teal_st } else { blue_st }));
+            }
+            let ear_w = 22.0_f32;
+            let ear_top = rect.top() + 36.0;
+            let ear_r = Rect::from_min_max(pos2(cx - ear_w, ear_top), pos2(cx + ear_w, arc_y + 2.0));
+            painter.rect_filled(ear_r, 12.0, WALL_FILL);
+            painter.rect_stroke(ear_r, 12.0, steel_st, egui::StrokeKind::Inside);
+            painter.circle_filled(pos2(cx, ear_top + 16.0), 7.0, Color32::WHITE);
+            painter.circle_stroke(pos2(cx, ear_top + 16.0), 7.0, steel_st);
+            draw_centerline(painter, pos2(cx, ear_top - 10.0), pos2(cx, arc_y + 20.0));
+            draw_dim_v(painter, cx + ear_w + 14.0, ear_top, arc_y);
+            painter.text(
+                pos2(cx + ear_w + 18.0, (ear_top + arc_y) * 0.5),
+                Align2::LEFT_CENTER,
+                format!("L={projection_mm:.0}"),
+                FontId::proportional(10.5),
+                theme::TEXT_PRIMARY,
+            );
+        }
+        "AX" => {
+            // 轴耳：左侧竖直壳体壁 + 垫板 + 水平圆柱轴耳 + 端部挡板
+            let wall_x = rect.left() + 52.0;
+            let cy = rect.center().y;
+            let top_y = rect.top() + 28.0;
+            let bot_y = rect.bottom() - 34.0;
+            painter.line_segment([pos2(wall_x, top_y), pos2(wall_x, bot_y)], teal_st);
+            painter.line_segment([pos2(wall_x - 5.0, top_y), pos2(wall_x - 5.0, bot_y)], blue_st);
+
+            let pad = Rect::from_min_max(pos2(wall_x, cy - 28.0), pos2(wall_x + 5.0, cy + 28.0));
+            painter.rect_filled(pad, 0.5, Color32::from_rgba_premultiplied(58, 110, 165, 65));
+            painter.rect_stroke(pad, 0.5, steel_st, egui::StrokeKind::Inside);
+
+            let shaft_x1 = rect.right() - 36.0;
+            let shaft = Rect::from_min_max(pos2(wall_x + 5.0, cy - 13.0), pos2(shaft_x1, cy + 13.0));
+            painter.rect_filled(shaft, 1.0, WALL_FILL);
+            painter.rect_stroke(shaft, 1.0, steel_st, egui::StrokeKind::Inside);
+
+            // 端部挡板环
+            let stop = Rect::from_min_max(pos2(shaft_x1, cy - 19.0), pos2(shaft_x1 + 6.0, cy + 19.0));
+            painter.rect_filled(stop, 1.0, Color32::from_rgba_premultiplied(58, 110, 165, 55));
+            painter.rect_stroke(stop, 1.0, steel_st, egui::StrokeKind::Inside);
+
+            draw_centerline(painter, pos2(wall_x - 14.0, cy), pos2(shaft_x1 + 14.0, cy));
+            draw_dim_h(painter, wall_x, shaft_x1 + 6.0, cy + 32.0);
+            painter.text(
+                pos2((wall_x + shaft_x1) * 0.5, cy + 43.0),
+                Align2::CENTER_CENTER,
+                format!("外伸 L = {projection_mm:.0} mm"),
+                FontId::proportional(10.5),
+                theme::ACCENT_DARK,
+            );
+        }
+        _ => {
+            // SP 侧板吊耳：左侧竖直壳体壁 + 垫板 + 带圆角销孔侧吊耳板
+            let wall_x = rect.left() + 52.0;
+            let cy = rect.center().y;
+            let top_y = rect.top() + 28.0;
+            let bot_y = rect.bottom() - 34.0;
+            painter.line_segment([pos2(wall_x, top_y), pos2(wall_x, bot_y)], teal_st);
+            painter.line_segment([pos2(wall_x - 5.0, top_y), pos2(wall_x - 5.0, bot_y)], blue_st);
+
+            let pad = Rect::from_min_max(pos2(wall_x, cy - 30.0), pos2(wall_x + 5.0, cy + 30.0));
+            painter.rect_filled(pad, 0.5, Color32::from_rgba_premultiplied(58, 110, 165, 65));
+            painter.rect_stroke(pad, 0.5, steel_st, egui::StrokeKind::Inside);
+
+            let tip_x = rect.right() - 38.0;
+            let plate = vec![
+                pos2(wall_x + 5.0, cy - 22.0),
+                pos2(tip_x - 10.0, cy - 14.0),
+                pos2(tip_x, cy),
+                pos2(tip_x - 10.0, cy + 14.0),
+                pos2(wall_x + 5.0, cy + 22.0),
+            ];
+            painter.add(Shape::convex_polygon(plate.clone(), WALL_FILL, Stroke::NONE));
+            let mut outline = plate;
+            outline.push(pos2(wall_x + 5.0, cy - 22.0));
+            painter.add(Shape::line(outline, steel_st));
+
+            // 吊装销孔
+            let pin_c = pos2(tip_x - 16.0, cy);
+            painter.circle_filled(pin_c, 7.0, Color32::WHITE);
+            painter.circle_stroke(pin_c, 7.0, steel_st);
+            draw_centerline(painter, pos2(wall_x - 12.0, cy), pos2(tip_x + 12.0, cy));
+            draw_centerline(painter, pos2(pin_c.x, cy - 14.0), pos2(pin_c.x, cy + 14.0));
+
+            draw_dim_h(painter, wall_x, tip_x, cy + 32.0);
+            painter.text(
+                pos2((wall_x + tip_x) * 0.5, cy + 43.0),
+                Align2::CENTER_CENTER,
+                format!("外伸 L = {projection_mm:.0} mm"),
+                FontId::proportional(10.5),
+                theme::ACCENT_DARK,
+            );
+        }
+    }
+
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        format!("{lug_code} ×{count}  Q={rated_load_ton:.0}t  {start_angle_deg:.0}°"),
+        FontId::proportional(10.5),
+        theme::ACCENT_DARK,
+    );
+}
+
+/// 绘制压力容器视镜工程示意图（左侧剖面 + 右侧圆形/长圆形视窗正视图）
+#[allow(clippy::too_many_arguments)]
+pub fn draw_sight_glass_diagram(
+    painter: &Painter,
+    rect: Rect,
+    is_oblong: bool,
+    dn_mm: f64,
+    slot_length_mm: f64,
+    projection_mm: f64,
+    angle_deg: f64,
+    pn_mpa: f64,
+) {
+    draw_canvas(painter, rect);
+
+    let teal_st = Stroke::new(1.8, theme::GH_TEAL);
+    let blue_st = Stroke::new(1.2, theme::ACCENT_BLUE);
+    let steel_st = Stroke::new(1.4, STEEL_BLUE);
+    let glass_fill = Color32::from_rgba_premultiplied(92, 206, 232, 70);
+
+    // 左侧：壳体接管视镜剖面示意
+    let lx = rect.left() + rect.width() * 0.27;
+    let shell_y = rect.bottom() - 36.0;
+    let flg_y = rect.top() + 36.0;
+    let neck_w = 13.0_f32;
+    let flg_w = 24.0_f32;
+    painter.line_segment([pos2(lx - 32.0, shell_y), pos2(lx + 32.0, shell_y)], teal_st);
+    painter.line_segment([pos2(lx - 32.0, shell_y + 4.5), pos2(lx + 32.0, shell_y + 4.5)], blue_st);
+    let neck_r = Rect::from_min_max(pos2(lx - neck_w, flg_y + 8.0), pos2(lx + neck_w, shell_y));
+    painter.rect_filled(neck_r, 0.0, WALL_FILL);
+    painter.rect_stroke(neck_r, 0.0, teal_st, egui::StrokeKind::Inside);
+    let flg_r = Rect::from_min_max(pos2(lx - flg_w, flg_y), pos2(lx + flg_w, flg_y + 8.0));
+    painter.rect_filled(flg_r, 1.0, WALL_FILL);
+    painter.rect_stroke(flg_r, 1.0, steel_st, egui::StrokeKind::Inside);
+    // 视镜玻璃片
+    let lens_r = Rect::from_min_max(pos2(lx - neck_w + 1.0, flg_y - 3.5), pos2(lx + neck_w - 1.0, flg_y));
+    painter.rect_filled(lens_r, 0.5, glass_fill);
+    painter.rect_stroke(lens_r, 0.5, blue_st, egui::StrokeKind::Inside);
+    draw_centerline(painter, pos2(lx, flg_y - 10.0), pos2(lx, shell_y + 12.0));
+    painter.text(
+        pos2(lx, shell_y + 18.0),
+        Align2::CENTER_CENTER,
+        format!("H={projection_mm:.0}"),
+        FontId::proportional(10.0),
+        theme::TEXT_PRIMARY,
+    );
+
+    // 右侧：视窗正视图（圆形 / 长圆形）
+    let rx = rect.left() + rect.width() * 0.72;
+    let cy = rect.center().y + 2.0;
+    if is_oblong {
+        let outer = Rect::from_center_size(pos2(rx, cy), egui::vec2(42.0, 82.0));
+        let inner = outer.shrink(9.0);
+        painter.rect_filled(outer, 21.0, WALL_FILL);
+        painter.rect_stroke(outer, 21.0, teal_st, egui::StrokeKind::Inside);
+        painter.rect_filled(inner, 12.0, glass_fill);
+        painter.rect_stroke(inner, 12.0, blue_st, egui::StrokeKind::Inside);
+        // 周边螺栓点
+        for (bx, by) in [
+            (-15.0, -24.0), (15.0, -24.0),
+            (-15.0, 0.0), (15.0, 0.0),
+            (-15.0, 24.0), (15.0, 24.0),
+        ] {
+            painter.circle_filled(pos2(rx + bx, cy + by), 2.0, STEEL_BLUE);
+        }
+        draw_centerline(painter, pos2(rx, outer.top() - 8.0), pos2(rx, outer.bottom() + 8.0));
+        draw_centerline(painter, pos2(outer.left() - 8.0, cy), pos2(outer.right() + 8.0, cy));
+        painter.text(
+            pos2(rx, outer.bottom() + 14.0),
+            Align2::CENTER_CENTER,
+            format!("槽长 {slot_length_mm:.0}"),
+            FontId::proportional(10.0),
+            theme::ACCENT_DARK,
+        );
+    } else {
+        let r_out = 30.0_f32;
+        let r_in = 19.0_f32;
+        painter.circle_filled(pos2(rx, cy), r_out, WALL_FILL);
+        painter.circle_stroke(pos2(rx, cy), r_out, teal_st);
+        painter.circle_filled(pos2(rx, cy), r_in, glass_fill);
+        painter.circle_stroke(pos2(rx, cy), r_in, blue_st);
+        for i in 0..8 {
+            let a = (i as f32) * std::f32::consts::TAU / 8.0;
+            painter.circle_filled(pos2(rx + 24.5 * a.cos(), cy + 24.5 * a.sin()), 2.0, STEEL_BLUE);
+        }
+        draw_centerline(painter, pos2(rx - r_out - 8.0, cy), pos2(rx + r_out + 8.0, cy));
+        draw_centerline(painter, pos2(rx, cy - r_out - 8.0), pos2(rx, cy + r_out + 8.0));
+        painter.text(
+            pos2(rx, cy + r_out + 14.0),
+            Align2::CENTER_CENTER,
+            format!("圆形 DN{dn_mm:.0}"),
+            FontId::proportional(10.0),
+            theme::ACCENT_DARK,
+        );
+    }
+
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        format!("DN{dn_mm:.0} PN{pn_mpa:.1}  方位 {angle_deg:.0}°"),
+        FontId::proportional(10.5),
+        theme::ACCENT_DARK,
+    );
+}
+
+/// 绘制塔内件工程剖面图（TRAY 筛板塔盘 / PACK 规整填料床层 / DEMISTER 丝网除沫器）
+pub fn draw_tower_internal_diagram(
+    painter: &Painter,
+    rect: Rect,
+    kind_code: &str,
+    layer_count: u32,
+    tray_spacing_mm: f64,
+    layer_thickness_mm: f64,
+    diameter_mm: f64,
+) {
+    draw_canvas(painter, rect);
+
+    let cx = rect.center().x - 10.0;
+    let top_y = rect.top() + 26.0;
+    let bot_y = rect.bottom() - 32.0;
+    let half_w = (rect.width() * 0.28).clamp(40.0, 58.0);
+    let wall = 4.0_f32;
+
+    let teal_st = Stroke::new(2.0, theme::GH_TEAL);
+    let blue_st = Stroke::new(1.2, theme::ACCENT_BLUE);
+    let steel_st = Stroke::new(1.5, STEEL_BLUE);
+
+    // 塔体双壁竖向剖面
+    painter.line_segment([pos2(cx - half_w, top_y), pos2(cx - half_w, bot_y)], teal_st);
+    painter.line_segment([pos2(cx + half_w, top_y), pos2(cx + half_w, bot_y)], teal_st);
+    painter.line_segment([pos2(cx - half_w + wall, top_y), pos2(cx - half_w + wall, bot_y)], blue_st);
+    painter.line_segment([pos2(cx + half_w - wall, top_y), pos2(cx + half_w - wall, bot_y)], blue_st);
+    draw_centerline(painter, pos2(cx, top_y - 8.0), pos2(cx, bot_y + 8.0));
+
+    let inner_l = cx - half_w + wall + 1.0;
+    let inner_r = cx + half_w - wall - 1.0;
+
+    match kind_code {
+        "PACK" => {
+            // 规整填料床层（斜交叉波纹网格）
+            let beds = layer_count.clamp(1, 3) as usize;
+            let avail_h = (bot_y - top_y - 14.0).max(40.0);
+            let step = avail_h / beds as f32;
+            let bed_h = (step * 0.62).clamp(18.0, 42.0);
+            for i in 0..beds {
+                let y0 = top_y + 8.0 + i as f32 * step;
+                let y1 = y0 + bed_h;
+                let br = Rect::from_min_max(pos2(inner_l, y0), pos2(inner_r, y1));
+                painter.rect_filled(br, 0.0, WALL_FILL);
+                painter.rect_stroke(br, 0.0, steel_st, egui::StrokeKind::Inside);
+                // 交叉斜纹
+                let n_diag = 5;
+                for k in 0..n_diag {
+                    let x = inner_l + (inner_r - inner_l) * (k as f32 / n_diag as f32);
+                    let x_next = inner_l + (inner_r - inner_l) * ((k + 1) as f32 / n_diag as f32);
+                    painter.line_segment([pos2(x, y0), pos2(x_next, y1)], Stroke::new(0.8, STEEL_BLUE));
+                    painter.line_segment([pos2(x_next, y0), pos2(x, y1)], Stroke::new(0.8, STEEL_BLUE));
+                }
+            }
+            let dim_x = cx + half_w + 10.0;
+            draw_dim_v(painter, dim_x, top_y + 8.0, top_y + 8.0 + bed_h);
+            painter.text(
+                pos2(dim_x + 4.0, top_y + 8.0 + bed_h * 0.5),
+                Align2::LEFT_CENTER,
+                format!("h={layer_thickness_mm:.0}"),
+                FontId::proportional(10.0),
+                theme::TEXT_PRIMARY,
+            );
+        }
+        "DEMISTER" => {
+            // 丝网除沫器（细密金属丝网垫 + 上下格栅）
+            let cy = (top_y + bot_y) * 0.5;
+            let pad_h = 24.0_f32;
+            let pr = Rect::from_min_max(pos2(inner_l, cy - pad_h * 0.5), pos2(inner_r, cy + pad_h * 0.5));
+            painter.rect_filled(pr, 0.0, Color32::from_rgba_premultiplied(16, 146, 168, 45));
+            painter.rect_stroke(pr, 0.0, steel_st, egui::StrokeKind::Inside);
+            for k in 1..10 {
+                let x = inner_l + (inner_r - inner_l) * (k as f32 / 10.0);
+                painter.line_segment([pos2(x, pr.top()), pos2(x, pr.bottom())], Stroke::new(0.7, STEEL_BLUE));
+            }
+            for row in 1..4 {
+                let y = pr.top() + pad_h * (row as f32 / 4.0);
+                painter.line_segment([pos2(inner_l, y), pos2(inner_r, y)], Stroke::new(0.7, STEEL_BLUE));
+            }
+            let dim_x = cx + half_w + 10.0;
+            draw_dim_v(painter, dim_x, pr.top(), pr.bottom());
+            painter.text(
+                pos2(dim_x + 4.0, cy),
+                Align2::LEFT_CENTER,
+                format!("h={layer_thickness_mm:.0}"),
+                FontId::proportional(10.0),
+                theme::TEXT_PRIMARY,
+            );
+        }
+        _ => {
+            // 筛板/浮阀塔盘组（交替降液管 + 塔板间距标注）
+            let vis = layer_count.clamp(2, 5) as usize;
+            let avail_h = (bot_y - top_y - 20.0).max(40.0);
+            let step = avail_h / (vis as f32);
+            for i in 0..vis {
+                let y = top_y + 14.0 + i as f32 * step;
+                let left_dc = i % 2 == 0;
+                let deck_l = if left_dc { inner_l + 12.0 } else { inner_l };
+                let deck_r = if left_dc { inner_r } else { inner_r - 12.0 };
+                painter.line_segment([pos2(deck_l, y), pos2(deck_r, y)], Stroke::new(2.0, STEEL_BLUE));
+                // 降液管挡板
+                let dc_x = if left_dc { inner_l + 12.0 } else { inner_r - 12.0 };
+                painter.line_segment([pos2(dc_x, y - 4.0), pos2(dc_x, y + step * 0.65)], Stroke::new(1.2, STEEL_BLUE));
+            }
+            if vis >= 2 {
+                let y0 = top_y + 14.0;
+                let y1 = y0 + step;
+                let dim_x = cx + half_w + 10.0;
+                draw_dim_v(painter, dim_x, y0, y1);
+                painter.text(
+                    pos2(dim_x + 4.0, (y0 + y1) * 0.5),
+                    Align2::LEFT_CENTER,
+                    format!("Ht={tray_spacing_mm:.0}"),
+                    FontId::proportional(10.0),
+                    theme::TEXT_PRIMARY,
+                );
+            }
+        }
+    }
+
+    // 底部直径标注 + 顶部层数
+    draw_dim_h(painter, cx - half_w, cx + half_w, bot_y + 9.0);
+    painter.text(
+        pos2(cx, bot_y + 20.0),
+        Align2::CENTER_CENTER,
+        format!("Φ{diameter_mm:.0} mm"),
+        FontId::proportional(10.5),
+        theme::ACCENT_DARK,
+    );
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        format!("共 {layer_count} 层"),
+        FontId::proportional(10.5),
+        theme::ACCENT_DARK,
+    );
+}
+
 /// 绘制通用接管/锥壳/法兰工程示意图（备用兜底）
 pub fn draw_generic_part_diagram(painter: &Painter, rect: Rect, title: &str, lines: &[String]) {
     draw_canvas(painter, rect);
