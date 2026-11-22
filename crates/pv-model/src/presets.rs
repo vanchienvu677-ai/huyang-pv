@@ -2628,7 +2628,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         axial_offset_mm: 2500.0,
                         angle_deg: 270.0,
                         has_repad: true,
-                        pn_mpa: 1.0,
+                        pn_mpa: 0.25,
                         is_manhole: false,
                     },
                     visual: PartVisual::rgb(226, 86, 118),
@@ -2672,13 +2672,46 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
+                    name: "LG1(磁翻板液位计)".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::LevelGauge {
+                        dn_mm: 25.0,
+                        center_distance_mm: 1500.0,
+                        projection_mm: 1520.0,
+                        axial_offset_mm: 400.0,
+                        angle_deg: 45.0,
+                        pn_mpa: 1.6,
+                        is_magnetic: true,
+                    },
+                    visual: PartVisual::rgb(64, 188, 224),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "保温支承圈(筒体1)×3".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::InsulationSupportRing {
+                        axial_start_mm: 1000.0,
+                        ring_count: 3,
+                        ring_spacing_mm: 3000.0,
+                        ring_width_mm: 60.0,
+                        ring_thickness_mm: 6.0,
+                    },
+                    visual: PartVisual::rgb(192, 168, 92),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
                     name: "下段盘梯(EL0~8227)".to_string(),
                     material: "Q235B".to_string(),
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Ladder {
                         start_elevation_mm: -2000.0,
                         end_elevation_mm: 6227.0,
-                        angle_deg: 30.0,
+                        // 起始 155° -> 经过 N2(EL4500) 位于 326°~53° 完全避开 N2(270°)，终点 187.4° 精准衔接休息平台
+                        angle_deg: 155.0,
                         width_mm: 950.0,
                         is_spiral: true,
                         has_safety_cage: false,
@@ -2693,7 +2726,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Platform {
                         elevation_mm: 6227.0,
-                        start_angle_deg: 170.0,
+                        start_angle_deg: 175.0,
                         sweep_angle_deg: 75.0,
                         width_mm: 1100.0,
                         guardrail_height_mm: 1230.0,
@@ -2710,7 +2743,8 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     kind: AttachmentKind::Ladder {
                         start_elevation_mm: 6227.0,
                         end_elevation_mm: 12720.0,
-                        angle_deg: 235.0,
+                        // 起始 240°(休息平台出口) -> 扫角 309.7° -> 终点 189.7° 精准衔接 EL14720 操作平台
+                        angle_deg: 240.0,
                         width_mm: 950.0,
                         is_spiral: true,
                         has_safety_cage: false,
@@ -2840,7 +2874,8 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                     density_kg_m3: 7850.0,
                     kind: AttachmentKind::Platform {
                         elevation_mm: 3220.0,
-                        start_angle_deg: 290.0,
+                        // 180°~45° 覆盖上段盘梯出口(189.7°)与 N5a(0°)，将 45°~180° 留空以彻底避让 N4(90°)
+                        start_angle_deg: 180.0,
                         sweep_angle_deg: 225.0,
                         width_mm: 1800.0,
                         guardrail_height_mm: 1230.0,
@@ -2912,6 +2947,21 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         diameter_mm: 2480.0,
                     },
                     visual: PartVisual::rgb(142, 206, 178),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "保温支承圈(筒体3)×3".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::InsulationSupportRing {
+                        axial_start_mm: 1200.0,
+                        ring_count: 3,
+                        ring_spacing_mm: 2800.0,
+                        ring_width_mm: 60.0,
+                        ring_thickness_mm: 6.0,
+                    },
+                    visual: PartVisual::rgb(192, 168, 92),
                     mfg: MfgStatus::default(),
                 },
                 Attachment {
