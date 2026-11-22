@@ -309,7 +309,7 @@ pub(super) fn try_show_tool_dialog(
                     ui.label(RichText::new("视口背景模式").strong());
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut cfg.gradient, false, "纯色");
-                        ui.radio_value(&mut cfg.gradient, true, "渐变（高惠经典）");
+                        ui.radio_value(&mut cfg.gradient, true, "渐变（经典青蓝）");
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -332,7 +332,7 @@ pub(super) fn try_show_tool_dialog(
                 });
         }
         ActiveDialog::TriClip => {
-            egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切（高惠手册第 8 页）")
+            egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切")
                 .open(&mut keep_open)
                 .resizable(false)
                 .fixed_size([430.0, 260.0])

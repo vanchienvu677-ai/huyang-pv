@@ -3,7 +3,8 @@ name = "pv-calc"
 description = "L2 压力容器工程计算与规范门禁引擎（GB/T 150.3 初算、TSG 21 划类、水压静压叠加、椭球液位体积、工程门禁）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

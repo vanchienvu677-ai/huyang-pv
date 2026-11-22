@@ -3,7 +3,8 @@ name = "pv-storage"
 description = "L3 持久化存储引擎（.pvdoc 原子读写、厂内单价配置台账、车间报工流水与项目库，预留 SQLite 轨道）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

@@ -31,7 +31,7 @@ pub enum StorageError {
     #[error("不支持的 .pvdoc 模式版本: {0}")]
     UnsupportedSchemaVersion(u32),
 
-    /// GHPV 工程文件解析失败
-    #[error("GHPV 格式解析失败: {0}")]
+    /// `.ghpv` 兼容工程文件解析失败
+    #[error(".ghpv 兼容工程包解析失败: {0}")]
     Ghpv(String),
 }

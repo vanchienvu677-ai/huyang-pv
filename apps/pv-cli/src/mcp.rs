@@ -69,7 +69,7 @@ pub fn handle_mcp_request(engine: &mut PvEngine, req: &Value) -> Option<Value> {
         "initialize" => Ok(json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "huyang-pv-mcp", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "pvstudio-mcp", "version": env!("CARGO_PKG_VERSION") }
         })),
         "tools/list" => Ok(json!({ "tools": mcp_tool_definitions() })),
         "tools/call" => {
@@ -101,7 +101,7 @@ fn mcp_tool_definitions() -> Value {
     json!([
         {
             "name": "list_commands",
-            "description": "列出 HuyangPV 中央引擎注册的全部命令",
+            "description": "列出 PVStudio 中央引擎注册的全部命令",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -116,7 +116,7 @@ fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "compute_quote",
-            "description": "执行湖阳 14 列报价与焊材定额核算（可选传入 PricingProfile JSON）",
+            "description": "执行 14 列报价与焊材定额核算（可选传入 PricingProfile JSON）",
             "inputSchema": {
                 "type": "object",
                 "properties": {

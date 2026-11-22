@@ -3,7 +3,8 @@ name = "pv-lining"
 description = "L1 湖阳 8 大特种防腐内衬工艺、排板面积、翻边减薄与质量红线引擎"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

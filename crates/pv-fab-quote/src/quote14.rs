@@ -437,7 +437,7 @@ impl QuoteReport {
         use std::fmt::Write as _;
         let mut h = String::with_capacity(10_240);
         let company = if company_name.trim().is_empty() {
-            "新疆湖阳工业设备有限公司"
+            "-"
         } else {
             company_name.trim()
         };
@@ -451,7 +451,7 @@ impl QuoteReport {
         let rows: [(&str, &str, f64, bool); 14] = [
             ("第01列", "主材费（碳钢/不锈钢/复合板，含利用率折算）", c.col01_main_material, false),
             ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts, false),
-            ("第03列", "湖阳特种防腐内衬费（含管口附加系数）", c.col03_lining_cost, false),
+            ("第03列", "特种防腐内衬费（含管口附加系数）", c.col03_lining_cost, false),
             ("第04列", "焊材与保护气费（按坡口截面与工艺定额核算）", c.col04_welding_consumables, false),
             ("第05列", "冷作与机加工费（含管板数控钻孔）", c.col05_cold_machining, false),
             ("第06列", "焊接人工费（按燃弧工时与暂载率折算）", c.col06_welding_labor, false),
@@ -521,7 +521,7 @@ impl QuoteReport {
 </head>
 <body>
 <div class="toolbar">
-  <span>HuyangPV — 压力容器 14 列制造成本与报价单（A4 打印版）</span>
+  <span>PVStudio — 压力容器 14 列制造成本与报价单（A4 打印版）</span>
   <button onclick="window.print()">打印 / 另存为 PDF</button>
 </div>
 <div class="sheet">
@@ -566,7 +566,7 @@ impl QuoteReport {
         }
 
         h.push_str(
-            "  <table>\n    <thead><tr><th class=\"ctr\" style=\"width:12%\">列号</th><th>湖阳 14 列费用项目</th><th class=\"num\" style=\"width:22%\">金额 (元 CNY)</th><th class=\"num\" style=\"width:14%\">占成本比</th></tr></thead>\n    <tbody>\n",
+            "  <table>\n    <thead><tr><th class=\"ctr\" style=\"width:12%\">列号</th><th>14 列费用项目</th><th class=\"num\" style=\"width:22%\">金额 (元 CNY)</th><th class=\"num\" style=\"width:14%\">占成本比</th></tr></thead>\n    <tbody>\n",
         );
         for (idx, (col_no, desc, val, hl)) in rows.iter().enumerate() {
             let pct = if idx < 11 {
@@ -588,6 +588,7 @@ impl QuoteReport {
             r#"    </tbody>
   </table>
   <div class="sub">不含税总报价：¥{ex:.2} &nbsp;|&nbsp; 增值税额 ({vat:.0}%)：¥{vat_amt:.2} &nbsp;|&nbsp; 分位圆整差额：¥{diff:.2} &nbsp;|&nbsp; 公路超限：{over}</div>
+  <div class="sub" style="margin-top:6px;color:#64748b;">声明：本报价单依据当前录入之单价配置与工程模型测算生成，标有 TBD 的条目须以厂内采购/财务核定价格为准，最终合同价格以正式盖章商务文件为准。</div>
   <table class="sign-table">
     <thead><tr><th>报价编制</th><th>成本复核</th><th>商务审核</th><th>批准</th></tr></thead>
     <tbody><tr><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td><td>签字 / 日期：</td></tr></tbody>

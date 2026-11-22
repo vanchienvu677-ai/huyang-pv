@@ -87,10 +87,10 @@ impl StepWriter {
 
         out.push_str("ISO-10303-21;\n");
         out.push_str("HEADER;\n");
-        out.push_str("FILE_DESCRIPTION(('HuyangPV Pressure Vessel AP214 Assembly'),'2;1');\n");
+        out.push_str("FILE_DESCRIPTION(('PVStudio Pressure Vessel AP214 Assembly'),'2;1');\n");
         let _ = writeln!(
             out,
-            "FILE_NAME({q_file},'2026-11-21T00:00:00',({q_author}),({q_org}),'HuyangPV pv-export','HuyangPV V2.1','');"
+            "FILE_NAME({q_file},'2026-11-21T00:00:00',({q_author}),({q_org}),'PVStudio pv-export','PVStudio V2.1','');"
         );
         out.push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n");
         out.push_str("ENDSEC;\n");

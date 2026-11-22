@@ -751,7 +751,7 @@ fn draw_design_data_table(
     }
     if doc.lining.kind != LiningKind::None {
         rows.push((
-            "湖阳特种防腐内衬".to_string(),
+            "特种防腐内衬".to_string(),
             format!(
                 "{} {:.1}mm (电火花 {:.0}kV)",
                 doc.lining.kind.label(),
@@ -1220,7 +1220,7 @@ fn draw_tech_notes(
 
     if let Some(card) = build_document_lining_card(doc) {
         lines.push(format!(
-            "{note_no}. 防腐内衬按 HG/T 20678-2000 《衬里钢壳设计技术规定》 及湖阳企标执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
+            "{note_no}. 防腐内衬按 HG/T 20678-2000 《衬里钢壳设计技术规定》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
             card.lining_system_category,
             card.surface_prep_gate.max_weld_reinforcement_mm,
             card.surface_prep_gate.min_internal_corner_radius_r_mm

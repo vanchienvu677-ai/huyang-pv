@@ -187,7 +187,7 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                             ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
                         paint_icon(ui.painter(), ir, CadIcon::TreeDoc, false);
                         ui.label(
-                            RichText::new(format!("HuyangPV Document ({})", tab.doc.meta.equipment_tag))
+                            RichText::new(format!("PVStudio Document ({})", tab.doc.meta.equipment_tag))
                                 .size(12.0)
                                 .strong()
                                 .color(theme::ACCENT_DARK),

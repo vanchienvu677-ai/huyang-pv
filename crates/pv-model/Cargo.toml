@@ -3,7 +3,8 @@ name = "pv-model"
 description = "L2 高惠搭积木装配点文档模型、湖阳特种防腐内衬、GHPV View 报工状态与检查点"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

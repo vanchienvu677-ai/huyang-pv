@@ -83,12 +83,14 @@ mod tests {
 
     #[test]
     fn load_ghpv_real_attachment_succeeds() -> Result<(), StorageError> {
-        let attachment_path = "/Users/apple/.t3/userdata/attachments/414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv.ghpv";
-        if !std::path::Path::new(attachment_path).exists() {
+        let Ok(attachment_path) = std::env::var("PV_EXTERNAL_GHPV_SAMPLE") else {
+            return Ok(());
+        };
+        if !std::path::Path::new(&attachment_path).exists() {
             return Ok(());
         }
 
-        let (doc, preview) = load_ghpv_with_preview(attachment_path)?;
+        let (doc, preview) = load_ghpv_with_preview(&attachment_path)?;
         assert_eq!(doc.meta.equipment_tag, "414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv");
         assert_eq!(doc.assemblies.len(), 1);
         let ap = &doc.assemblies[0];

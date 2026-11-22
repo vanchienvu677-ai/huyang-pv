@@ -557,7 +557,7 @@ pub fn show_gasket_dialog(
                         ui.label("径向扩大 ΔD:");
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0));
-                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（对齐高惠 4.3e 非标扩径）").clicked() {
+                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径）").clicked() {
                                 *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(50.0);
                                 *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
                                 *radial_expand_mm = 0.0;

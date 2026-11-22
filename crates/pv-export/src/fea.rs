@@ -162,7 +162,7 @@ pub fn export_fea_inp_to_string(
     out.push_str("*HEADING\n");
     let _ = writeln!(
         out,
-        "HuyangPV FEA Mid-Surface Shell Mesh: {} ({}) P={:.3}MPa T={:.1}C",
+        "PVStudio FEA Mid-Surface Shell Mesh: {} ({}) P={:.3}MPa T={:.1}C",
         doc.meta.equipment_tag,
         doc.meta.equipment_name,
         doc.meta.design_pressure_a_mpa,

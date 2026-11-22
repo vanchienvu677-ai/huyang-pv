@@ -3,7 +3,8 @@ name = "pv-cli"
 description = "L5 工业批处理命令行与 JSON-RPC stdio MCP Server（零 GUI/GPU 依赖，支持无头报价/STEP/DXF/CPU截图）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

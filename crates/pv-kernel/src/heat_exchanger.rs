@@ -52,7 +52,7 @@ pub struct TubeLayoutResult {
 }
 
 /// 换热管束建模输入参数
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TubeBundleSpec {
     pub bundle_kind: TubeBundleKind,
     pub layout_pattern: TubeLayoutPattern,

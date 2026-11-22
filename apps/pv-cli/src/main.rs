@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn print_usage() {
-    println!("HuyangPV CLI & MCP Server");
+    println!("PVStudio CLI & MCP Server");
     println!("用法:");
     println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
@@ -212,7 +212,7 @@ mod tests {
             &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         )
         .ok_or("initialize 必须返回响应")?;
-        assert_eq!(init_resp["result"]["serverInfo"]["name"], "huyang-pv-mcp");
+        assert_eq!(init_resp["result"]["serverInfo"]["name"], "pvstudio-mcp");
 
         let list_resp = mcp::handle_mcp_request(
             &mut engine,

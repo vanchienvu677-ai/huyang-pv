@@ -64,7 +64,7 @@ pub fn export_pdms_macro_to_string(
 
     let _ = writeln!(
         out,
-        "$* HuyangPV AVEVA PDMS / E3D Equipment Macro (.mac)"
+        "$* PVStudio AVEVA PDMS / E3D Equipment Macro (.mac)"
     );
     let _ = writeln!(
         out,

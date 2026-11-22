@@ -3,7 +3,8 @@ name = "pv-kernel"
 description = "L2 参数化双表示几何内核：容器主构件/附属件网格与硬边生成、万管实例化、精确体积重心与射线拾取"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

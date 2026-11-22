@@ -231,7 +231,7 @@ impl CappEngine {
         if has_lining {
             let lining_req = if is_glass_flake {
                 format!(
-                    "内壁喷砂至 Sa2.5 级，涂覆 {} {:.1}mm；【湖阳红线】玻璃鳞片严禁开设通气检漏孔、免负压试验；电火花检测 {:.1}kV 无击穿",
+                    "内壁喷砂至 Sa2.5 级，涂覆 {} {:.1}mm；【工艺红线】玻璃鳞片严禁开设通气检漏孔、免负压试验；电火花检测 {:.1}kV 无击穿",
                     doc.lining.kind.label(),
                     doc.lining.thickness_mm,
                     doc.lining.spark_test_kv
@@ -247,9 +247,9 @@ impl CappEngine {
             };
             push_step(
                 "特种防腐内衬施工与电火花检漏",
-                "湖阳特种防腐车间",
+                "特种防腐车间",
                 QcPointLevel::HoldPoint,
-                "HG/T 20678-2000 《衬里钢壳设计技术规定》 / 湖阳工业特种防腐内衬企业标准",
+                "HG/T 20678-2000 《衬里钢壳设计技术规定》",
                 lining_req,
             );
         }
@@ -334,7 +334,7 @@ impl CappEngine {
     #[must_use]
     pub fn to_printable_html(card: &CappProcessCard, company_name: &str) -> String {
         let company = if company_name.trim().is_empty() {
-            "新疆湖阳工业设备有限公司"
+            "PVStudio"
         } else {
             company_name.trim()
         };
@@ -411,7 +411,7 @@ impl CappEngine {
             card.steps.len(),
             card.total_weld_length_m,
             if card.requires_pwht { "需要（整机炉内消应力）" } else { "免除" },
-            if card.has_special_lining { "有（执行湖阳特种防腐规范）" } else { "无" },
+            if card.has_special_lining { "有（执行特种防腐内衬规范）" } else { "无" },
             hold_count,
             witness_count,
             review_count,
@@ -481,7 +481,7 @@ mod tests {
         assert!(card.steps.len() >= 9);
         let md = CappEngine::to_markdown(&card);
         assert!(md.contains("玻璃鳞片严禁开设通气检漏孔"));
-        let html = CappEngine::to_printable_html(&card, "新疆湖阳工业设备有限公司");
+        let html = CappEngine::to_printable_html(&card, "示例制造单位");
         assert!(html.contains("@page"));
         assert!(html.contains("工艺编制"));
         assert!(html.contains("玻璃鳞片严禁开设通气检漏孔"));

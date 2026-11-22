@@ -361,7 +361,7 @@ impl BomSummary {
         use std::fmt::Write as _;
         let mut h = String::with_capacity(14_336);
         let company = if company_name.trim().is_empty() {
-            "新疆湖阳工业设备有限公司"
+            "-"
         } else {
             company_name.trim()
         };
@@ -427,7 +427,7 @@ impl BomSummary {
 </head>
 <body>
 <div class="toolbar">
-  <span>HuyangPV — 高惠风格压力容器 BOM 零部件明细与材料采购汇总表（A4 横向打印版）</span>
+  <span>PVStudio — 压力容器 BOM 零部件明细与材料采购汇总表（A4 横向打印版）</span>
   <button onclick="window.print()">打印 / 另存为 PDF</button>
 </div>
 <div class="sheet">
@@ -440,7 +440,7 @@ impl BomSummary {
     螺栓：{bolts} 套 &nbsp;|&nbsp; 衬里内面积：{ain:.2} m² &nbsp;|&nbsp; 油漆外面积：{aout:.2} m² &nbsp;|&nbsp; 总容积：{vol:.3} m³
   </div>
 
-  <h2>一、零部件明细表（按高惠三大结构分组）</h2>
+  <h2>一、零部件明细表（按三大结构分组）</h2>
   <table>
     <thead>
       <tr>

@@ -837,7 +837,7 @@ impl StrengthReportEngine {
     pub fn to_printable_html(rep: &StrengthCalcReport, company_name: &str) -> String {
         let mut h = String::with_capacity(12_288);
         let company = if company_name.trim().is_empty() {
-            "新疆湖阳工业设备有限公司"
+            "-"
         } else {
             company_name.trim()
         };
@@ -977,7 +977,7 @@ impl StrengthReportEngine {
 </head>
 <body>
 <div class="toolbar">
-  <span>HuyangPV — GB/T 150.1~150.4-2024 强度校核与设计计算书（A4 打印版）</span>
+  <span>PVStudio — GB/T 150.1~150.4-2024 强度校核与设计计算书（A4 打印版）</span>
   <button onclick="window.print()">打印 / 另存为 PDF</button>
 </div>
 <div class="sheet">
@@ -1223,7 +1223,10 @@ impl StrengthReportEngine {
   </table>
   <div class="footer-note">
     <span>{footer_basis}</span>
-    <span>HuyangPV 数字化交付平台</span>
+    <span>PVStudio 数字化交付平台</span>
+  </div>
+  <div style="margin-top:6px;font-size:8pt;color:#64748b;line-height:1.45;">
+    工程免责声明：本计算书基于参数化模型与工程算法自动生成，供前期方案设计与成本估算参考；正式压力容器设计与制造须由具备相应特种设备设计资质的单位依据现行国家标准及法定审图程序复核签章。
   </div>
 </div>
 </body>

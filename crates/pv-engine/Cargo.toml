@@ -3,7 +3,8 @@ name = "pv-engine"
 description = "L4 中央引擎与统一命令注册表（借鉴 SolidCraft Everything is a Command，支撑多文档/Undo-Redo/检查点/未来MCP）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

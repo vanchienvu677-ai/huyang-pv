@@ -489,7 +489,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             show_profile_editor,
             cache,
         } => {
-            egui::Window::new("湖阳工业 14 列设备报价单 & 单价配置表 (PricingProfile)")
+            egui::Window::new("压力容器 14 列设备报价单 & 单价配置表 (PricingProfile)")
                 .open(&mut keep_open)
                 .resizable(true)
                 .default_size(clamp_sz(840.0, 560.0))
@@ -553,7 +553,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                         ui.end_row();
                                     });
                                 ui.horizontal(|ui| {
-                                    ui.checkbox(&mut profile.saddle_use_solid_weight_override, "鞍座改用 3D 实体重覆盖官标重（高惠红线）");
+                                    ui.checkbox(&mut profile.saddle_use_solid_weight_override, "鞍座改用 3D 实体重覆盖官标重（防偏轻校核）");
                                     if ui.small_button("保存单价表 JSON").clicked() {
                                         let path = "output/pricing_profile.json";
                                         match serde_json::to_string_pretty(profile) {
@@ -618,7 +618,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         let rows = [
                             ("第01列", "主材费（碳钢/不锈钢/复合板）", c.col01_main_material),
                             ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts),
-                            ("第03列", "湖阳特种防腐内衬费", c.col03_lining_cost),
+                            ("第03列", "特种防腐内衬费", c.col03_lining_cost),
                             ("第04列", "焊材与保护气费", c.col04_welding_consumables),
                             ("第05列", "冷作与机加工费（含管板钻孔）", c.col05_cold_machining),
                             ("第06列", "焊接人工费", c.col06_welding_labor),
@@ -638,7 +638,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 .spacing([16.0, 4.0])
                                 .show(ui, |ui| {
                                     ui.label(RichText::new("列号").strong());
-                                    ui.label(RichText::new("湖阳 14 列费用项目").strong());
+                                    ui.label(RichText::new("14 列费用项目").strong());
                                     ui.label(RichText::new("金额（元 CNY，按分圆整）").strong());
                                     ui.end_row();
                                     for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
@@ -701,7 +701,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
             filter_text,
             cache,
         } => {
-            egui::Window::new("高惠风格 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
+            egui::Window::new("压力容器 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
                 .open(&mut keep_open)
                 .resizable(true)
                 .default_size(clamp_sz(1140.0, 580.0))
@@ -776,7 +776,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         ui.add_space(4.0);
                         // 三视图切换页签 + 实时过滤
                         ui.horizontal(|ui| {
-                            ui.selectable_value(active_tab, BomViewTab::DetailBySection, "一、零部件明细表（高惠分组）");
+                            ui.selectable_value(active_tab, BomViewTab::DetailBySection, "一、零部件明细表（结构分组）");
                             ui.selectable_value(active_tab, BomViewTab::MaterialSummary, "二、材料采购汇总表");
                             ui.selectable_value(active_tab, BomViewTab::NozzleGrouped, "三、管口成套明细表");
                             ui.separator();
@@ -1032,12 +1032,12 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     .current()
                                     .map(|t| t.doc.meta.company_name.clone())
                                     .unwrap_or_default();
-                                let path = format!("output/{}_高惠BOM_打印版.html", rep.equipment_tag);
+                                let path = format!("output/{}_BOM明细表_打印版.html", rep.equipment_tag);
                                 let html = bom.to_gaohui_printable_html(&rep.equipment_tag, eq_name, &company);
                                 toast_msg = Some(write_utf8_csv(&path, &html));
                             }
-                            if ui.button("导出高惠零部件明细表 CSV").clicked() {
-                                let path = format!("output/{}_高惠BOM零部件明细表.csv", rep.equipment_tag);
+                            if ui.button("导出零部件明细表 CSV").clicked() {
+                                let path = format!("output/{}_BOM零部件明细表.csv", rep.equipment_tag);
                                 let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, eq_name);
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
@@ -1493,7 +1493,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     .color(theme::ACCENT_DARK),
                             );
                             ui.label(
-                                RichText::new("自动同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、高惠 BOM、CAPP 工艺卡、GHPV View 3D 看图包与 .pvdoc 源文档。")
+                                RichText::new("自动同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、BOM 明细表、CAPP 工艺卡、离线 3D 看图包与 .pvdoc 源文档。")
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -1673,14 +1673,14 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("三、高惠 GHPV V2.1 工程模型导出 (.ghpv)")
+                                    RichText::new("三、第三方兼容工程模型导出 (.ghpv)")
                                         .size(12.5)
                                         .strong()
                                         .color(theme::ACCENT_DARK),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
-                                        .add(egui::Button::new(RichText::new("导出高惠 .ghpv 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                        .add(egui::Button::new(RichText::new("导出 .ghpv 兼容模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                         .clicked()
                                     {
                                         let ghpv_out = if let Some(stem) = step_path.strip_suffix(".stp") {
@@ -1695,7 +1695,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 });
                             });
                             ui.label(
-                                RichText::new("导出符合高惠 V2.1 归档结构的 .ghpv 工程包（含整机技术特性表 contrast、装配点、主构件与附属件全量参数）。")
+                                RichText::new("导出标准 ZIP 归档结构的 .ghpv 兼容工程包（含整机技术特性表、装配点、主构件与附属件全量参数）。")
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -1736,7 +1736,7 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     });
                                     *scanned_files = scan_local_pvdoc_files();
                                 }
-                                if ui.button("导出高惠 .ghpv").clicked() {
+                                if ui.button("导出 .ghpv").clicked() {
                                     let ghpv_path = if save_path.to_lowercase().ends_with(".ghpv") {
                                         save_path.clone()
                                     } else if let Some(stem) = save_path.strip_suffix(".pvdoc") {
@@ -1863,10 +1863,10 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     }
 }
 
-/// 扫描本地 `projects/`、`output/` 及 `../高惠资料/2.1模型参考` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
+/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
     let mut found = Vec::new();
-    for dir in ["projects", "output", "../高惠资料/2.1模型参考"] {
+    for dir in ["projects", "output"] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();

@@ -167,7 +167,7 @@ pub fn export_html_delivery_to_string(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{tag} {name} — HuyangPV View 数字化交付包</title>
+<title>{tag} {name} — PVStudio View 数字化交付包</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}}
 body{{display:flex;flex-direction:column;height:100vh;background:#f5f7fa;color:#1e293b;overflow:hidden;}}
@@ -210,9 +210,9 @@ footer{{height:24px;background:#f5f7fa;border-top:1px solid #d4dce6;padding:0 10
 </head>
 <body>
 <header>
-  <span class="badge">HY</span>
+  <span class="badge">PV</span>
   <span class="title">{tag} — {name}</span>
-  <span class="sub">HuyangPV View 离线数字化交付包</span>
+  <span class="sub">PVStudio View 离线数字化交付包</span>
   <span class="spacer"></span>
   <button class="btn green" id="btnWorkshop" onclick="toggleWorkshop()">车间报工看板 ({done_cnt}/{total_cnt})</button>
   <button class="btn active" id="btnNozzle" onclick="toggleNozzles()">管口黄牌</button>
@@ -483,7 +483,7 @@ pub fn export_html_delivery_to_file(
     std::fs::write(p, html.as_bytes())
         .map_err(|e| ExportError::Io(format!("写入 HTML 交付包文件失败: {e}")))?;
     Ok(ExportReport {
-        format: "GHPV View 离线 HTML 数字化交付包".to_string(),
+        format: "PVStudio 离线 HTML 数字化交付包".to_string(),
         output_path: Some(p.display().to_string()),
         stats,
         warnings: Vec::new(),

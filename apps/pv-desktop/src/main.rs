@@ -446,7 +446,7 @@ impl HuyangPvApp {
             "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
             "lining.configure" => {
                 self.inspector_tab = InspectorTab::LiningQuote;
-                self.engine.status_message = "已切换至右侧「内衬与报价」面板配置湖阳特种内衬".to_string();
+                self.engine.status_message = "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
             }
             "view.fit" => self.engine.fit_current_view(),
             "view.xray" => self.engine.toggle_xray(),
@@ -747,7 +747,7 @@ impl eframe::App for HuyangPvApp {
                                 )
                             }
                         } else {
-                            format!("湖阳含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
+                            format!("参考含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
                         };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if drc_cnt == 0 {
@@ -1116,7 +1116,7 @@ impl eframe::App for HuyangPvApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("HuyangPV V2.1 — 高惠式压力容器三维参数化与数字化交付原生桌面端")
+            .with_title("PVStudio V2.1 — 压力容器三维参数化与数字化交付桌面端")
             .with_inner_size([1480.0, 920.0])
             .with_min_inner_size([1080.0, 680.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -1124,7 +1124,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "HuyangPV V2.1",
+        "PVStudio V2.1",
         options,
         Box::new(|cc| Ok(Box::new(HuyangPvApp::new(cc)))),
     )

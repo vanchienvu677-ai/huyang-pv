@@ -3,7 +3,8 @@ name = "pv-export"
 description = "L3 工业数字化交付导出引擎（ISO 10303-21 STEP AP214 中文属性树/万管复用 + AutoCAD R12 AC1009 2D DXF 工程图）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

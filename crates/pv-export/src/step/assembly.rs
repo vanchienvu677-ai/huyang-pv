@@ -240,7 +240,7 @@ pub fn build_step_assembly(
     let _ = root_pds;
 
     let file_title = format!("{}.stp", doc.meta.equipment_tag);
-    let content = writer.finish(&file_title, "HuyangPV", &doc.meta.company_name);
+    let content = writer.finish(&file_title, "PVStudio", &doc.meta.company_name);
     let stats = ExportStats {
         byte_len: content.len(),
         entity_count: writer.entity_count(),
@@ -379,10 +379,10 @@ fn write_shared_context(writer: &mut StepWriter) -> StepContextIds {
     let ang_unit = writer.push("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
     let sol_unit = writer.push("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())");
     let uncertainty = writer.push(&format!(
-        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0E-4),#{len_unit},'distance_accuracy_value','HuyangPV')"
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0E-4),#{len_unit},'distance_accuracy_value','PVStudio')"
     ));
     let geom_context = writer.push(&format!(
-        "(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_unit},#{ang_unit},#{sol_unit})) REPRESENTATION_CONTEXT('HuyangPV','3D'))"
+        "(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_unit},#{ang_unit},#{sol_unit})) REPRESENTATION_CONTEXT('PVStudio','3D'))"
     ));
     let origin_placement =
         writer.axis2_placement_3d("ORIGIN", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);

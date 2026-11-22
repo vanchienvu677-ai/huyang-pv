@@ -3,7 +3,8 @@ name = "pv-viewport"
 description = "L3 视口状态机、高惠轨道相机与纯 Rust 无头 CPU 软光栅化器（供 Linux 服务器出图与视觉回归）"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

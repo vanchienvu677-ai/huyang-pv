@@ -1068,24 +1068,24 @@ impl DocumentTab {
             .map_err(|e| format!("写出 14 列报价单 HTML 失败：{e}"))?;
         total_bytes += quote_html.len();
         entries.push((
-            "湖阳工业 14 列设备报价单",
+            "压力容器 14 列设备报价单",
             "A4 纵向打印版：含 14 列费用拆解、单吨成本、焊缝指标、TBD 缺口提示与商务签审",
             quote_name,
             quote_html.len(),
             true,
         ));
 
-        // 5. 高惠风格 BOM 物料明细打印版 HTML
-        let bom_name = format!("{safe_tag}_高惠BOM_打印版.html");
+        // 5. BOM 物料明细打印版 HTML
+        let bom_name = format!("{safe_tag}_BOM明细表_打印版.html");
         let bom_html =
             quote_rep
                 .bom
                 .to_gaohui_printable_html(&self.doc.meta.equipment_tag, eq_name, company);
         std::fs::write(dir.join(&bom_name), bom_html.as_bytes())
-            .map_err(|e| format!("写出高惠 BOM HTML 失败：{e}"))?;
+            .map_err(|e| format!("写出 BOM 明细表 HTML 失败：{e}"))?;
         total_bytes += bom_html.len();
         entries.push((
-            "高惠风格 BOM 零部件与采购汇总表",
+            "压力容器 BOM 零部件与采购汇总表",
             "A4 横向打印版：含三大分组明细、工艺下料尺寸、材料采购汇总与管口成套明细",
             bom_name,
             bom_html.len(),
@@ -1106,7 +1106,7 @@ impl DocumentTab {
             true,
         ));
 
-        // 7. GHPV View 离线 3D 看图包 HTML
+        // 7. 离线 3D 看图包 HTML
         let view_name = format!("{safe_tag}_View离线看图包.html");
         let view_path = dir.join(&view_name);
         let view_str = view_path.to_string_lossy().to_string();
@@ -1124,7 +1124,7 @@ impl DocumentTab {
         .map_err(|e| format!("导出 View 离线看图包失败：{e}"))?;
         total_bytes += view_rep.stats.byte_len;
         entries.push((
-            "GHPV View 离线 3D 看图包",
+            "PVStudio 离线 3D 看图包",
             "零依赖浏览器三维交互看图与车间制造进度看板，可直接发给业主或车间班组",
             view_name,
             view_rep.stats.byte_len,
@@ -1139,7 +1139,7 @@ impl DocumentTab {
             .map_err(|e| format!("归档 .pvdoc 文档失败：{e}"))?;
         total_bytes += pvdoc_bytes;
         entries.push((
-            "HuyangPV 参数化源文档 (.pvdoc)",
+            "PVStudio 参数化源文档 (.pvdoc)",
             "保留全部装配链、内衬配方、审图批注与检查点，支持后续二次改型",
             pvdoc_name,
             pvdoc_bytes,
@@ -1285,11 +1285,11 @@ impl PvEngine {
                 title: "换热器：切换 20,000 根万管 GPU 实例化压测",
                 category: "换热器",
                 shortcut: "",
-                description: "验证高惠级万管 60fps 实例化渲染与抽芯爆炸",
+                description: "验证万管级 60fps 实例化渲染与抽芯爆炸",
             },
             RegisteredCommand {
                 id: "lining.configure",
-                title: "湖阳特种防腐内衬配方设置",
+                title: "特种防腐内衬配方设置",
                 category: "内衬/报价",
                 shortcut: "",
                 description: "配置 PTFE/PFA/FEP/PO/衬胶/玻璃鳞片工艺并联动重算报价",
@@ -1318,7 +1318,7 @@ impl PvEngine {
             RegisteredCommand {
                 id: "mode.toggle_workshop",
                 title: "模式：切换 建模设计 ↔ 智能车间制造看板",
-                category: "GHPV View",
+                category: "制造看板",
                 shortcut: "W",
                 description: "切换至制造报工模式，完工构件变翠绿并统计完工率",
             },
@@ -1352,7 +1352,7 @@ impl PvEngine {
             },
             RegisteredCommand {
                 id: "quote.compute",
-                title: "报价：核算湖阳 14 列设备报价与焊材定额",
+                title: "报价：核算 14 列设备报价与焊材定额",
                 category: "内衬/报价",
                 shortcut: "",
                 description: "提取 BOM、焊缝与 NDT/PWHT 指标，核算 14 列报价并刷新状态栏",
@@ -1436,7 +1436,7 @@ impl PvEngine {
             },
             RegisteredCommand {
                 id: "export.html_delivery",
-                title: "导出：GHPV View 离线 HTML 数字化交付看图包 (.html)",
+                title: "导出：PVStudio 离线 HTML 数字化交付看图包 (.html)",
                 category: "输出",
                 shortcut: "",
                 description: "生成零依赖单文件浏览器 3D 交互看图包（含元件树、管口黄牌、BOM与车间进度）",
@@ -1446,7 +1446,7 @@ impl PvEngine {
                 title: "导出：一键打包全套工程与商务交付包 (8合1 + index.html)",
                 category: "输出",
                 shortcut: "",
-                description: "单次导出 DXF、STEP、强度计算书、14列报价、高惠BOM、CAPP工艺卡、View看图包与 .pvdoc",
+                description: "单次导出 DXF、STEP、强度计算书、14列报价、BOM明细表、CAPP工艺卡、离线3D看图包与 .pvdoc",
             },
             RegisteredCommand {
                 id: "capp.generate",
@@ -1827,9 +1827,9 @@ impl PvEngine {
                     // 联动高惠双端风格：GHPV View 启用淡黄管口标牌，V2.1 恢复无框粗黑位号
                     tab.viewport.nozzle_label_pill = mode == WorkMode::Workshop;
                     self.status_message = match mode {
-                        WorkMode::Design => "已切换至「建模设计模式 (GHPV V2.1)」".to_string(),
+                        WorkMode::Design => "已切换至「三维建模设计模式」".to_string(),
                         WorkMode::Workshop => {
-                            "已切换至「智能车间制造看板 (GHPV View)」：已折叠建模功能区，完工构件呈翠绿色".to_string()
+                            "已切换至「智能车间制造看板」：已折叠建模功能区，完工构件呈翠绿色".to_string()
                         }
                     };
                 }
@@ -1846,7 +1846,7 @@ impl PvEngine {
                     tab.doc.dirty = true;
                     tab.rebuild_scene();
                     self.status_message = format!(
-                        "已更新湖阳防腐内衬为「{}」，重量与估算报价已同步刷新",
+                        "已更新特种防腐内衬为「{}」，重量与估算报价已同步刷新",
                         tab.doc.lining.kind.label()
                     );
                 }
@@ -2206,11 +2206,11 @@ impl PvEngine {
                     match save_ghpv(&path, &tab.doc) {
                         Ok(bytes) => {
                             self.status_message = format!(
-                                "高惠 .ghpv 工程模型已导出至 {path}（{bytes} 字节，支持双向重新导入）"
+                                "兼容工程模型 (.ghpv) 已导出至 {path}（{bytes} 字节，支持双向重新导入）"
                             );
                         }
                         Err(err) => {
-                            self.status_message = format!("导出高惠 .ghpv 模型失败：{err}");
+                            self.status_message = format!("导出 .ghpv 兼容模型失败：{err}");
                         }
                     }
                 }
@@ -2416,7 +2416,7 @@ impl PvEngine {
                     ) {
                         Ok(report) => {
                             self.status_message = format!(
-                                "GHPV View 离线数字化交付包已导出至 {}（{} 条 3D 轮廓线，{} 字节，浏览器直接打开）",
+                                "离线 3D 数字化交付包已导出至 {}（{} 条 3D 轮廓线，{} 字节，浏览器直接打开）",
                                 path, report.stats.entity_count, report.stats.byte_len
                             );
                         }
@@ -3218,7 +3218,7 @@ fn render_delivery_bundle_index_html(
     tsg: &Tsg21ClassificationResult,
     strength: &StrengthCalcReport,
     quote: &QuoteReport,
-    capp: &pv_fab_quote::CappProcessCard,
+    capp: &CappProcessCard,
     entries: &[(&'static str, &'static str, String, usize, bool)],
 ) -> String {
     use std::fmt::Write as _;
@@ -3342,7 +3342,7 @@ mod tests {
             .map_err(|e| format!("read index.html failed: {e}"))?;
         assert!(index_content.contains("_GB150强度计算书_打印版.html"));
         assert!(index_content.contains("_14列报价单_打印版.html"));
-        assert!(index_content.contains("_高惠BOM_打印版.html"));
+        assert!(index_content.contains("_BOM明细表_打印版.html"));
         assert!(index_content.contains("_CAPP工艺过程卡_打印版.html"));
         assert!(index_content.contains("_施工图.dxf"));
         assert!(index_content.contains("_制造图.dxf"));

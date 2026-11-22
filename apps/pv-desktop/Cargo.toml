@@ -3,7 +3,8 @@ name = "pv-desktop"
 description = "L5 HuyangPV 1:1 高惠PV (GHPV V2.1 + GHPV View + 湖阳内衬报价) 纯 Rust 原生桌面端"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

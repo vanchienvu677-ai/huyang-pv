@@ -3,7 +3,8 @@ name = "pv-server"
 description = "L5 Linux 无头协同、车间报工同步、报价核算、STEP/DXF 出图与 CPU 软光栅预览 HTTP API 服务器"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish = false
 
 [lints]
 workspace = true

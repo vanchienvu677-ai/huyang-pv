@@ -288,7 +288,7 @@ pub fn load_ghpv_with_preview(
     let default_title = target
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("GHPV_Document")
+        .unwrap_or("Imported_Document")
         .to_string();
 
     parse_ghpv_archive(reader, &default_title)
@@ -314,7 +314,7 @@ pub fn parse_ghpv_archive<R: Read + Seek>(
         let _ = reader.seek(std::io::SeekFrom::Start(0));
         if &magic == b"BINFILE" {
             return Err(StorageError::Ghpv(
-                "该 .ghpv 文件为旧版二进制封装格式（BINFILE），非 V2.0/V2.1 ZIP 工程包，请先用高惠 V2.1 另存后再打开".into(),
+                "该 .ghpv 文件为旧版二进制封装格式（BINFILE），非 V2.0/V2.1 ZIP 工程包，请先转换为新版 ZIP 格式后再打开".into(),
             ));
         }
     } else {
@@ -351,7 +351,7 @@ pub fn parse_ghpv_archive<R: Read + Seek>(
 
     // 3. 反序列化 document.json
     let ghpv_root: GhpvDocumentRoot = serde_json::from_str(&json_str)
-        .map_err(|e| StorageError::Deserialize(format!("反序列化 GHPV document.json 失败: {e}")))?;
+        .map_err(|e| StorageError::Deserialize(format!("反序列化 .ghpv document.json 失败: {e}")))?;
 
     let doc = convert_ghpv_to_pvdoc(ghpv_root, default_title)?;
     Ok((doc, preview_bytes))
@@ -364,7 +364,7 @@ fn convert_ghpv_to_pvdoc(
 ) -> Result<PvDocument, StorageError> {
     let root_node = root_json
         .root
-        .ok_or_else(|| StorageError::Ghpv("GHPV 文档缺少根节点 root".into()))?;
+        .ok_or_else(|| StorageError::Ghpv(".ghpv 工程包缺少根节点 root".into()))?;
 
     let mut next_id: NodeId = 1;
     let mut alloc_id = || {
@@ -388,7 +388,7 @@ fn convert_ghpv_to_pvdoc(
     let mut meta = ProjectMeta {
         equipment_tag: equipment_tag.clone(),
         equipment_name: equipment_tag.clone(),
-        equipment_type: format!("高惠 .ghpv 导入模型 ({app_ver})"),
+        equipment_type: format!("导入工程模型 ({app_ver})"),
         ..Default::default()
     };
 
@@ -1626,7 +1626,7 @@ fn format_ghpv_metadata_summary(
         ));
     }
     if let Some(key) = node.part_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        pairs.push(("高惠构件键".to_string(), key.to_string()));
+        pairs.push(("原始构件键".to_string(), key.to_string()));
     }
     if let Some(slot) = node.shape_slot.filter(|&s| s >= 0) {
         pairs.push(("B-Rep槽位".to_string(), slot.to_string()));
@@ -1652,7 +1652,7 @@ fn format_ghpv_metadata_summary(
 pub fn export_ghpv_bytes(doc: &PvDocument) -> Result<Vec<u8>, StorageError> {
     let ghpv_root = convert_pvdoc_to_ghpv(doc);
     let json = serde_json::to_string_pretty(&ghpv_root)
-        .map_err(|e| StorageError::Serialize(format!("序列化 GHPV document.json 失败: {e}")))?;
+        .map_err(|e| StorageError::Serialize(format!("序列化 .ghpv document.json 失败: {e}")))?;
 
     let mut cursor = Cursor::new(Vec::new());
     {
@@ -1839,7 +1839,7 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
         }),
         header: Some(GhpvHeader {
             app_version: Some("2.1.0".to_string()),
-            created_by: Some("HuyangPV (GHPV v2.1 compatible)".to_string()),
+            created_by: Some("PVStudio".to_string()),
             format_version: Some("2.0".to_string()),
             created: None,
             modified: None,

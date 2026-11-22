@@ -349,7 +349,7 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
             };
             ui.add_space(8.0);
             egui::CollapsingHeader::new(
-                RichText::new(format!("高惠 .ghpv 原始全量属性 (partType={part_type_str})"))
+                RichText::new(format!("导入工程原始全量属性 (partType={part_type_str})"))
                     .size(11.5)
                     .strong()
                     .color(theme::ACCENT_DARK),
@@ -364,7 +364,7 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                     .min_col_width(88.0)
                     .max_col_width(172.0)
                     .show(ui, |ui| {
-                        prop_row(ui, "高惠类型码", part_type_str);
+                        prop_row(ui, "原始类型码", part_type_str);
                         for entry in body.split(" | ").map(str::trim).filter(|s| !s.is_empty()) {
                             if let Some((k, v)) = entry.split_once(':') {
                                 prop_row(ui, k.trim(), v.trim());
@@ -750,7 +750,7 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     let s = tab.scene.summary.clone();
 
     ui.label(
-        RichText::new("湖阳工业 · 8 大特种防腐内衬配置")
+        RichText::new("8 大特种防腐内衬配置")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -822,9 +822,9 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(if cached_quote.is_some() {
-                "湖阳 14 列精确联动报价"
+                "14 列精确联动报价"
             } else {
-                "湖阳快速参考估价（未核算14列）"
+                "快速参考估价（未核算14列）"
             })
             .size(12.0)
             .strong()
@@ -887,7 +887,7 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ui.button("14 列报价单 & 单价表...").clicked() {
             app.open_quote14_dialog();
         }
-        if ui.button("高惠 BOM 表...").clicked() {
+        if ui.button("BOM 明细表...").clicked() {
             app.open_bom_dialog();
         }
     });
@@ -1048,7 +1048,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     let mut cmds = Vec::new();
     ui.label(
-        RichText::new("命名检查点快照（SolidCraft Checkpoint）")
+        RichText::new("命名检查点快照（Checkpoint）")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -1088,7 +1088,7 @@ fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     ui.separator();
     ui.add_space(4.0);
     ui.label(
-        RichText::new("三维审图批注便签（对齐 GHPV View / SolidCraft Note）")
+        RichText::new("三维审图批注便签")
             .size(12.0)
             .strong()
             .color(theme::TEXT_PRIMARY),

@@ -103,7 +103,7 @@ pub fn handle_request(
             let count = store.list_projects().map(|v| v.len()).unwrap_or(0);
             HttpResponse::json_ok(&json!({
                 "status": "ok",
-                "service": "huyang-pv-server",
+                "service": "pvstudio-server",
                 "version": env!("CARGO_PKG_VERSION"),
                 "stored_projects": count,
             }))
@@ -393,7 +393,7 @@ fn main() -> ExitCode {
         }
     };
     println!(
-        "HuyangPV Linux 无头协同服务器已启动: http://{bind_addr} (数据目录: {})",
+        "PVStudio Linux 无头协同服务器已启动: http://{bind_addr} (数据目录: {})",
         data_dir.display()
     );
 

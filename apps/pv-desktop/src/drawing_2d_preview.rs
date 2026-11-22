@@ -353,7 +353,7 @@ fn draw_cad_patterned_line(
     let mut long_seg = true;
     let mut count = 0_usize;
     while t < len && count < MAX_DASH_SEGMENTS {
-        let base_seg = if dash_dot {
+        let base_seg: f32 = if dash_dot {
             if long_seg { 10.0 } else { 2.0 }
         } else {
             6.0

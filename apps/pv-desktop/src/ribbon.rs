@@ -93,7 +93,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                             app.open_project_file_io_dialog();
                             ui.close();
                         }
-                        if ui.button("导出高惠模型 (.ghpv)").clicked() {
+                        if ui.button("导出兼容模型 (.ghpv)").clicked() {
                             let tag = app
                                 .engine
                                 .current()
@@ -182,7 +182,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                             app.engine.dispatch(EngineCommand::AutoAssignColors);
                             ui.close();
                         }
-                        if ui.button("湖阳特种内衬配置").clicked() {
+                        if ui.button("特种防腐内衬配置").clicked() {
                             app.inspector_tab = InspectorTab::LiningQuote;
                             ui.close();
                         }
@@ -191,7 +191,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                     ui.menu_button("帮助", |ui| {
                         if ui.button("鼠标手势说明").clicked() {
                             app.engine.status_message =
-                                "高惠原生鼠标：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
+                                "三维视口鼠标操作：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
                                     .to_string();
                             ui.close();
                         }
@@ -240,7 +240,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                                     theme::TEXT_SECONDARY
                                 }),
                         )
-                        .on_hover_text("切换 GHPV View 智能车间制造报工模式（完工变绿）")
+                        .on_hover_text("切换智能车间制造报工看板模式（完工变绿）")
                         .clicked()
                     {
                         app.engine.dispatch(EngineCommand::SetWorkMode {
@@ -275,7 +275,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
         ui.painter().text(
             row1_rect.center(),
             egui::Align2::CENTER_CENTER,
-            format!("{doc_title} — HuyangPV V2.1"),
+            format!("{doc_title} — PVStudio V2.1"),
             egui::FontId::proportional(11.5),
             theme::TEXT_SECONDARY,
         );
@@ -376,12 +376,12 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                 }
 
                 ui.separator();
-                if toolbar_icon_btn(ui, CadIcon::BomExcel, "高惠风格 BOM 零部件明细与采购汇总表", false)
+                if toolbar_icon_btn(ui, CadIcon::BomExcel, "BOM 零部件明细与材料采购汇总表", false)
                     .clicked()
                 {
                     app.open_bom_dialog();
                 }
-                if toolbar_icon_btn(ui, CadIcon::QuotePrice, "湖阳 14 列设备报价单", false).clicked() {
+                if toolbar_icon_btn(ui, CadIcon::QuotePrice, "14 列设备成本报价单", false).clicked() {
                     app.open_quote14_dialog();
                 }
                 if toolbar_icon_btn(ui, CadIcon::DxfPreview, "2D 施工图实时矢量预览", false).clicked() {
@@ -523,7 +523,7 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
             app.engine.dispatch(EngineCommand::NewEmptyDocument);
         }
     });
-    ribbon_group(ui, "规范与湖阳业务", |ui| {
+    ribbon_group(ui, "规范与成本业务", |ui| {
         if ribbon_large_btn(ui, CadIcon::TechTable, "技术特性表", false, None).clicked() {
             app.open_tech_spec_dialog();
         }
@@ -592,7 +592,7 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Skirt, "裙座", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
-        if ribbon_large_btn(ui, CadIcon::Lining, "湖阳内衬", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
             app.engine.status_message = "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
@@ -1018,7 +1018,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 options: pv_engine::StepExportOptions::default(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::SaveAs, "导出GHPV", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::SaveAs, "导出.ghpv", false, None).clicked() {
             let tag = app
                 .engine
                 .current()
@@ -1070,7 +1070,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::BomExcel, "材料BOM", false, None).clicked() {
             app.open_bom_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::QuotePrice, "湖阳报价单", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::QuotePrice, "14列报价", false, None).clicked() {
             app.open_quote14_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
@@ -1431,7 +1431,7 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                                 if ui
                                     .selectable_label(
                                         !tab.viewport.nozzle_label_pill,
-                                        "无框黑字 (高惠 V2.1 样式)",
+                                        "无框黑字 (经典工程样式)",
                                     )
                                     .clicked()
                                 {
@@ -1441,7 +1441,7 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
                                 if ui
                                     .selectable_label(
                                         tab.viewport.nozzle_label_pill,
-                                        "淡黄圆角标牌 (GHPV View 样式)",
+                                        "淡黄圆角标牌 (看板高亮样式)",
                                     )
                                     .clicked()
                                 {

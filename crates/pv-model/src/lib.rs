@@ -418,8 +418,8 @@ impl Default for ProjectMeta {
         Self {
             equipment_tag: "V-101".to_string(),
             equipment_name: "压力容器".to_string(),
-            client: "湖阳工业客户".to_string(),
-            company_name: "湖阳工业装备研究院".to_string(),
+            client: String::new(),
+            company_name: String::new(),
             design_code: "GB/T 150.1~150.4-2024 《压力容器》".to_string(),
             design_life_years: 20,
             equipment_type: "GB立式容器".to_string(),

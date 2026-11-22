@@ -1,0 +1,9 @@
+Copyright (c) 2026 新疆湖阳工业设备有限公司 (Xinjiang Huyang Industrial Equipment Co., Ltd.).
+All Rights Reserved.
+
+本软件（HuyangPV）及其全部源代码、工程规则库、计算模块与文档受中华人民共和国著作权法及国际版权条约保护，归新疆湖阳工业设备有限公司所有。
+
+未经版权人书面许可，任何单位或个人不得以任何形式复制、修改、反编译、分发、出租、出售或用于商业转授本软件的全部或部分内容。
+
+第三方开源组件声明：
+本软件构建过程中引用的第三方开源库（如 egui、eframe、wgpu、glam、serde、resvg 等）分别遵循其各自的开源许可证（主要为 MIT、Apache-2.0、BSD 及 MPL-2.0），其版权归各自原作者所有。
