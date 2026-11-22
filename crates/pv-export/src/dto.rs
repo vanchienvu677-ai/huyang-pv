@@ -4,7 +4,7 @@
 //! `pv-export` 不依赖 `pv-fab-quote`，而是接收轻量只读 `ExportBomTable` 与 `ExportTechSummary`。
 
 use pv_kernel::EvaluatedScene;
-use pv_model::PvDocument;
+use pv_model::{AttachmentKind, PvDocument};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,9 @@ pub struct ExportBomRow {
     pub total_weight_kg: f64,
     /// 规格或备注
     pub remark: String,
+    /// 是否属于管口/法兰/人手孔/紧固件等管口成套零件（用于主体与管口明细表分离）
+    #[serde(default)]
+    pub is_nozzle_part: bool,
 }
 
 /// 零部件明细表（BOM）只读输入容器
@@ -61,6 +64,7 @@ impl ExportBomTable {
                     unit_weight_kg: wt,
                     total_weight_kg: wt,
                     remark: mc.kind.spec_description(),
+                    is_nozzle_part: false,
                 });
                 item_no += 1;
 
@@ -70,6 +74,16 @@ impl ExportBomTable {
                         .get(&att.id)
                         .map(|p| p.weight_kg)
                         .unwrap_or(0.0);
+                    let is_nozzle_part = matches!(
+                        att.kind,
+                        AttachmentKind::Nozzle { .. }
+                            | AttachmentKind::Handhole { .. }
+                            | AttachmentKind::SightGlass { .. }
+                            | AttachmentKind::LevelGauge { .. }
+                            | AttachmentKind::DrainAndVentSet { .. }
+                            | AttachmentKind::SafetyReliefDevice { .. }
+                            | AttachmentKind::BreatherAndArrestor { .. }
+                    );
                     rows.push(ExportBomRow {
                         item_no,
                         standard_or_drawing: att.kind.type_label().to_string(),
@@ -79,6 +93,7 @@ impl ExportBomTable {
                         unit_weight_kg: awt,
                         total_weight_kg: awt,
                         remark: att.kind.spec_description(),
+                        is_nozzle_part,
                     });
                     item_no += 1;
                 }
@@ -90,6 +105,32 @@ impl ExportBomTable {
             rows,
             total_weight_kg,
         }
+    }
+
+    /// 按「主体零件」与「管口成套零件」拆分为两张独立明细表（分别统计小计重量）
+    #[must_use]
+    pub fn split_main_and_nozzle(&self) -> (Self, Self) {
+        let mut main_rows = Vec::new();
+        let mut nozzle_rows = Vec::new();
+        for row in &self.rows {
+            if row.is_nozzle_part {
+                nozzle_rows.push(row.clone());
+            } else {
+                main_rows.push(row.clone());
+            }
+        }
+        let main_wt = main_rows.iter().map(|r| r.total_weight_kg).sum();
+        let noz_wt = nozzle_rows.iter().map(|r| r.total_weight_kg).sum();
+        (
+            Self {
+                rows: main_rows,
+                total_weight_kg: main_wt,
+            },
+            Self {
+                rows: nozzle_rows,
+                total_weight_kg: noz_wt,
+            },
+        )
     }
 }
 

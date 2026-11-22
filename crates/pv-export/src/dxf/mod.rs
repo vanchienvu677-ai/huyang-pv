@@ -55,6 +55,41 @@ pub enum DxfTextEncoding {
     AsciiSafe,
 }
 
+/// 2D 工程图纸语言模式（借鉴 VCAD / 高惠出口项目双语出图）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum DrawingLanguage {
+    /// 纯中文国标图面（默认）
+    #[default]
+    Chinese,
+    /// 纯英文国际工程图面
+    English,
+    /// 中英双语对照图面（出口/涉外项目）
+    Bilingual,
+}
+
+impl DrawingLanguage {
+    pub const ALL: [Self; 3] = [Self::Chinese, Self::English, Self::Bilingual];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Chinese => "中文",
+            Self::English => "English",
+            Self::Bilingual => "中英双语",
+        }
+    }
+
+    /// 按当前图纸语言选择或拼装文本
+    #[must_use]
+    pub fn pick(self, zh: &str, en: &str) -> String {
+        match self {
+            Self::Chinese => zh.to_string(),
+            Self::English => en.to_string(),
+            Self::Bilingual => format!("{zh} / {en}"),
+        }
+    }
+}
+
 /// AutoCAD R12 (AC1009) DXF 导出选项
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DxfExportOptions {
@@ -68,6 +103,12 @@ pub struct DxfExportOptions {
     pub include_nozzle_orientation_view: bool,
     /// 是否在图幅右侧附加筒节展开排板图与封头下料圆
     pub include_unfold_sheet: bool,
+    /// 2D 图纸语言（中文 / English / 中英双语）
+    #[serde(default)]
+    pub language: DrawingLanguage,
+    /// 是否将图面零部件明细表拆分为「主体明细表」与「管口明细表」两张独立表
+    #[serde(default)]
+    pub separate_nozzle_bom: bool,
 }
 
 impl Default for DxfExportOptions {
@@ -78,6 +119,8 @@ impl Default for DxfExportOptions {
             encoding: DxfTextEncoding::Utf8,
             include_nozzle_orientation_view: true,
             include_unfold_sheet: true,
+            language: DrawingLanguage::Chinese,
+            separate_nozzle_bom: false,
         }
     }
 }
@@ -305,6 +348,28 @@ mod tests {
         assert_valid_ac1009_pairs(&uni_dxf);
         assert!(uni_dxf.is_ascii(), "AutoCadUnicode 模式必须全文件纯 ASCII 避免代码页乱码");
         assert!(uni_dxf.contains("\\U+"), "AutoCadUnicode 模式应包含 \\U+XXXX 中文转义");
+        Ok(())
+    }
+
+    #[test]
+    fn bilingual_and_separated_nozzle_bom_dxf() -> Result<(), Box<dyn std::error::Error>> {
+        let doc = pv_model::presets::build_hx_3e128();
+        let scene = pv_kernel::GeometryKernel::evaluate(&doc);
+        let (dxf, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                language: DrawingLanguage::Bilingual,
+                separate_nozzle_bom: true,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf);
+        assert!(dxf.contains("NOZZLE SCHEDULE"));
+        assert!(dxf.contains("DESIGN DATA"));
+        assert!(dxf.contains("Main Vessel BOM") || dxf.contains("主体明细表"));
         Ok(())
     }
 }

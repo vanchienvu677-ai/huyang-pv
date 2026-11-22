@@ -15,6 +15,10 @@ use pv_engine::{
     recommend_nozzle_projection_mm,
 };
 use pv_model::MaterialPreset;
+use pv_standards::{
+    BRACKET_SUPPORT_STANDARDS, GASKET_STANDARDS, MANHOLE_HANDHOLE_STANDARDS,
+    REINFORCING_PAD_STANDARDS,
+};
 use pv_ui_kit::theme;
 
 /// 工程规范速查工具箱 4 大页签
@@ -29,6 +33,8 @@ pub enum HandbookTab {
     FlangeMawp,
     /// 当前设备油漆/保温工程量与液位容积速算
     InsulationAndLiquid,
+    /// 人手孔 / 支承式支座 / 补强圈 / 垫片标准原表
+    StandardTables,
 }
 
 /// 工程规范速查工具箱状态
@@ -47,6 +53,8 @@ pub struct CodeHandbookState {
     pub insul_thickness_mm: f64,
     pub insul_density_kg_m3: f64,
     pub liquid_level_mm: f64,
+    /// 标准原表子页签索引（0=人手孔, 1=支承式支座, 2=补强圈, 3=垫片）
+    pub std_table_idx: usize,
 }
 
 impl CodeHandbookState {
@@ -106,6 +114,7 @@ impl CodeHandbookState {
             insul_thickness_mm: 80.0,
             insul_density_kg_m3: 120.0,
             liquid_level_mm: init_lvl,
+            std_table_idx: 0,
         }
     }
 }
@@ -258,6 +267,11 @@ pub fn show_code_handbook_window(
                     HandbookTab::InsulationAndLiquid,
                     "4. 油漆保温与液位容积",
                 );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::StandardTables,
+                    "5. 人手孔/支座/补强圈/垫片原表",
+                );
             });
             ui.separator();
 
@@ -266,6 +280,7 @@ pub fn show_code_handbook_window(
                 HandbookTab::PipeSchAndProj => render_pipe_sch_tab(ui, state),
                 HandbookTab::FlangeMawp => render_flange_mawp_tab(ui, state),
                 HandbookTab::InsulationAndLiquid => render_insulation_liquid_tab(app, ui, state),
+                HandbookTab::StandardTables => render_standard_tables_tab(ui, state),
             }
         });
 }
@@ -627,4 +642,111 @@ fn render_insulation_liquid_tab(
                 );
             });
         });
+}
+
+fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
+    ui.horizontal_wrapped(|ui| {
+        for (idx, lbl) in [
+            (0, "人孔/手孔 (HG/T 21515/21528)"),
+            (1, "支承式支座 (NB/T 47065.4)"),
+            (2, "补强圈 (JB/T 4736)"),
+            (3, "垫片 (HG/T 20610/20606)"),
+        ] {
+            ui.selectable_value(&mut state.std_table_idx, idx, lbl);
+        }
+    });
+    ui.add_space(6.0);
+    ScrollArea::both().max_height(330.0).show(ui, |ui| match state.std_table_idx {
+        0 => {
+            Grid::new("hb_mh_grid")
+                .striped(true)
+                .num_columns(8)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "类型", "DN", "PN(MPa)", "筒节外径×厚", "法兰外径", "螺栓", "质量(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in MANHOLE_HANDHOLE_STANDARDS {
+                        ui.label(r.standard);
+                        ui.label(r.kind_label);
+                        ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                        ui.label(if r.pn_mpa <= 0.0 { "常压".to_string() } else { format!("{:.1}", r.pn_mpa) });
+                        ui.label(format!("Φ{:.0}×{:.0}", r.neck_od_mm, r.neck_thk_mm));
+                        ui.label(format!("{:.0}", r.flange_od_mm));
+                        ui.label(r.bolt_spec);
+                        ui.label(format!("{:.1}", r.mass_kg));
+                        ui.end_row();
+                    }
+                });
+        }
+        1 => {
+            Grid::new("hb_br_grid")
+                .striped(true)
+                .num_columns(8)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "型式/号", "最大载荷(kN)", "高度H", "底板W×L", "底板×筋板厚", "地脚螺栓", "单重(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in BRACKET_SUPPORT_STANDARDS {
+                        ui.label(r.standard);
+                        ui.label(RichText::new(format!("{}型 #{}号", r.support_type, r.size_no)).strong());
+                        ui.label(format!("{:.0}", r.max_load_kn));
+                        ui.label(format!("{:.0}", r.height_mm));
+                        ui.label(format!("{:.0}×{:.0}", r.base_plate_w_mm, r.base_plate_l_mm));
+                        ui.label(format!("{:.0}×{:.0}", r.base_thk_mm, r.web_thk_mm));
+                        ui.label(r.anchor_bolt);
+                        ui.label(format!("{:.1}", r.mass_kg));
+                        ui.end_row();
+                    }
+                });
+        }
+        2 => {
+            Grid::new("hb_pad_grid")
+                .striped(true)
+                .num_columns(7)
+                .spacing([14.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "接管DN", "管外径d0", "内径d1", "外径D2", "推荐厚/检漏孔", "单重(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in REINFORCING_PAD_STANDARDS {
+                        ui.label(r.standard);
+                        ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                        ui.label(format!("{:.1}", r.nozzle_od_mm));
+                        ui.label(format!("{:.0}", r.pad_id_mm));
+                        ui.label(format!("{:.0}", r.pad_od_mm));
+                        ui.label(format!("{:.0}mm / {}", r.typical_thk_mm, r.telltale_hole));
+                        ui.label(format!("{:.2}", r.mass_kg));
+                        ui.end_row();
+                    }
+                });
+        }
+        _ => {
+            Grid::new("hb_gasket_grid")
+                .striped(true)
+                .num_columns(8)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "垫片型式", "DN", "PN(bar)", "内径d1", "密封外径d2", "外环d4/厚", "单重(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in GASKET_STANDARDS {
+                        ui.label(r.standard);
+                        ui.label(r.gasket_type);
+                        ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                        ui.label(format!("PN{}", r.pn_bar));
+                        ui.label(format!("{:.0}", r.inner_dia_mm));
+                        ui.label(format!("{:.0}", r.sealing_od_mm));
+                        ui.label(format!("{:.0} / {:.1}mm", r.outer_ring_od_mm, r.thickness_mm));
+                        ui.label(format!("{:.2}", r.mass_kg));
+                        ui.end_row();
+                    }
+                });
+        }
+    });
 }

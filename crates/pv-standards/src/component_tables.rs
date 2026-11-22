@@ -1,0 +1,583 @@
+//! 压力容器常用标准件原表（第二批）：
+//! - 人孔 / 手孔（HG/T 21515-2014、HG/T 21528-2014）
+//! - 支承式支座（NB/T 47065.4-2018，原 JB/T 4712.4）
+//! - 补强圈（NB/T 47036 / JB/T 4736-2002）
+//! - 金属缠绕垫片与非金属平垫片（HG/T 20610-2009、HG/T 20606-2009）
+
+use serde::{Deserialize, Serialize};
+
+// ============================================================================
+// 1. 人孔 / 手孔标准原表（HG/T 21515-2014 / HG/T 21528-2014）
+// ============================================================================
+
+/// 人孔 / 手孔标准规格记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ManholeHandholeRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 类型名称（如 `常压人孔` / `板式平焊法兰人孔` / `带颈对焊法兰手孔`）
+    pub kind_label: &'static str,
+    /// 是否为手孔（false=人孔，true=手孔）
+    pub is_handhole: bool,
+    /// 公称直径 DN（mm）
+    pub dn_mm: u32,
+    /// 公称压力 PN（MPa，常压记 0.0）
+    pub pn_mpa: f64,
+    /// 筒节外径（mm）
+    pub neck_od_mm: f64,
+    /// 筒节壁厚（mm）
+    pub neck_thk_mm: f64,
+    /// 法兰外径 D（mm）
+    pub flange_od_mm: f64,
+    /// 螺栓规格与数量（如 `M20×16`）
+    pub bolt_spec: &'static str,
+    /// 标准总高度 H（mm）
+    pub total_height_mm: f64,
+    /// 标准参考质量（kg，碳钢基准）
+    pub mass_kg: f64,
+}
+
+/// 常用人孔 / 手孔标准原表（HG/T 21515 / HG/T 21528）
+pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
+    // --- 人孔 ---
+    ManholeHandholeRecord {
+        standard: "HG/T 21515-2014",
+        kind_label: "常压人孔 (R-A)",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 0.0,
+        neck_od_mm: 466.0,
+        neck_thk_mm: 8.0,
+        flange_od_mm: 560.0,
+        bolt_spec: "M16×16",
+        total_height_mm: 240.0,
+        mass_kg: 58.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21515-2014",
+        kind_label: "常压人孔 (R-A)",
+        is_handhole: false,
+        dn_mm: 500,
+        pn_mpa: 0.0,
+        neck_od_mm: 516.0,
+        neck_thk_mm: 8.0,
+        flange_od_mm: 615.0,
+        bolt_spec: "M16×20",
+        total_height_mm: 245.0,
+        mass_kg: 68.5,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21516-2014",
+        kind_label: "回转盖板式平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 400,
+        pn_mpa: 0.6,
+        neck_od_mm: 426.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 540.0,
+        bolt_spec: "M20×16",
+        total_height_mm: 280.0,
+        mass_kg: 92.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21516-2014",
+        kind_label: "回转盖板式平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 0.6,
+        neck_od_mm: 478.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 595.0,
+        bolt_spec: "M20×20",
+        total_height_mm: 285.0,
+        mass_kg: 108.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21518-2014",
+        kind_label: "回转盖带颈平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 1.6,
+        neck_od_mm: 478.0,
+        neck_thk_mm: 12.0,
+        flange_od_mm: 640.0,
+        bolt_spec: "M24×20",
+        total_height_mm: 300.0,
+        mass_kg: 165.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21518-2014",
+        kind_label: "回转盖带颈平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 500,
+        pn_mpa: 1.6,
+        neck_od_mm: 530.0,
+        neck_thk_mm: 12.0,
+        flange_od_mm: 715.0,
+        bolt_spec: "M27×20",
+        total_height_mm: 310.0,
+        mass_kg: 215.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21518-2014",
+        kind_label: "回转盖带颈平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 600,
+        pn_mpa: 1.6,
+        neck_od_mm: 630.0,
+        neck_thk_mm: 14.0,
+        flange_od_mm: 840.0,
+        bolt_spec: "M30×20",
+        total_height_mm: 330.0,
+        mass_kg: 312.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21519-2014",
+        kind_label: "回转盖带颈对焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 2.5,
+        neck_od_mm: 478.0,
+        neck_thk_mm: 14.0,
+        flange_od_mm: 670.0,
+        bolt_spec: "M27×20",
+        total_height_mm: 340.0,
+        mass_kg: 238.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21519-2014",
+        kind_label: "回转盖带颈对焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 500,
+        pn_mpa: 4.0,
+        neck_od_mm: 530.0,
+        neck_thk_mm: 18.0,
+        flange_od_mm: 755.0,
+        bolt_spec: "M33×20",
+        total_height_mm: 380.0,
+        mass_kg: 368.0,
+    },
+    // --- 手孔 ---
+    ManholeHandholeRecord {
+        standard: "HG/T 21528-2014",
+        kind_label: "板式平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 150,
+        pn_mpa: 0.6,
+        neck_od_mm: 159.0,
+        neck_thk_mm: 6.0,
+        flange_od_mm: 265.0,
+        bolt_spec: "M16×8",
+        total_height_mm: 180.0,
+        mass_kg: 18.5,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21528-2014",
+        kind_label: "板式平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 150,
+        pn_mpa: 1.6,
+        neck_od_mm: 159.0,
+        neck_thk_mm: 6.0,
+        flange_od_mm: 285.0,
+        bolt_spec: "M20×8",
+        total_height_mm: 190.0,
+        mass_kg: 24.8,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21528-2014",
+        kind_label: "板式平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 200,
+        pn_mpa: 1.6,
+        neck_od_mm: 219.0,
+        neck_thk_mm: 8.0,
+        flange_od_mm: 340.0,
+        bolt_spec: "M20×12",
+        total_height_mm: 205.0,
+        mass_kg: 36.2,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21529-2014",
+        kind_label: "带颈对焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 200,
+        pn_mpa: 2.5,
+        neck_od_mm: 219.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 360.0,
+        bolt_spec: "M24×12",
+        total_height_mm: 235.0,
+        mass_kg: 49.5,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21529-2014",
+        kind_label: "带颈对焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 250,
+        pn_mpa: 1.6,
+        neck_od_mm: 273.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 405.0,
+        bolt_spec: "M24×12",
+        total_height_mm: 240.0,
+        mass_kg: 58.0,
+    },
+];
+
+/// 按类型（人孔/手孔）、DN 与 PN 查询最匹配的标准原表记录
+#[must_use]
+pub fn find_manhole_handhole(
+    is_handhole: bool,
+    dn_mm: u32,
+    pn_mpa: f64,
+) -> Option<&'static ManholeHandholeRecord> {
+    MANHOLE_HANDHOLE_STANDARDS
+        .iter()
+        .filter(|r| r.is_handhole == is_handhole && r.dn_mm >= dn_mm && r.pn_mpa + 1e-6 >= pn_mpa)
+        .min_by(|a, b| {
+            a.dn_mm
+                .cmp(&b.dn_mm)
+                .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
+        })
+        .or_else(|| {
+            MANHOLE_HANDHOLE_STANDARDS
+                .iter()
+                .filter(|r| r.is_handhole == is_handhole)
+                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+        })
+}
+
+// ============================================================================
+// 2. 支承式支座标准原表（NB/T 47065.4-2018，原 JB/T 4712.4）
+// ============================================================================
+
+/// 支承式支座标准规格记录（A 型钢板焊制 / B 型钢管焊制）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BracketSupportRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 型式代号（`A` = 钢板焊制 / `B` = 钢管焊制）
+    pub support_type: &'static str,
+    /// 支座号（1~7）
+    pub size_no: u8,
+    /// 允许最大载荷 Q（kN）
+    pub max_load_kn: f64,
+    /// 支座高度 H（mm）
+    pub height_mm: f64,
+    /// 底板宽×长（mm）
+    pub base_plate_w_mm: f64,
+    pub base_plate_l_mm: f64,
+    /// 底板厚度 δ1（mm）
+    pub base_thk_mm: f64,
+    /// 筋板/立管壁厚 δ2（mm）
+    pub web_thk_mm: f64,
+    /// 地脚螺栓规格
+    pub anchor_bolt: &'static str,
+    /// 单个支座参考质量（kg）
+    pub mass_kg: f64,
+}
+
+/// NB/T 47065.4-2018 支承式支座标准原表
+pub const BRACKET_SUPPORT_STANDARDS: &[BracketSupportRecord] = &[
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 1,
+        max_load_kn: 10.0,
+        height_mm: 180.0,
+        base_plate_w_mm: 140.0,
+        base_plate_l_mm: 160.0,
+        base_thk_mm: 12.0,
+        web_thk_mm: 8.0,
+        anchor_bolt: "M16",
+        mass_kg: 5.4,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 2,
+        max_load_kn: 25.0,
+        height_mm: 210.0,
+        base_plate_w_mm: 160.0,
+        base_plate_l_mm: 190.0,
+        base_thk_mm: 14.0,
+        web_thk_mm: 10.0,
+        anchor_bolt: "M20",
+        mass_kg: 9.2,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 3,
+        max_load_kn: 50.0,
+        height_mm: 240.0,
+        base_plate_w_mm: 200.0,
+        base_plate_l_mm: 220.0,
+        base_thk_mm: 16.0,
+        web_thk_mm: 12.0,
+        anchor_bolt: "M24",
+        mass_kg: 15.8,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 4,
+        max_load_kn: 100.0,
+        height_mm: 270.0,
+        base_plate_w_mm: 240.0,
+        base_plate_l_mm: 260.0,
+        base_thk_mm: 20.0,
+        web_thk_mm: 14.0,
+        anchor_bolt: "M27",
+        mass_kg: 26.5,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 5,
+        max_load_kn: 160.0,
+        height_mm: 300.0,
+        base_plate_w_mm: 280.0,
+        base_plate_l_mm: 300.0,
+        base_thk_mm: 22.0,
+        web_thk_mm: 16.0,
+        anchor_bolt: "M30",
+        mass_kg: 41.0,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "A",
+        size_no: 6,
+        max_load_kn: 250.0,
+        height_mm: 330.0,
+        base_plate_w_mm: 320.0,
+        base_plate_l_mm: 340.0,
+        base_thk_mm: 26.0,
+        web_thk_mm: 18.0,
+        anchor_bolt: "M36",
+        mass_kg: 62.5,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "B",
+        size_no: 1,
+        max_load_kn: 12.0,
+        height_mm: 200.0,
+        base_plate_w_mm: 150.0,
+        base_plate_l_mm: 150.0,
+        base_thk_mm: 12.0,
+        web_thk_mm: 6.0,
+        anchor_bolt: "M16",
+        mass_kg: 6.1,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "B",
+        size_no: 2,
+        max_load_kn: 30.0,
+        height_mm: 230.0,
+        base_plate_w_mm: 180.0,
+        base_plate_l_mm: 180.0,
+        base_thk_mm: 14.0,
+        web_thk_mm: 8.0,
+        anchor_bolt: "M20",
+        mass_kg: 11.4,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "B",
+        size_no: 3,
+        max_load_kn: 60.0,
+        height_mm: 260.0,
+        base_plate_w_mm: 220.0,
+        base_plate_l_mm: 220.0,
+        base_thk_mm: 16.0,
+        web_thk_mm: 10.0,
+        anchor_bolt: "M24",
+        mass_kg: 19.6,
+    },
+    BracketSupportRecord {
+        standard: "NB/T 47065.4-2018",
+        support_type: "B",
+        size_no: 4,
+        max_load_kn: 120.0,
+        height_mm: 290.0,
+        base_plate_w_mm: 260.0,
+        base_plate_l_mm: 260.0,
+        base_thk_mm: 20.0,
+        web_thk_mm: 12.0,
+        anchor_bolt: "M27",
+        mass_kg: 33.0,
+    },
+];
+
+/// 按型式（`A`/`B`）与最小承载（kN）查询支承式支座标准记录
+#[must_use]
+pub fn find_bracket_support(
+    support_type: &str,
+    min_load_kn: f64,
+) -> Option<&'static BracketSupportRecord> {
+    let typ = if support_type.eq_ignore_ascii_case("B") { "B" } else { "A" };
+    BRACKET_SUPPORT_STANDARDS
+        .iter()
+        .filter(|r| r.support_type == typ && r.max_load_kn >= min_load_kn)
+        .min_by(|a, b| a.max_load_kn.total_cmp(&b.max_load_kn))
+        .or_else(|| {
+            BRACKET_SUPPORT_STANDARDS
+                .iter()
+                .filter(|r| r.support_type == typ)
+                .last()
+        })
+}
+
+// ============================================================================
+// 3. 补强圈标准原表（JB/T 4736-2002 / NB/T 47036）
+// ============================================================================
+
+/// 补强圈标准规格记录
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReinforcingPadRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 对应接管公称直径 DN（mm）
+    pub dn_mm: u32,
+    /// 接管外径 d0（Ia 系列，mm）
+    pub nozzle_od_mm: f64,
+    /// 补强圈内径 d1（mm）
+    pub pad_id_mm: f64,
+    /// 补强圈外径 D2（mm）
+    pub pad_od_mm: f64,
+    /// 推荐补强圈厚度 δn（mm，常见范围基准值）
+    pub typical_thk_mm: f64,
+    /// 检漏信号孔螺纹规格
+    pub telltale_hole: &'static str,
+    /// 参考单重（kg，按推荐厚度碳钢计）
+    pub mass_kg: f64,
+}
+
+/// JB/T 4736-2002 补强圈标准原表（常用 DN50~DN600）
+pub const REINFORCING_PAD_STANDARDS: &[ReinforcingPadRecord] = &[
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 50,  nozzle_od_mm: 60.3,  pad_id_mm: 62.0,  pad_od_mm: 120.0, typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.40 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 65,  nozzle_od_mm: 76.1,  pad_id_mm: 78.0,  pad_od_mm: 145.0, typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.56 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 80,  nozzle_od_mm: 88.9,  pad_id_mm: 91.0,  pad_od_mm: 165.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 0.94 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 100, nozzle_od_mm: 114.3, pad_id_mm: 116.0, pad_od_mm: 200.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.31 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 125, nozzle_od_mm: 139.7, pad_id_mm: 142.0, pad_od_mm: 240.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.85 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 150, nozzle_od_mm: 168.3, pad_id_mm: 171.0, pad_od_mm: 280.0, typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 3.03 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 200, nozzle_od_mm: 219.1, pad_id_mm: 222.0, pad_od_mm: 360.0, typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 4.95 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 250, nozzle_od_mm: 273.0, pad_id_mm: 276.0, pad_od_mm: 440.0, typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 8.68 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 300, nozzle_od_mm: 323.9, pad_id_mm: 327.0, pad_od_mm: 520.0, typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 12.10 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 350, nozzle_od_mm: 355.6, pad_id_mm: 359.0, pad_od_mm: 570.0, typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 16.90 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 400, nozzle_od_mm: 406.4, pad_id_mm: 410.0, pad_od_mm: 650.0, typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 21.90 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 450, nozzle_od_mm: 457.0, pad_id_mm: 461.0, pad_od_mm: 720.0, typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 30.20 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 500, nozzle_od_mm: 508.0, pad_id_mm: 512.0, pad_od_mm: 800.0, typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 37.30 },
+    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 600, nozzle_od_mm: 610.0, pad_id_mm: 614.0, pad_od_mm: 950.0, typical_thk_mm: 18.0, telltale_hole: "M10×1", mass_kg: 58.30 },
+];
+
+/// 按接管公称通径 DN 查询补强圈标准原表
+#[must_use]
+pub fn find_reinforcing_pad(dn_mm: u32) -> Option<&'static ReinforcingPadRecord> {
+    REINFORCING_PAD_STANDARDS
+        .iter()
+        .find(|r| r.dn_mm == dn_mm)
+        .or_else(|| {
+            REINFORCING_PAD_STANDARDS
+                .iter()
+                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+        })
+}
+
+// ============================================================================
+// 4. 垫片标准原表（HG/T 20610-2009 缠绕垫 / HG/T 20606-2009 非金属平垫）
+// ============================================================================
+
+/// 管法兰垫片标准规格记录（RF 突面）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GasketStandardRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 垫片型式说明（如 `D型带内外环金属缠绕垫` / `RF非金属平垫(PTFE/柔性石墨)`）
+    pub gasket_type: &'static str,
+    /// 是否为金属缠绕垫
+    pub is_spiral_wound: bool,
+    /// 公称通径 DN（mm）
+    pub dn_mm: u32,
+    /// 适用公称压力上限 PN（bar）
+    pub pn_bar: u32,
+    /// 内径 d1（mm）
+    pub inner_dia_mm: f64,
+    /// 密封主体外径 d2（mm）
+    pub sealing_od_mm: f64,
+    /// 定位外环外径 d4（mm，非金属平垫与 d2 相同）
+    pub outer_ring_od_mm: f64,
+    /// 公称厚度（mm）
+    pub thickness_mm: f64,
+    /// 参考单重（kg）
+    pub mass_kg: f64,
+}
+
+/// 常用管法兰垫片标准原表（PN16/PN40 RF，覆盖 DN25~DN600）
+pub const GASKET_STANDARDS: &[GasketStandardRecord] = &[
+    // --- HG/T 20610-2009 金属缠绕垫片 (D型，带内外加强环，PN16/40 RF) ---
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 25,  pn_bar: 40, inner_dia_mm: 34.0,  sealing_od_mm: 52.0,  outer_ring_od_mm: 71.0,  thickness_mm: 4.5, mass_kg: 0.08 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 50,  pn_bar: 40, inner_dia_mm: 62.0,  sealing_od_mm: 86.0,  outer_ring_od_mm: 107.0, thickness_mm: 4.5, mass_kg: 0.16 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 80,  pn_bar: 40, inner_dia_mm: 91.0,  sealing_od_mm: 120.0, outer_ring_od_mm: 142.0, thickness_mm: 4.5, mass_kg: 0.25 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 100, pn_bar: 16, inner_dia_mm: 116.0, sealing_od_mm: 149.0, outer_ring_od_mm: 162.0, thickness_mm: 4.5, mass_kg: 0.30 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 150, pn_bar: 16, inner_dia_mm: 171.0, sealing_od_mm: 203.0, outer_ring_od_mm: 218.0, thickness_mm: 4.5, mass_kg: 0.44 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 200, pn_bar: 16, inner_dia_mm: 222.0, sealing_od_mm: 257.0, outer_ring_od_mm: 273.0, thickness_mm: 4.5, mass_kg: 0.60 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 250, pn_bar: 16, inner_dia_mm: 276.0, sealing_od_mm: 312.0, outer_ring_od_mm: 329.0, thickness_mm: 4.5, mass_kg: 0.78 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 300, pn_bar: 16, inner_dia_mm: 327.0, sealing_od_mm: 365.0, outer_ring_od_mm: 384.0, thickness_mm: 4.5, mass_kg: 0.98 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 400, pn_bar: 16, inner_dia_mm: 410.0, sealing_od_mm: 464.0, outer_ring_od_mm: 489.0, thickness_mm: 4.5, mass_kg: 1.48 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 500, pn_bar: 16, inner_dia_mm: 512.0, sealing_od_mm: 572.0, outer_ring_od_mm: 617.0, thickness_mm: 4.5, mass_kg: 2.25 },
+    GasketStandardRecord { standard: "HG/T 20610-2009", gasket_type: "D型金属缠绕垫(带内外环)", is_spiral_wound: true, dn_mm: 600, pn_bar: 16, inner_dia_mm: 614.0, sealing_od_mm: 678.0, outer_ring_od_mm: 734.0, thickness_mm: 4.5, mass_kg: 3.10 },
+    // --- HG/T 20606-2009 非金属平垫片 (RF，PTFE/柔性石墨) ---
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 25,  pn_bar: 16, inner_dia_mm: 34.0,  sealing_od_mm: 71.0,  outer_ring_od_mm: 71.0,  thickness_mm: 3.0, mass_kg: 0.02 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 50,  pn_bar: 16, inner_dia_mm: 61.0,  sealing_od_mm: 107.0, outer_ring_od_mm: 107.0, thickness_mm: 3.0, mass_kg: 0.04 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 80,  pn_bar: 16, inner_dia_mm: 90.0,  sealing_od_mm: 142.0, outer_ring_od_mm: 142.0, thickness_mm: 3.0, mass_kg: 0.06 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 100, pn_bar: 16, inner_dia_mm: 115.0, sealing_od_mm: 162.0, outer_ring_od_mm: 162.0, thickness_mm: 3.0, mass_kg: 0.07 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 150, pn_bar: 16, inner_dia_mm: 169.0, sealing_od_mm: 218.0, outer_ring_od_mm: 218.0, thickness_mm: 3.0, mass_kg: 0.10 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 200, pn_bar: 16, inner_dia_mm: 220.0, sealing_od_mm: 273.0, outer_ring_od_mm: 273.0, thickness_mm: 3.0, mass_kg: 0.14 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 250, pn_bar: 16, inner_dia_mm: 274.0, sealing_od_mm: 329.0, outer_ring_od_mm: 329.0, thickness_mm: 3.0, mass_kg: 0.18 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 300, pn_bar: 16, inner_dia_mm: 325.0, sealing_od_mm: 384.0, outer_ring_od_mm: 384.0, thickness_mm: 3.0, mass_kg: 0.22 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 400, pn_bar: 16, inner_dia_mm: 408.0, sealing_od_mm: 489.0, outer_ring_od_mm: 489.0, thickness_mm: 3.0, mass_kg: 0.36 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 500, pn_bar: 16, inner_dia_mm: 510.0, sealing_od_mm: 617.0, outer_ring_od_mm: 617.0, thickness_mm: 3.0, mass_kg: 0.62 },
+    GasketStandardRecord { standard: "HG/T 20606-2009", gasket_type: "RF非金属平垫(PTFE/石墨)", is_spiral_wound: false, dn_mm: 600, pn_bar: 16, inner_dia_mm: 612.0, sealing_od_mm: 734.0, outer_ring_od_mm: 734.0, thickness_mm: 3.0, mass_kg: 0.85 },
+];
+
+/// 按 DN 与型式（金属缠绕垫 / 非金属平垫）查询垫片标准原表
+#[must_use]
+pub fn find_gasket_standard(
+    dn_mm: u32,
+    is_spiral_wound: bool,
+) -> Option<&'static GasketStandardRecord> {
+    GASKET_STANDARDS
+        .iter()
+        .filter(|r| r.is_spiral_wound == is_spiral_wound)
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_all_four_standard_tables() {
+        let mh = find_manhole_handhole(false, 450, 1.6).expect("manhole");
+        assert_eq!(mh.dn_mm, 450);
+        assert!(mh.pn_mpa >= 1.6);
+
+        let hh = find_manhole_handhole(true, 150, 1.6).expect("handhole");
+        assert!(hh.is_handhole);
+        assert_eq!(hh.dn_mm, 150);
+
+        let br = find_bracket_support("A", 45.0).expect("bracket");
+        assert_eq!(br.size_no, 3);
+        assert!(br.max_load_kn >= 45.0);
+
+        let pad = find_reinforcing_pad(150).expect("pad");
+        assert_eq!(pad.pad_od_mm, 280.0);
+
+        let g = find_gasket_standard(150, true).expect("gasket");
+        assert_eq!(g.outer_ring_od_mm, 218.0);
+    }
+}

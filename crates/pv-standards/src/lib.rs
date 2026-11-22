@@ -1,5 +1,6 @@
 pub mod accessories;
 pub mod catalog;
+pub mod component_tables;
 pub mod flange;
 pub mod forging;
 pub mod head;
@@ -15,6 +16,12 @@ pub use accessories::{
     StudBoltCalcResult, StudBoltThreadSpec,
 };
 pub use catalog::StandardsCatalog;
+pub use component_tables::{
+    BRACKET_SUPPORT_STANDARDS, BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord,
+    MANHOLE_HANDHOLE_STANDARDS, ManholeHandholeRecord, REINFORCING_PAD_STANDARDS,
+    ReinforcingPadRecord, find_bracket_support, find_gasket_standard, find_manhole_handhole,
+    find_reinforcing_pad,
+};
 pub use flange::{
     FlangeCatalog, FlangeRecord, FlangeSpec, FlangeStandard, FlangeType, UnifiedFlangeRecord,
 };

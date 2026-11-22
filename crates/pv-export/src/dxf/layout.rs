@@ -7,7 +7,7 @@ use crate::dxf::projection::{
     project_front_view, project_nozzle_orientation_view, project_unfold_plate_layout,
 };
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
-use crate::dxf::{DxfExportOptions, PaperSize};
+use crate::dxf::{DrawingLanguage, DxfExportOptions, PaperSize};
 use crate::error::ExportError;
 use pv_calc::build_document_lining_card;
 use pv_kernel::EvaluatedScene;
@@ -53,16 +53,17 @@ pub fn build_engineering_sheet(
     let tb_h = 56.0 * scale;
     let tb_x = ix1 - tb_w;
     let tb_y = iy0;
-    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h);
+    let lang = options.language;
+    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang);
 
     // 3. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
-    let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h);
+    let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h, lang);
 
     // 4. 管口表（紧贴设计数据表下方）
     let noz_top_y = tech_bot_y - 6.0 * scale;
-    let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, noz_top_y, tb_w, scale, text_h);
+    let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, noz_top_y, tb_w, scale, text_h, lang);
 
-    // 5. 零部件明细表（BOM 表，紧贴标题栏正上方由下向上生长；超出与管口表的净高时自动换列续表防碰撞）
+    // 5. 零部件明细表（BOM 表，紧贴标题栏正上方由下向上生长；支持主体/管口明细表分离或自动续表）
     let bom_avail_h = (noz_bot_y - 6.0 * scale - (tb_y + tb_h)).max(32.0 * scale);
     let (bom_top_y, used_bom_continuation) = draw_bom_table(
         &mut sheet,
@@ -73,6 +74,8 @@ pub fn build_engineering_sheet(
         scale,
         text_h,
         bom_avail_h,
+        lang,
+        options.separate_nozzle_bom,
     );
 
     // 6. 左侧/中部绘图区布局（立式高塔采用左主视 + 中列上下方位图/地脚模板/技术要求，杜绝视图重叠）
@@ -142,7 +145,7 @@ pub fn build_engineering_sheet(
         } else {
             (ix0 + draw_area_w * 0.46, iy0 + draw_area_h * 0.24)
         };
-        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
+        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h, lang);
         let _ = draw_standard_welding_details(
             &mut sheet,
             doc,
@@ -203,7 +206,7 @@ pub fn build_engineering_sheet(
         } else {
             iy0 + 55.0 * scale
         };
-        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h);
+        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h, lang);
     }
 
     // 8. 可选展开排板图（置于图幅右侧外独立参考区，不与总图图框重叠）
@@ -269,6 +272,7 @@ fn select_paper_and_scale(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_title_block(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -280,6 +284,7 @@ fn draw_title_block(
     h: f64,
     text_h: f64,
     title_h: f64,
+    lang: DrawingLanguage,
 ) {
     sheet.add_rect("PV_TABLE", x, y, w, h);
     // 右侧标题区水平分栏
@@ -297,7 +302,12 @@ fn draw_title_block(
 
     // 4 行签字格水平分隔线与标签
     let sign_row_h = h / 4.0;
-    for (idx, lbl) in ["审定", "审核", "校核", "设计"].iter().enumerate() {
+    let sign_labels = match lang {
+        DrawingLanguage::Chinese => ["审定", "审核", "校核", "设计"],
+        DrawingLanguage::English => ["APPR.", "REV.", "CHK.", "DSGN."],
+        DrawingLanguage::Bilingual => ["审定/APPR", "审核/REV", "校核/CHK", "设计/DSGN"],
+    };
+    for (idx, lbl) in sign_labels.iter().enumerate() {
         let ry = y + (idx as f64) * sign_row_h;
         if idx > 0 {
             sheet.add_line("PV_TABLE", x, ry, split_x, ry);
@@ -306,7 +316,7 @@ fn draw_title_block(
             "PV_TEXT",
             x + 11.0 * scale,
             ry + sign_row_h * 0.30,
-            text_h * 0.82,
+            text_h * if lang == DrawingLanguage::Bilingual { 0.64 } else { 0.82 },
             0.0,
             TextAlign::Center,
             *lbl,
@@ -332,17 +342,28 @@ fn draw_title_block(
         TextAlign::Center,
         format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name),
     );
+    let meta_line = match lang {
+        DrawingLanguage::Chinese => format!(
+            "比例 1:{scale:.0} | 净重 {:.0}kg | 水压重 {:.0}kg",
+            scene.summary.dry_weight_kg, scene.summary.hydro_test_weight_kg
+        ),
+        DrawingLanguage::English => format!(
+            "Scale 1:{scale:.0} | Dry {:.0}kg | Hydro {:.0}kg",
+            scene.summary.dry_weight_kg, scene.summary.hydro_test_weight_kg
+        ),
+        DrawingLanguage::Bilingual => format!(
+            "比例/Scale 1:{scale:.0} | 净重/Dry {:.0}kg | 水压/Hydro {:.0}kg",
+            scene.summary.dry_weight_kg, scene.summary.hydro_test_weight_kg
+        ),
+    };
     sheet.add_text(
         "PV_TEXT",
         split_x + 4.0 * scale,
         y + 6.0 * scale,
-        text_h * 0.85,
+        text_h * 0.78,
         0.0,
         TextAlign::Left,
-        format!(
-            "比例 1:{scale:.0} | 净重 {:.0}kg | 水压重 {:.0}kg",
-            scene.summary.dry_weight_kg, scene.summary.hydro_test_weight_kg
-        ),
+        meta_line,
     );
 }
 
@@ -356,7 +377,69 @@ fn draw_bom_table(
     scale: f64,
     text_h: f64,
     max_col_height: f64,
+    lang: DrawingLanguage,
+    separate_nozzle_bom: bool,
 ) -> (f64, bool) {
+    // 借鉴高惠/VCAD 习惯：支持将「主体零部件明细表」与「管口成套明细表」拆分为左右两张独立表
+    if separate_nozzle_bom {
+        let (main_bom, noz_bom) = bom.split_main_and_nozzle();
+        if !main_bom.rows.is_empty() && !noz_bom.rows.is_empty() {
+            let max_len = main_bom.rows.len().max(noz_bom.rows.len());
+            let row_h = if max_len > 26 {
+                4.5 * scale
+            } else if max_len > 15 {
+                5.5 * scale
+            } else {
+                6.8 * scale
+            };
+            let cap_per_col = ((max_col_height / row_h).floor() as usize)
+                .saturating_sub(2)
+                .clamp(6, 44);
+            let main_shown = main_bom.rows.len().min(cap_per_col);
+            let noz_shown = noz_bom.rows.len().min(cap_per_col);
+            let main_title = format!(
+                "{}：{:.1} kg ({}/{})",
+                lang.pick("主体明细表", "Main Vessel BOM"),
+                main_bom.total_weight_kg,
+                main_shown,
+                main_bom.rows.len()
+            );
+            let noz_title = format!(
+                "{}：{:.1} kg | {} {:.1} kg",
+                lang.pick("管口明细表", "Nozzle BOM"),
+                noz_bom.total_weight_kg,
+                lang.pick("总净重", "Total"),
+                bom.total_weight_kg
+            );
+            let top_y = draw_bom_column(
+                sheet,
+                &main_bom.rows[..main_shown],
+                x,
+                base_y,
+                w,
+                row_h,
+                scale,
+                text_h,
+                &main_title,
+                lang,
+            );
+            let left_x = x - w - 6.0 * scale;
+            let _ = draw_bom_column(
+                sheet,
+                &noz_bom.rows[..noz_shown],
+                left_x,
+                base_y,
+                w,
+                row_h,
+                scale,
+                text_h,
+                &noz_title,
+                lang,
+            );
+            return (top_y, true);
+        }
+    }
+
     let row_h = if bom.rows.len() > 30 {
         4.3 * scale
     } else if bom.rows.len() > 18 {
@@ -373,17 +456,23 @@ fn draw_bom_table(
     let omitted = bom.rows.len().saturating_sub(primary_cnt + cont_cnt);
 
     let primary_footer = if cont_cnt > 0 {
-        format!("零件明细表（共 {} 项，余项见左侧续表）", bom.rows.len())
+        format!(
+            "{} ({})",
+            lang.pick("零件明细表（余项见左侧续表）", "PARTS LIST (Cont. Left)"),
+            bom.rows.len()
+        )
     } else if omitted > 0 {
         format!(
-            "设备总净重合计：{:.1} kg（共 {} 项，余 {} 项见配套BOM）",
+            "{}：{:.1} kg ({}, +{} BOM)",
+            lang.pick("设备总净重合计", "Total Net Weight"),
             bom.total_weight_kg,
             bom.rows.len(),
             omitted
         )
     } else {
         format!(
-            "设备总净重合计：{:.1} kg（共 {} 项）",
+            "{}：{:.1} kg ({})",
+            lang.pick("设备总净重合计", "Total Net Weight"),
             bom.total_weight_kg,
             bom.rows.len()
         )
@@ -398,18 +487,22 @@ fn draw_bom_table(
         scale,
         text_h,
         &primary_footer,
+        lang,
     );
 
     if cont_cnt > 0 {
         let cont_x = x - w - 6.0 * scale;
         let cont_footer = if omitted > 0 {
             format!(
-                "明细表（续）总净重 {:.1} kg（余 {} 项见配套BOM）",
-                bom.total_weight_kg, omitted
+                "{} {:.1} kg (+{} BOM)",
+                lang.pick("明细表（续）总净重", "BOM (Cont.) Total"),
+                bom.total_weight_kg,
+                omitted
             )
         } else {
             format!(
-                "明细表（续）设备总净重合计：{:.1} kg（共 {} 项）",
+                "{}：{:.1} kg ({})",
+                lang.pick("明细表（续）设备总净重合计", "BOM (Cont.) Total Net Weight"),
                 bom.total_weight_kg,
                 bom.rows.len()
             )
@@ -424,6 +517,7 @@ fn draw_bom_table(
             scale,
             text_h,
             &cont_footer,
+            lang,
         );
         return (top_y, true);
     }
@@ -442,6 +536,7 @@ fn draw_bom_column(
     scale: f64,
     text_h: f64,
     summary_text: &str,
+    lang: DrawingLanguage,
 ) -> f64 {
     // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
     let total_rows = rows.len() + 2;
@@ -462,7 +557,11 @@ fn draw_bom_column(
         sheet.add_line("PV_TABLE", cx, base_y, cx, data_top_y);
     }
 
-    let headers = ["件号", "图号/标准号", "零件名称", "数量", "材料", "单重", "总重"];
+    let headers = match lang {
+        DrawingLanguage::Chinese => ["件号", "图号/标准号", "零件名称", "数量", "材料", "单重", "总重"],
+        DrawingLanguage::English => ["No.", "Dwg./Std.", "Part Name", "Qty", "Material", "Unit", "Total"],
+        DrawingLanguage::Bilingual => ["件号/No", "图号/Std", "名称/Name", "数/Qty", "材料/Mat", "单重/Ut", "总重/Tot"],
+    };
     for (ci, hdr) in headers.iter().enumerate() {
         let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
         sheet.add_text(
@@ -523,6 +622,7 @@ fn draw_bom_column(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_design_data_table(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -533,6 +633,7 @@ fn draw_design_data_table(
     w: f64,
     scale: f64,
     text_h: f64,
+    lang: DrawingLanguage,
 ) -> f64 {
     let is_dual = doc.meta.design_pressure_b_mpa > 0.0
         || doc.assemblies.iter().any(|a| {
@@ -545,15 +646,15 @@ fn draw_design_data_table(
 
     let mut rows: Vec<(String, String)> = Vec::new();
     rows.push((
-        "设计数据表 (技术特性表)".to_string(),
+        lang.pick("设计数据表", "DESIGN DATA"),
         if is_dual {
-            "壳程 / 管程".to_string()
+            lang.pick("壳程 / 管程", "Shell / Tube")
         } else {
-            "单腔".to_string()
+            lang.pick("单腔", "Single")
         },
     ));
     rows.push((
-        "设计压力 (MPa)".to_string(),
+        lang.pick("设计压力 (MPa)", "Design Press. (MPa)"),
         if is_dual {
             format!(
                 "{:.2} / {:.2}",
@@ -564,19 +665,19 @@ fn draw_design_data_table(
         },
     ));
     rows.push((
-        "设计温度 (℃)".to_string(),
+        lang.pick("设计温度 (℃)", "Design Temp. (C)"),
         if is_dual {
             format!("{:.0} / {:.0}", doc.meta.design_temp_a_c, doc.meta.design_temp_b_c)
         } else {
             format!("{:.0}", doc.meta.design_temp_a_c)
         },
     ));
-    rows.push(("设计规范".to_string(), doc.meta.design_code.clone()));
+    rows.push((lang.pick("设计规范", "Design Code"), doc.meta.design_code.clone()));
     rows.push((
-        "设计使用年限 (年)".to_string(),
-        format!("{} 年", doc.meta.design_life_years),
+        lang.pick("设计使用年限", "Design Life"),
+        format!("{} {}", doc.meta.design_life_years, lang.pick("年", "yr")),
     ));
-    rows.push(("介质".to_string(), doc.meta.medium.clone()));
+    rows.push((lang.pick("介质", "Medium"), doc.meta.medium.clone()));
     if doc.meta.design_pressure_a_mpa <= 0.0 {
         rows.push(("容器类别".to_string(), "常压非监检容器".to_string()));
     } else {
@@ -690,6 +791,7 @@ struct NozzleTableRow {
     angle_deg: f64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_nozzle_table(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -698,6 +800,7 @@ fn draw_nozzle_table(
     w: f64,
     scale: f64,
     text_h: f64,
+    lang: DrawingLanguage,
 ) -> f64 {
     let mut nozzles: Vec<NozzleTableRow> = Vec::new();
     for ap in &doc.assemblies {
@@ -847,10 +950,11 @@ fn draw_nozzle_table(
     sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
     sheet.add_line("PV_TABLE", x, note_top, x + w, note_top);
 
+    let base_title = lang.pick("管  口  表", "NOZZLE SCHEDULE");
     let title = if omitted_noz > 0 {
-        format!("管  口  表（其余 {omitted_noz} 项见配套管口清单）")
+        format!("{base_title} (+{omitted_noz})")
     } else {
-        "管  口  表".to_string()
+        base_title
     };
     sheet.add_text(
         "PV_TEXT",
@@ -873,7 +977,11 @@ fn draw_nozzle_table(
         sheet.add_line("PV_TABLE", cx, note_top, cx, col_hdr_top);
     }
 
-    let headers = ["符号", "DN", "PN", "连接标准", "密封面", "用途/名称", "外伸", "方位"];
+    let headers = match lang {
+        DrawingLanguage::Chinese => ["符号", "DN", "PN", "连接标准", "密封面", "用途/名称", "外伸", "方位"],
+        DrawingLanguage::English => ["Mark", "DN", "PN", "Standard", "Face", "Service", "Proj.", "Angle"],
+        DrawingLanguage::Bilingual => ["符号/Mk", "DN", "PN", "标准/Std", "面/RF", "用途/Use", "外伸/H", "方位/Ang"],
+    };
     for (ci, hdr) in headers.iter().enumerate() {
         let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
         sheet.add_text(
@@ -1072,22 +1180,34 @@ fn draw_tech_notes(
     x: f64,
     start_y: f64,
     text_h: f64,
+    lang: DrawingLanguage,
 ) {
-    let note_1 = if doc.meta.design_pressure_a_mpa <= 0.0 {
-        format!(
+    let note_1 = match lang {
+        DrawingLanguage::English => format!(
+            "1. Fabrication, inspection and acceptance per {} and TSG 21-2016.",
+            doc.meta.design_code
+        ),
+        _ if doc.meta.design_pressure_a_mpa <= 0.0 => format!(
             "1. 本设备按 {} 制造、检验和验收，制造完毕后进行盛水试漏。",
             doc.meta.design_code
-        )
-    } else {
-        format!(
+        ),
+        _ => format!(
             "1. 本设备按 {} 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 制造、检验和验收。",
             doc.meta.design_code
-        )
+        ),
+    };
+    let note_2 = match lang {
+        DrawingLanguage::English => {
+            "2. Welding per NB/T 47015-2023; NDT per NB/T 47013.2~5-2015.".to_string()
+        }
+        _ => {
+            "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5-2015 《承压设备无损检测》 执行。".to_string()
+        }
     };
     let mut lines = vec![
-        "技术要求:".to_string(),
+        format!("{}:", lang.pick("技术要求", "GENERAL NOTES")),
         note_1,
-        "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5-2015 《承压设备无损检测》 执行。".to_string(),
+        note_2,
     ];
 
     let mut note_no = 3_usize;

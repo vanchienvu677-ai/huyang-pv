@@ -15,8 +15,9 @@ pub mod step;
 
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 pub use dxf::{
-    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, PaperSize, export_dxf_to_file,
-    export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, PaperSize,
+    export_dxf_to_file, export_dxf_to_string, export_fabrication_dxf_to_file,
+    export_fabrication_dxf_to_string,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};

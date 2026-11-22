@@ -1455,10 +1455,19 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                         ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
                                     });
                                     ui.end_row();
+
+                                    ui.label("图纸语言:");
+                                    ui.horizontal(|ui| {
+                                        for lang in pv_engine::DrawingLanguage::ALL {
+                                            ui.selectable_value(&mut dxf_opts.language, lang, lang.label());
+                                        }
+                                    });
+                                    ui.end_row();
                                 });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
                                 ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
+                                ui.checkbox(&mut dxf_opts.separate_nozzle_bom, "主体/管口明细表分离");
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
                                         .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
@@ -1644,6 +1653,11 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
                         }
                         ui.separator();
+                        for lang in pv_engine::DrawingLanguage::ALL {
+                            ui.selectable_value(&mut opts.language, lang, lang.label());
+                        }
+                        ui.separator();
+                        ui.checkbox(&mut opts.separate_nozzle_bom, "主体/管口分表");
                         ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
                         ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                         ui.checkbox(dark_cad_bg, "CAD黑底");

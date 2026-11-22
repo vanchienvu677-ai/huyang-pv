@@ -23,7 +23,7 @@ use pv_calc::{
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
-    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
+    DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
     HtmlDeliveryOptions, PaperSize, PdmsExportOptions, StepExportMode, StepExportOptions,
 };
 use pv_export::{
@@ -943,6 +943,10 @@ impl DocumentTab {
                     unit_weight_kg: item.unit_weight_kg,
                     total_weight_kg: item.total_weight_kg,
                     remark: item.spec.clone(),
+                    is_nozzle_part: matches!(
+                        item.category,
+                        BomCategory::NozzlePipe | BomCategory::StandardFlange
+                    ),
                 })
                 .collect(),
             total_weight_kg: quote_rep.bom.total_net_weight_kg,
@@ -2102,6 +2106,10 @@ impl PvEngine {
                                     unit_weight_kg: item.unit_weight_kg,
                                     total_weight_kg: item.total_weight_kg,
                                     remark: item.spec.clone(),
+                                    is_nozzle_part: matches!(
+                                        item.category,
+                                        BomCategory::NozzlePipe | BomCategory::StandardFlange
+                                    ),
                                 })
                                 .collect(),
                             total_weight_kg: q.bom.total_net_weight_kg,
