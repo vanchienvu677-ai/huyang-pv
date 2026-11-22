@@ -675,6 +675,12 @@ impl eframe::App for HuyangPvApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_shortcuts(&ctx);
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        if let Some(tab) = self.engine.current_mut()
+            && tab.viewport.step_animation(dt)
+        {
+            ctx.request_repaint();
+        }
 
         // 1. 顶部区：菜单栏 + 快速访问栏 + 模式胶囊 + 9 大 GHPV Ribbon + 视口快捷工具条
         egui::Panel::top("ghpv_top_chrome")

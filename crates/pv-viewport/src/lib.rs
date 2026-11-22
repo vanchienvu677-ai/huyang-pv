@@ -401,6 +401,8 @@ pub struct ViewportState {
     pub explode_factor: f32,
     /// 换热器管束独立抽芯因子 `0.0..=1.0`（仅平滑抽出管束/折流板/拉杆/U形弯管）
     pub bundle_pull_factor: f32,
+    /// 实时组装/拆解动画状态（支持整体平滑与 5 阶段制造工序飞入）
+    pub assembly_anim: AssemblyAnimState,
     /// 液位可视化高度因子 `0.0..=1.0`（0=关闭）
     pub liquid_level: f32,
     /// 是否显示管口位号标注（TEXT 开关）
@@ -429,6 +431,186 @@ pub struct ViewportState {
     pub highlight_clashes: bool,
 }
 
+/// 组装/拆解动画模式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AssemblyAnimMode {
+    /// 关闭（由手动爆炸/抽芯滑条控制）
+    #[default]
+    Off,
+    /// 整体平滑爆炸/合拢
+    UniformExplode,
+    /// 5 阶段制造工序依次飞入组装
+    StagedAssembly,
+}
+
+/// 3D 组装/拆解动画控制器状态
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AssemblyAnimState {
+    pub mode: AssemblyAnimMode,
+    pub playing: bool,
+    /// false = 组装（0→1 合拢）；true = 拆解（1→0 炸开）
+    pub reverse: bool,
+    pub looping: bool,
+    /// 播放时是否同步缓慢环绕旋转镜头
+    pub orbit_camera: bool,
+    /// 播放倍速（0.25..=3.0）
+    pub speed: f32,
+    /// 组装时间轴进度 `0.0`（全炸开）..=`1.0`（总装完成）
+    pub progress: f32,
+}
+
+impl Default for AssemblyAnimState {
+    fn default() -> Self {
+        Self {
+            mode: AssemblyAnimMode::Off,
+            playing: false,
+            reverse: false,
+            looping: false,
+            orbit_camera: false,
+            speed: 1.0,
+            progress: 1.0,
+        }
+    }
+}
+
+/// 将构件/子件类型映射至 5 阶段制造组装工序序号（0..=4）
+#[must_use]
+pub fn part_assembly_stage(type_label: &str, is_shell: bool) -> u8 {
+    if type_label == "法兰紧固件" {
+        3
+    } else if type_label == "补强圈"
+        || type_label == "接管法兰"
+        || type_label.contains("接管")
+        || type_label.contains("人孔")
+        || type_label.contains("手孔")
+        || type_label.contains("视镜")
+        || type_label.contains("液位")
+        || type_label.contains("平台")
+        || type_label.contains("梯")
+        || type_label.contains("吊耳")
+    {
+        4
+    } else if type_label.contains("管束") || type_label.contains("管板") {
+        1
+    } else if type_label.contains("法兰")
+        || type_label.contains("垫片")
+        || type_label.contains("封头")
+        || type_label.contains("锥壳")
+        || type_label.contains("平盖")
+        || type_label.contains("球壳")
+    {
+        2
+    } else if is_shell || type_label.contains("鞍座") || type_label.contains("筒体") || type_label.contains("裙座") {
+        0
+    } else {
+        4
+    }
+}
+
+fn smoothstep01(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+impl ViewportState {
+    /// 返回指定组装工序阶段在当前帧的有效爆炸展开因子 `0.0..=1.0`
+    #[must_use]
+    pub fn effective_explode_for_stage(&self, stage: u8) -> f32 {
+        match self.assembly_anim.mode {
+            AssemblyAnimMode::Off => self.explode_factor,
+            AssemblyAnimMode::UniformExplode => 1.0 - smoothstep01(self.assembly_anim.progress),
+            AssemblyAnimMode::StagedAssembly => {
+                let (t0, t1) = match stage {
+                    0 => (0.00_f32, 0.28_f32),
+                    1 => (0.18, 0.46),
+                    2 => (0.38, 0.64),
+                    3 => (0.58, 0.80),
+                    _ => (0.72, 1.00),
+                };
+                let local = (self.assembly_anim.progress - t0) / (t1 - t0);
+                1.0 - smoothstep01(local)
+            }
+        }
+    }
+
+    /// 返回当前帧有效管束抽芯因子 `0.0..=1.0`
+    #[must_use]
+    pub fn effective_bundle_pull(&self) -> f32 {
+        match self.assembly_anim.mode {
+            AssemblyAnimMode::StagedAssembly => {
+                let stage1_pull = self.effective_explode_for_stage(1) * 0.65;
+                self.bundle_pull_factor.max(stage1_pull)
+            }
+            _ => self.bundle_pull_factor,
+        }
+    }
+
+    /// 当前组装动画工序字幕
+    #[must_use]
+    pub fn current_assembly_stage_label(&self) -> &'static str {
+        if self.assembly_anim.mode == AssemblyAnimMode::UniformExplode {
+            return if self.assembly_anim.reverse {
+                "整体平滑拆解中"
+            } else if self.assembly_anim.progress >= 0.999 {
+                "总装合拢完成"
+            } else {
+                "整体平滑组装中"
+            };
+        }
+        let p = self.assembly_anim.progress;
+        if p >= 0.999 {
+            "总装完成"
+        } else if p < 0.24 {
+            "① 鞍座与主壳体就位"
+        } else if p < 0.44 {
+            "② 换热管束与管板穿入"
+        } else if p < 0.62 {
+            "③ 封头、锥壳与设备法兰合拢"
+        } else if p < 0.78 {
+            "④ 法兰螺栓圈径向锁紧"
+        } else {
+            "⑤ 补强圈、接管与管法兰装配"
+        }
+    }
+
+    /// 推进一帧组装/拆解动画；返回 `true` 表示仍在播放，需要继续重绘
+    pub fn step_animation(&mut self, dt_sec: f32) -> bool {
+        if !self.assembly_anim.playing || self.assembly_anim.mode == AssemblyAnimMode::Off {
+            return false;
+        }
+        let dt = dt_sec.clamp(0.0, 0.1);
+        let delta = dt * 0.14 * self.assembly_anim.speed.clamp(0.25, 3.0);
+        if self.assembly_anim.reverse {
+            self.assembly_anim.progress -= delta;
+            if self.assembly_anim.progress <= 0.0 {
+                if self.assembly_anim.looping {
+                    self.assembly_anim.progress = 1.0;
+                } else {
+                    self.assembly_anim.progress = 0.0;
+                    self.assembly_anim.playing = false;
+                }
+            }
+        } else {
+            self.assembly_anim.progress += delta;
+            if self.assembly_anim.progress >= 1.0 {
+                if self.assembly_anim.looping {
+                    self.assembly_anim.progress = 0.0;
+                } else {
+                    self.assembly_anim.progress = 1.0;
+                    self.assembly_anim.playing = false;
+                }
+            }
+        }
+        if self.assembly_anim.mode == AssemblyAnimMode::UniformExplode {
+            self.explode_factor = 1.0 - smoothstep01(self.assembly_anim.progress);
+        }
+        if self.assembly_anim.orbit_camera {
+            self.camera.yaw += dt * 0.42 * self.assembly_anim.speed.clamp(0.25, 3.0);
+        }
+        self.assembly_anim.playing
+    }
+}
+
 impl Default for ViewportState {
     fn default() -> Self {
         Self {
@@ -440,6 +622,7 @@ impl Default for ViewportState {
             tri_clip: TriClipConfig::default(),
             explode_factor: 0.0,
             bundle_pull_factor: 0.0,
+            assembly_anim: AssemblyAnimState::default(),
             liquid_level: 0.0,
             show_nozzle_labels: true,
             show_cg_marker: false,
@@ -590,8 +773,9 @@ pub fn render_headless_image(
             part.mfg_stage,
             state.display_mode,
         );
-        let offset = part.explode_offset_mm * state.explode_factor
-            + part.bundle_pull_offset_mm * state.bundle_pull_factor;
+        let stage = part_assembly_stage(&part.type_label, part.is_shell);
+        let offset = part.explode_offset_mm * state.effective_explode_for_stage(stage)
+            + part.bundle_pull_offset_mm * state.effective_bundle_pull();
         let verts = &part.mesh.vertices;
 
         for tri in part.mesh.indices.chunks_exact(3) {
@@ -793,5 +977,25 @@ mod tests {
         assert_eq!(state.tri_clip.enabled_count(), 3);
         state.tri_clip.reset();
         assert!(!state.tri_clip.any_enabled());
+    }
+
+    #[test]
+    fn staged_assembly_animation_progresses_monotonically() {
+        let mut state = ViewportState::default();
+        state.assembly_anim.mode = AssemblyAnimMode::StagedAssembly;
+        state.assembly_anim.progress = 0.0;
+        for s in 0..=4 {
+            assert!((state.effective_explode_for_stage(s) - 1.0).abs() < 1e-5);
+        }
+        state.assembly_anim.progress = 0.35;
+        assert!(state.effective_explode_for_stage(0) < 1e-5);
+        assert!(state.effective_explode_for_stage(4) > 0.99);
+        state.assembly_anim.progress = 1.0;
+        for s in 0..=4 {
+            assert!(state.effective_explode_for_stage(s) < 1e-5);
+        }
+        assert_eq!(part_assembly_stage("法兰紧固件", false), 3);
+        assert_eq!(part_assembly_stage("接管法兰", false), 4);
+        assert_eq!(part_assembly_stage("鞍座底板", false), 0);
     }
 }

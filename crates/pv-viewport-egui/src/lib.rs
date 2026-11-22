@@ -214,9 +214,10 @@ pub fn show_cad_viewport(
                 continue;
             }
             if let Some((base_pos, label)) = &part.nozzle_label {
+                let stage = pv_viewport::part_assembly_stage(&part.type_label, part.is_shell);
                 let world_pos = *base_pos
-                    + part.explode_offset_mm * vp_state.explode_factor
-                    + part.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
+                    + part.explode_offset_mm * vp_state.effective_explode_for_stage(stage)
+                    + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
                 if let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
                     && rect.contains(pos2(sx, sy))
                 {
@@ -319,9 +320,10 @@ pub fn show_cad_viewport(
                     .iter()
                     .find(|p| p.node_id == tid && p.visual.visible)
                     .map(|p| {
+                        let stage = pv_viewport::part_assembly_stage(&p.type_label, p.is_shell);
                         p.aabb.center()
-                            + p.explode_offset_mm * vp_state.explode_factor
-                            + p.bundle_pull_offset_mm * vp_state.bundle_pull_factor
+                            + p.explode_offset_mm * vp_state.effective_explode_for_stage(stage)
+                            + p.bundle_pull_offset_mm * vp_state.effective_bundle_pull()
                     })
             } else if scene.total_aabb.is_valid() {
                 Some(scene.total_aabb.center())

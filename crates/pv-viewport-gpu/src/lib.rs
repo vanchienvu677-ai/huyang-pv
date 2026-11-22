@@ -53,6 +53,7 @@ pub struct GpuFrameStats {
 struct GpuPartBuffer {
     node_id: NodeId,
     is_shell: bool,
+    assembly_stage: u8,
     base_rgba: [f32; 4],
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
@@ -532,6 +533,7 @@ impl GpuCadResources {
             self.cached_parts.push(GpuPartBuffer {
                 node_id: part.node_id,
                 is_shell: part.is_shell,
+                assembly_stage: pv_viewport::part_assembly_stage(&part.type_label, part.is_shell),
                 base_rgba: part.visual.to_f32_rgba(),
                 mfg_stage: part.mfg_stage,
                 explode_offset_mm: part.explode_offset_mm,
@@ -660,8 +662,8 @@ impl GpuCadResources {
                 part.mfg_stage,
                 vp_state.display_mode,
             );
-            let offset = part.explode_offset_mm * vp_state.explode_factor
-                + part.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
+            let offset = part.explode_offset_mm * vp_state.effective_explode_for_stage(part.assembly_stage)
+                + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
             let p_uni = PartUniforms {
                 explode_offset: [offset.x, offset.y, offset.z, 0.0],
                 color: rgba,
@@ -670,9 +672,11 @@ impl GpuCadResources {
             part.is_transparent = rgba[3] < 0.96;
         }
 
+        let bundle_exp = vp_state.effective_explode_for_stage(1);
+        let bundle_pull = vp_state.effective_bundle_pull();
         for batch in &self.cached_instanced {
-            let offset = batch.explode_offset_mm * vp_state.explode_factor
-                + batch.bundle_pull_offset_mm * vp_state.bundle_pull_factor;
+            let offset = batch.explode_offset_mm * bundle_exp
+                + batch.bundle_pull_offset_mm * bundle_pull;
             let tint = match work_mode {
                 WorkMode::Design => {
                     if selected == Some(batch.node_id) {
