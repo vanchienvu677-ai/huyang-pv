@@ -45,6 +45,154 @@ impl Default for FabricationDxfOptions {
     }
 }
 
+/// 单条筒体环/纵焊缝明细记录（供 2D 展开图编号与桌面端实时汇总表共用真源）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ShellWeldSeamEntry {
+    /// 焊缝编号（如 `A1` / `A2` / `B1` / `B2`）
+    pub seam_code: String,
+    /// 焊缝类别（`A类纵缝` / `B类环缝`）
+    pub seam_class: String,
+    /// 所属筒节名称
+    pub course_name: String,
+    /// 材料牌号
+    pub material: String,
+    /// 筒节名义厚度（mm）
+    pub thickness_mm: f64,
+    /// 焊缝展开长度（mm）
+    pub length_mm: f64,
+    /// 位置说明（如 `EL 2000` 或 `方位 180° (S=1890)`）
+    pub position_label: String,
+    /// 是否满足 GB/T 150.4 相邻纵缝错开要求（≥3δ 且 ≥100mm 且 ≥设定错缝距）
+    pub stagger_ok: bool,
+    /// 是否邻近开孔需 100% RT 探伤
+    pub near_opening_rt100: bool,
+}
+
+/// 整机筒体环纵焊缝展开汇总报告
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ShellWeldSeamReport {
+    pub entries: Vec<ShellWeldSeamEntry>,
+    pub total_a_length_m: f64,
+    pub total_b_length_m: f64,
+    pub course_count: usize,
+    pub band_count: usize,
+    pub near_opening_count: usize,
+    pub min_required_stagger_mm: f64,
+}
+
+/// 直接从 3D 文档解析全机筒体/裙座环纵焊缝分带、编号、长度与错缝校核结果
+#[must_use]
+pub fn analyze_shell_weld_seams(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    options: &FabricationDxfOptions,
+) -> ShellWeldSeamReport {
+    let plate_w = options.plate_width_mm.clamp(1000.0, 4000.0);
+    let stagger = options.min_long_seam_stagger_mm.clamp(100.0, 1200.0);
+    let (courses, _, _, _, _) = collect_fabrication_items(doc, scene);
+
+    let mut entries = Vec::new();
+    let mut a_seq = 0_usize;
+    let mut b_seq = 0_usize;
+    let mut total_a_mm = 0.0_f64;
+    let mut total_b_mm = 0.0_f64;
+    let mut band_count = 0_usize;
+    let mut near_opening_count = 0_usize;
+    let mut max_thk = 0.0_f64;
+
+    for course in &courses {
+        max_thk = max_thk.max(course.thickness_mm);
+        let w = course.unfold_length_mm;
+        let h = course.length_mm;
+        let ring_zs = compute_safe_ring_seam_zs(&course.openings, h, plate_w);
+        let bands = ring_zs.len() + 1;
+        band_count += bands;
+
+        for &bz in &ring_zs {
+            b_seq += 1;
+            let hit = ring_seam_conflicts_opening(&course.openings, bz, 50.0);
+            if hit {
+                near_opening_count += 1;
+            }
+            total_b_mm += w;
+            entries.push(ShellWeldSeamEntry {
+                seam_code: format!("B{b_seq}"),
+                seam_class: "B类环缝".to_string(),
+                course_name: course.name.clone(),
+                material: course.material.clone(),
+                thickness_mm: course.thickness_mm,
+                length_mm: w,
+                position_label: format!("EL {:.0}", course.elev_start_mm + bz),
+                stagger_ok: true,
+                near_opening_rt100: hit,
+            });
+        }
+
+        let mut band_edges = Vec::with_capacity(bands + 1);
+        band_edges.push(0.0);
+        band_edges.extend(ring_zs.iter().copied());
+        band_edges.push(h);
+
+        let code_min_stagger = stagger.max(3.0 * course.thickness_mm).max(100.0);
+        let mut prev_seam: Option<f64> = None;
+        for b in 0..bands {
+            a_seq += 1;
+            let z_lo = band_edges[b];
+            let z_hi = band_edges[b + 1];
+            let band_h = (z_hi - z_lo).max(0.0);
+            let (seam_offset, hit) = if bands == 1 {
+                (0.0, long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w, 50.0))
+            } else {
+                let preferred = if b % 2 == 0 {
+                    w * 0.5
+                } else {
+                    (w * 0.5 + stagger.max(400.0)).min(w - 250.0)
+                };
+                choose_safe_long_seam_x(
+                    &course.openings,
+                    z_lo,
+                    z_hi,
+                    w,
+                    preferred,
+                    prev_seam,
+                    stagger,
+                )
+            };
+            let stagger_ok = prev_seam.is_none_or(|p| {
+                let d = (seam_offset - p).abs();
+                d.min(w - d) + 1e-6 >= code_min_stagger
+            });
+            prev_seam = Some(seam_offset);
+            if hit {
+                near_opening_count += 1;
+            }
+            total_a_mm += band_h;
+            let ang = if w > 1e-3 { (seam_offset / w) * 360.0 } else { 0.0 };
+            entries.push(ShellWeldSeamEntry {
+                seam_code: format!("A{a_seq}"),
+                seam_class: "A类纵缝".to_string(),
+                course_name: course.name.clone(),
+                material: course.material.clone(),
+                thickness_mm: course.thickness_mm,
+                length_mm: band_h,
+                position_label: format!("方位 {:.0}° (S={:.0})", ang, seam_offset),
+                stagger_ok,
+                near_opening_rt100: hit,
+            });
+        }
+    }
+
+    ShellWeldSeamReport {
+        entries,
+        total_a_length_m: (total_a_mm / 1000.0 * 100.0).round() / 100.0,
+        total_b_length_m: (total_b_mm / 1000.0 * 100.0).round() / 100.0,
+        course_count: courses.len(),
+        band_count,
+        near_opening_count,
+        min_required_stagger_mm: stagger.max(3.0 * max_thk).max(100.0),
+    }
+}
+
 /// 展开板上的单个开孔特征
 #[derive(Debug, Clone)]
 struct UnfoldOpening {
@@ -246,6 +394,8 @@ pub fn build_fabrication_sheet(
     let mut cur_x = ix0 + 18.0 * scale;
     let row0_base_y = top_row_top - row0_h;
     let row1_base_y = row0_base_y - gap_y - row1_h;
+    let mut a_seq = 0_usize;
+    let mut b_seq = 0_usize;
 
     for (idx, course) in courses.iter().enumerate() {
         let is_row1 = idx >= cols_per_row;
@@ -261,6 +411,8 @@ pub fn build_fabrication_sheet(
             plate_w,
             stagger,
             text_h,
+            &mut a_seq,
+            &mut b_seq,
         );
         cur_x += course.unfold_length_mm + gap_x;
     }
@@ -855,6 +1007,7 @@ fn collect_course_openings(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_shell_unfold_course(
     sheet: &mut DrawingSheet,
     course: &ShellUnfoldCourse,
@@ -863,6 +1016,8 @@ fn draw_shell_unfold_course(
     plate_width_mm: f64,
     stagger_mm: f64,
     text_h: f64,
+    a_seq: &mut usize,
+    b_seq: &mut usize,
 ) {
     let w = course.unfold_length_mm;
     let h = course.length_mm;
@@ -893,6 +1048,7 @@ fn draw_shell_unfold_course(
     let ring_zs = compute_safe_ring_seam_zs(&course.openings, h, plate_width_mm);
     let bands = ring_zs.len() + 1;
     for &bz in &ring_zs {
+        *b_seq += 1;
         let by = y0 + bz;
         let hit_opening = ring_seam_conflicts_opening(&course.openings, bz, 50.0);
         sheet.add_line("PV_WELD", x0, by, x0 + w, by);
@@ -904,18 +1060,30 @@ fn draw_shell_unfold_course(
             text_h * 0.68,
             0.0,
             TextAlign::Left,
-            format!("B缝 EL{:.0}{warn_suffix}", course.elev_start_mm + bz),
+            format!("B{b_seq}环缝 EL{:.0}{warn_suffix}", course.elev_start_mm + bz),
         );
     }
 
-    // 在各板带上布置满足错缝 >= stagger_mm 且自动避让开孔的内部 A 类纵缝
-    if bands >= 2 {
+    // 在各板带上布置满足错缝 >= stagger_mm 且自动避让开孔的 A 类纵缝并顺序编号
+    if bands == 1 {
+        *a_seq += 1;
+        sheet.add_text(
+            "PV_WELD",
+            x0 + text_h * 0.4,
+            y0 + h * 0.5,
+            text_h * 0.64,
+            0.0,
+            TextAlign::Left,
+            format!("A{a_seq}纵缝"),
+        );
+    } else {
         let mut band_edges = Vec::with_capacity(bands + 1);
         band_edges.push(0.0);
         band_edges.extend(ring_zs.iter().copied());
         band_edges.push(h);
         let mut prev_seam: Option<f64> = None;
         for b in 0..bands {
+            *a_seq += 1;
             let z_lo = band_edges[b];
             let z_hi = band_edges[b + 1];
             let preferred = if b % 2 == 0 {
@@ -935,17 +1103,20 @@ fn draw_shell_unfold_course(
             prev_seam = Some(seam_offset);
             let sx = x0 + seam_offset;
             sheet.add_line("PV_WELD", sx, y0 + z_lo, sx, y0 + z_hi);
-            if has_conflict {
-                sheet.add_text(
-                    "PV_WELD",
-                    sx + text_h * 0.4,
-                    y0 + 0.5 * (z_lo + z_hi),
-                    text_h * 0.62,
-                    0.0,
-                    TextAlign::Left,
-                    "A缝近孔100%RT",
-                );
-            }
+            let lbl = if has_conflict {
+                format!("A{a_seq}纵缝(近孔100%RT)")
+            } else {
+                format!("A{a_seq}纵缝")
+            };
+            sheet.add_text(
+                "PV_WELD",
+                sx + text_h * 0.4,
+                y0 + 0.5 * (z_lo + z_hi),
+                text_h * 0.62,
+                0.0,
+                TextAlign::Left,
+                lbl,
+            );
         }
     }
 
@@ -1470,5 +1641,21 @@ fn draw_fab_tech_notes(
             TextAlign::Left,
             line,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analyze_shell_weld_seams_produces_numbered_seams() {
+        let doc = pv_model::presets::build_hx_3e128();
+        let scene = pv_kernel::GeometryKernel::evaluate(&doc);
+        let rep = analyze_shell_weld_seams(&doc, &scene, &FabricationDxfOptions::default());
+        assert!(rep.course_count >= 1);
+        assert!(!rep.entries.is_empty());
+        assert!(rep.total_a_length_m > 0.0);
+        assert!(rep.entries.iter().any(|e| e.seam_code.starts_with('A')));
     }
 }

@@ -24,7 +24,8 @@ use pv_calc::{
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
-    HtmlDeliveryOptions, PaperSize, PdmsExportOptions, StepExportMode, StepExportOptions,
+    HtmlDeliveryOptions, PaperSize, PdmsExportOptions, ShellWeldSeamEntry, ShellWeldSeamReport,
+    StepExportMode, StepExportOptions, analyze_shell_weld_seams,
 };
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fabrication_dxf_r12,
@@ -867,6 +868,12 @@ impl DocumentTab {
     ) -> Result<DrawingSheet, String> {
         pv_export::dxf::fabrication::build_fabrication_sheet(&self.doc, &self.scene, options)
             .map_err(|e| e.to_string())
+    }
+
+    /// 分析当前 3D 设备的筒体环纵焊缝编号、长度与错缝校核报告
+    #[must_use]
+    pub fn analyze_shell_weld_seams(&self, options: &FabricationDxfOptions) -> ShellWeldSeamReport {
+        analyze_shell_weld_seams(&self.doc, &self.scene, options)
     }
 
     /// 一键导出全套工程与商务交付包至目标目录，并生成离线可点击总目录 `index.html`

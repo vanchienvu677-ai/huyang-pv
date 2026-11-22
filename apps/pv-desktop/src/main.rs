@@ -202,6 +202,21 @@ impl HuyangPvApp {
     pub fn open_dxf_preview_dialog(&mut self) {
         self.project_dialog = Some(ProjectDialog::Drawing2DPreview {
             opts: pv_engine::DxfExportOptions::default(),
+            fab_opts: pv_engine::FabricationDxfOptions::default(),
+            preview_fab_unfold: false,
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            dark_cad_bg: true,
+            layer_mask: [true; 8],
+        });
+    }
+
+    /// 打开 3D 直出筒体环纵焊缝展开图（自动分带 + 错缝校核 + 开孔避让）实时预览弹窗
+    pub fn open_fab_unfold_preview_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::Drawing2DPreview {
+            opts: pv_engine::DxfExportOptions::default(),
+            fab_opts: pv_engine::FabricationDxfOptions::default(),
+            preview_fab_unfold: true,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
@@ -604,6 +619,7 @@ impl HuyangPvApp {
             "calc.strength_report" => self.open_strength_calc_dialog(),
             "export.config_dialog" => self.open_export_config_dialog(),
             "export.dxf_preview" => self.open_dxf_preview_dialog(),
+            "export.fabrication_dxf" => self.open_fab_unfold_preview_dialog(),
             "file.save" | "file.open" => self.open_project_file_io_dialog(),
             "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),

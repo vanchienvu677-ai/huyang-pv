@@ -1021,6 +1021,9 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
                 options: pv_engine::DxfExportOptions::default(),
             });
         }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "环纵焊缝展开", false, None).clicked() {
+            app.open_fab_unfold_preview_dialog();
+        }
         if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, None).clicked() {
             let tag = app
                 .engine

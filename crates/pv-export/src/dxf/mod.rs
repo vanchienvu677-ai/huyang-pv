@@ -8,7 +8,9 @@ pub mod projection;
 pub mod r12_writer;
 pub mod sheet;
 
-pub use fabrication::FabricationDxfOptions;
+pub use fabrication::{
+    FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams,
+};
 
 use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 use crate::dxf::fabrication::build_fabrication_sheet;
@@ -353,8 +355,8 @@ mod tests {
 
     #[test]
     fn bilingual_and_separated_nozzle_bom_dxf() -> Result<(), Box<dyn std::error::Error>> {
-        let doc = pv_model::presets::build_hx_3e128();
-        let scene = pv_kernel::GeometryKernel::evaluate(&doc);
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
         let (dxf, _) = export_dxf_to_string(
             &doc,
             &scene,

@@ -157,9 +157,11 @@ pub enum ProjectDialog {
         load_path: String,
         scanned_files: Vec<String>,
     },
-    /// 2D 工程施工图实时矢量预览弹窗（主视图 + 管口方位图 + 展开排板 + 四大工程表）
+    /// 2D 工程施工图 / 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗
     Drawing2DPreview {
         opts: DxfExportOptions,
+        fab_opts: pv_engine::FabricationDxfOptions,
+        preview_fab_unfold: bool,
         zoom: f32,
         pan: egui::Vec2,
         dark_cad_bg: bool,
@@ -1478,6 +1480,17 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                             options: dxf_opts.clone(),
                                         });
                                     }
+                                    if ui.button("导出环纵焊缝展开图 DXF").clicked() {
+                                        let tag = app
+                                            .engine
+                                            .current()
+                                            .map(|t| t.doc.meta.equipment_tag.clone())
+                                            .unwrap_or_else(|| "vessel".to_string());
+                                        cmds.push(EngineCommand::ExportFabricationDxf {
+                                            path: format!("output/{tag}_环纵焊缝展开图.dxf"),
+                                            options: pv_engine::FabricationDxfOptions::default(),
+                                        });
+                                    }
                                 });
                             });
                         });
@@ -1629,37 +1642,57 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
         }
         ProjectDialog::Drawing2DPreview {
             opts,
+            fab_opts,
+            preview_fab_unfold,
             zoom,
             pan,
             dark_cad_bg,
             layer_mask,
         } => {
-            egui::Window::new("2D 工程施工图实时矢量预览（AC1009 / GB/T 14689-2008）")
+            egui::Window::new("2D 工程施工图 & 3D 直出筒体环纵焊缝展开图实时预览")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(1040.0, 680.0))
+                .default_size(clamp_sz(1060.0, 690.0))
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("图幅:");
-                        ui.selectable_value(&mut opts.paper_size, None, "自动");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
+                        ui.selectable_value(preview_fab_unfold, false, "总装施工图");
+                        ui.selectable_value(preview_fab_unfold, true, "筒体环纵焊缝展开图");
                         ui.separator();
-                        ui.label("比例:");
-                        ui.selectable_value(&mut opts.forced_scale, None, "自动");
-                        for s in [10.0, 20.0, 25.0, 50.0] {
-                            ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                        if *preview_fab_unfold {
+                            ui.label("钢板幅宽(mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut fab_opts.plate_width_mm)
+                                    .range(1000.0..=4000.0)
+                                    .speed(50.0),
+                            );
+                            ui.label("最小错缝(mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut fab_opts.min_long_seam_stagger_mm)
+                                    .range(100.0..=1200.0)
+                                    .speed(20.0),
+                            );
+                        } else {
+                            ui.label("图幅:");
+                            ui.selectable_value(&mut opts.paper_size, None, "自动");
+                            ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
+                            ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
+                            ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
+                            ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
+                            ui.separator();
+                            ui.label("比例:");
+                            ui.selectable_value(&mut opts.forced_scale, None, "自动");
+                            for s in [10.0, 20.0, 25.0, 50.0] {
+                                ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                            }
+                            ui.separator();
+                            for lang in pv_engine::DrawingLanguage::ALL {
+                                ui.selectable_value(&mut opts.language, lang, lang.label());
+                            }
+                            ui.separator();
+                            ui.checkbox(&mut opts.separate_nozzle_bom, "主体/管口分表");
+                            ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
+                            ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                         }
-                        ui.separator();
-                        for lang in pv_engine::DrawingLanguage::ALL {
-                            ui.selectable_value(&mut opts.language, lang, lang.label());
-                        }
-                        ui.separator();
-                        ui.checkbox(&mut opts.separate_nozzle_bom, "主体/管口分表");
-                        ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
-                        ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                         ui.checkbox(dark_cad_bg, "CAD黑底");
                         ui.separator();
                         if ui.small_button("-").on_hover_text("缩小").clicked() {
@@ -1673,8 +1706,13 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             *zoom = (*zoom * 1.25).clamp(0.25, 18.0);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let btn_txt = if *preview_fab_unfold {
+                                "导出环纵焊缝展开图 DXF"
+                            } else {
+                                "导出当前 DXF"
+                            };
                             if ui
-                                .add(egui::Button::new(RichText::new("导出当前 DXF").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .add(egui::Button::new(RichText::new(btn_txt).color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                 .clicked()
                             {
                                 let tag = app
@@ -1682,13 +1720,44 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                     .current()
                                     .map(|t| t.doc.meta.equipment_tag.clone())
                                     .unwrap_or_else(|| "vessel".to_string());
-                                cmds.push(EngineCommand::ExportDxf {
-                                    path: format!("output/{tag}.dxf"),
-                                    options: opts.clone(),
-                                });
+                                if *preview_fab_unfold {
+                                    cmds.push(EngineCommand::ExportFabricationDxf {
+                                        path: format!("output/{tag}_环纵焊缝展开图.dxf"),
+                                        options: fab_opts.clone(),
+                                    });
+                                } else {
+                                    cmds.push(EngineCommand::ExportDxf {
+                                        path: format!("output/{tag}.dxf"),
+                                        options: opts.clone(),
+                                    });
+                                }
                             }
                         });
                     });
+                    if *preview_fab_unfold {
+                        if let Some(tab) = app.engine.current() {
+                            let seam_rep = tab.analyze_shell_weld_seams(fab_opts);
+                            let warn_col = if seam_rep.near_opening_count > 0 {
+                                Color32::from_rgb(196, 102, 16)
+                            } else {
+                                Color32::from_rgb(16, 132, 58)
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "环纵焊缝汇总：筒节 {} 段 / 分带 {} 圈 | A类纵缝总长 {:.2} m | B类环缝总长 {:.2} m | 错缝门禁 ≥ {:.0} mm | 邻孔100%RT预警 {} 处",
+                                    seam_rep.course_count,
+                                    seam_rep.band_count,
+                                    seam_rep.total_a_length_m,
+                                    seam_rep.total_b_length_m,
+                                    seam_rep.min_required_stagger_mm,
+                                    seam_rep.near_opening_count,
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(warn_col),
+                            );
+                        }
+                    }
                     // CAD 8 图层独立显隐切换栏
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("图层:").size(11.0).color(theme::TEXT_SECONDARY));
@@ -1702,10 +1771,13 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
                     ui.separator();
 
-                    let preview_res = app
-                        .engine
-                        .current()
-                        .map(|t| t.build_dxf_preview_sheet(opts));
+                    let preview_res = app.engine.current().map(|t| {
+                        if *preview_fab_unfold {
+                            t.build_fabrication_dxf_preview_sheet(fab_opts)
+                        } else {
+                            t.build_dxf_preview_sheet(opts)
+                        }
+                    });
                     match preview_res {
                         Some(Ok(sheet)) => {
                             ui.label(
