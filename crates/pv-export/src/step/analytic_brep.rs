@@ -184,14 +184,18 @@ pub fn try_write_main_component_brep(
             straight_flange_mm,
             flipped,
             ..
-        } => Some(write_analytic_elliptical_head(
-            writer,
-            name,
-            inner_diameter_mm * 0.5 + thickness_mm,
-            *straight_flange_mm,
-            *flipped,
-            transform,
-        )),
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            Some(write_analytic_dome_head(
+                writer,
+                name,
+                ro,
+                ro * 0.5,
+                *straight_flange_mm,
+                *flipped,
+                transform,
+            ))
+        }
         MainComponentKind::TankBottom {
             diameter_mm,
             plate_thickness_mm,
@@ -232,11 +236,12 @@ pub fn try_write_main_component_brep(
                 *crown_radius_mm,
                 *knuckle_radius_mm,
             );
-            Some(write_analytic_elliptical_head(
+            Some(write_analytic_dome_head(
                 writer,
                 name,
                 ro,
-                *straight_flange_mm + (dome_h - ro * 0.5).max(0.0),
+                dome_h + thickness_mm,
+                *straight_flange_mm,
                 *flipped,
                 transform,
             ))
@@ -326,23 +331,24 @@ fn write_analytic_cone(
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
 }
 
-/// 2:1 标准椭圆封头解析回转面（有理二次 NURBS 四分之一椭圆弧 + 直边段，绕主轴回转）
-fn write_analytic_elliptical_head(
+/// 椭球/球冠/碟形/半球封头解析回转面（有理二次 B 样条母线 + 可选直边圆柱段，绕主轴回转）
+fn write_analytic_dome_head(
     writer: &mut StepWriter,
     name: &str,
     outer_radius_mm: f64,
+    dome_height_mm: f64,
     straight_flange_mm: f64,
     flipped: bool,
     transform: Mat4,
 ) -> StepId {
     let r = outer_radius_mm.max(1.0);
-    let dome_h = r * 0.5;
+    let dome_h = dome_height_mm.max(1.0);
     let sf = straight_flange_mm.max(0.0);
     let total_h = dome_h + sf;
 
     let map_z = |z: f64| if flipped { total_h - z } else { z };
 
-    // 有理二次 B 样条精确表示 1/4 椭圆弧：P0=(R, sf), P1=(R, sf+dome_h) 权重 √2/2, P2=(0, sf+dome_h)
+    // 有理二次 B 样条精确表示 1/4 椭圆/圆弧：P0=(R, sf), P1=(R, sf+dome_h) 权重 √2/2, P2=(0, sf+dome_h)
     let p0_l = Vec3::new(r as f32, 0.0, map_z(sf) as f32);
     let p1_l = Vec3::new(r as f32, 0.0, map_z(sf + dome_h) as f32);
     let p2_l = Vec3::new(0.0, 0.0, map_z(sf + dome_h) as f32);
@@ -372,11 +378,69 @@ fn write_analytic_elliptical_head(
     let rev_surf = writer.push(&format!("SURFACE_OF_REVOLUTION('',#{curve},#{rev_axis})"));
     let f_dome = writer.push(&format!("ADVANCED_FACE('',(),#{rev_surf},.T.)"));
 
-    let base_pl = write_placement_from_mat4(writer, "", transform);
-    let cyl_surf = writer.push(&format!("CYLINDRICAL_SURFACE('',#{base_pl},{r:.6})"));
-    let f_sf = writer.push(&format!("ADVANCED_FACE('',(),#{cyl_surf},.T.)"));
+    let faces_list = if sf > 0.5 {
+        let base_pl = write_placement_from_mat4(writer, "", transform);
+        let cyl_surf = writer.push(&format!("CYLINDRICAL_SURFACE('',#{base_pl},{r:.6})"));
+        let f_sf = writer.push(&format!("ADVANCED_FACE('',(),#{cyl_surf},.T.)"));
+        format!("#{f_dome},#{f_sf}")
+    } else {
+        format!("#{f_dome}")
+    };
 
     let q_name = quote_step_string(name);
-    let shell = writer.push(&format!("CLOSED_SHELL({q_name},(#{f_dome},#{f_sf}))"));
+    let shell = writer.push(&format!("CLOSED_SHELL({q_name},({faces_list}))"));
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::SphericalHeadKind;
+
+    #[test]
+    fn hemispherical_head_without_straight_flange_uses_true_dome_height_and_skips_cylinder() {
+        let mut writer = StepWriter::new();
+        let kind = MainComponentKind::SphericalDishedHead {
+            head_kind: SphericalHeadKind::Hemispherical,
+            inner_diameter_mm: 1000.0,
+            thickness_mm: 10.0,
+            crown_radius_mm: 500.0,
+            knuckle_radius_mm: 0.0,
+            straight_flange_mm: 0.0,
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        };
+        let id = try_write_main_component_brep(&mut writer, "半球封头", &kind, Mat4::IDENTITY);
+        assert!(id.is_some());
+        let text = writer.finish("hemi.stp", "test", "huyang");
+        assert!(text.contains("SURFACE_OF_REVOLUTION"));
+        assert!(
+            text.contains("(0.000000,0.000000,510.000000)"),
+            "半球封头顶控制点高度应为 ro=510.000000"
+        );
+        assert!(
+            !text.contains("CYLINDRICAL_SURFACE"),
+            "直边为 0 时不应导出退化 CYLINDRICAL_SURFACE"
+        );
+    }
+
+    #[test]
+    fn flipped_torispherical_head_with_flange_emits_revolution_and_cylinder() {
+        let mut writer = StepWriter::new();
+        let kind = MainComponentKind::SphericalDishedHead {
+            head_kind: SphericalHeadKind::Torispherical,
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 12.0,
+            crown_radius_mm: 1080.0,
+            knuckle_radius_mm: 120.0,
+            straight_flange_mm: 40.0,
+            flipped: true,
+            standard: "GB/T 25198-2023".to_string(),
+        };
+        let id = try_write_main_component_brep(&mut writer, "碟形封头", &kind, Mat4::IDENTITY);
+        assert!(id.is_some());
+        let text = writer.finish("tori.stp", "test", "huyang");
+        assert!(text.contains("SURFACE_OF_REVOLUTION"));
+        assert!(text.contains("CYLINDRICAL_SURFACE"));
+    }
 }

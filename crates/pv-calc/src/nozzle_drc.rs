@@ -270,7 +270,7 @@ pub fn estimate_bolt_dia_mm(dn_mm: f64, pn_mpa: f64) -> u32 {
 /// 按 DN/PN 解析接管法兰记录（优先 HG/T 20592 带颈对焊，其次 NB/T 47023 长颈对焊）。
 #[must_use]
 pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRecord> {
-    if !(dn_mm > 0.0) || !(pn_mpa > 0.0) {
+    if !dn_mm.is_finite() || dn_mm <= 0.0 || !pn_mpa.is_finite() || pn_mpa <= 0.0 {
         return None;
     }
     let pn_bar = pn_mpa * 10.0;

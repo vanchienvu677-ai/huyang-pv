@@ -965,6 +965,84 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
     }
 }
 
+/// 计算变径主壳体在给定轴向偏移处的局部内半径（mm）
+fn shell_local_inner_radius_mm(
+    kind: &MainComponentKind,
+    axial_offset_mm: f64,
+    fallback_r: f64,
+) -> f64 {
+    match kind {
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            length_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (d1_mm + (d2_mm - d1_mm) * t)
+        }
+        MainComponentKind::Skirt {
+            bottom_diameter_mm,
+            top_diameter_mm,
+            height_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / height_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (bottom_diameter_mm + (top_diameter_mm - bottom_diameter_mm) * t)
+        }
+        _ => fallback_r,
+    }
+}
+
+/// 返回端盖/封头外顶顶点高度、全长及是否反向朝向（供极轴中心接管贴合与外法向拉伸）
+fn axial_head_outer_apex_mm(kind: &MainComponentKind) -> Option<(f32, f32, bool)> {
+    match kind {
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = (inner_diameter_mm * 0.5 + thickness_mm) as f32;
+            let apex = ro * 0.5 + *straight_flange_mm as f32;
+            Some((apex, kind.axial_advance_mm() as f32, *flipped))
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            ) as f32;
+            let apex = dome_h + *thickness_mm as f32 + *straight_flange_mm as f32;
+            Some((apex, kind.axial_advance_mm() as f32, *flipped))
+        }
+        MainComponentKind::TankRoof {
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => Some((
+            (*rise_height_mm + *thickness_mm) as f32,
+            kind.axial_advance_mm() as f32,
+            false,
+        )),
+        MainComponentKind::FlatCover { thickness_mm, .. } => {
+            Some((*thickness_mm as f32, *thickness_mm as f32, false))
+        }
+        _ => None,
+    }
+}
+
 /// 生成寄生附属件并汇入场景
 #[allow(clippy::too_many_arguments)]
 fn build_attachment(
@@ -993,15 +1071,20 @@ fn build_attachment(
         } => {
             let r_in = (*dn_mm * 0.5) as f32;
             let r_out = r_in + (*wall_thickness_mm as f32);
-            let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 120.0);
-            let start_r = (parent_radius_mm as f32 * 0.85).max(10.0);
             let has_flange = *pn_mpa > 0.0;
 
-            // 方位判定：封头/球壳的顶部或底部按轴向，否则径向按方位角发射
-            let is_axial_head_nozzle = matches!(
-                parent.kind,
-                MainComponentKind::EllipticalHead { .. } | MainComponentKind::SphereShell { .. }
-            ) && ((*angle_deg).abs() < 1.0 || (*angle_deg - 180.0).abs() < 1.0);
+            // 方位判定：封头/球壳/罐顶/平盖极轴接管按轴向伸出，其余按母壳局部外半径径向发射
+            let ang_norm = angle_deg.rem_euclid(360.0);
+            let is_polar_angle =
+                ang_norm < 1.0 || (360.0 - ang_norm) < 1.0 || (ang_norm - 180.0).abs() < 1.0;
+            let head_axial = if is_polar_angle && axial_offset_mm.abs() <= 80.0 {
+                axial_head_outer_apex_mm(&parent.kind)
+            } else {
+                None
+            };
+            let is_sphere_axial =
+                matches!(parent.kind, MainComponentKind::SphereShell { .. }) && is_polar_angle;
+            let is_axial_head_nozzle = head_axial.is_some() || is_sphere_axial;
             let is_radial_cyl_shell = !is_axial_head_nozzle
                 && matches!(
                     parent.kind,
@@ -1009,11 +1092,67 @@ fn build_attachment(
                 );
             let shell_thk = match &parent.kind {
                 MainComponentKind::Cylinder { thickness_mm, .. }
-                | MainComponentKind::Skirt { thickness_mm, .. } => *thickness_mm as f32,
+                | MainComponentKind::Skirt { thickness_mm, .. }
+                | MainComponentKind::Cone { thickness_mm, .. }
+                | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                | MainComponentKind::SphereShell { thickness_mm, .. } => *thickness_mm as f32,
                 _ => 10.0,
             };
-            let shell_r_in = parent_radius_mm as f32;
+            let local_parent_r =
+                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
+            let shell_r_in = local_parent_r as f32;
             let shell_r_out = shell_r_in + shell_thk;
+
+            let (proj, start_r, repad_z0, repad_z1, repad_ref_r, pipe_len) =
+                if let Some((head_apex_h, _, _)) = head_axial {
+                    let p = (*projection_mm as f32).max(head_apex_h + 120.0);
+                    let sr = (head_apex_h - 45.0).max(0.0);
+                    let len = (f64::from(p) - f64::from(head_apex_h) + 25.0).max(100.0);
+                    (
+                        p,
+                        sr,
+                        (head_apex_h - 8.0).max(0.0),
+                        head_apex_h + 14.0,
+                        parent_radius_mm as f32 + shell_thk,
+                        len,
+                    )
+                } else if is_sphere_axial {
+                    let sphere_r_out = parent_radius_mm as f32 + shell_thk;
+                    let p = (*projection_mm as f32).max(sphere_r_out + 120.0);
+                    let sr = (parent_radius_mm as f32 * 0.92).max(10.0);
+                    let len = (f64::from(p) - parent_radius_mm).max(120.0);
+                    (
+                        p,
+                        sr,
+                        (sphere_r_out - 6.0).max(0.0),
+                        sphere_r_out + 14.0,
+                        sphere_r_out,
+                        len,
+                    )
+                } else {
+                    let p = (*projection_mm as f32).max(shell_r_in + 120.0);
+                    let sr = (shell_r_in * 0.85).max(10.0);
+                    let saddle_extra = if is_radial_cyl_shell {
+                        let r_clamped = (*dn_mm * 0.5).min(local_parent_r * 0.95);
+                        (local_parent_r
+                            - (local_parent_r * local_parent_r - r_clamped * r_clamped)
+                                .max(0.0)
+                                .sqrt())
+                            * 0.5
+                    } else {
+                        0.0
+                    };
+                    let len = (f64::from(p) - local_parent_r + saddle_extra).max(120.0);
+                    (
+                        p,
+                        sr,
+                        (shell_r_in - 8.0).max(0.0),
+                        shell_r_in + 18.0,
+                        shell_r_out,
+                        len,
+                    )
+                };
 
             // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（修复大口径 d/Di>0.5 穿入筒体内腔缺陷）
             let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
@@ -1068,7 +1207,9 @@ fn build_attachment(
             };
             // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
             let repad_local = if *has_repad {
-                let repad_ro = (r_out * 1.48).min(shell_r_out * 0.96).max(r_out + 45.0);
+                let repad_ro = (r_out * 1.48)
+                    .min((repad_ref_r * 0.96).max(r_out + 45.0))
+                    .max(r_out + 45.0);
                 let repad = if is_radial_cyl_shell {
                     make_saddle_cut_repad(r_out, repad_ro, shell_r_out, shell_thk.clamp(8.0, 20.0), segs)
                 } else {
@@ -1077,8 +1218,8 @@ fn build_attachment(
                         repad_ro,
                         r_out,
                         repad_ro,
-                        parent_radius_mm as f32 - 8.0,
-                        parent_radius_mm as f32 + 18.0,
+                        repad_z0,
+                        repad_z1,
                         32,
                         true,
                     )
@@ -1088,19 +1229,20 @@ fn build_attachment(
                 None
             };
 
-            let local_xform = if is_axial_head_nozzle {
-                if (*angle_deg - 180.0).abs() < 1.0 {
-                    let z0 = if matches!(parent.kind, MainComponentKind::SphereShell { .. }) {
-                        parent_radius_mm as f32
-                    } else {
-                        parent.kind.axial_advance_mm() as f32
-                    };
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, z0))
+            let local_xform = if let Some((_, total_adv, head_flipped)) = head_axial {
+                if head_flipped {
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, total_adv))
                         * Mat4::from_rotation_x(std::f32::consts::PI)
-                } else if matches!(parent.kind, MainComponentKind::SphereShell { .. }) {
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, parent_radius_mm as f32))
                 } else {
                     Mat4::IDENTITY
+                }
+            } else if is_sphere_axial {
+                let sphere_center_z = parent_radius_mm as f32 + shell_thk;
+                if (ang_norm - 180.0).abs() < 1.0 {
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
+                        * Mat4::from_rotation_x(std::f32::consts::PI)
+                } else {
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
                 }
             } else {
                 let ang = (*angle_deg as f32).to_radians();
@@ -1123,13 +1265,6 @@ fn build_attachment(
             let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 85.0));
             let explode_pipe = parent_explode + radial_unit * 260.0;
 
-            let saddle_extra = if is_radial_cyl_shell {
-                let r_clamped = (*dn_mm * 0.5).min(parent_radius_mm * 0.95);
-                (parent_radius_mm - (parent_radius_mm * parent_radius_mm - r_clamped * r_clamped).max(0.0).sqrt()) * 0.5
-            } else {
-                0.0
-            };
-            let pipe_len = (f64::from(proj) - parent_radius_mm + saddle_extra).max(120.0);
             let pipe_vol = formulas::cylinder_solid_volume_m3(*dn_mm, *wall_thickness_mm, pipe_len);
             let flg_vol = if has_flange {
                 PI * ((f64::from(flg_ro) / 1000.0).powi(2) - (*dn_mm / 2000.0).powi(2))
@@ -1509,7 +1644,8 @@ fn build_attachment(
             height_mm,
             thickness_mm,
         } => {
-            let ri = parent_radius_mm as f32 + 10.0;
+            let ri =
+                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm) as f32 + 10.0;
             let ro = ri + *height_mm as f32;
             let local_mesh = make_hollow_frustum(
                 ri,
@@ -2322,10 +2458,11 @@ fn build_attachment(
             angle_deg,
             ..
         } => {
+            let local_r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
             let r_in = (*dn_mm * 0.5).max(25.0) as f32;
             let r_out = r_in + 10.0;
-            let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 95.0);
-            let start_r = (parent_radius_mm as f32 * 0.88).max(10.0);
+            let proj = (*projection_mm as f32).max(local_r as f32 + 95.0);
+            let start_r = (local_r as f32 * 0.88).max(10.0);
             let mut local_mesh = CadMesh::default();
             match glass_kind {
                 SightGlassKind::Circular => {
@@ -2659,10 +2796,11 @@ fn build_attachment(
             is_quick_open,
             ..
         } => {
+            let local_r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
             let r_in = (*dn_mm * 0.5).clamp(50.0, 250.0) as f32;
             let r_out = r_in + 8.0;
-            let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 120.0);
-            let start_r = (parent_radius_mm as f32 * 0.86).max(10.0);
+            let proj = (*projection_mm as f32).max(local_r as f32 + 120.0);
+            let start_r = (local_r as f32 * 0.86).max(10.0);
             let mut local_mesh = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 26.0, 28, true);
             let flg_ro = r_out + (r_out * 0.45).clamp(36.0, 80.0);
             let flange = make_hollow_frustum(r_in, flg_ro, r_in, flg_ro, proj - 26.0, proj - 8.0, 28, true);
@@ -4931,5 +5069,198 @@ mod tests {
             .map(|p| p.props.weight_kg)
             .sum();
         assert!(plat_wt > 1200.0 && plat_wt < 3200.0, "platform weight={plat_wt}");
+    }
+
+    #[test]
+    fn head_axial_nozzles_connect_without_floating_gap() {
+        // 1. V-1101 预设的底/顶椭圆封头中心接管均须与母封头相交连接，不得悬空
+        let v1101 = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&v1101);
+        let bot_head = scene.parts.iter().find(|p| p.name == "下椭圆封头");
+        let n3 = scene.parts.iter().find(|p| p.name == "N3(出料)");
+        let top_head = scene.parts.iter().find(|p| p.name == "上椭圆封头");
+        let n1 = scene.parts.iter().find(|p| p.name == "N1(进料)");
+        assert!(bot_head.is_some() && n3.is_some() && top_head.is_some() && n1.is_some());
+        if let (Some(bh), Some(p_n3), Some(th), Some(p_n1)) = (bot_head, n3, top_head, n1) {
+            assert!(
+                p_n3.aabb.max[2] >= bh.aabb.min[2] && p_n3.aabb.min[2] < bh.aabb.min[2],
+                "下封头管口应从封头底向 -Z 伸出并与封头贴合：head={:?}, n3={:?}",
+                bh.aabb,
+                p_n3.aabb
+            );
+            assert!(
+                p_n1.aabb.min[2] <= th.aabb.max[2] && p_n1.aabb.max[2] > th.aabb.max[2],
+                "上封头管口应从封头顶向 +Z 伸出并与封头贴合：head={:?}, n1={:?}",
+                th.aabb,
+                p_n1.aabb
+            );
+        }
+
+        // 2. 碟形封头（含 flipped=true/false）极轴中心接管贴合与方向校验
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "DISHED-HEAD-NOZ.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![
+                    MainComponent {
+                        id: 2,
+                        name: "下碟形封头".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::SphericalDishedHead {
+                            head_kind: SphericalHeadKind::Torispherical,
+                            inner_diameter_mm: 1200.0,
+                            thickness_mm: 14.0,
+                            crown_radius_mm: 1080.0,
+                            knuckle_radius_mm: 120.0,
+                            straight_flange_mm: 40.0,
+                            flipped: true,
+                            standard: "GB/T 25198-2023".to_string(),
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                        attachments: vec![Attachment {
+                            id: 3,
+                            name: "ND_BOT".to_string(),
+                            material: "S30408".to_string(),
+                            density_kg_m3: 7930.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 480.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 0.0,
+                                angle_deg: 180.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        }],
+                    },
+                    MainComponent {
+                        id: 4,
+                        name: "上碟形封头".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::SphericalDishedHead {
+                            head_kind: SphericalHeadKind::Torispherical,
+                            inner_diameter_mm: 1200.0,
+                            thickness_mm: 14.0,
+                            crown_radius_mm: 1080.0,
+                            knuckle_radius_mm: 120.0,
+                            straight_flange_mm: 40.0,
+                            flipped: false,
+                            standard: "GB/T 25198-2023".to_string(),
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                        attachments: vec![Attachment {
+                            id: 5,
+                            name: "ND_TOP".to_string(),
+                            material: "S30408".to_string(),
+                            density_kg_m3: 7930.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 480.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 0.0,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        }],
+                    },
+                ],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 20,
+        };
+        let scene2 = evaluate_document(&doc);
+        let db = scene2.parts.iter().find(|p| p.name == "下碟形封头");
+        let nd_bot = scene2.parts.iter().find(|p| p.name == "ND_BOT");
+        let dt = scene2.parts.iter().find(|p| p.name == "上碟形封头");
+        let nd_top = scene2.parts.iter().find(|p| p.name == "ND_TOP");
+        assert!(db.is_some() && nd_bot.is_some() && dt.is_some() && nd_top.is_some());
+        if let (Some(h_b), Some(n_b), Some(h_t), Some(n_t)) = (db, nd_bot, dt, nd_top) {
+            assert!(n_b.aabb.max[2] >= h_b.aabb.min[2] && n_b.aabb.min[2] < h_b.aabb.min[2]);
+            assert!(n_t.aabb.min[2] <= h_t.aabb.max[2] && n_t.aabb.max[2] > h_t.aabb.max[2]);
+        }
+    }
+
+    #[test]
+    fn cone_radial_nozzle_interpolates_local_radius() {
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "CONE-NOZ.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "锥壳1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cone {
+                        d1_mm: 2000.0,
+                        d2_mm: 1000.0,
+                        thickness_mm: 12.0,
+                        length_mm: 1000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![Attachment {
+                        id: 3,
+                        name: "NC_SMALL".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::Nozzle {
+                            dn_mm: 100.0,
+                            projection_mm: 750.0,
+                            wall_thickness_mm: 6.0,
+                            axial_offset_mm: 900.0,
+                            angle_deg: 0.0,
+                            has_repad: false,
+                            pn_mpa: 1.6,
+                            is_manhole: false,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    }],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 20,
+        };
+        let scene = evaluate_document(&doc);
+        let noz = scene.parts.iter().find(|p| p.name == "NC_SMALL");
+        assert!(noz.is_some());
+        if let Some(p) = noz {
+            // t=0.9 时局部内半径 r=550mm，起点 start_r=467.5mm，绝不能从大端 r=850mm 开始悬空
+            assert!(
+                p.aabb.min[0] < 550.0 && p.aabb.max[0] > 700.0,
+                "锥壳小端接管起点应小于局部内半径 550mm，实际 aabb={:?}",
+                p.aabb
+            );
+        }
     }
 }

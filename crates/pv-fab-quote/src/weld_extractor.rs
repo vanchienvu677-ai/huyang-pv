@@ -209,6 +209,11 @@ impl WeldExtractor {
                         inner_diameter_mm,
                         thickness_mm,
                         ..
+                    }
+                    | MainComponentKind::SphericalDishedHead {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        ..
                     } => {
                         if *inner_diameter_mm > config.head_single_plate_max_di_mm {
                             // 拼板封头 A 类拼缝近似为 1.15 * Di
@@ -240,6 +245,128 @@ impl WeldExtractor {
                             mat_cls.group.clone(),
                             *thickness_mm,
                             total_len,
+                        ));
+                    }
+                    MainComponentKind::Skirt {
+                        top_diameter_mm,
+                        bottom_diameter_mm,
+                        thickness_mm,
+                        height_mm,
+                        base_ring_od_mm,
+                        base_ring_thickness_mm,
+                        ..
+                    } => {
+                        let courses =
+                            ((*height_mm / config.plate_effective_width_mm).ceil() as u32).max(1);
+                        let mid_dia = 0.5 * (*top_diameter_mm + *bottom_diameter_mm);
+                        let unfold_len = PI * (mid_dia + *thickness_mm);
+                        let long_seams_per_course =
+                            ((unfold_len / config.plate_max_length_mm).ceil() as u32).max(1);
+                        let slant = height_mm.hypot((*bottom_diameter_mm - *top_diameter_mm).abs() * 0.5);
+                        let total_long_len = slant * f64::from(long_seams_per_course);
+
+                        seams.push(make_butt_seam(
+                            &mut seq,
+                            format!("{} 裙座A类纵缝({}节×{}纵)", mc.name, courses, long_seams_per_course),
+                            WeldClass::ClassA,
+                            &mat_cls.normalized_grade,
+                            mat_cls.group.clone(),
+                            *thickness_mm,
+                            total_long_len,
+                        ));
+
+                        if courses > 1 {
+                            seams.push(make_butt_seam(
+                                &mut seq,
+                                format!("{} 裙座分段B类环缝({}条)", mc.name, courses - 1),
+                                WeldClass::ClassB,
+                                &mat_cls.normalized_grade,
+                                mat_cls.group.clone(),
+                                *thickness_mm,
+                                unfold_len * f64::from(courses - 1),
+                            ));
+                        }
+
+                        if *base_ring_od_mm > *bottom_diameter_mm + 2.0 * *thickness_mm
+                            && *base_ring_thickness_mm > 0.0
+                        {
+                            let ring_weld_len = PI * (*bottom_diameter_mm + *thickness_mm);
+                            seams.push(WeldSeamRecord {
+                                id: format!("W-{seq:03}"),
+                                name: format!("{} 基础环E类双面角焊缝", mc.name),
+                                weld_class: WeldClass::ClassE,
+                                material: mat_cls.normalized_grade.clone(),
+                                material_group: mat_cls.group.clone(),
+                                thickness_mm: (*thickness_mm).min(*base_ring_thickness_mm).max(8.0),
+                                length_mm: ring_weld_len,
+                                groove_type: GrooveType::FilletDouble,
+                                primary_process: WeldProcess::Smaw,
+                                uses_gtaw_root: false,
+                                requires_back_purge: false,
+                            });
+                            seq += 1;
+                        }
+                    }
+                    MainComponentKind::TankBottom {
+                        diameter_mm,
+                        plate_thickness_mm,
+                        ..
+                    } => {
+                        let seams_count = (diameter_mm / config.plate_effective_width_mm)
+                            .ceil()
+                            .max(1.0);
+                        let weld_len = PI * *diameter_mm + seams_count * *diameter_mm * 0.8;
+                        seams.push(WeldSeamRecord {
+                            id: format!("W-{seq:03}"),
+                            name: format!("{} 罐底板拼接及大角焊缝", mc.name),
+                            weld_class: WeldClass::ClassE,
+                            material: mat_cls.normalized_grade.clone(),
+                            material_group: mat_cls.group.clone(),
+                            thickness_mm: (*plate_thickness_mm).max(6.0),
+                            length_mm: weld_len,
+                            groove_type: GrooveType::FilletDouble,
+                            primary_process: WeldProcess::Smaw,
+                            uses_gtaw_root: false,
+                            requires_back_purge: false,
+                        });
+                        seq += 1;
+                    }
+                    MainComponentKind::TankRoof {
+                        diameter_mm,
+                        thickness_mm,
+                        rise_height_mm,
+                        ..
+                    } => {
+                        let petal_len = (*diameter_mm * 0.5).hypot(*rise_height_mm);
+                        let weld_len = PI * *diameter_mm + 4.0 * petal_len;
+                        seams.push(WeldSeamRecord {
+                            id: format!("W-{seq:03}"),
+                            name: format!("{} 罐顶瓜瓣及包边角焊缝", mc.name),
+                            weld_class: WeldClass::ClassE,
+                            material: mat_cls.normalized_grade.clone(),
+                            material_group: mat_cls.group.clone(),
+                            thickness_mm: (*thickness_mm).max(5.0),
+                            length_mm: weld_len,
+                            groove_type: GrooveType::FilletSingle,
+                            primary_process: WeldProcess::Smaw,
+                            uses_gtaw_root: false,
+                            requires_back_purge: false,
+                        });
+                        seq += 1;
+                    }
+                    MainComponentKind::ExpansionJoint {
+                        thickness_mm,
+                        length_mm,
+                        ..
+                    } => {
+                        seams.push(make_butt_seam(
+                            &mut seq,
+                            format!("{} 短接管A类纵缝", mc.name),
+                            WeldClass::ClassA,
+                            &mat_cls.normalized_grade,
+                            mat_cls.group.clone(),
+                            (*thickness_mm).max(4.0),
+                            (*length_mm * 0.35).max(80.0),
                         ));
                     }
                     _ => {}
@@ -916,5 +1043,138 @@ fn main_wall_thickness_mm(kind: &MainComponentKind) -> f64 {
             plate_thickness_mm, ..
         } => *plate_thickness_mm,
         MainComponentKind::EquipmentFlange { height_mm, .. } => (*height_mm * 0.25).clamp(12.0, 40.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::{
+        AssemblyPoint, LiningSpec, MainComponent, MfgStatus, Orientation, PartVisual, ProjectMeta,
+        SphericalHeadKind, WorkMode,
+    };
+
+    #[test]
+    fn extract_covers_skirt_dished_head_tank_and_expansion_joint() -> Result<(), FabQuoteError> {
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "WELD-ALL.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![
+                    MainComponent {
+                        id: 2,
+                        name: "裙座1".to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::Skirt {
+                            top_diameter_mm: 3200.0,
+                            bottom_diameter_mm: 3400.0,
+                            thickness_mm: 16.0,
+                            height_mm: 2800.0,
+                            base_ring_od_mm: 3680.0,
+                            base_ring_thickness_mm: 32.0,
+                            anchor_bolt_count: 16,
+                            anchor_bolt_size: "M48".to_string(),
+                            anchor_bolt_circle_mm: 3540.0,
+                            overlap_bottom_head: true,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                        attachments: Vec::new(),
+                    },
+                    MainComponent {
+                        id: 3,
+                        name: "碟形底1".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::SphericalDishedHead {
+                            head_kind: SphericalHeadKind::Torispherical,
+                            inner_diameter_mm: 3200.0,
+                            thickness_mm: 18.0,
+                            crown_radius_mm: 2880.0,
+                            knuckle_radius_mm: 320.0,
+                            straight_flange_mm: 40.0,
+                            flipped: true,
+                            standard: "GB/T 25198-2023".to_string(),
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                        attachments: Vec::new(),
+                    },
+                    MainComponent {
+                        id: 4,
+                        name: "膨胀节1".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: MainComponentKind::ExpansionJoint {
+                            inner_diameter_mm: 3200.0,
+                            thickness_mm: 10.0,
+                            length_mm: 600.0,
+                            wave_count: 3,
+                            wave_height_mm: 45.0,
+                            wave_pitch_mm: 65.0,
+                            ply_count: 1,
+                            standard: "GB/T 16749-2018".to_string(),
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                        attachments: Vec::new(),
+                    },
+                    MainComponent {
+                        id: 5,
+                        name: "常压罐底1".to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::TankBottom {
+                            diameter_mm: 3600.0,
+                            plate_thickness_mm: 8.0,
+                            annular_ring_thickness_mm: 10.0,
+                            slope_ratio: 0.015,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                        attachments: Vec::new(),
+                    },
+                    MainComponent {
+                        id: 6,
+                        name: "常压罐顶1".to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::TankRoof {
+                            diameter_mm: 3600.0,
+                            thickness_mm: 6.0,
+                            rise_height_mm: 320.0,
+                            roof_kind: pv_model::TankRoofKind::Cone,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                        attachments: Vec::new(),
+                    },
+                ],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 20,
+        };
+
+        let scene = pv_kernel::evaluate_document(&doc);
+        let seams = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+        assert!(seams.iter().all(|s| s.length_mm > 0.0 && s.length_mm.is_finite()));
+        assert!(seams.iter().any(|s| s.name.contains("裙座A类纵缝")));
+        assert!(seams.iter().any(|s| s.name.contains("裙座分段B类环缝")));
+        assert!(seams.iter().any(|s| s.name.contains("基础环E类双面角焊缝")));
+        assert!(seams.iter().any(|s| s.name.contains("碟形底1 A类拼板焊缝")));
+        assert!(seams.iter().any(|s| s.name.contains("膨胀节1 短接管A类纵缝")));
+        assert!(seams.iter().any(|s| s.name.contains("常压罐底1 罐底板拼接及大角焊缝")));
+        assert!(seams.iter().any(|s| s.name.contains("常压罐顶1 罐顶瓜瓣及包边角焊缝")));
+        Ok(())
     }
 }

@@ -1623,6 +1623,69 @@ pub fn project_unfold_plate_layout(
                     );
                     cursor_x += blank_d + 300.0;
                 }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let dome_h = pv_model::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    );
+                    let r_in = inner_diameter_mm * 0.5;
+                    let blank_d = 2.0 * (r_in * r_in + dome_h * dome_h).sqrt()
+                        + 2.0 * straight_flange_mm
+                        + thickness_mm;
+                    let r = blank_d * 0.5;
+                    let cx = cursor_x + r;
+                    let cy = origin_y + r;
+                    sheet.add_circle("PV_OUTLINE", cx, cy, r);
+                    sheet.add_line("PV_CENTER", cx - r - 50.0, cy, cx + r + 50.0, cy);
+                    sheet.add_line("PV_CENTER", cx, cy - r - 50.0, cx, cy + r + 50.0);
+                    sheet.add_text(
+                        "PV_TEXT",
+                        cx,
+                        cy,
+                        text_h,
+                        0.0,
+                        TextAlign::Center,
+                        format!("{} 下料 Φ{blank_d:.0}", mc.name),
+                    );
+                    cursor_x += blank_d + 300.0;
+                }
+                MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    height_mm,
+                    ..
+                } => {
+                    let unfold_len = PI * (bottom_diameter_mm + thickness_mm);
+                    sheet.add_rect("PV_OUTLINE", cursor_x, origin_y, unfold_len, *height_mm);
+                    sheet.add_line("PV_WELD", cursor_x, origin_y, cursor_x, origin_y + height_mm);
+                    sheet.add_line(
+                        "PV_WELD",
+                        cursor_x + unfold_len,
+                        origin_y,
+                        cursor_x + unfold_len,
+                        origin_y + height_mm,
+                    );
+                    sheet.add_text(
+                        "PV_TEXT",
+                        cursor_x + unfold_len * 0.5,
+                        origin_y + height_mm * 0.5,
+                        text_h,
+                        0.0,
+                        TextAlign::Center,
+                        format!("{} 展开 {:.0}×{:.0}", mc.name, unfold_len, height_mm),
+                    );
+                    cursor_x += unfold_len + 300.0;
+                }
                 _ => {}
             }
         }
@@ -1679,23 +1742,33 @@ fn is_axial_head_mount(kind: &MainComponentKind, axial_offset_mm: f64) -> Option
     }
 }
 
-/// 锥壳接管按轴向位置线性插值局部外半径，避免锥壳小端接管悬空
+/// 锥壳与锥形裙座接管按轴向位置线性插值局部外半径，避免小端接管悬空
 fn cone_local_outer_radius(
     kind: &MainComponentKind,
     axial_offset_mm: f64,
     fallback_r: f64,
 ) -> f64 {
-    if let MainComponentKind::Cone {
-        d1_mm,
-        d2_mm,
-        thickness_mm,
-        length_mm,
-    } = kind
-    {
-        let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
-        0.5 * (d1_mm + (d2_mm - d1_mm) * t) + thickness_mm
-    } else {
-        fallback_r
+    match kind {
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (d1_mm + (d2_mm - d1_mm) * t) + thickness_mm
+        }
+        MainComponentKind::Skirt {
+            bottom_diameter_mm,
+            top_diameter_mm,
+            thickness_mm,
+            height_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / height_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (bottom_diameter_mm + (top_diameter_mm - bottom_diameter_mm) * t) + thickness_mm
+        }
+        _ => fallback_r,
     }
 }
 

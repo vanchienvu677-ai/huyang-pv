@@ -11,7 +11,9 @@ use crate::handbook::lookup_gb150_material;
 use crate::lining_spec_to_system;
 use crate::nozzle_drc;
 use pv_lining::LiningSystem;
-use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
+use pv_model::{
+    AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -137,7 +139,7 @@ impl DocumentValidator {
                             });
                         }
                         let is_ss = mc.material.contains("304") || mc.material.contains("316") || mc.material.contains("321");
-                        let c2 = if is_ss { 0.0 } else { 2.0 };
+                        let c2 = if is_ss { 0.0 } else { doc.meta.corr_allow_a_mm.max(0.0) };
                         if *thickness_mm > 0.0 && c2 >= *thickness_mm {
                             issues.push(ValidationIssue {
                                 severity: IssueSeverity::Error,
@@ -282,37 +284,14 @@ impl DocumentValidator {
                                 }
 
                                 // SEC-15 (DRC-3): 动态扳手/螺柱行程包络模型（废除固定 120/180mm 一刀切常数）
-                                //   L_clearance ≥ max(L_insertion_stroke, H_tool_envelope)
-                                //   L_insertion_stroke = L_stud(NB/T 47027) + 30mm 手持引导净空
-                                if pn_mpa > 0.0 && *inner_diameter_mm > 0.0 {
-                                    let dem = nozzle_drc::nozzle_clearance_demand(
-                                        dn_mm,
-                                        pn_mpa,
-                                        projection_mm,
-                                        shell_r_out,
-                                    );
-                                    if !dem.is_satisfied() {
-                                        let l_safe = dem.recommended_projection_mm(shell_r_out);
-                                        issues.push(ValidationIssue {
-                                            severity: IssueSeverity::Warning,
-                                            component_tag: format!("管口 {}", att.name),
-                                            title: "[DRC-3] 装配净空不足（螺柱穿入/扳手回转）".to_string(),
-                                            message: format!(
-                                                "可用净空 {:.0}mm < 动态需求 {:.0}mm。控制项：{}；M{} 双头螺柱 L={:.0}mm → 穿入行程 {:.0}mm，{}回转包络 {:.0}mm，法兰厚 {:.0}mm。建议外伸增至 ≥{:.0}mm",
-                                                dem.available_clearance_mm,
-                                                dem.required_clearance_mm(),
-                                                dem.governing_constraint(),
-                                                dem.bolt_dia_mm,
-                                                dem.stud_length_mm,
-                                                dem.insertion_stroke_mm,
-                                                dem.tool.label(),
-                                                dem.tool_envelope_mm,
-                                                dem.flange_thickness_mm,
-                                                l_safe
-                                            ),
-                                        });
-                                    }
-                                }
+                                push_nozzle_drc3_if_needed(
+                                    &mut issues,
+                                    &att.name,
+                                    dn_mm,
+                                    pn_mpa,
+                                    projection_mm,
+                                    shell_r_out,
+                                );
 
                                 // DRC-4: 卧式底部接管与同筒节鞍座底板/腹板碰撞检测
                                 let ang_norm = angle_deg.rem_euclid(360.0);
@@ -379,13 +358,7 @@ impl DocumentValidator {
                         inner_diameter_mm,
                         thickness_mm,
                         ..
-                    }
-                    | MainComponentKind::SphericalDishedHead {
-                        inner_diameter_mm,
-                        thickness_mm,
-                        ..
                     } => {
-                        // SEC-25 & SEC-08: 封头极值拦截 + GB/T 25198 冷冲压成型减薄量 C3 (12%) 强制有效厚度校核
                         if *inner_diameter_mm <= 0.0 || *thickness_mm <= 0.0 {
                             issues.push(ValidationIssue {
                                 severity: IssueSeverity::Error,
@@ -394,24 +367,75 @@ impl DocumentValidator {
                                 message: format!("封头内径 {inner_diameter_mm:.1}mm 与名义壁厚 {thickness_mm:.1}mm 必须大于 0"),
                             });
                         } else if doc.meta.design_pressure_a_mpa > 0.0 {
-                            let mat = lookup_gb150_material(&mc.material, *thickness_mm, doc.meta.design_temp_a_c);
-                            let is_ss = mc.material.contains("304") || mc.material.contains("316") || mc.material.contains("321");
-                            let c2 = if is_ss { 0.0 } else { 2.0 };
-                            let c3 = thickness_mm * 0.12;
-                            let delta_e = thickness_mm - mat.mill_tolerance_mm - c2 - c3;
-                            let p = doc.meta.design_pressure_a_mpa;
-                            let denom = (2.0 * mat.sigma_t_mpa * 0.85 - 0.5 * p).max(1.0);
-                            let delta_d = (p * inner_diameter_mm) / denom;
-                            if delta_e < delta_d {
+                            check_head_effective_thickness(
+                                &mut issues,
+                                doc,
+                                mc,
+                                HeadThicknessCalc::Elliptical,
+                                *inner_diameter_mm,
+                                *thickness_mm,
+                            );
+                        }
+                    }
+                    MainComponentKind::SphericalDishedHead {
+                        head_kind,
+                        inner_diameter_mm,
+                        thickness_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        ..
+                    } => {
+                        let invalid_crown = !matches!(head_kind, SphericalHeadKind::Hemispherical)
+                            && *crown_radius_mm <= 0.0;
+                        let invalid_knuckle = matches!(head_kind, SphericalHeadKind::Torispherical)
+                            && *knuckle_radius_mm <= 0.0;
+                        if *inner_diameter_mm <= 0.0
+                            || *thickness_mm <= 0.0
+                            || invalid_crown
+                            || invalid_knuckle
+                        {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Error,
+                                component_tag: mc.name.clone(),
+                                title: "[SEC-25] 封头内径、壁厚或球面/折边半径非法 (≤0)".to_string(),
+                                message: format!(
+                                    "封头内径 {inner_diameter_mm:.1}mm、壁厚 {thickness_mm:.1}mm、球面半径 {crown_radius_mm:.1}mm 及折边半径 {knuckle_radius_mm:.1}mm 必须符合大于 0 约束"
+                                ),
+                            });
+                        } else {
+                            if *head_kind == SphericalHeadKind::Torispherical
+                                && (*knuckle_radius_mm < *inner_diameter_mm * 0.06
+                                    || *crown_radius_mm > *inner_diameter_mm)
+                            {
                                 issues.push(ValidationIssue {
-                                    severity: IssueSeverity::Error,
+                                    severity: IssueSeverity::Warning,
                                     component_tag: mc.name.clone(),
-                                    title: "[SEC-08] 封头计入冲压减薄量 C3 后有效厚度不足".to_string(),
+                                    title: "碟形封头几何比例超出 GB/T 150.3 常规要求".to_string(),
                                     message: format!(
-                                        "名义厚 {thickness_mm:.1}mm 扣除负偏差 C1={:.1}、腐蚀 C2={c2:.1}、冲压减薄 C3={c3:.1}mm 后有效厚 δe={delta_e:.2}mm < 计算厚 δd={delta_d:.2}mm（GB/T 25198）",
-                                        mat.mill_tolerance_mm
+                                        "碟形封头过渡半径 r={knuckle_radius_mm:.1}mm 建议 ≥0.06Di({:.1}mm) 且球面内半径 Ri={crown_radius_mm:.1}mm 建议 ≤Di({inner_diameter_mm:.1}mm)",
+                                        inner_diameter_mm * 0.06
                                     ),
                                 });
+                            }
+                            if doc.meta.design_pressure_a_mpa > 0.0 {
+                                let calc = match head_kind {
+                                    SphericalHeadKind::Hemispherical => HeadThicknessCalc::Hemispherical,
+                                    SphericalHeadKind::Torispherical => HeadThicknessCalc::Torispherical {
+                                        crown_radius_mm: *crown_radius_mm,
+                                        knuckle_radius_mm: *knuckle_radius_mm,
+                                    },
+                                    SphericalHeadKind::SphericalCap => HeadThicknessCalc::SphericalCap {
+                                        crown_radius_mm: *crown_radius_mm,
+                                    },
+                                };
+                                check_head_effective_thickness(
+                                    &mut issues,
+                                    doc,
+                                    mc,
+                                    calc,
+                                    *inner_diameter_mm,
+                                    *thickness_mm,
+                                );
                             }
                         }
                     }
@@ -502,7 +526,7 @@ impl DocumentValidator {
                     _ => {}
                 }
 
-                // 附属件专项门禁：高温/换热器耳座防热膨胀长圆孔提醒
+                // 附属件专项门禁：高温/换热器耳座防热膨胀长圆孔提醒，以及非筒体主构件接管的 [SEC-25]/[DRC-3] 校核
                 for att in &mc.attachments {
                     if let AttachmentKind::SupportLug {
                         slotted_hole: false,
@@ -520,11 +544,251 @@ impl DocumentValidator {
                             ),
                         });
                     }
+
+                    if !matches!(mc.kind, MainComponentKind::Cylinder { .. })
+                        && let AttachmentKind::Nozzle {
+                            dn_mm,
+                            projection_mm,
+                            axial_offset_mm,
+                            angle_deg,
+                            pn_mpa,
+                            ..
+                        } = att.kind
+                        && let Some((parent_di, shell_ref)) =
+                            non_cylinder_nozzle_shell_ref(&mc.kind, axial_offset_mm, angle_deg)
+                    {
+                        if dn_mm <= 0.0 || (parent_di > 0.0 && dn_mm >= parent_di) {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Error,
+                                component_tag: format!("管口 {}", att.name),
+                                title: "[SEC-25] 接管通径非法或大于等于母壳内径".to_string(),
+                                message: format!(
+                                    "接管 DN{dn_mm:.0} 必须满足 0 < DN < 母壳内径 {parent_di:.0}mm"
+                                ),
+                            });
+                        }
+                        if projection_mm < 0.0 {
+                            issues.push(ValidationIssue {
+                                severity: IssueSeverity::Error,
+                                component_tag: format!("管口 {}", att.name),
+                                title: "[SEC-25] 接管外伸长度为负".to_string(),
+                                message: format!("接管外伸高度 {projection_mm:.1}mm 不允许为负值"),
+                            });
+                        }
+                        if parent_di > 0.0 {
+                            push_nozzle_drc3_if_needed(
+                                &mut issues,
+                                &att.name,
+                                dn_mm,
+                                pn_mpa,
+                                projection_mm,
+                                shell_ref,
+                            );
+                        }
+                    }
                 }
             }
         }
 
         issues
+    }
+}
+
+enum HeadThicknessCalc {
+    Elliptical,
+    Hemispherical,
+    Torispherical {
+        crown_radius_mm: f64,
+        knuckle_radius_mm: f64,
+    },
+    SphericalCap {
+        crown_radius_mm: f64,
+    },
+}
+
+fn check_head_effective_thickness(
+    issues: &mut Vec<ValidationIssue>,
+    doc: &PvDocument,
+    mc: &pv_model::MainComponent,
+    calc: HeadThicknessCalc,
+    inner_diameter_mm: f64,
+    thickness_mm: f64,
+) {
+    let mat = lookup_gb150_material(&mc.material, thickness_mm, doc.meta.design_temp_a_c);
+    let is_ss =
+        mc.material.contains("304") || mc.material.contains("316") || mc.material.contains("321");
+    let c2 = if is_ss {
+        0.0
+    } else {
+        doc.meta.corr_allow_a_mm.max(0.0)
+    };
+    let c3 = thickness_mm * 0.12;
+    let delta_e = thickness_mm - mat.mill_tolerance_mm - c2 - c3;
+    let p = doc.meta.design_pressure_a_mpa;
+    let phi = doc.meta.weld_joint_efficiency.clamp(0.5, 1.0);
+    let delta_d = match calc {
+        HeadThicknessCalc::Elliptical => {
+            (p * inner_diameter_mm) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
+        }
+        HeadThicknessCalc::Hemispherical => {
+            (p * inner_diameter_mm) / (4.0 * mat.sigma_t_mpa * phi - p).max(1.0)
+        }
+        HeadThicknessCalc::Torispherical {
+            crown_radius_mm,
+            knuckle_radius_mm,
+        } => {
+            let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
+            let r_k = knuckle_radius_mm.max(1.0);
+            let m = 0.25 * (3.0 + (ri / r_k).sqrt());
+            (p * ri * m) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
+        }
+        HeadThicknessCalc::SphericalCap { crown_radius_mm } => {
+            let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
+            (p * ri) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
+        }
+    };
+    if delta_e < delta_d {
+        issues.push(ValidationIssue {
+            severity: IssueSeverity::Error,
+            component_tag: mc.name.clone(),
+            title: "[SEC-08] 封头计入冲压减薄量 C3 后有效厚度不足".to_string(),
+            message: format!(
+                "名义厚 {thickness_mm:.1}mm 扣除负偏差 C1={:.1}、腐蚀 C2={c2:.1}、冲压减薄 C3={c3:.1}mm 后有效厚 δe={delta_e:.2}mm < 计算厚 δd={delta_d:.2}mm（GB/T 25198）",
+                mat.mill_tolerance_mm
+            ),
+        });
+    }
+}
+
+fn push_nozzle_drc3_if_needed(
+    issues: &mut Vec<ValidationIssue>,
+    att_name: &str,
+    dn_mm: f64,
+    pn_mpa: f64,
+    projection_mm: f64,
+    shell_surface_ref: f64,
+) {
+    if pn_mpa > 0.0 && shell_surface_ref > 0.0 && dn_mm > 0.0 {
+        let dem = nozzle_drc::nozzle_clearance_demand(dn_mm, pn_mpa, projection_mm, shell_surface_ref);
+        if !dem.is_satisfied() {
+            let l_safe = dem.recommended_projection_mm(shell_surface_ref);
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Warning,
+                component_tag: format!("管口 {att_name}"),
+                title: "[DRC-3] 装配净空不足（螺柱穿入/扳手回转）".to_string(),
+                message: format!(
+                    "可用净空 {:.0}mm < 动态需求 {:.0}mm。控制项：{}；M{} 双头螺柱 L={:.0}mm → 穿入行程 {:.0}mm，{}回转包络 {:.0}mm，法兰厚 {:.0}mm。建议外伸增至 ≥{:.0}mm",
+                    dem.available_clearance_mm,
+                    dem.required_clearance_mm(),
+                    dem.governing_constraint(),
+                    dem.bolt_dia_mm,
+                    dem.stud_length_mm,
+                    dem.insertion_stroke_mm,
+                    dem.tool.label(),
+                    dem.tool_envelope_mm,
+                    dem.flange_thickness_mm,
+                    l_safe
+                ),
+            });
+        }
+    }
+}
+
+fn non_cylinder_nozzle_shell_ref(
+    kind: &MainComponentKind,
+    axial_offset_mm: f64,
+    angle_deg: f64,
+) -> Option<(f64, f64)> {
+    let ang = angle_deg.rem_euclid(360.0);
+    let is_polar = ang < 1.0 || (360.0 - ang) < 1.0 || (ang - 180.0).abs() < 1.0;
+    let is_axial = axial_offset_mm.abs() <= 80.0 && is_polar;
+    match kind {
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            ..
+        } => {
+            let shell_ref = if is_axial {
+                (inner_diameter_mm * 0.5 + thickness_mm) * 0.5 + straight_flange_mm
+            } else {
+                inner_diameter_mm * 0.5 + thickness_mm
+            };
+            Some((*inner_diameter_mm, shell_ref))
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            ..
+        } => {
+            let shell_ref = if is_axial {
+                pv_model::spherical_head_dome_height_mm(
+                    *head_kind,
+                    *inner_diameter_mm,
+                    *crown_radius_mm,
+                    *knuckle_radius_mm,
+                ) + thickness_mm
+                    + straight_flange_mm
+            } else {
+                inner_diameter_mm * 0.5 + thickness_mm
+            };
+            Some((*inner_diameter_mm, shell_ref))
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
+            let local_di = d1_mm + (d2_mm - d1_mm) * t;
+            Some((local_di, local_di * 0.5 + thickness_mm))
+        }
+        MainComponentKind::Skirt {
+            bottom_diameter_mm,
+            top_diameter_mm,
+            thickness_mm,
+            height_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / height_mm.max(1.0)).clamp(0.0, 1.0);
+            let local_di = bottom_diameter_mm + (top_diameter_mm - bottom_diameter_mm) * t;
+            Some((local_di, local_di * 0.5 + thickness_mm))
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => Some((*inner_diameter_mm, inner_diameter_mm * 0.5 + thickness_mm)),
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            thickness_mm,
+        } => Some((
+            *outer_diameter_mm,
+            if is_axial {
+                *thickness_mm
+            } else {
+                outer_diameter_mm * 0.5
+            },
+        )),
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => Some((
+            *diameter_mm,
+            if is_axial {
+                rise_height_mm + thickness_mm
+            } else {
+                diameter_mm * 0.5
+            },
+        )),
+        _ => None,
     }
 }
 
@@ -598,17 +862,19 @@ mod tests {
         // 门禁 B：补强圈覆盖焊缝 —— 必须放行（不得为 Error/Fatal）且注入三项工艺门禁
         let repad_issue = issues
             .iter()
-            .find(|i| i.title.contains("[SEC-13]") && i.title.contains("补强圈覆盖"))
-            .unwrap_or_else(|| panic!("应触发 SEC-13 补强圈覆盖门禁，实际：{:?}", issues));
-        assert_eq!(
-            repad_issue.severity,
-            IssueSeverity::Warning,
-            "补强圈覆盖焊缝属合规结构，严禁升级为 Error/Fatal 阻断出图"
-        );
-        assert!(repad_issue.message.contains("GB/T 150.3"), "应引用规范依据");
-        assert!(repad_issue.message.contains("修磨平齐"), "应含余高磨平门禁");
-        assert!(repad_issue.message.contains("100%"), "应含 100% 探伤门禁");
-        assert!(repad_issue.message.contains("M10x1"), "应含试漏螺孔门禁");
+            .find(|i| i.title.contains("[SEC-13]") && i.title.contains("补强圈覆盖"));
+        assert!(repad_issue.is_some(), "应触发 SEC-13 补强圈覆盖门禁，实际：{issues:?}");
+        if let Some(repad_issue) = repad_issue {
+            assert_eq!(
+                repad_issue.severity,
+                IssueSeverity::Warning,
+                "补强圈覆盖焊缝属合规结构，严禁升级为 Error/Fatal 阻断出图"
+            );
+            assert!(repad_issue.message.contains("GB/T 150.3"), "应引用规范依据");
+            assert!(repad_issue.message.contains("修磨平齐"), "应含余高磨平门禁");
+            assert!(repad_issue.message.contains("100%"), "应含 100% 探伤门禁");
+            assert!(repad_issue.message.contains("M10x1"), "应含试漏螺孔门禁");
+        }
 
         // 门禁 A：相贯孔边净距 142mm ≥ 40mm，不得再报 DRC-1 阻断
         assert!(
@@ -639,15 +905,15 @@ mod tests {
         }
 
         let issues = DocumentValidator::validate(&doc);
-        let drc1 = issues
-            .iter()
-            .find(|i| i.title.contains("[DRC-1]"))
-            .unwrap_or_else(|| panic!("应触发 DRC-1 阻断，实际：{:?}", issues));
-        assert_eq!(
-            drc1.severity,
-            IssueSeverity::Error,
-            "开孔直接压焊缝必须为 Error 级绝对阻断"
-        );
+        let drc1 = issues.iter().find(|i| i.title.contains("[DRC-1]"));
+        assert!(drc1.is_some(), "应触发 DRC-1 阻断，实际：{issues:?}");
+        if let Some(drc1) = drc1 {
+            assert_eq!(
+                drc1.severity,
+                IssueSeverity::Error,
+                "开孔直接压焊缝必须为 Error 级绝对阻断"
+            );
+        }
     }
 
     /// SEC-15 回归：动态包络模型接入后，外伸不足须报 DRC-3 且告警含实盘推导链。
@@ -717,5 +983,186 @@ mod tests {
         let issues = DocumentValidator::validate(&doc);
         assert!(issues.iter().any(|i| i.title.contains("[SEC-08]")));
         assert!(issues.iter().any(|i| i.title.contains("[SEC-25]")));
+    }
+
+    #[test]
+    fn spherical_dished_head_uses_gb150_formulas_without_false_positive() {
+        use pv_model::{AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+
+        // 1. 半球形封头按 4[σ]^t φ - P 计算（计算厚度约椭圆封头一半），取适当壁厚不应误报 SEC-08
+        let make_hemi_doc = |thk: f64| PvDocument {
+            schema_version: 1,
+            title: "HEMI.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta {
+                design_pressure_a_mpa: 4.0,
+                design_temp_a_c: 100.0,
+                corr_allow_a_mm: 2.0,
+                weld_joint_efficiency: 1.0,
+                ..ProjectMeta::default()
+            },
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "半球顶封头".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::SphericalDishedHead {
+                        head_kind: SphericalHeadKind::Hemispherical,
+                        inner_diameter_mm: 2000.0,
+                        thickness_mm: thk,
+                        crown_radius_mm: 1000.0,
+                        knuckle_radius_mm: 0.0,
+                        straight_flange_mm: 0.0,
+                        flipped: false,
+                        standard: "GB/T 25198-2023".to_string(),
+                    },
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                    attachments: Vec::new(),
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let ok_issues = DocumentValidator::validate(&make_hemi_doc(16.0));
+        assert!(
+            !ok_issues.iter().any(|i| i.title.contains("[SEC-08]")),
+            "半球封头 16mm 应满足 4MPa 计算要求，不应误报 SEC-08：{ok_issues:?}"
+        );
+        let thin_issues = DocumentValidator::validate(&make_hemi_doc(8.0));
+        assert!(
+            thin_issues.iter().any(|i| i.title.contains("[SEC-08]")),
+            "过薄半球封头 8mm 应准确触发 SEC-08"
+        );
+
+        // 2. 碟形封头几何参数异常时触发 SEC-25 / 比例告警
+        let mut tori_doc = make_hemi_doc(18.0);
+        if let Some(mc) = tori_doc.assemblies[0].main_chain.first_mut() {
+            mc.kind = MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 18.0,
+                crown_radius_mm: 2200.0,
+                knuckle_radius_mm: 80.0,
+                straight_flange_mm: 40.0,
+                flipped: false,
+                standard: "GB/T 25198-2023".to_string(),
+            };
+        }
+        let ratio_issues = DocumentValidator::validate(&tori_doc);
+        assert!(ratio_issues.iter().any(|i| i.title.contains("碟形封头几何比例")));
+
+        if let Some(mc) = tori_doc.assemblies[0].main_chain.first_mut() {
+            mc.kind = MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 18.0,
+                crown_radius_mm: 1800.0,
+                knuckle_radius_mm: 0.0,
+                straight_flange_mm: 40.0,
+                flipped: false,
+                standard: "GB/T 25198-2023".to_string(),
+            };
+        }
+        let invalid_issues = DocumentValidator::validate(&tori_doc);
+        assert!(invalid_issues.iter().any(|i| i.title.contains("[SEC-25]")));
+    }
+
+    #[test]
+    fn head_and_cone_nozzles_trigger_sec25_and_drc3() {
+        use pv_model::{AssemblyPoint, Attachment, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+
+        // 1. 默认 V-1101 预设顶/底封头管口不应误报 [DRC-3]
+        let base_doc = presets::preset_v1101_vertical_ptfe_tank();
+        let base_issues = DocumentValidator::validate(&base_doc);
+        assert!(
+            !base_issues.iter().any(|i| i.title.contains("[DRC-3]")),
+            "默认 V-1101 不应触发封头 DRC-3：{base_issues:?}"
+        );
+
+        // 2. 缩短上封头 N1(进料) 外伸至 380mm 时必须触发 [DRC-3]，恢复至 580mm 后消除
+        let mut short_head_noz = base_doc.clone();
+        for mc in &mut short_head_noz.assemblies[0].main_chain {
+            if let MainComponentKind::EllipticalHead { flipped: false, .. } = mc.kind {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Nozzle { projection_mm, .. } = &mut att.kind {
+                        *projection_mm = 380.0;
+                    }
+                }
+            }
+        }
+        let drc_issues = DocumentValidator::validate(&short_head_noz);
+        assert!(
+            drc_issues
+                .iter()
+                .any(|i| i.title.contains("[DRC-3]") && i.component_tag.contains("N1")),
+            "封头接管外伸过短应触发 DRC-3：{drc_issues:?}"
+        );
+
+        // 3. 锥壳接管 DN 超出局部内径应触发 [SEC-25]
+        let cone_doc = PvDocument {
+            schema_version: 1,
+            title: "CONE-VAL.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "变径锥壳".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cone {
+                        d1_mm: 1200.0,
+                        d2_mm: 600.0,
+                        thickness_mm: 12.0,
+                        length_mm: 800.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                    attachments: vec![Attachment {
+                        id: 3,
+                        name: "NC_OVERSIZE".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::Nozzle {
+                            dn_mm: 700.0,
+                            projection_mm: 700.0,
+                            wall_thickness_mm: 8.0,
+                            axial_offset_mm: 720.0,
+                            angle_deg: 0.0,
+                            has_repad: false,
+                            pn_mpa: 1.6,
+                            is_manhole: false,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                    }],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let cone_issues = DocumentValidator::validate(&cone_doc);
+        assert!(
+            cone_issues
+                .iter()
+                .any(|i| i.title.contains("[SEC-25]") && i.component_tag.contains("NC_OVERSIZE")),
+            "锥壳局部小端超径开孔应触发 SEC-25：{cone_issues:?}"
+        );
     }
 }
