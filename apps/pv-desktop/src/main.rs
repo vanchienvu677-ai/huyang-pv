@@ -245,7 +245,7 @@ impl HuyangPvApp {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(172.0);
                     if let Some(id) = hit_id {
-                        let (title, is_head, main_pos) = self
+                        let (title, flip_cmd, main_pos) = self
                             .engine
                             .current()
                             .map(|tab| {
@@ -256,18 +256,29 @@ impl HuyangPvApp {
                                             .position(|m| m.id == id)
                                             .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
                                     });
-                                    (
-                                        mc.name.clone(),
-                                        matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. }),
-                                        loc,
-                                    )
+                                    let flip = if matches!(
+                                        mc.kind,
+                                        pv_model::MainComponentKind::EllipticalHead { .. }
+                                    ) {
+                                        Some(EngineCommand::FlipEllipticalHead { node_id: id })
+                                    } else {
+                                        mc.kind.with_flipped_head().map(|kind| {
+                                            EngineCommand::UpdateMainComponent {
+                                                node_id: id,
+                                                name: mc.name.clone(),
+                                                material: mc.material.clone(),
+                                                kind,
+                                            }
+                                        })
+                                    };
+                                    (mc.name.clone(), flip, loc)
                                 } else if let Some(att) = tab.doc.find_attachment(id) {
-                                    (att.name.clone(), false, None)
+                                    (att.name.clone(), None, None)
                                 } else {
-                                    ("选中构件".to_string(), false, None)
+                                    ("选中构件".to_string(), None, None)
                                 }
                             })
-                            .unwrap_or_else(|| ("选中构件".to_string(), false, None));
+                            .unwrap_or_else(|| ("选中构件".to_string(), None, None));
 
                         ui.label(egui::RichText::new(title).size(11.5).strong().color(theme::ACCENT_DARK));
                         ui.separator();
@@ -331,8 +342,10 @@ impl HuyangPvApp {
                             pending_cmd = Some(EngineCommand::DuplicateNode { node_id: id });
                             close_menu = true;
                         }
-                        if is_head && ui.button("翻转封头朝向").clicked() {
-                            pending_cmd = Some(EngineCommand::FlipEllipticalHead { node_id: id });
+                        if let Some(cmd) = flip_cmd
+                            && ui.button("翻转封头朝向").clicked()
+                        {
+                            pending_cmd = Some(cmd);
                             close_menu = true;
                         }
                         ui.separator();
@@ -714,8 +727,15 @@ impl eframe::App for HuyangPvApp {
                     )
                     .on_hover_text(&self.engine.status_message);
                     let mut trigger_quote = false;
+                    let mut open_drc_inspector = false;
                     if let Some(tab) = self.engine.current() {
                         let s = &tab.scene.summary;
+                        let drc_issues = tab.validate_engineering_gates();
+                        let drc_err = drc_issues
+                            .iter()
+                            .filter(|i| i.severity == pv_engine::IssueSeverity::Error)
+                            .count();
+                        let drc_cnt = drc_issues.len();
                         let quote_label = if let Some(q) = &tab.quote_cache {
                             let total_cny = q.columns.col14_display_cents();
                             if q.missing_tbd_fields.is_empty() {
@@ -730,6 +750,41 @@ impl eframe::App for HuyangPvApp {
                             format!("湖阳含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
                         };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if drc_cnt == 0 {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("✓ DRC合规")
+                                                .size(11.0)
+                                                .color(egui::Color32::from_rgb(16, 132, 58)),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("实时工程与制造门禁全部通过（点击查看详情）")
+                                    .clicked()
+                                {
+                                    open_drc_inspector = true;
+                                }
+                            } else {
+                                let drc_col = if drc_err > 0 {
+                                    egui::Color32::from_rgb(206, 42, 42)
+                                } else {
+                                    egui::Color32::from_rgb(186, 102, 16)
+                                };
+                                if ui
+                                    .small_button(
+                                        egui::RichText::new(format!("⚠ DRC: {drc_cnt}项告警"))
+                                            .size(11.0)
+                                            .strong()
+                                            .color(drc_col),
+                                    )
+                                    .on_hover_text("点击展开右侧属性面板查看并一键定位/修复 DRC 门禁告警")
+                                    .clicked()
+                                {
+                                    open_drc_inspector = true;
+                                }
+                            }
+                            ui.separator();
                             if ui
                                 .small_button("核算报价")
                                 .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
@@ -774,6 +829,10 @@ impl eframe::App for HuyangPvApp {
                         self.engine.dispatch(EngineCommand::ComputeQuote {
                             profile_override: None,
                         });
+                    }
+                    if open_drc_inspector {
+                        self.show_inspector_panel = true;
+                        self.inspector_tab = InspectorTab::Properties;
                     }
                 });
             });

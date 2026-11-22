@@ -2,8 +2,11 @@
 
 use crate::HuyangPvApp;
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke, Ui};
-use pv_engine::EngineCommand;
-use pv_model::{LiningKind, MfgStage, PartVisual, WorkMode};
+use pv_engine::{EngineCommand, IssueSeverity};
+use pv_model::{
+    AttachmentKind, LiningKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument,
+    WorkMode,
+};
 use pv_ui_kit::{prop_row, theme};
 
 /// 右侧属性面板四联页签（融合 GHPV View 与湖阳特色）
@@ -151,16 +154,7 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
             let (name, spec, can_edit, mut vis) = if let Some(mc) = tab.doc.find_main(sel_id) {
                 (mc.name.clone(), mc.kind.spec_description(), true, mc.visual)
             } else if let Some(att) = tab.doc.find_attachment(sel_id) {
-                let editable = matches!(
-                    att.kind,
-                    pv_model::AttachmentKind::Nozzle { .. }
-                        | pv_model::AttachmentKind::Saddle { .. }
-                        | pv_model::AttachmentKind::SupportLeg { .. }
-                        | pv_model::AttachmentKind::LiftingLug { .. }
-                        | pv_model::AttachmentKind::SightGlass { .. }
-                        | pv_model::AttachmentKind::TowerInternal { .. }
-                        | pv_model::AttachmentKind::TubeBundle { .. }
-                );
+                let editable = crate::dialogs::ActiveDialog::from_attachment(att).is_some();
                 (
                     att.name.clone(),
                     att.kind.spec_description(),
@@ -303,12 +297,41 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
                     prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
                     prop_row(ui, "规格描述", &mc.kind.spec_description());
                 } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                    let can_edit_att = crate::dialogs::ActiveDialog::from_attachment(att).is_some();
                     prop_row(ui, "元件名", &att.name);
+                    prop_row(
+                        ui,
+                        "模型颜色",
+                        &format!(
+                            "[{}, {}, {}] ({})",
+                            att.visual.r, att.visual.g, att.visual.b, att.visual.alpha
+                        ),
+                    );
+                    if can_edit_att {
+                        ui.label(RichText::new("详细参数").size(12.0).color(theme::TEXT_SECONDARY));
+                        if ui.small_button("设置").clicked() {
+                            open_edit = true;
+                        }
+                        ui.end_row();
+                    }
                     prop_row(ui, "元件类型", att.kind.type_label());
                     prop_row(ui, "材料", &att.material);
+                    prop_row(
+                        ui,
+                        "材料密度",
+                        &format!("{:.2} g/cm³", att.density_kg_m3 / 1000.0),
+                    );
                     prop_row(ui, "单重(kg)", &format!("{:.2}", props.weight_kg));
                     prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
                     prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
+                    prop_row(
+                        ui,
+                        "质心(世界XYZ)",
+                        &format!(
+                            "({:.0}, {:.0}, {:.0}) mm",
+                            props.cg_world_mm[0], props.cg_world_mm[1], props.cg_world_mm[2]
+                        ),
+                    );
                     prop_row(ui, "规格描述", &att.kind.spec_description());
                 }
             });
@@ -493,11 +516,228 @@ fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
     if meta_changed {
         app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
     }
+
+    // 实时 DRC 工程与制造门禁看板（支持一键定位违规构件与 DRC-3 外伸修复）
+    let mut focus_drc_node: Option<NodeId> = None;
+    let mut fix_drc_cmd: Option<EngineCommand> = None;
+    if let Some(tab) = app.engine.current() {
+        let issues = tab.validate_engineering_gates();
+        let err_cnt = issues
+            .iter()
+            .filter(|i| i.severity == IssueSeverity::Error)
+            .count();
+        let warn_cnt = issues
+            .iter()
+            .filter(|i| i.severity == IssueSeverity::Warning)
+            .count();
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(4.0);
+        if issues.is_empty() {
+            Frame::new()
+                .fill(Color32::from_rgb(238, 250, 242))
+                .stroke(Stroke::new(0.8, theme::WORKSHOP_GREEN))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("✓ 实时 DRC 制造门禁：0 错误 / 0 告警")
+                            .size(11.5)
+                            .strong()
+                            .color(Color32::from_rgb(16, 122, 54)),
+                    );
+                });
+        } else {
+            let hdr_col = if err_cnt > 0 {
+                Color32::from_rgb(198, 42, 42)
+            } else {
+                Color32::from_rgb(186, 102, 16)
+            };
+            egui::CollapsingHeader::new(
+                RichText::new(format!(
+                    "⚠ 实时 DRC 制造门禁：{err_cnt} 错误 / {warn_cnt} 告警"
+                ))
+                .size(11.5)
+                .strong()
+                .color(hdr_col),
+            )
+            .id_salt("inspector_drc_gates_hdr")
+            .default_open(true)
+            .show(ui, |ui| {
+                for issue in &issues {
+                    let (bg, border, col) = match issue.severity {
+                        IssueSeverity::Error => (
+                            Color32::from_rgb(255, 242, 242),
+                            Color32::from_rgb(220, 120, 120),
+                            Color32::from_rgb(192, 36, 36),
+                        ),
+                        IssueSeverity::Warning => (
+                            Color32::from_rgb(255, 249, 236),
+                            Color32::from_rgb(226, 174, 86),
+                            Color32::from_rgb(168, 92, 12),
+                        ),
+                        IssueSeverity::Info => (
+                            theme::SURFACE_TOP,
+                            theme::BORDER_LIGHT,
+                            theme::TEXT_SECONDARY,
+                        ),
+                    };
+                    let matched_id = find_issue_node_id(&tab.doc, &issue.component_tag);
+                    let drc3_fix = if issue.title.contains("[DRC-3]")
+                        && let Some(nid) = matched_id
+                        && let Some(att) = tab.doc.find_attachment(nid)
+                        && let AttachmentKind::Nozzle {
+                            dn_mm,
+                            projection_mm,
+                            wall_thickness_mm,
+                            axial_offset_mm,
+                            angle_deg,
+                            has_repad,
+                            pn_mpa,
+                            is_manhole,
+                        } = att.kind
+                    {
+                        let rec = parse_recommended_projection_mm(&issue.message).unwrap_or_else(|| {
+                            let parent_r_out = find_parent_outer_radius(&tab.doc, nid).unwrap_or(500.0);
+                            parent_r_out + pv_engine::recommend_nozzle_projection_mm(dn_mm, pn_mpa, 0.0)
+                        });
+                        Some((
+                            nid,
+                            att.name.clone(),
+                            att.material.clone(),
+                            AttachmentKind::Nozzle {
+                                dn_mm,
+                                projection_mm: rec.max(projection_mm),
+                                wall_thickness_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                has_repad,
+                                pn_mpa,
+                                is_manhole,
+                            },
+                        ))
+                    } else {
+                        None
+                    };
+
+                    Frame::new()
+                        .fill(bg)
+                        .stroke(Stroke::new(0.8, border))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("[{}] {}", issue.component_tag, issue.title))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(col),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(&issue.message)
+                                    .size(10.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            if matched_id.is_some() || drc3_fix.is_some() {
+                                ui.horizontal(|ui| {
+                                    if let Some(nid) = matched_id
+                                        && ui
+                                            .small_button("定位")
+                                            .on_hover_text("在元件树和 3D 视口中选中该构件")
+                                            .clicked()
+                                    {
+                                        focus_drc_node = Some(nid);
+                                    }
+                                    if let Some((nid, name, material, kind)) = drc3_fix
+                                        && ui
+                                            .small_button("一键修复外伸")
+                                            .on_hover_text("按 SEC-15 动态建议值更新管口外伸高度")
+                                            .clicked()
+                                    {
+                                        focus_drc_node = Some(nid);
+                                        fix_drc_cmd = Some(EngineCommand::UpdateAttachment {
+                                            node_id: nid,
+                                            name,
+                                            material,
+                                            kind,
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    ui.add_space(3.0);
+                }
+            });
+        }
+    }
+    if let Some(nid) = focus_drc_node
+        && let Some(tab) = app.engine.current_mut()
+    {
+        tab.selected_node = Some(nid);
+    }
+    if let Some(cmd) = fix_drc_cmd {
+        app.engine.dispatch(cmd);
+    }
+
     if open_edit {
         app.open_edit_dialog_for_selected();
     } else if open_tech_spec {
         app.open_tech_spec_dialog();
     }
+}
+
+fn find_issue_node_id(doc: &PvDocument, component_tag: &str) -> Option<NodeId> {
+    let raw = component_tag.strip_prefix("管口 ").unwrap_or(component_tag).trim();
+    let first = raw.split(" / ").next().map(str::trim).unwrap_or(raw);
+    if first.is_empty() {
+        return None;
+    }
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if mc.name == first {
+                return Some(mc.id);
+            }
+            for att in &mc.attachments {
+                if att.name == first {
+                    return Some(att.id);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_parent_outer_radius(doc: &PvDocument, att_id: NodeId) -> Option<f64> {
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if mc.attachments.iter().any(|a| a.id == att_id) {
+                let thk = match mc.kind {
+                    MainComponentKind::Cylinder { thickness_mm, .. }
+                    | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                    | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                    | MainComponentKind::Skirt { thickness_mm, .. }
+                    | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm,
+                    _ => 0.0,
+                };
+                return Some(mc.kind.end_diameter_mm() * 0.5 + thk);
+            }
+        }
+    }
+    None
+}
+
+fn parse_recommended_projection_mm(msg: &str) -> Option<f64> {
+    let idx = msg.find('≥')?;
+    let rest = &msg[idx + '≥'.len_utf8()..];
+    let num_str: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num_str.parse::<f64>().ok().filter(|v| *v > 0.0)
 }
 
 /// 湖阳工业 8 大特种防腐内衬配方 + 14 列实时联动报价

@@ -220,6 +220,17 @@ mod tests {
             // 真实模型中包含 1500, 300 等不同轴向定位，绝非全部 150
             assert!(offsets.iter().any(|&o| (o - 1500.0).abs() < 1e-2));
             assert!(offsets.iter().any(|&o| (o - 300.0).abs() < 1e-2));
+
+            // 验证筒体管口中心外伸高度已正确叠加母壳外半径（Di=1000mm，R=500mm）
+            for att in cyl_att {
+                if let AttachmentKind::Nozzle { projection_mm, .. } = att.kind {
+                    assert!(
+                        projection_mm > 500.0,
+                        "管口 {} 的中心外伸高度 {projection_mm}mm 应大于筒体半径 500mm",
+                        att.name
+                    );
+                }
+            }
         }
 
         // 2. 验证 卧式容器 (2).ghpv
@@ -287,6 +298,150 @@ mod tests {
             }
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn ghpv_nozzle_projection_roundtrip_and_l1_conversion() -> Result<(), StorageError> {
+        use pv_model::{
+            AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent,
+            MainComponentKind, MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument,
+            WorkMode,
+        };
+        use std::io::Read;
+
+        // 1. 导出含 Di=2000mm 筒体 + 中心外伸 1250mm 管口的文档，验证 .ghpv 中 L1 写入净外伸 250mm 且重导入无损
+        let mut doc = PvDocument {
+            schema_version: 1,
+            title: "T-NOZ.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "筒体1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 2000.0,
+                        thickness_mm: 12.0,
+                        length_mm: 3000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                    attachments: vec![Attachment {
+                        id: 3,
+                        name: "N1".to_string(),
+                        material: "20#".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::Nozzle {
+                            dn_mm: 150.0,
+                            projection_mm: 1250.0,
+                            wall_thickness_mm: 8.0,
+                            axial_offset_mm: 800.0,
+                            angle_deg: 90.0,
+                            has_repad: false,
+                            pn_mpa: 1.6,
+                            is_manhole: false,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: MfgStatus::default(),
+                    }],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+
+        let bytes = export_ghpv_bytes(&doc)?;
+        // 核对归档内 document.json 写入了 L1=250 且保留 center_projection_mm=1250
+        {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+                .map_err(|e| StorageError::Ghpv(e.to_string()))?;
+            let mut f = zip
+                .by_name("document.json")
+                .map_err(|e| StorageError::Ghpv(e.to_string()))?;
+            let mut json_text = String::new();
+            f.read_to_string(&mut json_text)
+                .map_err(|e| StorageError::Io(e.to_string()))?;
+            assert!(json_text.contains("\"250\""));
+            assert!(json_text.contains("\"1250\""));
+        }
+
+        let (reimported, _) = parse_ghpv_bytes(&bytes, "T-NOZ")?;
+        if let AttachmentKind::Nozzle { projection_mm, .. } =
+            reimported.assemblies[0].main_chain[0].attachments[0].kind
+        {
+            assert!((projection_mm - 1250.0).abs() < 1e-6);
+        } else {
+            return Err(StorageError::Ghpv("重导入节点类型应为 Nozzle".into()));
+        }
+
+        // 2. 模拟外部原生高惠 V2.1 .ghpv（无 center_projection_mm，仅含 att_gbfl_outl=200）导入自动加回外半径 1012mm
+        let native_json = serde_json::json!({
+            "root": {
+                "partType": 1000,
+                "kind": 0,
+                "children": [{
+                    "name": "装配点1(X:0 Y:0 Z:0 立)",
+                    "partType": 1000,
+                    "kind": 0,
+                    "children": [{
+                        "name": "筒体1",
+                        "partType": 1000,
+                        "kind": 1,
+                        "children": [
+                            {
+                                "name": "筒体",
+                                "partType": 1070,
+                                "kind": 2,
+                                "additionalData": {
+                                    "f_shelldiameter": { "name": "筒体直径(mm)", "value": "2000" },
+                                    "g_shellthickness": { "name": "筒体厚度(mm)", "value": "12" },
+                                    "h_shelllength": { "name": "筒体长度(mm)", "value": "3000" }
+                                }
+                            },
+                            {
+                                "name": "N1",
+                                "partType": 3030,
+                                "kind": 3,
+                                "additionalData": {
+                                    "dn": { "name": "公称直径", "value": "150" },
+                                    "att_gbfl_outl": { "name": "外伸长度L1", "value": "200" }
+                                }
+                            }
+                        ]
+                    }]
+                }]
+            }
+        });
+        let mut native_zip_cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut native_zip_cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("document.json", opts)
+                .map_err(|e| StorageError::Ghpv(e.to_string()))?;
+            std::io::Write::write_all(&mut zip, native_json.to_string().as_bytes())
+                .map_err(|e| StorageError::Io(e.to_string()))?;
+            zip.finish().map_err(|e| StorageError::Ghpv(e.to_string()))?;
+        }
+        let (native_doc, _) = parse_ghpv_bytes(&native_zip_cursor.into_inner(), "NATIVE")?;
+        if let AttachmentKind::Nozzle { projection_mm, .. } =
+            native_doc.assemblies[0].main_chain[0].attachments[0].kind
+        {
+            assert!((projection_mm - 1212.0).abs() < 1e-6);
+        } else {
+            return Err(StorageError::Ghpv("原生导入节点类型应为 Nozzle".into()));
+        }
+
+        doc.dirty = false;
         Ok(())
     }
 }

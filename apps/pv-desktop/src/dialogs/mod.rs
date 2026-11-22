@@ -442,7 +442,7 @@ pub enum ActiveDialog {
 
 /// 单帧弹窗渲染共享上下文（供主构件/附属件/工具子模块复用）
 pub(super) struct DialogFrameState {
-    pub shell_mat: String,
+    pub shell_mat: Option<String>,
     pub design_p: f64,
     pub design_t: f64,
     pub corr_a: f64,

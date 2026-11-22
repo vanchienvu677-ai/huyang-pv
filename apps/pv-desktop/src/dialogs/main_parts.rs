@@ -2,6 +2,34 @@
 
 use super::*;
 
+/// 当编辑主构件改变内径时，收集同装配点联动主构件与寄生附属件更新命令
+fn queue_diameter_cascade(
+    app: &HuyangPvApp,
+    edited_id: NodeId,
+    new_kind: &MainComponentKind,
+    extra_cmds: &mut Vec<EngineCommand>,
+) {
+    if let Some(tab) = app.engine.current() {
+        let (main_updates, att_updates) = tab.doc.plan_diameter_cascade(edited_id, new_kind);
+        for (id, name, material, kind) in main_updates {
+            extra_cmds.push(EngineCommand::UpdateMainComponent {
+                node_id: id,
+                name,
+                material,
+                kind,
+            });
+        }
+        for (id, name, material, kind) in att_updates {
+            extra_cmds.push(EngineCommand::UpdateAttachment {
+                node_id: id,
+                name,
+                material,
+                kind,
+            });
+        }
+    }
+}
+
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_main_part_dialog(
     dlg: &mut ActiveDialog,
@@ -182,6 +210,7 @@ pub(super) fn try_show_main_part_dialog(
                             standard: standard.clone(),
                         };
                         submit_cmd = Some(if let Some(id) = *edit_id {
+                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
                             EngineCommand::UpdateMainComponent {
                                 node_id: id,
                                 name: name.clone(),
@@ -311,6 +340,7 @@ pub(super) fn try_show_main_part_dialog(
                             length_mm: *length_mm,
                         };
                         submit_cmd = Some(if let Some(id) = *edit_id {
+                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
                             EngineCommand::UpdateMainComponent {
                                 node_id: id,
                                 name: name.clone(),
@@ -756,6 +786,7 @@ pub(super) fn try_show_main_part_dialog(
                             standard: standard.clone(),
                         };
                         submit_cmd = Some(if let Some(id) = *edit_id {
+                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
                             EngineCommand::UpdateMainComponent {
                                 node_id: id,
                                 name: name.clone(),

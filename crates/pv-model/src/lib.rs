@@ -912,6 +912,150 @@ impl MainComponentKind {
             }
         }
     }
+
+    /// 获取主要圆柱/封头内径（mm，用于改径全链自动联动判断）
+    #[must_use]
+    pub const fn primary_inner_diameter_mm(&self) -> Option<f64> {
+        match self {
+            Self::Cylinder {
+                inner_diameter_mm, ..
+            }
+            | Self::EllipticalHead {
+                inner_diameter_mm, ..
+            }
+            | Self::SphericalDishedHead {
+                inner_diameter_mm, ..
+            }
+            | Self::EquipmentFlange {
+                inner_diameter_mm, ..
+            }
+            | Self::Gasket {
+                inner_diameter_mm, ..
+            }
+            | Self::SphereShell {
+                inner_diameter_mm, ..
+            }
+            | Self::ExpansionJoint {
+                inner_diameter_mm, ..
+            } => Some(*inner_diameter_mm),
+            Self::Skirt {
+                top_diameter_mm, ..
+            } => Some(*top_diameter_mm),
+            _ => None,
+        }
+    }
+
+    /// 是否为支持朝向翻转的封头构件（椭圆封头 / 球形 / 碟形 / 球冠形封头）
+    #[must_use]
+    pub const fn is_flippable_head(&self) -> bool {
+        matches!(
+            self,
+            Self::EllipticalHead { .. } | Self::SphericalDishedHead { .. }
+        )
+    }
+
+    /// 生成朝向翻转后的新主构件参数（非可翻转封头返回 `None`）
+    #[must_use]
+    pub fn with_flipped_head(&self) -> Option<Self> {
+        let mut cloned = self.clone();
+        match &mut cloned {
+            Self::EllipticalHead { flipped, .. }
+            | Self::SphericalDishedHead { flipped, .. } => {
+                *flipped = !*flipped;
+                Some(cloned)
+            }
+            _ => None,
+        }
+    }
+
+    /// 若当前主构件的衔接内径与 `old_di` 一致（误差 `< 1.0mm`），返回联动更新为 `new_di` 的新类型
+    #[must_use]
+    pub fn with_linked_diameter(&self, old_di: f64, new_di: f64) -> Option<Self> {
+        let diff = new_di - old_di;
+        if diff.abs() <= 1e-3 || new_di <= 0.0 {
+            return None;
+        }
+        let matches_old = |d: f64| (d - old_di).abs() < 1.0;
+        let mut cloned = self.clone();
+        let updated = match &mut cloned {
+            Self::Cylinder {
+                inner_diameter_mm, ..
+            }
+            | Self::EllipticalHead {
+                inner_diameter_mm, ..
+            }
+            | Self::SphereShell {
+                inner_diameter_mm, ..
+            }
+            | Self::ExpansionJoint {
+                inner_diameter_mm, ..
+            } if matches_old(*inner_diameter_mm) => {
+                *inner_diameter_mm = new_di;
+                true
+            }
+            Self::SphericalDishedHead {
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                ..
+            } if matches_old(*inner_diameter_mm) => {
+                let ratio = new_di / (*inner_diameter_mm).max(1.0);
+                *inner_diameter_mm = new_di;
+                *crown_radius_mm *= ratio;
+                *knuckle_radius_mm *= ratio;
+                true
+            }
+            Self::EquipmentFlange {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                ..
+            } if matches_old(*inner_diameter_mm) => {
+                *inner_diameter_mm = new_di;
+                *outer_diameter_mm = (*outer_diameter_mm + diff).max(new_di + 40.0);
+                true
+            }
+            Self::Gasket {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                ..
+            } if matches_old(*inner_diameter_mm) => {
+                *inner_diameter_mm = new_di;
+                *outer_diameter_mm = (*outer_diameter_mm + diff).max(new_di + 20.0);
+                true
+            }
+            Self::Skirt {
+                top_diameter_mm,
+                bottom_diameter_mm,
+                base_ring_od_mm,
+                anchor_bolt_circle_mm,
+                ..
+            } if matches_old(*top_diameter_mm) => {
+                *top_diameter_mm = new_di;
+                *bottom_diameter_mm = (*bottom_diameter_mm + diff).max(new_di);
+                if *base_ring_od_mm > 0.0 {
+                    *base_ring_od_mm = (*base_ring_od_mm + diff).max(new_di + 80.0);
+                }
+                if *anchor_bolt_circle_mm > 0.0 {
+                    *anchor_bolt_circle_mm = (*anchor_bolt_circle_mm + diff).max(new_di + 40.0);
+                }
+                true
+            }
+            Self::Cone { d1_mm, d2_mm, .. } => {
+                let mut changed = false;
+                if matches_old(*d1_mm) {
+                    *d1_mm = new_di;
+                    changed = true;
+                }
+                if matches_old(*d2_mm) {
+                    *d2_mm = new_di;
+                    changed = true;
+                }
+                changed
+            }
+            _ => false,
+        };
+        if updated { Some(cloned) } else { None }
+    }
 }
 
 /// 附属件类型（寄生于父主构件上，父动子随）
@@ -1881,6 +2025,48 @@ impl AttachmentKind {
             ),
         }
     }
+
+    /// 当父主构件内径从 `old_di` 变更为 `new_di` 时，同步补偿附属件外伸高度、鞍座中心高与内件直径
+    #[must_use]
+    pub fn with_parent_diameter_change(&self, old_di: f64, new_di: f64) -> Option<Self> {
+        let diff = new_di - old_di;
+        let delta_r = diff * 0.5;
+        if delta_r.abs() < 1e-3 || new_di <= 0.0 {
+            return None;
+        }
+        let mut cloned = self.clone();
+        let min_proj = new_di * 0.5 + 100.0;
+        let updated = match &mut cloned {
+            Self::Nozzle { projection_mm, .. }
+            | Self::SightGlass { projection_mm, .. }
+            | Self::LevelGauge { projection_mm, .. }
+            | Self::Handhole { projection_mm, .. }
+            | Self::SafetyReliefDevice { projection_mm, .. }
+            | Self::BreatherAndArrestor { projection_mm, .. }
+            | Self::DrainAndVentSet { projection_mm, .. } => {
+                *projection_mm = (*projection_mm + delta_r).max(min_proj);
+                true
+            }
+            Self::Saddle {
+                center_height_mm, ..
+            } => {
+                *center_height_mm = (*center_height_mm + delta_r).max(new_di * 0.5 + 150.0);
+                true
+            }
+            Self::TowerInternal { diameter_mm, .. } => {
+                *diameter_mm = (*diameter_mm + diff).max(200.0);
+                true
+            }
+            Self::TubeBundle {
+                outer_limit_dia_mm, ..
+            } => {
+                *outer_limit_dia_mm = (*outer_limit_dia_mm + diff).max(150.0);
+                true
+            }
+            _ => false,
+        };
+        if updated { Some(cloned) } else { None }
+    }
 }
 
 /// 寄生附属件节点
@@ -2140,6 +2326,61 @@ impl PvDocument {
         }
         false
     }
+
+    /// 规划主构件改径后的全链联动更新（返回需同步更新的其他同径主构件与附属件列表）
+    #[must_use]
+    #[allow(clippy::type_complexity)]
+    pub fn plan_diameter_cascade(
+        &self,
+        edited_main_id: NodeId,
+        new_kind: &MainComponentKind,
+    ) -> (
+        Vec<(NodeId, String, String, MainComponentKind)>,
+        Vec<(NodeId, String, String, AttachmentKind)>,
+    ) {
+        let mut main_updates = Vec::new();
+        let mut att_updates = Vec::new();
+        let Some(new_di) = new_kind.primary_inner_diameter_mm() else {
+            return (main_updates, att_updates);
+        };
+        for ap in &self.assemblies {
+            let Some(old_mc) = ap.main_chain.iter().find(|m| m.id == edited_main_id) else {
+                continue;
+            };
+            let Some(old_di) = old_mc.kind.primary_inner_diameter_mm() else {
+                return (main_updates, att_updates);
+            };
+            if (new_di - old_di).abs() <= 1e-3 {
+                return (main_updates, att_updates);
+            }
+            for mc in &ap.main_chain {
+                let mc_affected = if mc.id == edited_main_id {
+                    true
+                } else if let Some(linked_kind) = mc.kind.with_linked_diameter(old_di, new_di) {
+                    main_updates.push((mc.id, mc.name.clone(), mc.material.clone(), linked_kind));
+                    true
+                } else {
+                    false
+                };
+                if mc_affected {
+                    for att in &mc.attachments {
+                        if let Some(updated_att) =
+                            att.kind.with_parent_diameter_change(old_di, new_di)
+                        {
+                            att_updates.push((
+                                att.id,
+                                att.name.clone(),
+                                att.material.clone(),
+                                updated_att,
+                            ));
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        (main_updates, att_updates)
+    }
 }
 
 /// 判断当前主构件是否为套入前一件裙座顶部搭接焊的下封头（切线位于裙座顶标高）
@@ -2158,4 +2399,65 @@ pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComp
             | MainComponentKind::SphericalDishedHead { flipped: true, .. }
     );
     prev_is_overlap_skirt && curr_is_bottom_head
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diameter_cascade_links_heads_flanges_and_nozzles() {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let cyl = doc
+            .assemblies
+            .first()
+            .and_then(|ap| {
+                ap.main_chain
+                    .iter()
+                    .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+            })
+            .map(|m| (m.id, m.kind.clone()));
+        let Some((cyl_id, MainComponentKind::Cylinder { thickness_mm, length_mm, .. })) = cyl else {
+            return;
+        };
+        let new_cyl_kind = MainComponentKind::Cylinder {
+            inner_diameter_mm: 1600.0,
+            thickness_mm,
+            length_mm,
+        };
+        let (main_updates, att_updates) = doc.plan_diameter_cascade(cyl_id, &new_cyl_kind);
+        assert!(
+            !main_updates.is_empty(),
+            "筒体扩径后应联动同装配点内的同径封头/法兰"
+        );
+        for (_, _, _, k) in &main_updates {
+            if let Some(d) = k.primary_inner_diameter_mm() {
+                assert!((d - 1600.0).abs() < 1e-6);
+            }
+        }
+        assert!(
+            !att_updates.is_empty(),
+            "筒体扩径后应补偿接管外伸/鞍座中心高等寄生附属件尺寸"
+        );
+    }
+
+    #[test]
+    fn flippable_head_supports_elliptical_and_spherical_dished() {
+        let sdh = MainComponentKind::SphericalDishedHead {
+            head_kind: SphericalHeadKind::Torispherical,
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 12.0,
+            crown_radius_mm: 1080.0,
+            knuckle_radius_mm: 120.0,
+            straight_flange_mm: 40.0,
+            flipped: false,
+            standard: "GB/T 25198-2023".to_string(),
+        };
+        assert!(sdh.is_flippable_head());
+        let flipped = sdh.with_flipped_head();
+        assert!(matches!(
+            flipped,
+            Some(MainComponentKind::SphericalDishedHead { flipped: true, .. })
+        ));
+    }
 }

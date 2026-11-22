@@ -1698,10 +1698,29 @@ pub(super) fn try_show_attachment_dialog(
                 "工艺接管 — HG/T 20592 参数设置"
             };
             let pctx = resolve_parent_context(app, *edit_id);
+            let parent_r_out = pctx
+                .as_ref()
+                .map(|p| {
+                    let thk = app
+                        .engine
+                        .current()
+                        .and_then(|t| t.doc.find_main(p.parent_id))
+                        .map(|m| match m.kind {
+                            MainComponentKind::Cylinder { thickness_mm, .. }
+                            | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                            | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                            | MainComponentKind::Skirt { thickness_mm, .. }
+                            | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm,
+                            _ => 0.0,
+                        })
+                        .unwrap_or(0.0);
+                    p.parent_di_mm * 0.5 + thk
+                })
+                .unwrap_or(0.0);
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([635.0, 425.0])
+                .fixed_size([680.0, 435.0])
                 .show(ctx, |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
@@ -1712,7 +1731,7 @@ pub(super) fn try_show_attachment_dialog(
                     };
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(370.0);
+                            ui.set_width(415.0);
                             Grid::new("noz_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                 ui.label("位号:");
                                 ui.horizontal(|ui| {
@@ -1748,8 +1767,32 @@ pub(super) fn try_show_attachment_dialog(
                                     ui.add(egui::DragValue::new(wall_thickness_mm).range(3.0..=60.0).speed(0.5));
                                 });
                                 ui.end_row();
-                                ui.label("外伸高度 H(mm):");
-                                ui.add(egui::DragValue::new(projection_mm).range(150.0..=5000.0).speed(10.0));
+                                ui.label("外伸高度(mm):");
+                                ui.horizontal(|ui| {
+                                    ui.label("中心H:");
+                                    ui.add(egui::DragValue::new(projection_mm).range(150.0..=8000.0).speed(10.0));
+                                    if parent_r_out > 10.0 {
+                                        ui.label("筒壁净L1:");
+                                        let mut net_l1 = (*projection_mm - parent_r_out).max(50.0);
+                                        if ui
+                                            .add(egui::DragValue::new(&mut net_l1).range(50.0..=5000.0).speed(10.0))
+                                            .changed()
+                                        {
+                                            *projection_mm = parent_r_out + net_l1;
+                                        }
+                                    }
+                                    if ui
+                                        .small_button("推荐外伸")
+                                        .on_hover_text("按 HG/T 20583 与螺柱/扳手装配包络自动计算最小推荐外伸")
+                                        .clicked()
+                                    {
+                                        *projection_mm = recommended_center_projection_with_drc(
+                                            *dn_mm,
+                                            *pn_mpa,
+                                            parent_r_out,
+                                        );
+                                    }
+                                });
                                 ui.end_row();
                                 ui.label("轴向距离 (mm):");
                                 ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0));
@@ -2085,4 +2128,42 @@ pub(super) fn try_show_attachment_dialog(
         state.apply_bg = apply_bg;
     }
     handled
+}
+
+/// 计算满足 HG/T 20583 与 SEC-15 动态螺柱/扳手装配包络的推荐中心轴外伸高度（mm）
+fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: f64) -> f64 {
+    let hg_l1 = pv_engine::recommend_nozzle_projection_mm(dn_mm, pn_mpa, 0.0);
+    if pn_mpa <= 0.0 {
+        return (shell_r_out + hg_l1).ceil();
+    }
+    let flg = StandardsCatalog::find_flange_20592_wn(pn_mpa * 10.0, dn_mm);
+    let flg_thk = flg.map_or_else(|| (dn_mm * 0.11).clamp(22.0, 46.0), |f| f.flange_thickness);
+    let bolt_dia: f64 = flg
+        .and_then(|f| {
+            let t = f.bolt_spec.trim();
+            let body = t.strip_prefix('M').or_else(|| t.strip_prefix('m'))?;
+            let digits: String = body.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u32>().ok()
+        })
+        .map(f64::from)
+        .unwrap_or(if dn_mm >= 600.0 {
+            33.0
+        } else if dn_mm >= 300.0 {
+            24.0
+        } else {
+            16.0
+        });
+    let stud = StandardsCatalog::calc_nbt47027_stud(bolt_dia, flg_thk, 3.0, 0.0);
+    let eff_d = f64::from(stud.bolt_dia_mm);
+    let insertion = stud.standard_length_mm + 30.0;
+    let nut_af = 1.5 * eff_d;
+    let tool_env = if stud.bolt_dia_mm >= 30 || pn_mpa >= 6.3 {
+        1.5 * nut_af + 20.0
+    } else if stud.bolt_dia_mm >= 16 {
+        2.5 * nut_af + 40.0
+    } else {
+        1.8 * nut_af
+    };
+    let drc_min = (shell_r_out + flg_thk + insertion.max(tool_env)).ceil();
+    (shell_r_out + hg_l1).ceil().max(drc_min)
 }

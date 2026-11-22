@@ -1026,9 +1026,24 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             thickness_mm,
             straight_flange_mm,
             ..
+        }
+        | MainComponentKind::SphericalDishedHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            ..
         } => (
             Some(*straight_flange_mm),
             Some((*inner_diameter_mm + *thickness_mm * 2.0) * 0.5),
+        ),
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            thickness_mm,
+            height_mm,
+            ..
+        } => (
+            Some(*height_mm),
+            Some((*top_diameter_mm + *thickness_mm * 2.0) * 0.5),
         ),
         _ => (None, None),
     };
@@ -1133,13 +1148,31 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             )
             .unwrap_or(0.0);
 
-            let projection_mm = extract_f64_any(
+            let projection_mm = if let Some(center_proj) = extract_f64_any(
                 &props,
                 contrast,
-                &["att_gbfl_outl", "L1", "outl", "projection"],
-                &["外伸长度L1", "外伸长度", "外伸长"],
-            )
-            .unwrap_or(250.0);
+                &["center_projection_mm"],
+                &["中心外伸高度"],
+            ) {
+                center_proj
+            } else {
+                let raw_outl = extract_f64_any(
+                    &props,
+                    contrast,
+                    &["att_gbfl_outl", "L1", "outl", "projection"],
+                    &["外伸长度L1", "外伸长度", "外伸长"],
+                )
+                .unwrap_or(250.0);
+                // 高惠原生 .ghpv 的 L1/att_gbfl_outl 为从筒壁起算的接管净外伸，需结合母壳外半径换算为中心轴外伸 H
+                if let Some(r) = parent_radius
+                    && r > 50.0
+                    && raw_outl <= r + 50.0
+                {
+                    r + raw_outl.max(100.0)
+                } else {
+                    raw_outl
+                }
+            };
 
             let sub_pipe_thk = node
                 .children
@@ -1745,9 +1778,16 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
             axial_cursor += mc.kind.axial_advance_mm();
 
             let mut sub_nodes = Vec::with_capacity(1 + mc.attachments.len());
+            let parent_radius_mm = Some(mc.kind.end_diameter_mm() * 0.5);
             sub_nodes.push(build_ghpv_main_subnode(mc, loc, dir, x_dir));
             for att in &mc.attachments {
-                sub_nodes.push(build_ghpv_attachment_node(att, loc, dir, x_dir));
+                sub_nodes.push(build_ghpv_attachment_node(
+                    att,
+                    loc,
+                    dir,
+                    x_dir,
+                    parent_radius_mm,
+                ));
             }
 
             chain_nodes.push(GhpvNode {
@@ -2017,6 +2057,7 @@ fn build_ghpv_attachment_node(
     loc: GhpvPoint3,
     dir: GhpvPoint3,
     x_dir: GhpvPoint3,
+    parent_radius_mm: Option<f64>,
 ) -> GhpvNode {
     let mut props = HashMap::new();
     props.insert("Material".to_string(), ghpv_prop("材料", att.material.clone()));
@@ -2041,10 +2082,20 @@ fn build_ghpv_attachment_node(
             is_manhole,
             ..
         } => {
+            let net_l1 = parent_radius_mm
+                .map_or(*projection_mm, |r| (*projection_mm - r).max(100.0));
             props.insert("dn".to_string(), ghpv_prop("DN", format!("{dn_mm}")));
             props.insert("pn".to_string(), ghpv_prop("PN", format!("{pn_mpa}")));
             props.insert("alf".to_string(), ghpv_prop("管口方位", format!("{angle_deg}")));
-            props.insert("L1".to_string(), ghpv_prop("外伸长度L1", format!("{projection_mm}")));
+            props.insert("L1".to_string(), ghpv_prop("外伸长度L1", format!("{net_l1}")));
+            props.insert(
+                "att_gbfl_outl".to_string(),
+                ghpv_prop("外伸长度", format!("{net_l1}")),
+            );
+            props.insert(
+                "center_projection_mm".to_string(),
+                ghpv_prop("中心外伸高度", format!("{projection_mm}")),
+            );
             props.insert("L2".to_string(), ghpv_prop("轴向定位L2", format!("{axial_offset_mm}")));
             props.insert("thk".to_string(), ghpv_prop("接管壁厚", format!("{wall_thickness_mm}")));
             props.insert("is_manholes".to_string(), ghpv_prop("是否人孔", if *is_manhole { "1" } else { "0" }));

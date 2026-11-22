@@ -353,12 +353,19 @@ pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
                                         });
                                         ui.close();
                                     }
-                                    if matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. })
-                                        && ui.button("翻转封头朝向").clicked()
-                                    {
-                                        pending_cmds.push(EngineCommand::FlipEllipticalHead {
-                                            node_id: mc.id,
-                                        });
+                                    if mc.kind.is_flippable_head() && ui.button("翻转封头朝向").clicked() {
+                                        if matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. }) {
+                                            pending_cmds.push(EngineCommand::FlipEllipticalHead {
+                                                node_id: mc.id,
+                                            });
+                                        } else if let Some(flipped_kind) = mc.kind.with_flipped_head() {
+                                            pending_cmds.push(EngineCommand::UpdateMainComponent {
+                                                node_id: mc.id,
+                                                name: mc.name.clone(),
+                                                material: mc.material.clone(),
+                                                kind: flipped_kind,
+                                            });
+                                        }
                                         ui.close();
                                     }
                                     ui.separator();
