@@ -1,6 +1,6 @@
 [package]
 name = "pv-fab-quote"
-description = "L3 湖阳工业压力容器焊材定额（GB/T 985）与 14 列报价核算引擎"
+description = "L3 PVStudio 压力容器焊材定额（GB/T 985）与 14 列报价核算引擎"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

@@ -4,7 +4,7 @@ use super::*;
 
 /// 当编辑主构件改变内径时，收集同装配点联动主构件与寄生附属件更新命令
 fn queue_diameter_cascade(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     edited_id: NodeId,
     new_kind: &MainComponentKind,
     extra_cmds: &mut Vec<EngineCommand>,
@@ -33,7 +33,7 @@ fn queue_diameter_cascade(
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_main_part_dialog(
     dlg: &mut ActiveDialog,
-    app: &mut HuyangPvApp,
+    app: &mut PvStudioApp,
     ctx: &Context,
     state: &mut DialogFrameState,
 ) -> bool {

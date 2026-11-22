@@ -412,7 +412,7 @@ mod tests {
         };
         let id = try_write_main_component_brep(&mut writer, "半球封头", &kind, Mat4::IDENTITY);
         assert!(id.is_some());
-        let text = writer.finish("hemi.stp", "test", "huyang");
+        let text = writer.finish("hemi.stp", "test", "pvstudio");
         assert!(text.contains("SURFACE_OF_REVOLUTION"));
         assert!(
             text.contains("(0.000000,0.000000,510.000000)"),
@@ -439,7 +439,7 @@ mod tests {
         };
         let id = try_write_main_component_brep(&mut writer, "碟形封头", &kind, Mat4::IDENTITY);
         assert!(id.is_some());
-        let text = writer.finish("tori.stp", "test", "huyang");
+        let text = writer.finish("tori.stp", "test", "pvstudio");
         assert!(text.contains("SURFACE_OF_REVOLUTION"));
         assert!(text.contains("CYLINDRICAL_SURFACE"));
     }

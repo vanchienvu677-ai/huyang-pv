@@ -1,6 +1,6 @@
 //! 左侧元件树面板（1:1 复刻 GHPV V2.1 `+ 加装配点` / 按名称搜索 / 多级装配树 / 右键菜单）
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
 use pv_model::{MfgStage, NodeId, Orientation, WorkMode};
@@ -8,7 +8,7 @@ use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 
 /// 绘制左侧元件树面板
-pub fn show_tree_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
+pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let prev_item_y = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     // 面板标题栏（固定 28px 高度，与中央文档页签栏和右侧属性标题栏平齐）

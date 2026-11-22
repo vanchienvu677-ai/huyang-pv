@@ -1,6 +1,6 @@
 //! 1:1 GHPV V2.1 顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 完整 9 大 Ribbon 页签 + 纯图标视口快捷工具条
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use crate::dialogs::ActiveDialog;
 use crate::inspector_panel::InspectorTab;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
@@ -22,7 +22,7 @@ fn draw_row_bottom_line(ui: &Ui, rect: egui::Rect, color: Color32) {
 }
 
 /// 绘制顶部菜单栏 + 独立快速访问栏 + 9 大 Ribbon 页签与按钮区
-pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
+pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     // 第 1 行：HY 菱形徽标 + 无框纯文本菜单 + 居中标题 + 右侧模式切换胶囊 & 面板快捷显隐
     let doc_title = app
         .engine
@@ -545,7 +545,7 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
     draw_row_bottom_line(ui, row4.response.rect, theme::BORDER_LIGHT);
 }
 
-fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "设备向导", |ui| {
         if ribbon_large_btn(ui, CadIcon::Wizard, "向导建模", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::EquipmentWizard(pv_engine::EquipmentWizardSpec::default()));
@@ -609,7 +609,7 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "承压壳体主构件", |ui| {
         if ribbon_large_btn(ui, CadIcon::Cylinder, "筒体", false, None).clicked() {
@@ -654,7 +654,7 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "接管与人孔", |ui| {
         if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺接管", false, None).clicked() {
@@ -736,7 +736,7 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "管壳换热器核心", |ui| {
         if ribbon_large_btn(ui, CadIcon::TubeLayout2d, "2D交互布管", false, None).clicked() {
             let existing = app.engine.current().and_then(|tab| {
@@ -798,7 +798,7 @@ fn render_tab_heat_exchanger(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_ladder(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "塔器与卧式梯子平台 (HG/T 21543)", |ui| {
         if ribbon_large_btn(ui, CadIcon::TowerPlatform, "塔器平台", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_platform(false));
@@ -826,7 +826,7 @@ fn render_tab_ladder(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_silo(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm().max(3000.0);
     ribbon_group(ui, "工业散料料仓 (Janssen)", |ui| {
         if ribbon_large_btn(ui, CadIcon::Silo, "200m³模板", false, None).clicked() {
@@ -891,7 +891,7 @@ fn render_tab_silo(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm().max(3000.0);
     ribbon_group(ui, "立式常压储罐 (GB 50341)", |ui| {
         if ribbon_large_btn(ui, CadIcon::StorageTank, "500m³模板", false, None).clicked() {
@@ -950,7 +950,7 @@ fn render_tab_storage_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 /// 严格 1:1 复刻高惠 V2.1 官方截图中的 `球罐` Ribbon 页签分组与 7 个按钮
-fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm().max(6000.0);
     ribbon_group(ui, "主构件", |ui| {
         if ribbon_large_btn(ui, CadIcon::SpherePetal, "球壳板", false, None).clicked() {
@@ -1056,7 +1056,7 @@ fn render_tab_spherical_tank(app: &mut HuyangPvApp, ui: &mut Ui) {
     });
 }
 
-fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "数字化交付与工程图", |ui| {
         if ribbon_large_btn(ui, CadIcon::ExportStep, "STEP导出", false, None).clicked() {
             let tag = app
@@ -1150,7 +1150,7 @@ fn render_tab_export(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 /// 绘制第 5 行：通栏视口快捷工具条（1:1 复刻 GHPV V2.1 紧凑纯图标行 + 3D 方块视角 + 消隐线框）
-pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
+pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
     let row5 = Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
@@ -1557,7 +1557,7 @@ pub fn show_viewport_toolbar(app: &mut HuyangPvApp, ui: &mut Ui) {
     draw_row_bottom_line(ui, row5.response.rect, theme::BORDER_LIGHT);
 }
 
-fn find_target_main_id(app: &mut HuyangPvApp) -> Option<u64> {
+fn find_target_main_id(app: &mut PvStudioApp) -> Option<u64> {
     let tab = app.engine.current()?;
     if let Some(sel) = tab.selected_node
         && tab.doc.find_main(sel).is_some()

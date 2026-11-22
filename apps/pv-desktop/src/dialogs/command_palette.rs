@@ -3,7 +3,7 @@
 use super::*;
 
 /// SolidCraft 风格快捷命令搜索面板（按 `S` 呼出，模糊搜索所有注册命令）
-pub fn show_command_palette(app: &mut HuyangPvApp, ctx: &Context) {
+pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
     if !app.show_palette {
         return;
     }

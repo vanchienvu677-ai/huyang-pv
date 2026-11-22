@@ -5,7 +5,7 @@
 //! - 中栏：交互式 2D 管排画布（实时标注每排管数、折流板切口弦线 E1、拉杆红点、单选查坐标 / 单点删管 / 转拉杆）
 //! - 右栏：选中管坐标卡 + 一键以选中管 Y 坐标反算折流板切口 E1 + 全部换热管 `(X, Y, R)` 滚动坐标表
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Grid, Margin, Pos2, RichText, ScrollArea, Sense,
     Stroke, Vec2, pos2,
@@ -226,7 +226,7 @@ impl TubeLayoutDialogState {
 
 /// 渲染换热器 2D 交互式布管画布窗口；返回 `(keep_open, submit_cmd)`
 pub fn show_tube_layout_window(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     ctx: &egui::Context,
     state: &mut TubeLayoutDialogState,
 ) -> (bool, Option<EngineCommand>) {
@@ -984,7 +984,7 @@ pub fn show_tube_layout_window(
     (keep_open && !close_clicked, submit_cmd)
 }
 
-fn resolve_bundle_parent_id(app: &HuyangPvApp) -> Option<NodeId> {
+fn resolve_bundle_parent_id(app: &PvStudioApp) -> Option<NodeId> {
     app.engine.current().and_then(|t| {
         t.selected_node
             .filter(|id| t.doc.find_main(*id).is_some())

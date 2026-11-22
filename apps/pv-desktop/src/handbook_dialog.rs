@@ -7,7 +7,7 @@
 //! - HG/T 20592-2009 管法兰不同温度下的最大允许工作压力 (MAWP)
 //! - 基于当前 3D 模型的油漆/保温工程量与任意液位充液容积速算
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
     EngineCommand, FlangeMatGroup, PIPE_SCHEDULE_TABLE, estimate_document_insulation_paint,
@@ -59,7 +59,7 @@ pub struct CodeHandbookState {
 
 impl CodeHandbookState {
     #[must_use]
-    pub fn from_app(app: &HuyangPvApp) -> Self {
+    pub fn from_app(app: &PvStudioApp) -> Self {
         let (mat, temp, pn, init_lvl, flange_group) = app
             .engine
             .current()
@@ -236,7 +236,7 @@ pub fn show_material_preset_window(
 
 /// 渲染「工程规范速查工具箱」弹窗
 pub fn show_code_handbook_window(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
@@ -531,7 +531,7 @@ fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
 }
 
 fn render_insulation_liquid_tab(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     ui: &mut egui::Ui,
     state: &mut CodeHandbookState,
 ) {

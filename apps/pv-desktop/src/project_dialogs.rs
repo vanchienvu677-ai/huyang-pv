@@ -2,7 +2,7 @@
 //!
 //! 对齐高惠说明书 4.1 节（技术特性表 + 材料库）与湖阳工业 14 列报价、BOM 溯源及 CAPP 制造工艺卡全流程闭环。
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
     CappEngine, CappProcessCard, DxfExportOptions, DxfTextEncoding, EngineCommand, IssueSeverity,
@@ -221,7 +221,7 @@ pub enum BomViewTab {
 }
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
-pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
+pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
     let Some(mut dlg) = app.project_dialog.take() else {
         return;
     };

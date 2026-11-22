@@ -31,7 +31,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("huyang_pv_storage_{tag}_{nanos}"))
+        std::env::temp_dir().join(format!("pvstudio_storage_{tag}_{nanos}"))
     }
 
     #[test]

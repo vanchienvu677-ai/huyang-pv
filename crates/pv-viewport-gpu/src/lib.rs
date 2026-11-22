@@ -119,7 +119,7 @@ impl GpuCadResources {
     #[must_use]
     pub fn new(device: &wgpu::Device, egui_target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("huyang_pv_cad_shader"),
+            label: Some("pvstudio_cad_shader"),
             source: wgpu::ShaderSource::Wgsl(CAD_WGSL.into()),
         });
 

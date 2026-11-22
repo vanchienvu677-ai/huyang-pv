@@ -1,7 +1,7 @@
-Copyright (c) 2026 新疆湖阳工业设备有限公司 (Xinjiang Huyang Industrial Equipment Co., Ltd.).
+Copyright (c) 2026 PVStudio Team.
 All Rights Reserved.
 
-本软件（HuyangPV）及其全部源代码、工程规则库、计算模块与文档受中华人民共和国著作权法及国际版权条约保护，归新疆湖阳工业设备有限公司所有。
+本软件（PVStudio）及其全部源代码、工程规则库、计算模块与文档受中华人民共和国著作权法及国际版权条约保护，归 PVStudio 版权方所有。
 
 未经版权人书面许可，任何单位或个人不得以任何形式复制、修改、反编译、分发、出租、出售或用于商业转授本软件的全部或部分内容。
 

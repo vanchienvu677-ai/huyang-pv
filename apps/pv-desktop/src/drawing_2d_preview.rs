@@ -2,7 +2,7 @@
 //!
 //! 从 `project_dialogs.rs` 独立拆出，聚焦 2D 矢量图元缓存、视口裁剪、预裁剪线型与 11 图层显隐控制。
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, RichText, Stroke};
 use pv_engine::{
     DrawingLanguage, DrawingSheet, DxfExportOptions, EngineCommand, Entity2D,
@@ -61,7 +61,7 @@ impl Drawing2DPreviewState {
 
 /// 渲染 2D 工程施工图 / 3D 直出环纵焊缝展开图实时预览窗口
 pub fn show_drawing_2d_preview_window(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     default_size: [f32; 2],

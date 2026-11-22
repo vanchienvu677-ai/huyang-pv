@@ -1,6 +1,6 @@
 //! 右侧模型数据与属性面板（1:1 复刻 GHPV V2.1 Property/Value 双列 + GHPV View 四联 + 湖阳内衬报价）
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::{EngineCommand, IssueSeverity};
 use pv_model::{
@@ -33,7 +33,7 @@ impl InspectorTab {
 }
 
 /// 渲染右侧模型数据面板
-pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
+pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let prev_item_y = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     // 顶部标题栏（固定 28px 高度，与左树和中央文档页签栏严格平齐）
@@ -128,7 +128,7 @@ pub fn show_inspector_panel(app: &mut HuyangPvApp, ui: &mut Ui) {
         });
 }
 
-fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut visual_update: Option<(u64, PartVisual)> = None;
     let mut copy_req: Option<PartVisual> = None;
     let mut paste_req: Option<u64> = None;
@@ -246,7 +246,7 @@ fn show_selection_header(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 /// 1:1 复刻高惠手册第 7 页 Property/Value 双列表 + GHPV View 整机工程参数
-fn render_properties_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut open_edit = false;
     let Some(tab) = app.engine.current() else {
         return;
@@ -741,7 +741,7 @@ fn parse_recommended_projection_mm(msg: &str) -> Option<f64> {
 }
 
 /// 湖阳工业 8 大特种防腐内衬配方 + 14 列实时联动报价
-fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let Some(tab) = app.engine.current() else {
         return;
     };
@@ -900,7 +900,7 @@ fn render_lining_quote_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 /// GHPV View 智能车间制造报工面板
-fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut stage_cmd: Option<(u64, MfgStage)> = None;
     let mut mfg_update: Option<(u64, pv_model::MfgStatus)> = None;
     let mut toggle_mode = false;
@@ -1045,7 +1045,7 @@ fn render_workshop_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
 }
 
 /// 3D 审图批注 + SolidCraft 命名检查点快照
-fn render_notes_checkpoints_tab(app: &mut HuyangPvApp, ui: &mut Ui) {
+fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut cmds = Vec::new();
     ui.label(
         RichText::new("命名检查点快照（Checkpoint）")

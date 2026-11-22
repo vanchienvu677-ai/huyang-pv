@@ -1,7 +1,7 @@
 //! 高惠三段式参数对话框（左表单 + 右蓝色矢量尺寸示意图 + 底部实时计算查询）
 //! 以及 SolidCraft 风格快捷命令面板（按 S 呼出）
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use crate::dialog_helpers::{
     DialogAction, active_material_preset, dialog_footer_ui, exact_gb150_material,
     material_picker_ui, next_incremented_tag, primary_shell_material, render_parent_el_banner,
@@ -455,7 +455,7 @@ pub(super) struct DialogFrameState {
 }
 
 /// 渲染当前打开的三段式参数对话框
-pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
+pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
     let Some(mut dlg) = app.active_dialog.take() else {
         return;
     };
@@ -508,7 +508,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
     }
 }
 
-pub(super) fn resolve_target_main_id(app: &HuyangPvApp) -> Option<NodeId> {
+pub(super) fn resolve_target_main_id(app: &PvStudioApp) -> Option<NodeId> {
     app.engine.current().and_then(|t| {
         t.selected_node
             .filter(|id| t.doc.find_main(*id).is_some())

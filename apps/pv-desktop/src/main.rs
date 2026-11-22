@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tree_panel::show_tree_panel;
 
 /// 桌面端主应用状态
-pub struct HuyangPvApp {
+pub struct PvStudioApp {
     /// L4 统一引擎（多文档 + 命令注册表 + Undo/Redo）
     pub engine: PvEngine,
     /// 当前激活的 9 大 Ribbon 页签
@@ -62,7 +62,7 @@ pub struct HuyangPvApp {
     pub show_about_dialog: bool,
 }
 
-impl HuyangPvApp {
+impl PvStudioApp {
     /// 构造主程序并初始化 `wgpu` CAD 渲染管线与 GHPV 亮色主题
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply_ghpv_light_theme(&cc.egui_ctx);
@@ -759,7 +759,7 @@ impl HuyangPvApp {
     }
 }
 
-impl eframe::App for HuyangPvApp {
+impl eframe::App for PvStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_shortcuts(&ctx);
@@ -1188,7 +1188,7 @@ impl eframe::App for HuyangPvApp {
     }
 }
 
-impl HuyangPvApp {
+impl PvStudioApp {
     /// 渲染「关于 PVStudio / 软件说明」弹窗
     fn show_about_window(&mut self, ctx: &egui::Context) {
         if !self.show_about_dialog {
@@ -1279,6 +1279,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         &format!("PVStudio v{version}"),
         options,
-        Box::new(|cc| Ok(Box::new(HuyangPvApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(PvStudioApp::new(cc)))),
     )
 }

@@ -5,7 +5,7 @@ use super::*;
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_tool_dialog(
     dlg: &mut ActiveDialog,
-    app: &mut HuyangPvApp,
+    app: &mut PvStudioApp,
     ctx: &Context,
     state: &mut DialogFrameState,
 ) -> bool {

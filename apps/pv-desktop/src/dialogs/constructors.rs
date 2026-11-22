@@ -394,7 +394,7 @@ impl ActiveDialog {
 
     /// 智能上下文新建接管/人孔弹窗（自动递增位号、继承主壳体材料与合理外伸高度）
     #[must_use]
-    pub fn new_nozzle_smart(app: &HuyangPvApp, is_manhole: bool) -> Self {
+    pub fn new_nozzle_smart(app: &PvStudioApp, is_manhole: bool) -> Self {
         let di = app.suggested_diameter_mm();
         let mat = primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string());
         let tag = suggest_next_nozzle_tag(app, is_manhole);

@@ -6,7 +6,7 @@
 //! - 依附主构件上下文与绝对标高 EL 换算 + 轴向越界提醒
 //! - 补齐裙座、垫片(含径向扩大)、固定管板(毛重/净重)、平盖、立式耳座、外加强圈、塔器/卧式平台、直梯/盘梯 8 个专属弹窗
 
-use crate::HuyangPvApp;
+use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Ui, Vec2};
 use pv_engine::EngineCommand;
 use pv_model::{
@@ -138,7 +138,7 @@ pub fn dialog_footer_ui(
 
 /// 获取当前文档的设备主材预设（借鉴 VCAD `mainmt`）
 #[must_use]
-pub fn active_material_preset(app: &HuyangPvApp) -> pv_model::MaterialPreset {
+pub fn active_material_preset(app: &PvStudioApp) -> pv_model::MaterialPreset {
     app.engine
         .current()
         .map(|t| t.doc.meta.material_preset.clone())
@@ -147,7 +147,7 @@ pub fn active_material_preset(app: &HuyangPvApp) -> pv_model::MaterialPreset {
 
 /// 获取当前设备主壳体材料牌号（优先取设备主材预设，否则取第一个筒体材料）
 #[must_use]
-pub fn primary_shell_material(app: &HuyangPvApp) -> Option<String> {
+pub fn primary_shell_material(app: &PvStudioApp) -> Option<String> {
     let tab = app.engine.current()?;
     if !tab.doc.meta.material_preset.shell_plate.trim().is_empty() {
         return Some(tab.doc.meta.material_preset.shell_plate.clone());
@@ -187,7 +187,7 @@ pub struct ParentMountContext {
 /// 解析当前目标主构件的定位上下文（编辑附属件时优先解析其真实父主构件）
 #[must_use]
 pub fn resolve_parent_context(
-    app: &HuyangPvApp,
+    app: &PvStudioApp,
     editing_attachment_id: Option<NodeId>,
 ) -> Option<ParentMountContext> {
     let tab = app.engine.current()?;
@@ -313,7 +313,7 @@ pub fn next_incremented_tag(current: &str) -> String {
 
 /// 扫描当前文档已有接管/人孔位号，自动推荐下一个不重复的位号（`N1..` 或 `M1..`）
 #[must_use]
-pub fn suggest_next_nozzle_tag(app: &HuyangPvApp, is_manhole: bool) -> String {
+pub fn suggest_next_nozzle_tag(app: &PvStudioApp, is_manhole: bool) -> String {
     let prefix = if is_manhole { "M" } else { "N" };
     let mut max_n = 0_u32;
     if let Some(tab) = app.engine.current() {

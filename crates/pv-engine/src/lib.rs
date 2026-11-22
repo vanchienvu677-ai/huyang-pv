@@ -3326,7 +3326,7 @@ mod tests {
     fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
         let engine = PvEngine::new();
         let tab = engine.current().ok_or("expected default tab")?;
-        let dir = std::env::temp_dir().join("huyang_pv_delivery_bundle_test");
+        let dir = std::env::temp_dir().join("pvstudio_delivery_bundle_test");
         let dir_str = dir.to_string_lossy().to_string();
         let _ = std::fs::remove_dir_all(&dir);
 
