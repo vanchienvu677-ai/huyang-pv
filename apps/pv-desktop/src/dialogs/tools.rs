@@ -42,6 +42,7 @@ pub(super) fn try_show_tool_dialog(
     let mut submit_cmd: Option<EngineCommand> = None;
     let mut extra_cmds: Vec<EngineCommand> = Vec::new();
     let mut apply_bg: Option<BackgroundConfig> = None;
+    let mut apply_scheme: Option<ViewportColorScheme> = None;
     let mut handled = true;
 
     match dlg {
@@ -195,15 +196,15 @@ pub(super) fn try_show_tool_dialog(
             egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入（借鉴 VCAD batgbfl）")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([760.0, 475.0])
+                .default_size([960.0, 490.0])
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new("表格行编辑（支持直接修改材料，点击确定一次性挂载至当前主构件）：")
+                        RichText::new("表格行编辑（支持直接修改材料与管法兰标准/型式/密封面，点击确定一次性挂载至当前主构件）：")
                             .size(11.5)
                             .strong(),
                     );
                     let mut remove_idx = None;
-                    egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                    egui::ScrollArea::both().max_height(200.0).show(ui, |ui| {
                         Grid::new("batch_noz_grid").striped(true).spacing([6.0, 4.0]).show(ui, |ui| {
                             ui.label("位号");
                             ui.label("DN");
@@ -214,10 +215,13 @@ pub(super) fn try_show_tool_dialog(
                             ui.label("补强");
                             ui.label("PN");
                             ui.label("材料");
+                            ui.label("法兰标准");
+                            ui.label("型式");
+                            ui.label("密封面");
                             ui.label("删");
                             ui.end_row();
                             for (i, r) in rows.iter_mut().enumerate() {
-                                ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(68.0));
+                                ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(64.0));
                                 ui.add(egui::DragValue::new(&mut r.dn_mm).range(15.0..=1600.0).speed(5.0));
                                 ui.add(egui::DragValue::new(&mut r.projection_mm).range(200.0..=5000.0).speed(10.0));
                                 ui.add(egui::DragValue::new(&mut r.wall_thickness_mm).range(3.0..=50.0).speed(0.5));
@@ -225,7 +229,31 @@ pub(super) fn try_show_tool_dialog(
                                 ui.add(egui::DragValue::new(&mut r.angle_deg).range(0.0..=360.0).speed(5.0));
                                 ui.checkbox(&mut r.has_repad, "");
                                 ui.add(egui::DragValue::new(&mut r.pn_mpa).range(0.0..=25.0).speed(0.2));
-                                ui.add(egui::TextEdit::singleline(&mut r.material).desired_width(64.0));
+                                ui.add(egui::TextEdit::singleline(&mut r.material).desired_width(58.0));
+                                egui::ComboBox::from_id_salt(format!("bn_std_{i}"))
+                                    .width(120.0)
+                                    .selected_text(&r.flange_spec.standard)
+                                    .show_ui(ui, |ui| {
+                                        for std in ["HG/T 20592-2009", "HG/T 20615-2009", "HG/T 20623A-2009", "HG/T 20623B-2009", "GB/T 9124.1-2019"] {
+                                            ui.selectable_value(&mut r.flange_spec.standard, std.to_string(), std);
+                                        }
+                                    });
+                                egui::ComboBox::from_id_salt(format!("bn_ft_{i}"))
+                                    .width(52.0)
+                                    .selected_text(&r.flange_spec.flange_type)
+                                    .show_ui(ui, |ui| {
+                                        for ft in ["WN", "SO", "PL", "BL", "IF", "LWN"] {
+                                            ui.selectable_value(&mut r.flange_spec.flange_type, ft.to_string(), ft);
+                                        }
+                                    });
+                                egui::ComboBox::from_id_salt(format!("bn_fc_{i}"))
+                                    .width(52.0)
+                                    .selected_text(&r.flange_spec.facing)
+                                    .show_ui(ui, |ui| {
+                                        for fc in ["RF", "FM", "M", "MFM", "TG", "FF", "RJ"] {
+                                            ui.selectable_value(&mut r.flange_spec.facing, fc.to_string(), fc);
+                                        }
+                                    });
                                 if ui.small_button("×").clicked() {
                                     remove_idx = Some(i);
                                 }
@@ -250,6 +278,7 @@ pub(super) fn try_show_tool_dialog(
                                 pn_mpa: 1.6,
                                 is_manhole: false,
                                 material: preset.nozzle_pipe.clone(),
+                                flange_spec: NozzleFlangeSpec::default(),
                             });
                         }
                         if ui.small_button("清空表格").clicked() {
@@ -257,7 +286,7 @@ pub(super) fn try_show_tool_dialog(
                         }
                         if ui.small_button("导出管口表模板 CSV").clicked() {
                             let tpl = format!(
-                                "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料\nN1,150,{default_proj:.0},8,500,0,1,1.6,{}\nN2,150,{default_proj:.0},8,1400,180,1,1.6,{}\nM1,450,{default_proj:.0},12,950,90,1,1.6,{}\n",
+                                "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nN1,150,{default_proj:.0},8,500,0,1,1.6,{},HG/T 20592-2009,WN,RF\nN2,150,{default_proj:.0},8,1400,180,1,1.6,{},HG/T 20592-2009,WN,RF\nM1,450,{default_proj:.0},12,950,90,1,1.6,{},HG/T 20592-2009,WN,RF\n",
                                 preset.nozzle_pipe, preset.nozzle_pipe, preset.shell_plate
                             );
                             let p = std::path::Path::new(csv_file_path.as_str());
@@ -289,7 +318,7 @@ pub(super) fn try_show_tool_dialog(
                         }
                     });
                     ui.label(
-                        RichText::new("直接从 Excel/CSV 粘贴导入（自动跳过表头，列：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料）：")
+                        RichText::new("直接从 Excel/CSV 粘贴导入（自动跳过表头，支持 6~13 列：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料[,法兰标准,型式,密封面,Class]）：")
                             .size(11.0)
                             .color(theme::TEXT_SECONDARY),
                     );
@@ -329,7 +358,7 @@ pub(super) fn try_show_tool_dialog(
             egui::Window::new("管口表双向驱动（SEC-21：模型 ↔ 图表联动）")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([880.0, 520.0])
+                .default_size([1080.0, 540.0])
                 .show(ctx, |ui| {
                     ui.label(
                         RichText::new(
@@ -348,10 +377,10 @@ pub(super) fn try_show_tool_dialog(
                                 .color(theme::ACCENT_DARK),
                         );
                     } else {
-                        egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                        egui::ScrollArea::both().max_height(350.0).show(ui, |ui| {
                             Grid::new("nozzle_schedule_editor_grid")
-                                .num_columns(10)
-                                .spacing([8.0, 4.0])
+                                .num_columns(13)
+                                .spacing([6.0, 4.0])
                                 .striped(true)
                                 .show(ui, |ui| {
                                     ui.label(RichText::new("位号").strong());
@@ -364,6 +393,9 @@ pub(super) fn try_show_tool_dialog(
                                     ui.label(RichText::new("补强").strong());
                                     ui.label(RichText::new("人孔").strong());
                                     ui.label(RichText::new("材料").strong());
+                                    ui.label(RichText::new("法兰标准").strong());
+                                    ui.label(RichText::new("型式").strong());
+                                    ui.label(RichText::new("密封面").strong());
                                     ui.end_row();
 
                                     for (i, r) in rows.iter_mut().enumerate() {
@@ -385,10 +417,36 @@ pub(super) fn try_show_tool_dialog(
                                         }
                                         let mat = r.material.get_or_insert_with(String::new);
                                         ui.add(
-                                            egui::TextEdit::singleline(mat).desired_width(72.0),
+                                            egui::TextEdit::singleline(mat).desired_width(64.0),
                                         );
+                                        let fstd = r.flange_standard.get_or_insert_with(|| "HG/T 20592-2009".to_string());
+                                        egui::ComboBox::from_id_salt(format!("ns_std_{i}"))
+                                            .width(120.0)
+                                            .selected_text(fstd.as_str())
+                                            .show_ui(ui, |ui| {
+                                                for s in ["HG/T 20592-2009", "HG/T 20615-2009", "HG/T 20623A-2009", "HG/T 20623B-2009", "GB/T 9124.1-2019"] {
+                                                    ui.selectable_value(fstd, s.to_string(), s);
+                                                }
+                                            });
+                                        let ftype = r.flange_type.get_or_insert_with(|| "WN".to_string());
+                                        egui::ComboBox::from_id_salt(format!("ns_ft_{i}"))
+                                            .width(52.0)
+                                            .selected_text(ftype.as_str())
+                                            .show_ui(ui, |ui| {
+                                                for ft in ["WN", "SO", "PL", "BL", "IF", "LWN"] {
+                                                    ui.selectable_value(ftype, ft.to_string(), ft);
+                                                }
+                                            });
+                                        let fface = r.flange_facing.get_or_insert_with(|| "RF".to_string());
+                                        egui::ComboBox::from_id_salt(format!("ns_fc_{i}"))
+                                            .width(52.0)
+                                            .selected_text(fface.as_str())
+                                            .show_ui(ui, |ui| {
+                                                for fc in ["RF", "FM", "M", "MFM", "TG", "FF", "RJ"] {
+                                                    ui.selectable_value(fface, fc.to_string(), fc);
+                                                }
+                                            });
                                         ui.end_row();
-                                        let _ = i;
                                     }
                                 });
                         });
@@ -437,36 +495,149 @@ pub(super) fn try_show_tool_dialog(
                     });
                 });
         }
-        ActiveDialog::ViewportConfig(cfg) => {
-            // 1:1 复刻高惠官方手册第 7 页 `Dlg_Config`
-            egui::Window::new("Dlg_Config — 视口背景设置")
+        ActiveDialog::ViewportConfig { scheme, scheme_path } => {
+            // 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config`：背景色 + 管口字高 + 显示精度 + 配色方案持久化
+            egui::Window::new("Dlg_Config — 视口背景、字高与配色方案设置")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([320.0, 175.0])
+                .fixed_size([430.0, 385.0])
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("视口背景模式").strong());
+                    ui.label(RichText::new("1. 视口背景模式（线框模式下建议切换纯色）").strong());
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut cfg.gradient, false, "纯色");
-                        ui.radio_value(&mut cfg.gradient, true, "渐变（经典青蓝）");
+                        ui.radio_value(&mut scheme.background.gradient, false, "纯色");
+                        ui.radio_value(&mut scheme.background.gradient, true, "渐变（经典青蓝）");
+                        ui.separator();
+                        ui.label("顶:");
+                        ui.color_edit_button_srgb(&mut scheme.background.top_rgb);
+                        ui.label("底:");
+                        ui.color_edit_button_srgb(&mut scheme.background.bottom_rgb);
                     });
+                    ui.horizontal(|ui| {
+                        if ui.small_button("经典青蓝").clicked() {
+                            scheme.background = BackgroundConfig::default();
+                        }
+                        if ui.small_button("纯白出图").clicked() {
+                            scheme.background = BackgroundConfig {
+                                gradient: false,
+                                top_rgb: [255, 255, 255],
+                                bottom_rgb: [255, 255, 255],
+                            };
+                        }
+                        if ui.small_button("浅灰护眼").clicked() {
+                            scheme.background = BackgroundConfig {
+                                gradient: false,
+                                top_rgb: [236, 240, 246],
+                                bottom_rgb: [236, 240, 246],
+                            };
+                        }
+                        if ui.small_button("深空暗色").clicked() {
+                            scheme.background = BackgroundConfig {
+                                gradient: true,
+                                top_rgb: [36, 44, 56],
+                                bottom_rgb: [18, 24, 32],
+                            };
+                        }
+                    });
+
+                    ui.separator();
+                    ui.label(RichText::new("2. 3D 管口符号与模型显示精度（对齐高惠手册 §3.7 / §3.10）").strong());
+                    Grid::new("dlg_cfg_display_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                        ui.label("3D 管口符号字高 (px):");
+                        ui.add(egui::Slider::new(&mut scheme.nozzle_label_font_size, 8.0..=24.0).step_by(0.5));
+                        ui.end_row();
+                        ui.label("管口符号样式:");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut scheme.nozzle_label_pill, false, "无框黑字");
+                            ui.radio_value(&mut scheme.nozzle_label_pill, true, "淡黄胶囊标牌");
+                        });
+                        ui.end_row();
+                        ui.label("模型显示精度 (默认 3):");
+                        ui.add(egui::Slider::new(&mut scheme.display_precision, 1..=5).suffix(" 档"));
+                        ui.end_row();
+                    });
+                    ui.label(
+                        RichText::new("注：显示精度仅影响三维曲面显示光滑度，不影响实体重量与工程计算精度。")
+                            .size(10.8)
+                            .color(theme::TEXT_MUTED),
+                    );
+
+                    ui.separator();
+                    ui.label(RichText::new("3. 元件配色板（7 色）与方案文件保存/加载").strong());
+                    ui.horizontal(|ui| {
+                        for col in &mut scheme.part_palette {
+                            ui.color_edit_button_srgb(col);
+                        }
+                        if ui.small_button("套用到全机").clicked() {
+                            let pal = scheme.part_palette;
+                            if let Some(tab) = app.engine.current() {
+                                let mut idx = 0usize;
+                                for ap in &tab.doc.assemblies {
+                                    for mc in &ap.main_chain {
+                                        let c = pal[idx % pal.len()];
+                                        let mut v = mc.visual;
+                                        v.r = c[0];
+                                        v.g = c[1];
+                                        v.b = c[2];
+                                        extra_cmds.push(EngineCommand::SetPartVisual { node_id: mc.id, visual: v });
+                                        idx += 1;
+                                        for att in &mc.attachments {
+                                            let ac = pal[idx % pal.len()];
+                                            let mut av = att.visual;
+                                            av.r = ac[0];
+                                            av.g = ac[1];
+                                            av.b = ac[2];
+                                            extra_cmds.push(EngineCommand::SetPartVisual { node_id: att.id, visual: av });
+                                            idx += 1;
+                                        }
+                                    }
+                                }
+                                app.engine.status_message = "已按当前 7 色配色板更新整机构件颜色".to_string();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("方案文件:");
+                        ui.add(egui::TextEdit::singleline(scheme_path).desired_width(215.0));
+                        if ui.small_button("保存").clicked() {
+                            let p = std::path::Path::new(scheme_path.trim());
+                            if let Some(par) = p.parent() && !par.as_os_str().is_empty() {
+                                let _ = std::fs::create_dir_all(par);
+                            }
+                            match serde_json::to_string_pretty(scheme) {
+                                Ok(json) => match std::fs::write(p, json.as_bytes()) {
+                                    Ok(()) => app.engine.status_message = format!("已保存配色与显示方案至 {scheme_path}"),
+                                    Err(e) => app.engine.status_message = format!("保存配色方案失败：{e}"),
+                                },
+                                Err(e) => app.engine.status_message = format!("序列化配色方案失败：{e}"),
+                            }
+                        }
+                        if ui.small_button("加载").clicked() {
+                            match std::fs::read_to_string(scheme_path.trim()) {
+                                Ok(raw) => match serde_json::from_str::<ViewportColorScheme>(&raw) {
+                                    Ok(loaded) => {
+                                        *scheme = loaded;
+                                        app.engine.status_message = format!("已加载配色与显示方案：{scheme_path}");
+                                    }
+                                    Err(e) => app.engine.status_message = format!("解析配色方案失败：{e}"),
+                                },
+                                Err(e) => app.engine.status_message = format!("读取配色方案失败：{e}"),
+                            }
+                        }
+                    });
+
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.label("顶部颜色:");
-                        ui.color_edit_button_srgb(&mut cfg.top_rgb);
-                        ui.label("底部颜色:");
-                        ui.color_edit_button_srgb(&mut cfg.bottom_rgb);
-                    });
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("恢复原版 #FFFFFF → #38C8CD").clicked() {
-                            *cfg = BackgroundConfig::default();
+                        if ui.button("恢复原版默认").clicked() {
+                            *scheme = ViewportColorScheme::default();
                         }
-                        if ui.button("应用").clicked() {
-                            apply_bg = Some(*cfg);
-                            close_clicked = true;
-                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(egui::Button::new(RichText::new("确定并应用").color(Color32::WHITE)).fill(theme::ACCENT_BLUE)).clicked() {
+                                apply_scheme = Some(scheme.clone());
+                                close_clicked = true;
+                            }
+                        });
                     });
-                    apply_bg = Some(*cfg);
+                    apply_scheme = Some(scheme.clone());
                 });
         }
         ActiveDialog::TriClip => {
@@ -596,6 +767,9 @@ pub(super) fn try_show_tool_dialog(
     state.extra_cmds.extend(extra_cmds);
     if apply_bg.is_some() {
         state.apply_bg = apply_bg;
+    }
+    if apply_scheme.is_some() {
+        state.apply_scheme = apply_scheme;
     }
     handled
 }

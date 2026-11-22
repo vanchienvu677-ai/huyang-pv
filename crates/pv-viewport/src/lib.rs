@@ -174,6 +174,63 @@ impl Default for BackgroundConfig {
     }
 }
 
+/// 默认 7 色高对比工程配色板（用于自动区分配色与配色方案文件持久化）
+pub const DEFAULT_PART_PALETTE: [[u8; 3]; 7] = [
+    [78, 156, 218],
+    [226, 74, 152],
+    [64, 198, 146],
+    [186, 206, 52],
+    [156, 86, 214],
+    [232, 142, 54],
+    [68, 202, 216],
+];
+
+/// 视口背景、管口符号字高、显示精度与元件配色方案（支持 JSON 导入/导出持久化，对齐 GHPV §3.10）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewportColorScheme {
+    /// 方案名称
+    pub scheme_name: String,
+    /// 背景配置
+    pub background: BackgroundConfig,
+    /// 3D 管口符号文字高度（px，8.0..=24.0，默认 13.0）
+    #[serde(default = "default_nozzle_font_size")]
+    pub nozzle_label_font_size: f32,
+    /// 管口符号是否采用胶囊标牌样式
+    #[serde(default)]
+    pub nozzle_label_pill: bool,
+    /// 模型显示精度档位（1..=5，默认 3；仅影响显示光滑度，不影响实体计算精度）
+    #[serde(default = "default_display_precision")]
+    pub display_precision: u8,
+    /// 7 色元件自动配色板
+    #[serde(default = "default_part_palette")]
+    pub part_palette: [[u8; 3]; 7],
+}
+
+const fn default_nozzle_font_size() -> f32 {
+    13.0
+}
+
+const fn default_display_precision() -> u8 {
+    3
+}
+
+const fn default_part_palette() -> [[u8; 3]; 7] {
+    DEFAULT_PART_PALETTE
+}
+
+impl Default for ViewportColorScheme {
+    fn default() -> Self {
+        Self {
+            scheme_name: "GHPV 经典青蓝".to_string(),
+            background: BackgroundConfig::default(),
+            nozzle_label_font_size: default_nozzle_font_size(),
+            nozzle_label_pill: false,
+            display_precision: default_display_precision(),
+            part_palette: DEFAULT_PART_PALETTE,
+        }
+    }
+}
+
 /// 高惠转盘轨道相机（Z 轴竖直向上，支持透视/正交切换）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct OrbitCamera {
@@ -421,6 +478,12 @@ pub struct ViewportState {
     pub show_review_notes: bool,
     /// 管口位号标注样式：`false` 为高惠 V2.1 无框黑体大字，`true` 为胶囊标牌
     pub nozzle_label_pill: bool,
+    /// 3D 管口符号文字高度（px，范围 8.0..=24.0，默认 13.0，对齐 GHPV §3.7）
+    pub nozzle_label_font_size: f32,
+    /// 模型显示精度档位（1..=5，默认 3；仅影响显示光滑度，不影响实体计算精度，对齐 GHPV §3.10）
+    pub display_precision: u8,
+    /// 当前 7 色元件自定义配色板
+    pub part_palette: [[u8; 3]; 7],
     /// 是否处于两点表面测量模式
     pub measure_mode: bool,
     /// 待定测量起点
@@ -632,6 +695,9 @@ impl Default for ViewportState {
             show_world_axes: true,
             show_review_notes: false,
             nozzle_label_pill: false,
+            nozzle_label_font_size: 13.0,
+            display_precision: 3,
+            part_palette: DEFAULT_PART_PALETTE,
             measure_mode: false,
             pending_measure_start: None,
             measurements: Vec::new(),
@@ -680,6 +746,28 @@ impl ViewportState {
             out[axis] = Some((cut_val, false));
         }
         out
+    }
+
+    /// 导出当前视口背景、字高、显示精度与配色板为可持久化配色方案
+    #[must_use]
+    pub fn export_color_scheme(&self, scheme_name: impl Into<String>) -> ViewportColorScheme {
+        ViewportColorScheme {
+            scheme_name: scheme_name.into(),
+            background: self.background,
+            nozzle_label_font_size: self.nozzle_label_font_size.clamp(8.0, 24.0),
+            nozzle_label_pill: self.nozzle_label_pill,
+            display_precision: self.display_precision.clamp(1, 5),
+            part_palette: self.part_palette,
+        }
+    }
+
+    /// 应用外部加载的视口配色与显示方案
+    pub fn apply_color_scheme(&mut self, scheme: &ViewportColorScheme) {
+        self.background = scheme.background;
+        self.nozzle_label_font_size = scheme.nozzle_label_font_size.clamp(8.0, 24.0);
+        self.nozzle_label_pill = scheme.nozzle_label_pill;
+        self.display_precision = scheme.display_precision.clamp(1, 5);
+        self.part_palette = scheme.part_palette;
     }
 }
 
@@ -997,5 +1085,33 @@ mod tests {
         assert_eq!(part_assembly_stage("法兰紧固件", false), 3);
         assert_eq!(part_assembly_stage("接管法兰", false), 4);
         assert_eq!(part_assembly_stage("鞍座底板", false), 0);
+    }
+
+    #[test]
+    fn viewport_color_scheme_roundtrip_and_clamping() {
+        let mut state = ViewportState::default();
+        assert_eq!(state.display_precision, 3);
+        assert!((state.nozzle_label_font_size - 13.0).abs() < 1e-5);
+
+        let scheme = ViewportColorScheme {
+            scheme_name: "深色评审".to_string(),
+            background: BackgroundConfig {
+                gradient: false,
+                top_rgb: [28, 34, 42],
+                bottom_rgb: [28, 34, 42],
+            },
+            nozzle_label_font_size: 18.0,
+            nozzle_label_pill: true,
+            display_precision: 9,
+            part_palette: DEFAULT_PART_PALETTE,
+        };
+        state.apply_color_scheme(&scheme);
+        assert!(!state.background.gradient);
+        assert_eq!(state.display_precision, 5);
+        assert!(state.nozzle_label_pill);
+        assert!((state.nozzle_label_font_size - 18.0).abs() < 1e-5);
+        let exported = state.export_color_scheme("导出验证");
+        assert_eq!(exported.display_precision, 5);
+        assert_eq!(exported.scheme_name, "导出验证");
     }
 }

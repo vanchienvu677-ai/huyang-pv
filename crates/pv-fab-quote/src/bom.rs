@@ -892,6 +892,27 @@ impl BomBuilder {
                                     )
                                 };
 
+                                // 法兰独立锻件材料分类（高惠 PV 风格：接管与法兰支持独立分材）
+                                let flg_mat_raw = flange_spec.effective_flange_material(&att.material);
+                                let flg_cls = if flg_mat_raw == att.material {
+                                    att_cls.clone()
+                                } else {
+                                    parse_material(flg_mat_raw, None).unwrap_or_else(|_| {
+                                        crate::material::MaterialClassification {
+                                            normalized_grade: flg_mat_raw.to_string(),
+                                            group: att_cls.group.clone(),
+                                            weld_metal_density_kg_m3: att_cls.weld_metal_density_kg_m3,
+                                        }
+                                    })
+                                };
+                                let mut pipe_cut_extra = String::new();
+                                if flange_spec.internal_projection_mm > 1.0 {
+                                    pipe_cut_extra.push_str(&format!(" +内伸L2={:.0}", flange_spec.internal_projection_mm));
+                                }
+                                if flange_spec.eccentricity_mm.abs() > 1.0 {
+                                    pipe_cut_extra.push_str(&format!(" 偏心E={:.0}", flange_spec.eccentricity_mm));
+                                }
+
                                 // 若官标查到法兰重且小于整套接管+法兰几何重，则分别拆分接管与外购法兰
                                 if matches!(src, WeightSource::StandardTable { .. })
                                     && att_props.weight_kg > flange_wt
@@ -904,7 +925,7 @@ impl BomBuilder {
                                         material: att_cls.normalized_grade.clone(),
                                         material_group: att_cls.group.clone(),
                                         spec: att.kind.spec_description(),
-                                        cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}"),
+                                        cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}{pipe_cut_extra}"),
                                         quantity: 1,
                                         spare_quantity: 0,
                                         unit_weight_kg: pipe_wt,
@@ -923,8 +944,8 @@ impl BomBuilder {
                                         node_id: att.id,
                                         name: format!("{} 管法兰", att.name),
                                         category: BomCategory::StandardFlange,
-                                        material: att_cls.normalized_grade,
-                                        material_group: att_cls.group,
+                                        material: flg_cls.normalized_grade.clone(),
+                                        material_group: flg_cls.group.clone(),
                                         spec: flg_spec_line.clone(),
                                         cutting_size: format!("{flg_spec_line} 外购标准件"),
                                         quantity: 1,
@@ -936,7 +957,7 @@ impl BomBuilder {
                                         inner_area_m2: 0.0,
                                         internal_volume_m3: 0.0,
                                         process_route: "外购入库→复验".to_string(),
-                                        nozzle_group: grp_tag,
+                                        nozzle_group: grp_tag.clone(),
                                         is_standard_purchased: true,
                                         bolt_count: n_bolts,
                                         extended_bolt_length_mm: ext_len,
@@ -946,10 +967,10 @@ impl BomBuilder {
                                         node_id: att.id,
                                         name: att.name.clone(),
                                         category: BomCategory::StandardFlange,
-                                        material: att_cls.normalized_grade,
-                                        material_group: att_cls.group,
+                                        material: flg_cls.normalized_grade.clone(),
+                                        material_group: flg_cls.group.clone(),
                                         spec: att.kind.spec_description(),
-                                        cutting_size: format!("{flg_spec_line} L={projection_mm:.0}"),
+                                        cutting_size: format!("{flg_spec_line} L={projection_mm:.0}{pipe_cut_extra}"),
                                         quantity: 1,
                                         spare_quantity: 0,
                                         unit_weight_kg: flange_wt,
@@ -959,10 +980,80 @@ impl BomBuilder {
                                         inner_area_m2: att_props.inner_area_m2,
                                         internal_volume_m3: att_props.internal_volume_m3,
                                         process_route: "外购法兰+切管组焊".to_string(),
-                                        nozzle_group: grp_tag,
+                                        nozzle_group: grp_tag.clone(),
                                         is_standard_purchased: true,
                                         bolt_count: n_bolts,
                                         extended_bolt_length_mm: ext_len,
+                                    });
+                                }
+                                // 配对盲板法兰盖 (BL) 独立 BOM 行
+                                if flange_spec.has_blind_flange {
+                                    let bl_rec = StandardsCatalog::find_flange(
+                                        flg_std,
+                                        FlangeType::Blind,
+                                        query_p,
+                                        *dn_mm,
+                                    );
+                                    let bl_wt = bl_rec.and_then(|r| r.mass_kg).unwrap_or((flange_wt * 0.95).max(1.0));
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: format!("{} 法兰盖(BL)", att.name),
+                                        category: BomCategory::StandardFlange,
+                                        material: flg_cls.normalized_grade.clone(),
+                                        material_group: flg_cls.group.clone(),
+                                        spec: format!("DN{dn_mm:.0} {p_disp} BL {}", flange_spec.facing),
+                                        cutting_size: format!("{} BL 外购标准件", flange_spec.short_standard_label()),
+                                        quantity: 1,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: bl_wt,
+                                        total_weight_kg: bl_wt,
+                                        weight_source: if bl_rec.is_some() {
+                                            WeightSource::StandardTable {
+                                                standard: format!("{} BL DN{dn_mm:.0}", flange_spec.full_standard_citation()),
+                                            }
+                                        } else {
+                                            WeightSource::GeometricFallback
+                                        },
+                                        outer_area_m2: 0.0,
+                                        inner_area_m2: 0.0,
+                                        internal_volume_m3: 0.0,
+                                        process_route: "外购入库→复验".to_string(),
+                                        nozzle_group: grp_tag.clone(),
+                                        is_standard_purchased: true,
+                                        bolt_count: None,
+                                        extended_bolt_length_mm: None,
+                                    });
+                                }
+                                // 配对 90° 弯头 (GB/T 12459-2017) 独立 BOM 行
+                                if flange_spec.has_elbow {
+                                    let elbow_arc_m = std::f64::consts::FRAC_PI_2 * (*dn_mm * 1.5 / 1000.0);
+                                    let elbow_wt = (std::f64::consts::PI
+                                        * ((*dn_mm + *wall_thickness_mm) / 1000.0)
+                                        * (*wall_thickness_mm / 1000.0)
+                                        * elbow_arc_m
+                                        * att_cls.weld_metal_density_kg_m3)
+                                        .max(0.5);
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: format!("{} 90°弯头", att.name),
+                                        category: BomCategory::NozzlePipe,
+                                        material: att_cls.normalized_grade.clone(),
+                                        material_group: att_cls.group.clone(),
+                                        spec: format!("90°E(L) DN{dn_mm:.0}×{wall_thickness_mm:.1} GB/T 12459-2017"),
+                                        cutting_size: format!("GB/T 12459-2017 90°长半径弯头 DN{dn_mm:.0}"),
+                                        quantity: 1,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: elbow_wt,
+                                        total_weight_kg: elbow_wt,
+                                        weight_source: WeightSource::GeometricFallback,
+                                        outer_area_m2: 0.0,
+                                        inner_area_m2: 0.0,
+                                        internal_volume_m3: 0.0,
+                                        process_route: "外购入库→坡口→组焊".to_string(),
+                                        nozzle_group: grp_tag,
+                                        is_standard_purchased: true,
+                                        bolt_count: None,
+                                        extended_bolt_length_mm: None,
                                     });
                                 }
                             }

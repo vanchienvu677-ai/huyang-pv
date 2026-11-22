@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// 筒体始端/末端相邻承压构件的识别结果：`Some((构件名, 名义壁厚 mm))`。
+///
+/// 用于不等厚对焊削边校核（GB/T 150.4-2024）。抽成别名是为了避免在闭包签名与
+/// 元组注解里重复书写 `Option<(String, f64)>`（clippy::type_complexity）。
+type AdjacentCourseThk = Option<(String, f64)>;
+
 /// 当编辑主构件改变内径时，收集同装配点联动主构件与寄生附属件更新命令
 fn queue_diameter_cascade(
     app: &PvStudioApp,
@@ -292,6 +298,41 @@ pub(super) fn try_show_main_part_dialog(
                         diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
                     });
 
+                    // 高惠 PV 筒体始端/末端不等厚对焊削边自动校核（GB/T 150.4-2024：Δδ > 3mm 或 Δδ > 0.25·δmin 时须 1:3 削边）
+                    //
+                    // `AdjacentCourseThk` 类型别名避免在三处闭包签名里重复书写嵌套元组，
+                    // 同时消除 clippy::type_complexity 告警。
+                    let adj_thicknesses: (AdjacentCourseThk, AdjacentCourseThk) = app
+                        .engine
+                        .current()
+                        .map(|tab| {
+                            let shell_t = |mc: &MainComponent| -> AdjacentCourseThk {
+                                let t = match mc.kind {
+                                    MainComponentKind::Cylinder { thickness_mm, .. }
+                                    | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                                    | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                                    | MainComponentKind::Cone { thickness_mm, .. }
+                                    | MainComponentKind::Skirt { thickness_mm, .. } => thickness_mm,
+                                    _ => return None,
+                                };
+                                Some((mc.name.clone(), t))
+                            };
+                            if let Some(eid) = *edit_id {
+                                for ap in &tab.doc.assemblies {
+                                    if let Some(pos) = ap.main_chain.iter().position(|m| m.id == eid) {
+                                        let prev = pos.checked_sub(1).and_then(|i| ap.main_chain.get(i)).and_then(shell_t);
+                                        let next = ap.main_chain.get(pos + 1).and_then(shell_t);
+                                        return (prev, next);
+                                    }
+                                }
+                            } else if let Some(ap) = tab.doc.assemblies.first() {
+                                let prev = ap.main_chain.last().and_then(shell_t);
+                                return (prev, None);
+                            }
+                            (None, None)
+                        })
+                        .unwrap_or((None, None));
+
                     ui.add_space(6.0);
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -328,6 +369,22 @@ pub(super) fn try_show_main_part_dialog(
                                     *thickness_mm = cyl_calc.recommended_nominal_mm;
                                 }
                             });
+                            for (end_lbl, adj_opt) in [("始端", adj_thicknesses.0), ("末端", adj_thicknesses.1)] {
+                                if let Some((adj_name, adj_t)) = adj_opt {
+                                    let diff = (*thickness_mm - adj_t).abs();
+                                    let min_t = (*thickness_mm).min(adj_t);
+                                    if diff > 3.0 || diff > 0.25 * min_t {
+                                        let rec_len = (diff * 3.0).ceil();
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "⚠ GB/T 150.4 {end_lbl}与「{adj_name}」(δ={adj_t:.0}mm) 不等厚 Δδ={diff:.1}mm → 推荐 1:3 削边长 L≥{rec_len:.0}mm"
+                                            ))
+                                            .size(10.4)
+                                            .color(Color32::from_rgb(186, 102, 16)),
+                                        );
+                                    }
+                                }
+                            }
                         });
 
                     let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
@@ -380,15 +437,23 @@ pub(super) fn try_show_main_part_dialog(
             thickness_mm,
             length_mm,
         } => {
-            egui::Window::new("锥壳变径段 — GB/T 150.3 参数设置")
+            egui::Window::new("锥壳变径段 — GB/T 150.3-2024 双向反算与强度校核")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([560.0, 325.0])
+                .fixed_size([600.0, 378.0])
                 .show(ctx, |ui| {
                     let (sv, iv, oa, _) = formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
-                    let half_apex_deg = (0.5 * (*d1_mm - *d2_mm).abs())
+                    let mut half_apex_deg = (0.5 * (*d1_mm - *d2_mm).abs())
                         .atan2((*length_mm).max(1.0))
                         .to_degrees();
+                    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+                    let cone_d_max = d1_mm.max(*d2_mm);
+                    let cos_a = half_apex_deg.to_radians().cos().max(0.25);
+                    let cone_calc_t = (design_p * cone_d_max)
+                        / ((2.0 * mat_q.sigma_t_mpa * weld_phi - design_p).max(1.0) * cos_a);
+                    let cone_design_t = cone_calc_t + corr_a + mat_q.mill_tolerance_mm;
+                    let cone_ok = *thickness_mm >= cone_design_t;
+
                     ui.horizontal(|ui| {
                         Grid::new("cone_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
@@ -404,13 +469,37 @@ pub(super) fn try_show_main_part_dialog(
                             ui.add(egui::DragValue::new(d2_mm).range(150.0..=10000.0).speed(10.0));
                             ui.end_row();
                             ui.label("壁厚 δn(mm):");
-                            ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
+                                if !cone_ok && ui.small_button(format!("补齐至 {:.0}", cone_design_t.ceil())).clicked() {
+                                    *thickness_mm = cone_design_t.ceil();
+                                }
+                            });
                             ui.end_row();
                             ui.label("轴向高度 L(mm):");
                             ui.add(egui::DragValue::new(length_mm).range(100.0..=6000.0).speed(10.0));
                             ui.end_row();
+                            ui.label("半顶角 α(°):");
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::DragValue::new(&mut half_apex_deg).range(5.0..=60.0).speed(0.5).suffix("°")).changed() {
+                                    let dr = 0.5 * (*d1_mm - *d2_mm).abs();
+                                    if dr > 1.0 {
+                                        *length_mm = (dr / half_apex_deg.to_radians().tan()).clamp(100.0, 6000.0);
+                                    }
+                                }
+                                for deg in [15.0_f64, 30.0, 45.0] {
+                                    let active = (half_apex_deg - deg).abs() < 0.6;
+                                    if ui.selectable_label(active, format!("{deg:.0}°")).clicked() {
+                                        let dr = 0.5 * (*d1_mm - *d2_mm).abs();
+                                        if dr > 1.0 {
+                                            *length_mm = (dr / deg.to_radians().tan()).clamp(100.0, 6000.0);
+                                        }
+                                    }
+                                }
+                            });
+                            ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 165.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
                         diagrams::draw_cone_diagram(
                             ui.painter(),
                             rect,
@@ -431,9 +520,19 @@ pub(super) fn try_show_main_part_dialog(
                                 "净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 半顶角 α={half_apex_deg:.1}°",
                                 sv * 7850.0, iv, oa
                             ));
+                            let status_color = if cone_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(198, 46, 46) };
+                            let status_txt = if cone_ok { "✓ 满足" } else { "⚠ 偏薄" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "GB/T 150.3 ({} [σ]t={:.0}MPa, P={design_p:.2}MPa): 计厚 {cone_calc_t:.2}mm | 最小设计厚 {cone_design_t:.2}mm — {status_txt}",
+                                    mat_q.grade, mat_q.sigma_t_mpa
+                                ))
+                                .size(10.5)
+                                .color(status_color),
+                            );
                             if half_apex_deg > 30.0 {
                                 ui.label(
-                                    RichText::new("⚠ 半顶角 α > 30°（GB/T 150.3 建议大端加折边或补强段）")
+                                    RichText::new("⚠ 半顶角 α > 30°（GB/T 150.3 建议大端加折边过渡段或加强段）")
                                         .size(10.5)
                                         .color(Color32::from_rgb(186, 102, 16)),
                                 );
@@ -554,6 +653,15 @@ pub(super) fn try_show_main_part_dialog(
                                     .add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0))
                                     .changed()
                                 {
+                                    std_key_changed = true;
+                                }
+                                let prev_di = app.suggested_diameter_mm();
+                                if ui
+                                    .small_button(format!("匹配前件({prev_di:.0})"))
+                                    .on_hover_text("自动匹配前一部件公称直径并联动查询 NB/T 47021~47023 法兰标准尺寸")
+                                    .clicked()
+                                {
+                                    *di_mm = prev_di;
                                     std_key_changed = true;
                                 }
                                 for d in [400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 2000.0] {
@@ -1043,29 +1151,56 @@ pub(super) fn try_show_main_part_dialog(
             egui::Window::new("金属波纹膨胀节 — GB/T 16749-2018 《压力容器波形膨胀节》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([585.0, 380.0])
+                .fixed_size([605.0, 415.0])
                 .show(ctx, |ui| {
                     let std_ej = StandardsCatalog::find_expansion_joint(di_mm.round() as u32);
                     let bellows_len = f64::from(*wave_count) * *wave_pitch_mm;
                     let developed_len = f64::from(*wave_count) * (std::f64::consts::PI * *wave_height_mm + *wave_pitch_mm * 0.5);
-                    if let Some(ej) = std_ej {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{} DN{}：推荐波高{:.0}/波距{:.0}/{}层×{}波", ej.full_standard(), ej.dn_mm, ej.wave_height_mm, ej.wave_pitch_mm, ej.recommended_plies, ej.recommended_waves)).size(10.8).color(theme::ACCENT_DARK));
-                            if ui.small_button("按国标填充").clicked() {
-                                *wave_height_mm = ej.wave_height_mm;
-                                *wave_pitch_mm = ej.wave_pitch_mm;
-                                *ply_count = ej.recommended_plies;
-                                *wave_count = ej.recommended_waves;
-                                *length_mm = (f64::from(ej.recommended_waves) * ej.wave_pitch_mm + 240.0).max(400.0);
-                            }
-                        });
-                    }
+                    let est_axial_comp_mm = f64::from(*wave_count) * (*wave_height_mm * 0.12).clamp(2.5, 14.0);
+                    ui.horizontal(|ui| {
+                        ui.label("GB/T 16749 标准选型:");
+                        let selected_lbl = std_ej
+                            .map(|r| format!("DN{} ({}层×{}波, h={:.0}/q={:.0})", r.dn_mm, r.recommended_plies, r.recommended_waves, r.wave_height_mm, r.wave_pitch_mm))
+                            .unwrap_or_else(|| "自定义非标规格".to_string());
+                        egui::ComboBox::from_id_salt("ej_std_pick_cb")
+                            .width(245.0)
+                            .selected_text(selected_lbl)
+                            .show_ui(ui, |ui| {
+                                for rec in pv_standards::EXPANSION_JOINT_STANDARDS {
+                                    let lbl = format!(
+                                        "DN{} | 波高{:.0} / 波距{:.0} | {}层×{}波",
+                                        rec.dn_mm, rec.wave_height_mm, rec.wave_pitch_mm, rec.recommended_plies, rec.recommended_waves
+                                    );
+                                    let active = (di_mm.round() as u32) == rec.dn_mm;
+                                    if ui.selectable_label(active, lbl).clicked() {
+                                        *di_mm = f64::from(rec.dn_mm);
+                                        *wave_height_mm = rec.wave_height_mm;
+                                        *wave_pitch_mm = rec.wave_pitch_mm;
+                                        *ply_count = rec.recommended_plies;
+                                        *wave_count = rec.recommended_waves;
+                                        *length_mm = (f64::from(rec.recommended_waves) * rec.wave_pitch_mm + 240.0).max(400.0);
+                                        *standard = rec.full_standard().to_string();
+                                    }
+                                }
+                            });
+                        if let Some(ej) = std_ej
+                            && ui.small_button("按国标填充").clicked()
+                        {
+                            *wave_height_mm = ej.wave_height_mm;
+                            *wave_pitch_mm = ej.wave_pitch_mm;
+                            *ply_count = ej.recommended_plies;
+                            *wave_count = ej.recommended_waves;
+                            *length_mm = (f64::from(ej.recommended_waves) * ej.wave_pitch_mm + 240.0).max(400.0);
+                            *standard = ej.full_standard().to_string();
+                        }
+                    });
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         Grid::new("exp_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称 / 材料:");
                             ui.horizontal(|ui| {
                                 ui.add(egui::TextEdit::singleline(name).desired_width(96.0));
-                                ui.add(egui::TextEdit::singleline(material).desired_width(68.0));
+                                material_picker_ui(ui, "exp_mat", material, shell_mat.as_deref(), 82.0);
                             });
                             ui.end_row();
                             ui.label("公称内径 Di(mm):");
@@ -1105,7 +1240,7 @@ pub(super) fn try_show_main_part_dialog(
                             *ply_count,
                         );
                     });
-                    ui.label(RichText::new(format!("依据 {standard}：波段总长 {bellows_len:.0} mm | 波纹展开长 {developed_len:.0} mm")).size(11.0).color(theme::ACCENT_DARK));
+                    ui.label(RichText::new(format!("依据 {standard}：波段总长 {bellows_len:.0} mm | 波纹展开长 {developed_len:.0} mm | 参考轴向补偿 ±{est_axial_comp_mm:.1} mm")).size(11.0).color(theme::ACCENT_DARK));
                     let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
                     if act == DialogAction::Cancel {
                         close_clicked = true;

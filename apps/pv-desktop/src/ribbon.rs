@@ -128,6 +128,45 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             ui.close();
                         }
                         ui.separator();
+                        if ui.button("编辑选中构件参数...").clicked() {
+                            app.open_edit_dialog_for_selected();
+                            ui.close();
+                        }
+                        if ui.button("复制选中构件").clicked() {
+                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
+                                app.engine.dispatch(EngineCommand::DuplicateNode { node_id: id });
+                            } else {
+                                app.engine.status_message = "请先选中需要复制的构件".to_string();
+                            }
+                            ui.close();
+                        }
+                        if ui.button("删除选中构件").clicked() {
+                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
+                                app.engine.dispatch(EngineCommand::DeleteNode { node_id: id });
+                            } else {
+                                app.engine.status_message = "请先选中需要删除的构件".to_string();
+                            }
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("立式 / 卧式姿态转换").clicked() {
+                            app.engine
+                                .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
+                            ui.close();
+                        }
+                        if ui.button("隔离仅显示选中构件").clicked() {
+                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
+                                app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+                            } else {
+                                app.engine.status_message = "请先选中需要隔离显示的构件".to_string();
+                            }
+                            ui.close();
+                        }
+                        if ui.button("恢复全部构件显示").clicked() {
+                            app.engine.dispatch(EngineCommand::ShowAllParts);
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button("保存命名检查点 (Checkpoint)").clicked() {
                             app.trigger_registered_command("edit.checkpoint");
                             ui.close();
@@ -139,19 +178,65 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     });
 
                     ui.menu_button("视图", |ui| {
-                        for sv in [
-                            StandardView::Front,
-                            StandardView::Back,
-                            StandardView::Left,
-                            StandardView::Right,
-                            StandardView::Top,
-                            StandardView::Bottom,
-                            StandardView::Isometric,
-                        ] {
-                            if ui.button(sv.label()).clicked() {
-                                app.engine.apply_standard_view(sv);
+                        ui.menu_button("标准视角", |ui| {
+                            for sv in [
+                                StandardView::Front,
+                                StandardView::Back,
+                                StandardView::Left,
+                                StandardView::Right,
+                                StandardView::Top,
+                                StandardView::Bottom,
+                                StandardView::Isometric,
+                            ] {
+                                if ui.button(sv.label()).clicked() {
+                                    app.engine.apply_standard_view(sv);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("渲染模式", |ui| {
+                            if let Some(tab) = app.engine.current_mut() {
+                                for (mode, lbl) in [
+                                    (DisplayMode::ShadedWithEdges, "实体着色 + 轮廓边线"),
+                                    (DisplayMode::Shaded, "纯实体着色"),
+                                    (DisplayMode::Wireframe, "线框模式"),
+                                    (DisplayMode::HiddenLine, "投影消隐线框"),
+                                    (DisplayMode::XrayShell, "壳体半透明透视 (X)"),
+                                ] {
+                                    if ui
+                                        .selectable_label(tab.viewport.display_mode == mode, lbl)
+                                        .clicked()
+                                    {
+                                        tab.viewport.display_mode = mode;
+                                        ui.close();
+                                    }
+                                }
+                            }
+                        });
+                        if let Some(tab) = app.engine.current_mut() {
+                            let ortho_txt = if tab.viewport.camera.orthographic {
+                                "✓ 正交投影（点击切透视）"
+                            } else {
+                                "透视投影（点击切正交）"
+                            };
+                            if ui.button(ortho_txt).clicked() {
+                                tab.viewport.camera.orthographic =
+                                    !tab.viewport.camera.orthographic;
                                 ui.close();
                             }
+                        }
+                        ui.separator();
+                        if ui.button("三向剖视图控制 (X/Y/Z)...").clicked() {
+                            app.active_dialog = Some(ActiveDialog::TriClip);
+                            ui.close();
+                        }
+                        if let Some(tab) = app.engine.current_mut() {
+                            ui.checkbox(&mut tab.viewport.show_nozzle_labels, "显示 3D 管口符号");
+                            ui.checkbox(&mut tab.viewport.nozzle_label_pill, "管口符号胶囊标牌样式");
+                            ui.checkbox(&mut tab.viewport.show_cg_marker, "显示整机重心 (CG)");
+                            ui.checkbox(&mut tab.viewport.show_overall_dims, "显示整机外形尺寸");
+                            ui.checkbox(&mut tab.viewport.show_world_axes, "显示 3D 空间三轴基准线");
+                            ui.checkbox(&mut tab.viewport.show_review_notes, "显示审图批注气泡");
                         }
                         ui.separator();
                         if ui.button("缩放适配全机 (F)").clicked() {
@@ -165,6 +250,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     });
 
                     ui.menu_button("设置", |ui| {
+                        if ui.button("技术特性表与工况参数...").clicked() {
+                            app.open_tech_spec_dialog();
+                            ui.close();
+                        }
                         if ui.button("设备主材预设 (VCAD mainmt)...").clicked() {
                             app.open_material_preset_dialog();
                             ui.close();
@@ -173,8 +262,12 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             app.open_code_handbook_dialog();
                             ui.close();
                         }
+                        if ui.button("2D / 3D 导出参数选项...").clicked() {
+                            app.open_export_config_dialog();
+                            ui.close();
+                        }
                         ui.separator();
-                        if ui.button("视口背景色设置 (Dlg_Config)").clicked() {
+                        if ui.button("视口背景、字高与配色方案 (Dlg_Config)...").clicked() {
                             app.trigger_registered_command("view.config_bg");
                             ui.close();
                         }

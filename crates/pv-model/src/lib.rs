@@ -1083,8 +1083,8 @@ fn default_flange_facing() -> String {
     "RF".to_string()
 }
 
-/// 工艺接管配对管法兰选型规格（HG/T 20592 / 20615 / 20623，持久化至 .pvdoc 并驱动 2D 管口表与 BOM）
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// 工艺接管配对管法兰选型与复合附件规格（HG/T 20592 / 20615 / 20623，持久化至 .pvdoc 并驱动 3D / 2D 管口表与 BOM）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NozzleFlangeSpec {
     /// 管法兰标准代号（如 `HG/T 20592-2009` / `HG/T 20615-2009` / `HG/T 20623A-2009` / `HG/T 20623B-2009`）
     #[serde(default = "default_flange_standard")]
@@ -1098,6 +1098,24 @@ pub struct NozzleFlangeSpec {
     /// Class 美标压力等级（HG/T 20615 / 20623 时有效，如 `Some(150)` / `Some(300)`；PN 系列为 `None`）
     #[serde(default)]
     pub class_rating: Option<u32>,
+    /// 法兰独立锻件材料（为空时沿用接管材质，如 `16MnIII` / `S30408`）
+    #[serde(default)]
+    pub flange_material: String,
+    /// 补强圈独立板材材料（为空时沿用接管/壳体材质，如 `Q345R`）
+    #[serde(default)]
+    pub repad_material: String,
+    /// 接管伸入壳体内腔长度 L2（mm，0 表示与内壁平齐）
+    #[serde(default)]
+    pub internal_projection_mm: f64,
+    /// 接管切向偏心距 E（mm，0 表示径向对中）
+    #[serde(default)]
+    pub eccentricity_mm: f64,
+    /// 是否配对法兰盖（盲板 BL）
+    #[serde(default)]
+    pub has_blind_flange: bool,
+    /// 是否配对 90° 弯头（GB/T 12459-2017）
+    #[serde(default)]
+    pub has_elbow: bool,
 }
 
 impl Default for NozzleFlangeSpec {
@@ -1107,6 +1125,12 @@ impl Default for NozzleFlangeSpec {
             flange_type: default_flange_type(),
             facing: default_flange_facing(),
             class_rating: None,
+            flange_material: String::new(),
+            repad_material: String::new(),
+            internal_projection_mm: 0.0,
+            eccentricity_mm: 0.0,
+            has_blind_flange: false,
+            has_elbow: false,
         }
     }
 }
@@ -1116,6 +1140,20 @@ impl NozzleFlangeSpec {
     #[must_use]
     pub fn is_class_series(&self) -> bool {
         self.standard.contains("20615") || self.standard.contains("20623")
+    }
+
+    /// 实际生效的管法兰材料（未单独指定时回落至接管材料）
+    #[must_use]
+    pub fn effective_flange_material<'a>(&'a self, fallback: &'a str) -> &'a str {
+        let m = self.flange_material.trim();
+        if m.is_empty() { fallback } else { m }
+    }
+
+    /// 实际生效的补强圈材料（未单独指定时回落至接管/壳体材料）
+    #[must_use]
+    pub fn effective_repad_material<'a>(&'a self, fallback: &'a str) -> &'a str {
+        let m = self.repad_material.trim();
+        if m.is_empty() { fallback } else { m }
     }
 
     /// 2D 管口表用精简标准 + 型式标签（如 `HG/T20592 WN` / `HG/T20615 WN`）
@@ -1900,7 +1938,7 @@ impl AttachmentKind {
                 flange_spec,
                 ..
             } => {
-                if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
+                let mut base = if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
                     format!("DN{dn_mm:.0} 无焊法兰 @{angle_deg:.0}°")
                 } else if flange_spec.is_class_series() {
                     let cl = flange_spec.class_rating.unwrap_or(150);
@@ -1913,7 +1951,23 @@ impl AttachmentKind {
                         "DN{dn_mm:.0} PN{pn_mpa:.1} {} {} @{angle_deg:.0}°",
                         flange_spec.flange_type, flange_spec.facing
                     )
+                };
+                if !flange_spec.flange_material.trim().is_empty() {
+                    base.push_str(&format!(" [法兰:{}]", flange_spec.flange_material.trim()));
                 }
+                if flange_spec.internal_projection_mm > 1.0 {
+                    base.push_str(&format!(" 内伸L2={:.0}", flange_spec.internal_projection_mm));
+                }
+                if flange_spec.eccentricity_mm.abs() > 1.0 {
+                    base.push_str(&format!(" 偏心E={:.0}", flange_spec.eccentricity_mm));
+                }
+                if flange_spec.has_blind_flange {
+                    base.push_str(" +BL");
+                }
+                if flange_spec.has_elbow {
+                    base.push_str(" +90°弯头");
+                }
+                base
             }
             Self::Saddle {
                 center_height_mm,

@@ -226,11 +226,14 @@ pub struct BatchNozzleSpec {
     pub is_manhole: bool,
     /// 材料牌号
     pub material: String,
+    /// 管法兰选型规格（标准/型式/密封面/Class等级）
+    #[serde(default)]
+    pub flange_spec: pv_model::NozzleFlangeSpec,
 }
 
-/// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~9 列）
+/// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~13 列）
 ///
-/// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料]]]`
+/// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料[, 法兰标准[, 型式[, 密封面[, Class]]]]]]]`
 #[must_use]
 pub fn parse_nozzle_csv_text(
     text: &str,
@@ -300,6 +303,22 @@ pub fn parse_nozzle_csv_text(
             .filter(|s| !s.is_empty())
             .map(|s| (*s).to_string())
             .unwrap_or_else(|| fallback_mat.to_string());
+        let mut flange_spec = pv_model::NozzleFlangeSpec::default();
+        if let Some(std) = parts.get(9).filter(|s| !s.is_empty()) {
+            flange_spec.standard = (*std).to_string();
+        }
+        if let Some(ft) = parts.get(10).filter(|s| !s.is_empty()) {
+            flange_spec.flange_type = (*ft).to_string();
+        }
+        if let Some(fc) = parts.get(11).filter(|s| !s.is_empty()) {
+            flange_spec.facing = (*fc).to_string();
+        }
+        if let Some(cl_raw) = parts.get(12).filter(|s| !s.is_empty()) {
+            let cl_clean = cl_raw
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .trim();
+            flange_spec.class_rating = cl_clean.parse::<u32>().ok();
+        }
         let tag = parts[0].to_string();
         let is_mh = dn >= 450.0 || tag.starts_with('M') || tag.starts_with('m') || tag.contains("人孔");
         out.push(BatchNozzleSpec {
@@ -313,6 +332,7 @@ pub fn parse_nozzle_csv_text(
             pn_mpa: pn,
             is_manhole: is_mh,
             material: mat,
+            flange_spec,
         });
     }
     out
@@ -2873,7 +2893,7 @@ impl PvEngine {
                                     has_repad: nz.has_repad,
                                     pn_mpa: nz.pn_mpa,
                                     is_manhole: nz.is_manhole,
-                                    flange_spec: Default::default(),
+                                    flange_spec: nz.flange_spec,
                                 },
                                 visual: PartVisual::rgb(r, g, b),
                                 mfg: MfgStatus::default(),
@@ -3516,6 +3536,7 @@ mod tests {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "Q345R".to_string(),
+                    flange_spec: Default::default(),
                 },
                 BatchNozzleSpec {
                     name: "N2".to_string(),
@@ -3528,6 +3549,7 @@ mod tests {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "20#".to_string(),
+                    flange_spec: Default::default(),
                 },
             ],
         });
@@ -3604,6 +3626,7 @@ mod tests {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "Q345R".to_string(),
+                    flange_spec: Default::default(),
                 }],
             });
         }

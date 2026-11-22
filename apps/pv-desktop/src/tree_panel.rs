@@ -3,9 +3,137 @@
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::{MfgStage, NodeId, Orientation, WorkMode};
+use pv_model::{Attachment, AttachmentKind, MfgStage, NodeId, Orientation, WorkMode};
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
+
+/// 高惠 PV 风格 4 级细粒度子零件展开清单（不改变模型节点结构，双击任意子件直达父级参数弹窗）
+fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
+    match &att.kind {
+        AttachmentKind::Nozzle {
+            dn_mm,
+            projection_mm,
+            wall_thickness_mm,
+            has_repad,
+            pn_mpa,
+            is_manhole,
+            flange_spec,
+            ..
+        } => {
+            let mut out = Vec::with_capacity(6);
+            let pipe_lbl = if *is_manhole { "人孔筒节" } else { "接管" };
+            let mut pipe_desc = format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} H={projection_mm:.0} {}", att.material);
+            if flange_spec.internal_projection_mm > 1.0 {
+                pipe_desc.push_str(&format!(" L2={:.0}", flange_spec.internal_projection_mm));
+            }
+            out.push((pipe_lbl, pipe_desc));
+            if *pn_mpa > 0.0 || flange_spec.is_class_series() {
+                let p_str = flange_spec.pressure_display(*pn_mpa);
+                let fmat = flange_spec.effective_flange_material(&att.material);
+                out.push((
+                    "管法兰",
+                    format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
+                ));
+                out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
+                out.push(("螺柱/螺母", format!("{p_str} 配对紧固件")));
+            }
+            if flange_spec.has_blind_flange || *is_manhole {
+                let p_str = flange_spec.pressure_display(*pn_mpa);
+                let fmat = flange_spec.effective_flange_material(&att.material);
+                out.push(("法兰盖(BL)", format!("DN{dn_mm:.0} {p_str} {fmat}")));
+            }
+            if *has_repad {
+                let rmat = flange_spec.effective_repad_material(&att.material);
+                out.push(("补强圈", format!("NB/T 11025 DN{dn_mm:.0} {rmat}")));
+            }
+            if flange_spec.has_elbow {
+                out.push(("90°弯头", format!("GB/T 12459 DN{dn_mm:.0}×{wall_thickness_mm:.1} {}", att.material)));
+            }
+            out
+        }
+        AttachmentKind::Saddle {
+            center_height_mm,
+            wrap_angle_deg,
+            width_mm,
+            ..
+        } => vec![
+            ("垫板", format!("有效包角>{:.0}° 鞍座垫板", wrap_angle_deg + 12.0)),
+            ("底板", format!("宽 {width_mm:.0} mm {}", att.material)),
+            ("腹板", format!("中心高 H={center_height_mm:.0} mm")),
+            ("筋板组", format!("包角 {wrap_angle_deg:.0}° 内外筋板")),
+        ],
+        AttachmentKind::SupportLeg {
+            count,
+            leg_height_mm,
+            section_size_mm,
+            has_repad,
+            ..
+        } => {
+            let mut out = vec![
+                ("型钢腿柱", format!("×{count} H={leg_height_mm:.0} 规格{section_size_mm:.0} {}", att.material)),
+                ("底板/盖板", format!("×{count} 地脚连接底板")),
+            ];
+            if *has_repad {
+                out.push(("垫板", format!("×{count} 壳体补强垫板")));
+            }
+            out
+        }
+        AttachmentKind::BracketSupport {
+            count,
+            support_height_mm,
+            base_width_mm,
+            has_repad,
+            ..
+        } => {
+            let mut out = vec![
+                ("支座本体", format!("×{count} H={support_height_mm:.0} 底板宽{base_width_mm:.0}")),
+                ("筋板/底板", format!("×{count} {}", att.material)),
+            ];
+            if *has_repad {
+                out.push(("垫板", format!("×{count} 壳体补强垫板")));
+            }
+            out
+        }
+        AttachmentKind::SupportLug { count, slotted_hole, .. } => vec![
+            ("耳座本体", format!("×{count} {}", att.material)),
+            ("底板/地脚孔", if *slotted_hole { "长圆孔防热胀".to_string() } else { "标准圆孔".to_string() }),
+        ],
+        AttachmentKind::TubeBundle {
+            tube_od_mm,
+            pitch_mm,
+            length_mm,
+            baffle_count,
+            tie_rod_count,
+            ..
+        } => vec![
+            ("换热管组", format!("Φ{tube_od_mm:.1} 管距{pitch_mm:.0} L={length_mm:.0} {}", att.material)),
+            ("折流板组", format!("×{baffle_count} 块弓形折流板")),
+            ("拉杆/定距管", format!("×{tie_rod_count} 组拉杆+定距管+螺母")),
+        ],
+        AttachmentKind::Platform {
+            width_mm,
+            guardrail_height_mm,
+            ..
+        } => vec![
+            ("平台格栅/花纹板", format!("宽 {width_mm:.0} mm")),
+            ("托架/支撑梁", format!("{} 悬臂/角撑托架", att.material)),
+            ("护栏/踢脚板", format!("护栏高 {guardrail_height_mm:.0} mm")),
+        ],
+        AttachmentKind::Ladder {
+            start_elevation_mm,
+            end_elevation_mm,
+            has_safety_cage,
+            ..
+        } => {
+            let mut out = vec![("梯梁/踏棍", format!("EL{start_elevation_mm:.0}~{end_elevation_mm:.0}"))];
+            if *has_safety_cage {
+                out.push(("安全护笼", "HG/T 21543 护笼箍+纵杆".to_string()));
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// 绘制左侧元件树面板
 pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
@@ -400,104 +528,166 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 });
                             });
 
-                            // 挂载在此主构件下的附属件缩进列表
+                            // 挂载在此主构件下的附属件（支持折叠及高惠 PV 风格 4 级细粒度子零件展开）
                             if !mc.attachments.is_empty() {
-                                ui.indent(("mc_att", mc.id), |ui| {
-                                    for att in &mc.attachments {
-                                        if !query.is_empty()
-                                            && !att.name.to_lowercase().contains(&query)
-                                            && !att
-                                                .kind
-                                                .spec_description()
-                                                .to_lowercase()
-                                                .contains(&query)
-                                        {
-                                            continue;
-                                        }
-                                        let att_sel = selected == Some(att.id);
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            let swatch = if work_mode == WorkMode::Workshop
-                                                && att.mfg.stage == MfgStage::Completed
-                                            {
-                                                theme::WORKSHOP_GREEN
-                                            } else {
-                                                Color32::from_rgb(att.visual.r, att.visual.g, att.visual.b)
-                                            };
-                                            let (sw_r, sw_resp) = ui.allocate_exact_size(
-                                                egui::vec2(9.0, 9.0),
-                                                egui::Sense::click(),
-                                            );
-                                            if att.visual.visible {
-                                                ui.painter().circle_filled(sw_r.center(), 4.0, swatch);
-                                            } else {
-                                                ui.painter().circle_stroke(
-                                                    sw_r.center(),
-                                                    3.8,
-                                                    Stroke::new(1.1, theme::TEXT_MUTED),
-                                                );
-                                            }
-                                            if sw_resp.on_hover_text("点击切换显示/隐藏该附属件").clicked() {
-                                                let mut vis = att.visual;
-                                                vis.visible = !vis.visible;
-                                                pending_cmds.push(EngineCommand::SetPartVisual {
-                                                    node_id: att.id,
-                                                    visual: vis,
+                                let mut mc_att_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                                    ui.ctx(),
+                                    ui.make_persistent_id(("mc_att_fold", mc.id)),
+                                    mc.attachments.len() <= 10 || !query.is_empty(),
+                                );
+                                if let Some(open) = expand_override {
+                                    mc_att_state.set_open(open);
+                                }
+                                mc_att_state
+                                    .show_header(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!("附属件 ({})", mc.attachments.len()))
+                                                .size(10.8)
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    })
+                                    .body(|ui| {
+                                        for att in &mc.attachments {
+                                            let sub_parts = attachment_sub_parts(att);
+                                            let att_matches = query.is_empty()
+                                                || att.name.to_lowercase().contains(&query)
+                                                || att.kind.spec_description().to_lowercase().contains(&query)
+                                                || sub_parts.iter().any(|(k, v)| {
+                                                    k.to_lowercase().contains(&query)
+                                                        || v.to_lowercase().contains(&query)
                                                 });
+                                            if !att_matches {
+                                                continue;
                                             }
-
-                                            let aresp = ui.selectable_label(
-                                                att_sel,
-                                                RichText::new(&att.name).size(11.5).color(
-                                                    if att.visual.visible {
-                                                        theme::TEXT_SECONDARY
+                                            let att_sel = selected == Some(att.id);
+                                            let render_att_row = |ui: &mut Ui,
+                                                                  pending_cmds: &mut Vec<EngineCommand>,
+                                                                  pending_select: &mut Option<NodeId>,
+                                                                  open_edit_node: &mut Option<NodeId>| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                                    let swatch = if work_mode == WorkMode::Workshop
+                                                        && att.mfg.stage == MfgStage::Completed
+                                                    {
+                                                        theme::WORKSHOP_GREEN
                                                     } else {
-                                                        theme::TEXT_MUTED
-                                                    },
-                                                ),
-                                            );
-                                            if aresp.clicked() {
-                                                pending_select = Some(att.id);
+                                                        Color32::from_rgb(att.visual.r, att.visual.g, att.visual.b)
+                                                    };
+                                                    let (sw_r, sw_resp) = ui.allocate_exact_size(
+                                                        egui::vec2(9.0, 9.0),
+                                                        egui::Sense::click(),
+                                                    );
+                                                    if att.visual.visible {
+                                                        ui.painter().circle_filled(sw_r.center(), 4.0, swatch);
+                                                    } else {
+                                                        ui.painter().circle_stroke(
+                                                            sw_r.center(),
+                                                            3.8,
+                                                            Stroke::new(1.1, theme::TEXT_MUTED),
+                                                        );
+                                                    }
+                                                    if sw_resp.on_hover_text("点击切换显示/隐藏该附属件").clicked() {
+                                                        let mut vis = att.visual;
+                                                        vis.visible = !vis.visible;
+                                                        pending_cmds.push(EngineCommand::SetPartVisual {
+                                                            node_id: att.id,
+                                                            visual: vis,
+                                                        });
+                                                    }
+
+                                                    let aresp = ui.selectable_label(
+                                                        att_sel,
+                                                        RichText::new(&att.name).size(11.5).color(
+                                                            if att.visual.visible {
+                                                                theme::TEXT_SECONDARY
+                                                            } else {
+                                                                theme::TEXT_MUTED
+                                                            },
+                                                        ),
+                                                    );
+                                                    if aresp.clicked() {
+                                                        *pending_select = Some(att.id);
+                                                    }
+                                                    if aresp.double_clicked() {
+                                                        *pending_select = Some(att.id);
+                                                        *open_edit_node = Some(att.id);
+                                                    }
+                                                    aresp.context_menu(|ui| {
+                                                        if ui.button("编辑详细参数...").clicked() {
+                                                            *pending_select = Some(att.id);
+                                                            *open_edit_node = Some(att.id);
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("复制附属件").clicked() {
+                                                            pending_cmds.push(EngineCommand::DuplicateNode {
+                                                                node_id: att.id,
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("仅显示（隔离）").clicked() {
+                                                            pending_cmds.push(EngineCommand::IsolatePart {
+                                                                node_id: att.id,
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("恢复全部显示").clicked() {
+                                                            pending_cmds.push(EngineCommand::ShowAllParts);
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("标记制造完工（变绿）").clicked() {
+                                                            pending_cmds.push(EngineCommand::SetMfgStage {
+                                                                node_id: att.id,
+                                                                stage: MfgStage::Completed,
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("删除附属件").clicked() {
+                                                            pending_cmds.push(EngineCommand::DeleteNode {
+                                                                node_id: att.id,
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                    });
+                                                });
+                                            };
+
+                                            if sub_parts.is_empty() {
+                                                render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node);
+                                            } else {
+                                                let mut sub_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                                                    ui.ctx(),
+                                                    ui.make_persistent_id(("att_sub", att.id)),
+                                                    false,
+                                                );
+                                                if let Some(open) = expand_override {
+                                                    sub_state.set_open(open);
+                                                }
+                                                sub_state
+                                                    .show_header(ui, |ui| {
+                                                        render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node);
+                                                    })
+                                                    .body(|ui| {
+                                                        for (sub_name, sub_spec) in &sub_parts {
+                                                            let sresp = ui
+                                                                .selectable_label(
+                                                                    false,
+                                                                    RichText::new(format!("· {sub_name}  {sub_spec}"))
+                                                                        .size(10.6)
+                                                                        .color(theme::TEXT_MUTED),
+                                                                )
+                                                                .on_hover_text("双击直接打开父级参数设置对话框");
+                                                            if sresp.clicked() {
+                                                                pending_select = Some(att.id);
+                                                            }
+                                                            if sresp.double_clicked() {
+                                                                pending_select = Some(att.id);
+                                                                open_edit_node = Some(att.id);
+                                                            }
+                                                        }
+                                                    });
                                             }
-                                            if aresp.double_clicked() {
-                                                pending_select = Some(att.id);
-                                                open_edit_node = Some(att.id);
-                                            }
-                                            aresp.context_menu(|ui| {
-                                                if ui.button("编辑详细参数...").clicked() {
-                                                    pending_select = Some(att.id);
-                                                    open_edit_node = Some(att.id);
-                                                    ui.close();
-                                                }
-                                                if ui.button("复制附属件").clicked() {
-                                                    pending_cmds.push(EngineCommand::DuplicateNode {
-                                                        node_id: att.id,
-                                                    });
-                                                    ui.close();
-                                                }
-                                                if ui.button("隔离显示").clicked() {
-                                                    pending_cmds.push(EngineCommand::IsolatePart {
-                                                        node_id: att.id,
-                                                    });
-                                                    ui.close();
-                                                }
-                                                if ui.button("标记制造完工（变绿）").clicked() {
-                                                    pending_cmds.push(EngineCommand::SetMfgStage {
-                                                        node_id: att.id,
-                                                        stage: MfgStage::Completed,
-                                                    });
-                                                    ui.close();
-                                                }
-                                                if ui.button("删除附属件").clicked() {
-                                                    pending_cmds.push(EngineCommand::DeleteNode {
-                                                        node_id: att.id,
-                                                    });
-                                                    ui.close();
-                                                }
-                                            });
-                                        });
-                                    }
-                                });
+                                        }
+                                    });
                             }
                         }
 

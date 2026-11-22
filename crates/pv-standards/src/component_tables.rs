@@ -634,6 +634,93 @@ pub fn find_asme_class_flange(
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
 }
 
+// ============================================================================
+// 6. 刚性环支座标准原表（NB/T 47065.5-2018 《容器支座 第5部分：刚性环支座》）
+// ============================================================================
+
+/// NB/T 47065.5-2018 刚性环支座标准记录（适用于薄壁或大载荷立式容器）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RigidRingSupportRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 容器公称直径 DN（mm）
+    pub dn_mm: u32,
+    /// 许用垂直总载荷 Q（kN）
+    pub max_load_kn: f64,
+    /// 刚性环翼板宽度 B（mm）
+    pub ring_width_b_mm: f64,
+    /// 刚性环底板厚度 δ1（mm）
+    pub ring_thk_mm: f64,
+    /// 刚性环高度 H（mm）
+    pub ring_height_h_mm: f64,
+    /// 推荐地脚螺栓规格
+    pub anchor_bolt: &'static str,
+    /// 支座参考总重（kg）
+    pub mass_kg: f64,
+}
+
+/// NB/T 47065.5-2018 常用刚性环支座标准表（DN600 ~ DN2400）
+pub const RIGID_RING_SUPPORT_STANDARDS: &[RigidRingSupportRecord] = &[
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 600,  max_load_kn: 120.0,  ring_width_b_mm: 130.0, ring_thk_mm: 16.0, ring_height_h_mm: 180.0, anchor_bolt: "M24", mass_kg: 68.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 800,  max_load_kn: 180.0,  ring_width_b_mm: 140.0, ring_thk_mm: 18.0, ring_height_h_mm: 200.0, anchor_bolt: "M24", mass_kg: 96.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 1000, max_load_kn: 260.0,  ring_width_b_mm: 160.0, ring_thk_mm: 20.0, ring_height_h_mm: 220.0, anchor_bolt: "M30", mass_kg: 138.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 1200, max_load_kn: 360.0,  ring_width_b_mm: 180.0, ring_thk_mm: 22.0, ring_height_h_mm: 250.0, anchor_bolt: "M30", mass_kg: 192.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 1400, max_load_kn: 480.0,  ring_width_b_mm: 200.0, ring_thk_mm: 24.0, ring_height_h_mm: 280.0, anchor_bolt: "M36", mass_kg: 264.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 1600, max_load_kn: 620.0,  ring_width_b_mm: 220.0, ring_thk_mm: 26.0, ring_height_h_mm: 300.0, anchor_bolt: "M36", mass_kg: 342.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 1800, max_load_kn: 780.0,  ring_width_b_mm: 240.0, ring_thk_mm: 28.0, ring_height_h_mm: 320.0, anchor_bolt: "M42", mass_kg: 436.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 2000, max_load_kn: 960.0,  ring_width_b_mm: 260.0, ring_thk_mm: 30.0, ring_height_h_mm: 350.0, anchor_bolt: "M42", mass_kg: 548.0 },
+    RigidRingSupportRecord { standard: "NB/T 47065.5-2018", dn_mm: 2400, max_load_kn: 1350.0, ring_width_b_mm: 280.0, ring_thk_mm: 32.0, ring_height_h_mm: 380.0, anchor_bolt: "M48", mass_kg: 760.0 },
+];
+
+/// 按容器公称内径 DN 查询最接近的 NB/T 47065.5-2018 刚性环支座标准记录
+#[must_use]
+pub fn find_rigid_ring_support(dn_mm: u32) -> Option<&'static RigidRingSupportRecord> {
+    RIGID_RING_SUPPORT_STANDARDS
+        .iter()
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+}
+
+// ============================================================================
+// 7. 设备吊柱标准原表（HG/T 21639-2014 《设备吊柱》）
+// ============================================================================
+
+/// HG/T 21639-2014 设备吊柱标准规格记录（塔顶/封头盖检修吊装）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DavitStandardRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 吊柱型式代号（如 `A型(轻型)` / `B型(重型)`）
+    pub model_code: &'static str,
+    /// 额定起重量（t）
+    pub rated_load_ton: f64,
+    /// 回转半径 R（mm）
+    pub slewing_radius_mm: f64,
+    /// 立柱钢管规格（如 `Φ159×8`）
+    pub column_pipe_spec: &'static str,
+    /// 吊柱总高 H（mm）
+    pub height_mm: f64,
+    /// 参考单重（kg）
+    pub mass_kg: f64,
+}
+
+/// HG/T 21639-2014 常用设备吊柱标准表（0.5t ~ 5.0t）
+pub const DAVIT_STANDARDS: &[DavitStandardRecord] = &[
+    DavitStandardRecord { standard: "HG/T 21639-2014", model_code: "A-0.5t", rated_load_ton: 0.5, slewing_radius_mm: 1000.0, column_pipe_spec: "Φ114×6",  height_mm: 2200.0, mass_kg: 118.0 },
+    DavitStandardRecord { standard: "HG/T 21639-2014", model_code: "A-1.0t", rated_load_ton: 1.0, slewing_radius_mm: 1200.0, column_pipe_spec: "Φ140×8",  height_mm: 2400.0, mass_kg: 186.0 },
+    DavitStandardRecord { standard: "HG/T 21639-2014", model_code: "A-2.0t", rated_load_ton: 2.0, slewing_radius_mm: 1500.0, column_pipe_spec: "Φ168×10", height_mm: 2600.0, mass_kg: 312.0 },
+    DavitStandardRecord { standard: "HG/T 21639-2014", model_code: "B-3.0t", rated_load_ton: 3.0, slewing_radius_mm: 1800.0, column_pipe_spec: "Φ219×12", height_mm: 2800.0, mass_kg: 495.0 },
+    DavitStandardRecord { standard: "HG/T 21639-2014", model_code: "B-5.0t", rated_load_ton: 5.0, slewing_radius_mm: 2000.0, column_pipe_spec: "Φ273×14", height_mm: 3000.0, mass_kg: 780.0 },
+];
+
+/// 按额定起重量（t）查询满足载荷的 HG/T 21639-2014 设备吊柱标准记录
+#[must_use]
+pub fn find_davit_standard(min_load_ton: f64) -> Option<&'static DavitStandardRecord> {
+    DAVIT_STANDARDS
+        .iter()
+        .find(|r| r.rated_load_ton >= min_load_ton)
+        .or_else(|| DAVIT_STANDARDS.last())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,6 +748,13 @@ mod tests {
         let asme = find_asme_class_flange(300, 150).ok_or("asme")?;
         assert_eq!(asme.nps_label, "6\"");
         assert_eq!(asme.bolt_count, 12);
+
+        let rr = find_rigid_ring_support(1400).ok_or("rigid_ring")?;
+        assert_eq!(rr.dn_mm, 1400);
+        assert_eq!(rr.anchor_bolt, "M36");
+
+        let dv = find_davit_standard(1.8).ok_or("davit")?;
+        assert_eq!(dv.model_code, "A-2.0t");
         Ok(())
     }
 }

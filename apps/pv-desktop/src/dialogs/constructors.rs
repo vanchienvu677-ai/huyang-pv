@@ -414,6 +414,12 @@ impl ActiveDialog {
             flange_type: FlangeType::WeldNeck,
             class_rating: 150,
             facing: "RF".to_string(),
+            flange_material: "16MnIII".to_string(),
+            repad_material: "Q345R".to_string(),
+            internal_projection_mm: 0.0,
+            eccentricity_mm: 0.0,
+            has_blind_flange: false,
+            has_elbow: false,
         }
     }
 
@@ -440,6 +446,12 @@ impl ActiveDialog {
             flange_type: FlangeType::WeldNeck,
             class_rating: 150,
             facing: "RF".to_string(),
+            flange_material: app.engine.current().map(|t| t.doc.meta.material_preset.flange_forging.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "16MnIII".to_string()),
+            repad_material: primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string()),
+            internal_projection_mm: 0.0,
+            eccentricity_mm: 0.0,
+            has_blind_flange: false,
+            has_elbow: false,
         }
     }
 
@@ -590,6 +602,7 @@ impl ActiveDialog {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "Q345R".to_string(),
+                    flange_spec: NozzleFlangeSpec::default(),
                 },
                 BatchNozzleSpec {
                     name: "N2(出料)".to_string(),
@@ -602,6 +615,7 @@ impl ActiveDialog {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "Q345R".to_string(),
+                    flange_spec: NozzleFlangeSpec::default(),
                 },
                 BatchNozzleSpec {
                     name: "L1(液位)".to_string(),
@@ -614,9 +628,10 @@ impl ActiveDialog {
                     pn_mpa: 1.6,
                     is_manhole: false,
                     material: "20#".to_string(),
+                    flange_spec: NozzleFlangeSpec::default(),
                 },
             ],
-            csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料\nV1,80,950,6,300,0,0,1.6,20#\nD1,100,950,8,1700,180,0,1.6,20#".to_string(),
+            csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nV1,80,950,6,300,0,0,1.6,20#,HG/T 20592-2009,WN,RF\nD1,100,950,8,1700,180,0,1.6,20#,HG/T 20592-2009,SO,RF".to_string(),
             csv_file_path: "output/nozzles.csv".to_string(),
         }
     }
@@ -647,8 +662,24 @@ impl ActiveDialog {
                     *material = preset.shell_plate.clone();
                 }
             }
-            Self::Nozzle { edit_id: None, material, .. }
-            | Self::DrainAndVentSet { edit_id: None, material, .. } => {
+            Self::Nozzle {
+                edit_id: None,
+                material,
+                flange_material,
+                repad_material,
+                ..
+            } => {
+                if !preset.nozzle_pipe.trim().is_empty() {
+                    *material = preset.nozzle_pipe.clone();
+                }
+                if !preset.flange_forging.trim().is_empty() {
+                    *flange_material = preset.flange_forging.clone();
+                }
+                if !preset.shell_plate.trim().is_empty() {
+                    *repad_material = preset.shell_plate.clone();
+                }
+            }
+            Self::DrainAndVentSet { edit_id: None, material, .. } => {
                 if !preset.nozzle_pipe.trim().is_empty() {
                     *material = preset.nozzle_pipe.clone();
                 }
@@ -741,6 +772,12 @@ impl ActiveDialog {
                 } else {
                     flange_spec.facing.clone()
                 },
+                flange_material: flange_spec.flange_material.clone(),
+                repad_material: flange_spec.repad_material.clone(),
+                internal_projection_mm: flange_spec.internal_projection_mm,
+                eccentricity_mm: flange_spec.eccentricity_mm,
+                has_blind_flange: flange_spec.has_blind_flange,
+                has_elbow: flange_spec.has_elbow,
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,

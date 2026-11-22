@@ -95,6 +95,15 @@ impl PvStudioApp {
             show_about_dialog: false,
         };
 
+        // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
+        if let Ok(raw) = std::fs::read_to_string("config/viewport_scheme.json")
+            && let Ok(scheme) = serde_json::from_str::<pv_viewport::ViewportColorScheme>(&raw)
+        {
+            for tab in &mut app.engine.tabs {
+                tab.viewport.apply_color_scheme(&scheme);
+            }
+        }
+
         // 若命令行传入文件路径（如 `projects/3E-128.ghpv`），启动时自动加载并激活
         if let Some(arg) = std::env::args().nth(1)
             && std::path::Path::new(&arg).exists()
@@ -526,7 +535,10 @@ impl PvStudioApp {
             "view.xray" => self.engine.toggle_xray(),
             "view.config_bg" => {
                 if let Some(tab) = self.engine.current() {
-                    self.active_dialog = Some(ActiveDialog::ViewportConfig(tab.viewport.background));
+                    self.active_dialog = Some(ActiveDialog::ViewportConfig {
+                        scheme: tab.viewport.export_color_scheme("当前视口方案"),
+                        scheme_path: "config/viewport_scheme.json".to_string(),
+                    });
                 }
             }
             "mode.toggle_workshop" => {

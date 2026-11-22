@@ -221,11 +221,12 @@ pub fn show_cad_viewport(
                 if let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
                     && rect.contains(pos2(sx, sy))
                 {
+                    let base_font = vp_state.nozzle_label_font_size.clamp(8.0, 24.0);
                     let is_sel = selected == Some(part.node_id);
                     if vp_state.nozzle_label_pill || is_sel {
                         let galley = painter.layout_no_wrap(
                             label.clone(),
-                            FontId::proportional(11.5),
+                            FontId::proportional((base_font - 1.5).clamp(8.0, 24.0)),
                             if is_sel { Color32::WHITE } else { Color32::from_rgb(32, 38, 48) },
                         );
                         let tag_rect = Rect::from_center_size(
@@ -250,7 +251,7 @@ pub fn show_cad_viewport(
                     } else {
                         // 高惠 V2.1 无框粗体位号：四向浅白描边防背景干扰 + 深黑主体字
                         let center = pos2(sx, sy);
-                        let font = FontId::proportional(13.0);
+                        let font = FontId::proportional(base_font);
                         let halo = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
                         for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                             painter.text(pos2(center.x + ox, center.y + oy), Align2::CENTER_CENTER, label, font.clone(), halo);

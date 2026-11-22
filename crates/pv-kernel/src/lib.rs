@@ -1067,11 +1067,12 @@ fn build_attachment(
             angle_deg,
             has_repad,
             pn_mpa,
+            flange_spec,
             ..
         } => {
             let r_in = (*dn_mm * 0.5) as f32;
             let r_out = r_in + (*wall_thickness_mm as f32);
-            let has_flange = *pn_mpa > 0.0;
+            let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
 
             // 方位判定：封头/球壳/罐顶/平盖极轴接管按轴向伸出，其余按母壳局部外半径径向发射
             let ang_norm = angle_deg.rem_euclid(360.0);
@@ -1154,16 +1155,62 @@ fn build_attachment(
                     )
                 };
 
-            // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（修复大口径 d/Di>0.5 穿入筒体内腔缺陷）
+            // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口；若指定内伸长度 L2 > 0 则伸入壳体内腔
+            let l2_mm = flange_spec.internal_projection_mm.max(0.0);
+            let pipe_len = pipe_len + l2_mm;
             let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
-            let pipe_local = if is_radial_cyl_shell {
+            let mut pipe_local = if l2_mm > 1.0 {
+                let inner_start = (shell_r_in - l2_mm as f32).max(0.0);
+                make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, proj, segs, true)
+            } else if is_radial_cyl_shell {
                 make_saddle_cut_nozzle_pipe(r_in, r_out, shell_r_in, proj, segs, true)
             } else {
                 make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj, segs, true)
             };
-            // 仅当公称压力 > 0 时生成独立管法兰盘 + 螺栓圈（高惠 PV 风格：法兰独立分色并沿接管轴进一步外炸）
-            let flg_ro = r_out + (r_out * 0.42).clamp(38.0, 120.0);
-            let flg_thk = (r_out * 0.22).clamp(22.0, 46.0);
+            // 若配对 90° 弯头（GB/T 12459-2017），在接管末端沿母壳轴向附加 90° 转向弯管段
+            if flange_spec.has_elbow {
+                let elbow_r = ((*dn_mm as f32) * 1.5).clamp(75.0, 450.0);
+                let elbow_seg = make_hollow_frustum(r_in, r_out, r_in, r_out, 0.0, elbow_r, 20, true);
+                let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
+                    * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+                pipe_local.append_transformed(&elbow_seg, elbow_xform);
+            }
+            // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
+            let std_flange = if has_flange {
+                let fstd = if flange_spec.standard.contains("20623B") {
+                    pv_standards::FlangeStandard::Hgt20623B_2009
+                } else if flange_spec.standard.contains("20623A") {
+                    pv_standards::FlangeStandard::Hgt20623A_2009
+                } else if flange_spec.is_class_series() {
+                    pv_standards::FlangeStandard::Hgt20615_2009
+                } else {
+                    pv_standards::FlangeStandard::Hgt20592_2009
+                };
+                let ftype = match flange_spec.flange_type.as_str() {
+                    "SO" => pv_standards::FlangeType::SlipOn,
+                    "PL" => pv_standards::FlangeType::PlateWeld,
+                    "BL" => pv_standards::FlangeType::Blind,
+                    "IF" => pv_standards::FlangeType::Integral,
+                    "SW" => pv_standards::FlangeType::SocketWeld,
+                    "LWN" => pv_standards::FlangeType::LongWeldNeck,
+                    _ => pv_standards::FlangeType::WeldNeck,
+                };
+                let p_val = if flange_spec.is_class_series() {
+                    f64::from(flange_spec.class_rating.unwrap_or(150))
+                } else {
+                    (*pn_mpa * 10.0).max(2.5)
+                };
+                pv_standards::StandardsCatalog::find_flange(fstd, ftype, p_val, *dn_mm)
+                    .or_else(|| pv_standards::StandardsCatalog::find_flange(fstd, pv_standards::FlangeType::WeldNeck, p_val, *dn_mm))
+            } else {
+                None
+            };
+            let flg_ro = std_flange
+                .map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0))
+                .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
+            let flg_thk = std_flange
+                .map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0))
+                .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
             let flange_local = if has_flange {
                 let mut flg = make_hollow_frustum(
                     r_in,
@@ -1175,22 +1222,28 @@ fn build_attachment(
                     segs.max(32),
                     true,
                 );
-                let n_bolts = if *dn_mm >= 1200.0 {
-                    36
-                } else if *dn_mm >= 800.0 {
-                    28
-                } else if *dn_mm >= 500.0 {
-                    20
-                } else if *dn_mm >= 300.0 {
-                    16
-                } else if *dn_mm >= 150.0 {
-                    12
-                } else {
-                    8
-                };
-                let bolt_r = (flg_ro - r_out) * 0.14;
-                let bolt_mesh = make_solid_cylinder(bolt_r.clamp(5.0, 14.0), flg_thk * 1.45, 6);
-                let bcd = (r_out + flg_ro) * 0.52;
+                let n_bolts = std_flange.map(|r| r.bolt_count).filter(|&n| n >= 4).unwrap_or({
+                    if *dn_mm >= 1200.0 {
+                        36
+                    } else if *dn_mm >= 800.0 {
+                        28
+                    } else if *dn_mm >= 500.0 {
+                        20
+                    } else if *dn_mm >= 300.0 {
+                        16
+                    } else if *dn_mm >= 150.0 {
+                        12
+                    } else {
+                        8
+                    }
+                });
+                let bolt_r = std_flange
+                    .map(|r| (r.bolt_hole_dia as f32 * 0.42).clamp(5.0, 22.0))
+                    .unwrap_or_else(|| ((flg_ro - r_out) * 0.14).clamp(5.0, 14.0));
+                let bolt_mesh = make_solid_cylinder(bolt_r, flg_thk * 1.45, 6);
+                let bcd = std_flange
+                    .map(|r| (r.bolt_circle as f32 * 0.5).clamp(r_out + bolt_r, flg_ro - bolt_r))
+                    .unwrap_or_else(|| (r_out + flg_ro) * 0.52);
                 for i in 0..n_bolts {
                     // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布
                     let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
@@ -1200,6 +1253,11 @@ fn build_attachment(
                         proj - flg_thk * 1.2,
                     ));
                     flg.append_transformed(&bolt_mesh, bxform);
+                }
+                // 若配对盲板法兰盖 (BL)，在法兰密封面外侧留 3mm 垫片隙生成实心盲板盖
+                if flange_spec.has_blind_flange {
+                    let blind_mesh = make_solid_cylinder(flg_ro, flg_thk, segs.max(32));
+                    flg.append_transformed(&blind_mesh, Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 3.0)));
                 }
                 Some(flg)
             } else {
@@ -1247,13 +1305,14 @@ fn build_attachment(
             } else {
                 let ang = (*angle_deg as f32).to_radians();
                 let (ca, sa) = (ang.cos(), ang.sin());
+                let ecc = (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
                 // 显式右手正交基：局部 X = 母壳切向 (-sin, cos, 0)，局部 Y = 母壳轴向 (0, 0, 1)，局部 Z = 径向 (cos, sin, 0)
-                // 使母壳柱面在接管局部系中严格满足 x^2 + z^2 = R^2
+                // 偏心距 E 沿切向局部 X 偏移
                 Mat4::from_cols(
                     glam::Vec4::new(-sa, ca, 0.0, 0.0),
                     glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
                     glam::Vec4::new(ca, sa, 0.0, 0.0),
-                    glam::Vec4::new(0.0, 0.0, *axial_offset_mm as f32, 1.0),
+                    glam::Vec4::new(-sa * ecc, ca * ecc, *axial_offset_mm as f32, 1.0),
                 )
             };
 

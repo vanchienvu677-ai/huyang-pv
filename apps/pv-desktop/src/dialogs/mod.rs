@@ -29,7 +29,7 @@ use pv_standards::{
     find_manhole_handhole, find_reinforcing_pad,
 };
 use pv_ui_kit::{diagrams, theme};
-use pv_viewport::BackgroundConfig;
+use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 
 
 mod command_palette;
@@ -325,6 +325,12 @@ pub enum ActiveDialog {
         flange_type: FlangeType,
         class_rating: u32,
         facing: String,
+        flange_material: String,
+        repad_material: String,
+        internal_projection_mm: f64,
+        eccentricity_mm: f64,
+        has_blind_flange: bool,
+        has_elbow: bool,
     },
     /// 卧式鞍座对话框（支持新建挂载与二次编辑）
     Saddle {
@@ -359,8 +365,11 @@ pub enum ActiveDialog {
         /// 上次回写的结果摘要（供用户确认）
         last_outcome: String,
     },
-    /// 1:1 复刻高惠手册第 7 页 `Dlg_Config` 视口背景设置弹窗
-    ViewportConfig(BackgroundConfig),
+    /// 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config` 视口背景、字高、显示精度与配色方案弹窗
+    ViewportConfig {
+        scheme: ViewportColorScheme,
+        scheme_path: String,
+    },
     /// 1:1 复刻高惠手册第 8 页：X/Y/Z 独立三向正反向剖视图控制弹窗
     TriClip,
     /// 1:1 复刻高惠手册第 25 页：换热器 2D 交互式布管画布弹窗
@@ -470,6 +479,7 @@ pub(super) struct DialogFrameState {
     pub submit_cmd: Option<EngineCommand>,
     pub extra_cmds: Vec<EngineCommand>,
     pub apply_bg: Option<BackgroundConfig>,
+    pub apply_scheme: Option<ViewportColorScheme>,
 }
 
 /// 渲染当前打开的三段式参数对话框
@@ -502,6 +512,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
         submit_cmd: None,
         extra_cmds: Vec::new(),
         apply_bg: None,
+        apply_scheme: None,
     };
 
     if !main_parts::try_show_main_part_dialog(&mut dlg, app, ctx, &mut state)
@@ -510,7 +521,11 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
     }
 
-    if let Some(bg) = state.apply_bg
+    if let Some(scheme) = state.apply_scheme
+        && let Some(tab) = app.engine.current_mut()
+    {
+        tab.viewport.apply_color_scheme(&scheme);
+    } else if let Some(bg) = state.apply_bg
         && let Some(tab) = app.engine.current_mut()
     {
         tab.viewport.background = bg;
@@ -754,11 +769,18 @@ pub(super) fn flange_type_from_code(code: &str) -> FlangeType {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn flange_spec_from_dialog(
     std: FlangeStandard,
     ft: FlangeType,
     class_rating: u32,
     facing: &str,
+    flange_material: &str,
+    repad_material: &str,
+    internal_projection_mm: f64,
+    eccentricity_mm: f64,
+    has_blind_flange: bool,
+    has_elbow: bool,
 ) -> NozzleFlangeSpec {
     let is_class = !matches!(std, FlangeStandard::Hgt20592_2009);
     NozzleFlangeSpec {
@@ -770,5 +792,11 @@ pub(super) fn flange_spec_from_dialog(
             facing.trim().to_string()
         },
         class_rating: is_class.then_some(class_rating),
+        flange_material: flange_material.trim().to_string(),
+        repad_material: repad_material.trim().to_string(),
+        internal_projection_mm: internal_projection_mm.max(0.0),
+        eccentricity_mm,
+        has_blind_flange,
+        has_elbow,
     }
 }

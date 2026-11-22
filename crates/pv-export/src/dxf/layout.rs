@@ -903,7 +903,19 @@ fn draw_nozzle_table(
                         } else {
                             ("常压".to_string(), "无焊法兰".to_string(), "-".to_string())
                         };
-                        let purpose = if *is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
+                        let mut purpose = if *is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
+                        if flange_spec.has_blind_flange {
+                            purpose.push_str("+BL");
+                        }
+                        if flange_spec.has_elbow {
+                            purpose.push_str("+弯头");
+                        }
+                        if flange_spec.internal_projection_mm > 1.0 {
+                            purpose.push_str(&format!("(内伸{:.0})", flange_spec.internal_projection_mm));
+                        }
+                        if flange_spec.eccentricity_mm.abs() > 1.0 {
+                            purpose.push_str(&format!("(偏心{:.0})", flange_spec.eccentricity_mm));
+                        }
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
@@ -1101,6 +1113,35 @@ fn draw_nozzle_table(
         }
     }
 
+    let mut adopted_flange_stds: Vec<&str> = Vec::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    pn_mpa,
+                    is_manhole,
+                    flange_spec,
+                    ..
+                } = &att.kind
+                    && !*is_manhole
+                    && (*pn_mpa > 0.0 || flange_spec.is_class_series())
+                {
+                    let s = flange_spec.standard.trim();
+                    if !s.is_empty() && !adopted_flange_stds.contains(&s) {
+                        adopted_flange_stds.push(s);
+                    }
+                }
+            }
+        }
+    }
+    let footer_note = if adopted_flange_stds.is_empty() {
+        "注: 管法兰默认按 HG/T 20592-2009 执行，外伸高度自壳体中心线算起。".to_string()
+    } else {
+        format!(
+            "注: 管法兰按 {} 执行，外伸高度自壳体中心线算起。",
+            adopted_flange_stds.join("、")
+        )
+    };
     sheet.add_text(
         "PV_TEXT",
         x + 2.5 * scale,
@@ -1108,7 +1149,7 @@ fn draw_nozzle_table(
         text_h * 0.58,
         0.0,
         TextAlign::Left,
-        "注: 管法兰默认按 HG/T20592-2009 执行，外伸高度自壳体中心线算起。",
+        &footer_note,
     );
 
     bot_y

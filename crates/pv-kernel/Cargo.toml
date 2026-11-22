@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 pv-geom = { workspace = true }
+pv-standards = { workspace = true }
 pv-model = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
