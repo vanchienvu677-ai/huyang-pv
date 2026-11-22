@@ -3,11 +3,11 @@
 
 use crate::HuyangPvApp;
 use crate::dialog_helpers::{
-    DialogAction, approx_allowable_stress_mpa, dialog_footer_ui, material_picker_ui,
-    next_incremented_tag, primary_shell_material, render_parent_el_banner, resolve_parent_context,
-    show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog, show_platform_dialog,
-    show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog, show_tubesheet_dialog,
-    suggest_next_nozzle_tag,
+    DialogAction, active_material_preset, dialog_footer_ui, exact_gb150_material,
+    material_picker_ui, next_incremented_tag, primary_shell_material, render_parent_el_banner,
+    resolve_parent_context, show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog,
+    show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
+    show_tubesheet_dialog, suggest_next_nozzle_tag,
 };
 use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
@@ -331,6 +331,7 @@ pub enum ActiveDialog {
     BatchNozzles {
         rows: Vec<BatchNozzleSpec>,
         csv_paste: String,
+        csv_file_path: String,
     },
     /// 1:1 复刻高惠手册第 7 页 `Dlg_Config` 视口背景设置弹窗
     ViewportConfig(BackgroundConfig),
@@ -1015,7 +1016,77 @@ impl ActiveDialog {
                     material: "20#".to_string(),
                 },
             ],
-            csv_paste: "V1,80,950,6,300,0,0,1.6\nD1,100,950,8,1700,180,0,1.6".to_string(),
+            csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料\nV1,80,950,6,300,0,0,1.6,20#\nD1,100,950,8,1700,180,0,1.6,20#".to_string(),
+            csv_file_path: "output/nozzles.csv".to_string(),
+        }
+    }
+
+    /// 按文档「设备主材预设」自动初始化新建弹窗默认材料（借鉴 VCAD `mainmt`，编辑已有构件时不覆盖）
+    pub fn apply_material_preset(&mut self, preset: &pv_model::MaterialPreset) {
+        match self {
+            Self::EllipticalHead { edit_id: None, material, .. }
+            | Self::Cylinder { edit_id: None, material, .. }
+            | Self::Cone { edit_id: None, material, .. }
+            | Self::SphericalDishedHead { edit_id: None, material, .. }
+            | Self::Skirt { edit_id: None, material, .. }
+            | Self::FlatCover { edit_id: None, material, .. }
+            | Self::StiffeningRing { edit_id: None, material, .. }
+            | Self::LiftingLug { edit_id: None, material, .. }
+            | Self::Handhole { edit_id: None, material, .. }
+            | Self::ExternalJacketOrCoil { edit_id: None, material, .. } => {
+                if !preset.shell_plate.trim().is_empty() {
+                    *material = preset.shell_plate.clone();
+                }
+            }
+            Self::Nozzle { edit_id: None, material, .. }
+            | Self::DrainAndVentSet { edit_id: None, material, .. } => {
+                if !preset.nozzle_pipe.trim().is_empty() {
+                    *material = preset.nozzle_pipe.clone();
+                }
+            }
+            Self::EquipmentFlange { edit_id: None, material, .. }
+            | Self::Tubesheet { edit_id: None, material, .. } => {
+                if !preset.flange_forging.trim().is_empty() {
+                    *material = preset.flange_forging.clone();
+                }
+            }
+            Self::Gasket { edit_id: None, material, .. } => {
+                if !preset.gasket.trim().is_empty() {
+                    *material = preset.gasket.clone();
+                }
+            }
+            Self::Saddle { edit_id: None, material, .. }
+            | Self::SupportLug { edit_id: None, material, .. }
+            | Self::SupportLeg { edit_id: None, material, .. }
+            | Self::BracketSupport { edit_id: None, material, .. }
+            | Self::Platform { edit_id: None, material, .. }
+            | Self::Ladder { edit_id: None, material, .. }
+            | Self::InsulationSupportRing { edit_id: None, material, .. } => {
+                if !preset.support_steel.trim().is_empty() {
+                    *material = preset.support_steel.clone();
+                }
+            }
+            Self::ExpansionJoint { edit_id: None, material, .. }
+            | Self::SightGlass { edit_id: None, material, .. }
+            | Self::TowerInternal { edit_id: None, material, .. }
+            | Self::NameplateAndGround { edit_id: None, material, .. }
+            | Self::LevelGauge { edit_id: None, material, .. }
+            | Self::InternalBaffleOrPipe { edit_id: None, material, .. }
+            | Self::SafetyReliefDevice { edit_id: None, material, .. }
+            | Self::AgitatorAssembly { edit_id: None, material, .. }
+            | Self::BreatherAndArrestor { edit_id: None, material, .. } => {
+                if !preset.internal_part.trim().is_empty() {
+                    *material = preset.internal_part.clone();
+                }
+            }
+            Self::BatchNozzles { rows, .. } => {
+                if !preset.nozzle_pipe.trim().is_empty() {
+                    for r in rows.iter_mut() {
+                        r.material = preset.nozzle_pipe.clone();
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1658,14 +1729,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         *straight_flange_mm,
                         *thickness_mm,
                     );
-                    let allow_s = approx_allowable_stress_mpa(material, design_t);
+                    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+                    let allow_s = mat_q.sigma_t_mpa;
                     let head_calc = StrengthEstimator::estimate_elliptical_head_thickness(
                         design_p,
                         *di_mm,
                         allow_s,
                         weld_phi,
                         corr_a,
-                        0.3,
+                        mat_q.mill_tolerance_mm,
                     );
                     let head_ok = min_formed >= head_calc.design_thickness_mm;
 
@@ -1756,11 +1828,13 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 };
                                 ui.label(
                                     RichText::new(format!(
-                                        "内压校核 (P={design_p:.2}MPa, [σ]ᵗ={allow_s:.0}): 设计δd={:.1}mm → 推荐δn={:.0}mm [{tag}]",
+                                        "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa → 设计δd={:.1} / 推荐δn={:.0}mm [{tag}]",
+                                        mat_q.grade,
+                                        mat_q.thickness_range_label,
                                         head_calc.design_thickness_mm,
                                         head_calc.recommended_nominal_mm,
                                     ))
-                                    .size(10.8)
+                                    .size(10.6)
                                     .color(col),
                                 );
                                 if !head_ok && ui.small_button("套用推荐厚").clicked() {
@@ -1828,14 +1902,15 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
                     let weight = vol * 7850.0;
                     let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
-                    let allow_s = approx_allowable_stress_mpa(material, design_t);
+                    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+                    let allow_s = mat_q.sigma_t_mpa;
                     let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
                         design_p,
                         *di_mm,
                         allow_s,
                         weld_phi,
                         corr_a,
-                        0.3,
+                        mat_q.mill_tolerance_mm,
                     );
                     let cyl_ok = *thickness_mm >= cyl_calc.design_thickness_mm;
 
@@ -1886,12 +1961,14 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 };
                                 ui.label(
                                     RichText::new(format!(
-                                        "GB/T 150.3 内压初算 (P={design_p:.2}MPa, [σ]ᵗ={allow_s:.0}, φ={weld_phi:.2}): 计算δ={:.2} / 设计δd={:.2} → 推荐δn={:.0}mm [{tag}]",
+                                        "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa, φ={weld_phi:.2} → 计算δ={:.2} / 设计δd={:.2} / 推荐δn={:.0}mm [{tag}]",
+                                        mat_q.grade,
+                                        mat_q.thickness_range_label,
                                         cyl_calc.calculated_thickness_mm,
                                         cyl_calc.design_thickness_mm,
                                         cyl_calc.recommended_nominal_mm,
                                     ))
-                                    .size(10.8)
+                                    .size(10.6)
                                     .color(col),
                                 );
                                 if !cyl_ok && ui.small_button("套用推荐 δn").clicked() {
@@ -4561,14 +4638,20 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                     });
                 });
         }
-        ActiveDialog::BatchNozzles { rows, csv_paste } => {
-            egui::Window::new("批量管口表编辑与 CSV 一键导入（对齐高惠 4.6 节）")
+        ActiveDialog::BatchNozzles {
+            rows,
+            csv_paste,
+            csv_file_path,
+        } => {
+            let preset = active_material_preset(app);
+            let default_proj = (app.suggested_diameter_mm() * 0.5 + 320.0).max(650.0);
+            egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入（借鉴 VCAD batgbfl）")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([690.0, 420.0])
+                .default_size([760.0, 475.0])
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new("表格行编辑（点击确定后一次性挂载至当前选中的主构件）：")
+                        RichText::new("表格行编辑（支持直接修改材料，点击确定一次性挂载至当前主构件）：")
                             .size(11.5)
                             .strong(),
                     );
@@ -4583,17 +4666,19 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             ui.label("方位°");
                             ui.label("补强");
                             ui.label("PN");
+                            ui.label("材料");
                             ui.label("删");
                             ui.end_row();
                             for (i, r) in rows.iter_mut().enumerate() {
-                                ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(72.0));
-                                ui.add(egui::DragValue::new(&mut r.dn_mm).range(25.0..=1200.0).speed(5.0));
+                                ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(68.0));
+                                ui.add(egui::DragValue::new(&mut r.dn_mm).range(15.0..=1600.0).speed(5.0));
                                 ui.add(egui::DragValue::new(&mut r.projection_mm).range(200.0..=5000.0).speed(10.0));
                                 ui.add(egui::DragValue::new(&mut r.wall_thickness_mm).range(3.0..=50.0).speed(0.5));
-                                ui.add(egui::DragValue::new(&mut r.axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut r.axial_offset_mm).range(0.0..=25000.0).speed(20.0));
                                 ui.add(egui::DragValue::new(&mut r.angle_deg).range(0.0..=360.0).speed(5.0));
                                 ui.checkbox(&mut r.has_repad, "");
-                                ui.add(egui::DragValue::new(&mut r.pn_mpa).range(0.25..=16.0).speed(0.2));
+                                ui.add(egui::DragValue::new(&mut r.pn_mpa).range(0.0..=25.0).speed(0.2));
+                                ui.add(egui::TextEdit::singleline(&mut r.material).desired_width(64.0));
                                 if ui.small_button("×").clicked() {
                                     remove_idx = Some(i);
                                 }
@@ -4610,57 +4695,64 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                             rows.push(BatchNozzleSpec {
                                 name: format!("N{next_n}"),
                                 dn_mm: 100.0,
-                                projection_mm: 950.0,
+                                projection_mm: default_proj,
                                 wall_thickness_mm: 8.0,
                                 axial_offset_mm: 400.0 * next_n as f64,
                                 angle_deg: 0.0,
                                 has_repad: false,
                                 pn_mpa: 1.6,
                                 is_manhole: false,
-                                material: "Q345R".to_string(),
+                                material: preset.nozzle_pipe.clone(),
                             });
                         }
                         if ui.small_button("清空表格").clicked() {
                             rows.clear();
                         }
+                        if ui.small_button("导出管口表模板 CSV").clicked() {
+                            let tpl = format!(
+                                "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料\nN1,150,{default_proj:.0},8,500,0,1,1.6,{}\nN2,150,{default_proj:.0},8,1400,180,1,1.6,{}\nM1,450,{default_proj:.0},12,950,90,1,1.6,{}\n",
+                                preset.nozzle_pipe, preset.nozzle_pipe, preset.shell_plate
+                            );
+                            let p = std::path::Path::new(csv_file_path.as_str());
+                            if let Some(par) = p.parent() && !par.as_os_str().is_empty() {
+                                let _ = std::fs::create_dir_all(par);
+                            }
+                            match std::fs::write(p, tpl.as_bytes()) {
+                                Ok(()) => app.engine.status_message = format!("已导出管口表模板至 {csv_file_path}"),
+                                Err(e) => app.engine.status_message = format!("导出模板失败：{e}"),
+                            }
+                        }
                     });
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("本地 CSV/TSV 文件:");
+                        ui.add(egui::TextEdit::singleline(csv_file_path).desired_width(300.0));
+                        if ui.button("读取文件并追加").clicked() {
+                            match std::fs::read_to_string(csv_file_path.trim()) {
+                                Ok(content) => {
+                                    let parsed = pv_engine::parse_nozzle_csv_text(&content, &preset.nozzle_pipe, default_proj);
+                                    let cnt = parsed.len();
+                                    rows.extend(parsed);
+                                    app.engine.status_message = format!("已从 {csv_file_path} 解析并追加 {cnt} 个管口");
+                                }
+                                Err(e) => {
+                                    app.engine.status_message = format!("读取 {csv_file_path} 失败：{e}");
+                                }
+                            }
+                        }
+                    });
                     ui.label(
-                        RichText::new("从 Excel/CSV 粘贴导入（每行：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN）：")
+                        RichText::new("直接从 Excel/CSV 粘贴导入（自动跳过表头，列：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料）：")
                             .size(11.0)
                             .color(theme::TEXT_SECONDARY),
                     );
                     ui.add(egui::TextEdit::multiline(csv_paste).desired_rows(3).desired_width(ui.available_width()));
                     ui.horizontal(|ui| {
-                        if ui.button("解析 CSV 并追加至上表").clicked() {
-                            for line in csv_paste.lines() {
-                                let parts: Vec<&str> = line
-                                    .split([',', '\t', ';'])
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty())
-                                    .collect();
-                                if parts.len() >= 6 {
-                                    let dn = parts[1].parse::<f64>().unwrap_or(100.0);
-                                    let proj = parts[2].parse::<f64>().unwrap_or(950.0);
-                                    let wt = parts[3].parse::<f64>().unwrap_or(8.0);
-                                    let ax = parts[4].parse::<f64>().unwrap_or(500.0);
-                                    let ang = parts[5].parse::<f64>().unwrap_or(0.0);
-                                    let repad = parts.get(6).is_some_and(|v| *v == "1" || *v == "是" || v.eq_ignore_ascii_case("true"));
-                                    let pn = parts.get(7).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.6);
-                                    rows.push(BatchNozzleSpec {
-                                        name: parts[0].to_string(),
-                                        dn_mm: dn,
-                                        projection_mm: proj,
-                                        wall_thickness_mm: wt,
-                                        axial_offset_mm: ax,
-                                        angle_deg: ang,
-                                        has_repad: repad,
-                                        pn_mpa: pn,
-                                        is_manhole: dn >= 450.0,
-                                        material: "Q345R".to_string(),
-                                    });
-                                }
-                            }
+                        if ui.button("解析粘贴内容并追加至上表").clicked() {
+                            let parsed = pv_engine::parse_nozzle_csv_text(csv_paste, &preset.nozzle_pipe, default_proj);
+                            let cnt = parsed.len();
+                            rows.extend(parsed);
+                            app.engine.status_message = format!("已从粘贴文本解析并追加 {cnt} 个管口");
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("取消").clicked() {
@@ -4670,18 +4762,7 @@ pub fn show_active_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                                 .add(egui::Button::new(RichText::new(format!("批量挂载 ({}个)", rows.len())).color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                 .clicked()
                             {
-                                let parent_id = app.engine.current().and_then(|t| {
-                                    t.selected_node
-                                        .filter(|id| t.doc.find_main(*id).is_some())
-                                        .or_else(|| {
-                                            t.doc
-                                                .assemblies
-                                                .first()
-                                                .and_then(|a| a.main_chain.iter().find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. })))
-                                                .or_else(|| t.doc.assemblies.first().and_then(|a| a.main_chain.first()))
-                                                .map(|m| m.id)
-                                        })
-                                });
+                                let parent_id = resolve_target_main_id(app);
                                 if let Some(pid) = parent_id {
                                     submit_cmd = Some(EngineCommand::BatchAttachNozzles {
                                         parent_main_id: pid,

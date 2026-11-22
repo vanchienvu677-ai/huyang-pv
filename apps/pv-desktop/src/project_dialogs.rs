@@ -165,6 +165,10 @@ pub enum ProjectDialog {
         dark_cad_bg: bool,
         layer_mask: [bool; 8],
     },
+    /// 设备主材预设弹窗（借鉴 VCAD `mainmt`，新建元件自动向下继承）
+    MaterialPresetEditor(pv_model::MaterialPreset),
+    /// 工程规范速查工具箱（GB/T 150.2 厚度分组许用应力/弹模、SCH壁厚、法兰MAWP、油漆保温与液位容积）
+    CodeHandbook(crate::handbook_dialog::CodeHandbookState),
 }
 
 /// 高惠风格 BOM 三视图切换页签
@@ -1711,6 +1715,14 @@ pub fn show_project_dialog(app: &mut HuyangPvApp, ctx: &Context) {
                         }
                     }
                 });
+        }
+        ProjectDialog::MaterialPresetEditor(preset) => {
+            if crate::handbook_dialog::show_material_preset_window(ctx, &mut keep_open, preset, &mut cmds) {
+                close_clicked = true;
+            }
+        }
+        ProjectDialog::CodeHandbook(state) => {
+            crate::handbook_dialog::show_code_handbook_window(app, ctx, &mut keep_open, state);
         }
     }
 

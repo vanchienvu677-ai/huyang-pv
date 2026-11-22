@@ -4,6 +4,7 @@
 
 mod dialog_helpers;
 mod dialogs;
+mod handbook_dialog;
 mod inspector_panel;
 mod project_dialogs;
 mod ribbon;
@@ -105,6 +106,29 @@ impl HuyangPvApp {
                 self.engine.status_message = "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
             }
         }
+    }
+
+    /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设（借鉴 VCAD `mainmt`）
+    pub fn open_new_dialog(&mut self, mut dlg: ActiveDialog) {
+        if let Some(tab) = self.engine.current() {
+            dlg.apply_material_preset(&tab.doc.meta.material_preset);
+        }
+        self.active_dialog = Some(dlg);
+    }
+
+    /// 打开设备主材预设弹窗（借鉴 VCAD `mainmt`）
+    pub fn open_material_preset_dialog(&mut self) {
+        if let Some(tab) = self.engine.current() {
+            self.project_dialog = Some(ProjectDialog::MaterialPresetEditor(
+                tab.doc.meta.material_preset.clone(),
+            ));
+        }
+    }
+
+    /// 打开工程规范速查工具箱（GB/T 150.2 / SCH壁厚 / 法兰MAWP / 保温油漆与液位容积）
+    pub fn open_code_handbook_dialog(&mut self) {
+        let state = handbook_dialog::CodeHandbookState::from_app(self);
+        self.project_dialog = Some(ProjectDialog::CodeHandbook(state));
     }
 
     /// 打开可编辑技术特性表 & GB/T 150 材料库弹窗
@@ -372,22 +396,23 @@ impl HuyangPvApp {
         match id {
             "file.new" => self.engine.dispatch(EngineCommand::NewEmptyDocument),
             "model.add_cylinder" => {
-                self.active_dialog = Some(ActiveDialog::new_cylinder(di));
+                self.open_new_dialog(ActiveDialog::new_cylinder(di));
             }
             "model.add_elliptical_head" => {
-                self.active_dialog = Some(ActiveDialog::new_elliptical_head(di));
+                self.open_new_dialog(ActiveDialog::new_elliptical_head(di));
             }
             "model.add_cone" => {
-                self.active_dialog = Some(ActiveDialog::new_cone(di));
+                self.open_new_dialog(ActiveDialog::new_cone(di));
             }
             "model.add_flange" => {
-                self.active_dialog = Some(ActiveDialog::new_flange(di));
+                self.open_new_dialog(ActiveDialog::new_flange(di));
             }
             "attach.add_nozzle" => {
-                self.active_dialog = Some(ActiveDialog::new_nozzle_smart(self, false));
+                let dlg = ActiveDialog::new_nozzle_smart(self, false);
+                self.open_new_dialog(dlg);
             }
             "attach.add_saddle" => {
-                self.active_dialog = Some(ActiveDialog::new_saddle(di));
+                self.open_new_dialog(ActiveDialog::new_saddle(di));
             }
             "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
             "lining.configure" => {
@@ -571,6 +596,8 @@ impl HuyangPvApp {
                 });
             }
             "project.edit_meta" => self.open_tech_spec_dialog(),
+            "project.material_preset" => self.open_material_preset_dialog(),
+            "calc.code_handbook" => self.open_code_handbook_dialog(),
             "quote.open_dialog" => self.open_quote14_dialog(),
             "bom.open_dialog" => self.open_bom_dialog(),
             "capp.open_dialog" => self.open_capp_dialog(),

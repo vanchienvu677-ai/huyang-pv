@@ -6,9 +6,12 @@
 #![allow(clippy::collapsible_if)]
 
 pub use pv_calc::{
-    ComponentStrengthCheck, IssueSeverity, MediumHazardGroup, MediumPhase,
-    NozzleReinforcementCheck, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
-    TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult,
+    ComponentStrengthCheck, FlangeMatGroup, InsulationPaintEstimate, IssueSeverity,
+    MaterialPropertyQueryResult, MediumHazardGroup, MediumPhase, NozzleReinforcementCheck,
+    PIPE_SCHEDULE_TABLE, PipeScheduleRecord, StrengthCalcReport, StrengthEstimator,
+    StrengthReportEngine, TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult,
+    estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
+    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,
@@ -38,8 +41,8 @@ use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
-    MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, ProjectMeta, PvDocument,
-    ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode, presets,
+    MaterialPreset, MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual,
+    ProjectMeta, PvDocument, ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode, presets,
 };
 use pv_viewport::{DisplayMode, StandardView, ViewportState};
 use schemars::JsonSchema;
@@ -220,6 +223,85 @@ pub struct BatchNozzleSpec {
     pub is_manhole: bool,
     /// 材料牌号
     pub material: String,
+}
+
+/// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~9 列）
+///
+/// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料]]]`
+#[must_use]
+pub fn parse_nozzle_csv_text(
+    text: &str,
+    default_material: &str,
+    default_proj_mm: f64,
+) -> Vec<BatchNozzleSpec> {
+    let mut out = Vec::new();
+    let fallback_mat = if default_material.trim().is_empty() {
+        "20#"
+    } else {
+        default_material.trim()
+    };
+    for raw_line in text.trim_start_matches('\u{feff}').lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line
+            .split([',', '\t', ';'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        // 自动跳过表头行（第 2 列无法解析为数字，如 "DN" / "公称直径"）
+        let dn_clean = parts[1].trim_start_matches("DN").trim_start_matches("dn");
+        let Ok(dn) = dn_clean.parse::<f64>() else {
+            continue;
+        };
+        let proj = parts
+            .get(2)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(default_proj_mm);
+        let wt = parts
+            .get(3)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or_else(|| if dn >= 450.0 { 12.0 } else if dn >= 200.0 { 10.0 } else { 6.0 });
+        let ax = parts
+            .get(4)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(500.0);
+        let ang = parts
+            .get(5)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let repad = parts.get(6).is_some_and(|v| {
+            *v == "1" || *v == "是" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("y")
+        });
+        let pn = parts
+            .get(7)
+            .and_then(|v| v.trim_start_matches("PN").trim_start_matches("pn").parse::<f64>().ok())
+            .unwrap_or(1.6);
+        let mat = parts
+            .get(8)
+            .filter(|s| !s.is_empty())
+            .map(|s| (*s).to_string())
+            .unwrap_or_else(|| fallback_mat.to_string());
+        let tag = parts[0].to_string();
+        let is_mh = dn >= 450.0 || tag.starts_with('M') || tag.starts_with('m') || tag.contains("人孔");
+        out.push(BatchNozzleSpec {
+            name: tag,
+            dn_mm: dn,
+            projection_mm: proj,
+            wall_thickness_mm: wt,
+            axial_offset_mm: ax,
+            angle_deg: ang,
+            has_repad: repad || is_mh,
+            pn_mpa: pn,
+            is_manhole: is_mh,
+            material: mat,
+        });
+    }
+    out
 }
 
 /// 统一引擎动作（序列化兼容，为 CLI/MCP/Server 预留直通通道）
@@ -561,6 +643,11 @@ pub enum EngineCommand {
     UpdateProjectMeta {
         /// 更新后的工程参数
         meta: ProjectMeta,
+    },
+    /// 更新整机设备主材预设（借鉴 VCAD `mainmt`，供后续新建元件自动继承）
+    UpdateMaterialPreset {
+        /// 新的设备主材预设
+        preset: MaterialPreset,
     },
     /// 将材料库选定牌号与密度应用至单个主构件或附属件
     ApplyMaterialToNode {
@@ -1346,6 +1433,20 @@ impl PvEngine {
                 category: "项目/规范",
                 shortcut: "",
                 description: "在线修改温压/腐蚀裕量/介质并从 GB/T 150 材料库一键换材",
+            },
+            RegisteredCommand {
+                id: "project.material_preset",
+                title: "主材预设：配置壳体/接管/锻件/垫片/支座默认材质 (VCAD mainmt)",
+                category: "项目/规范",
+                shortcut: "",
+                description: "预先设定设备主材体系，后续新建元件弹窗自动向下继承",
+            },
+            RegisteredCommand {
+                id: "calc.code_handbook",
+                title: "规范速查：GB/T 150.2 许用应力/弹模、SCH壁厚、法兰MAWP与保温油漆",
+                category: "项目/规范",
+                shortcut: "",
+                description: "一键查询按厚度分组的 GB/T 150.2 材料特性、管子壁厚、管法兰 MAWP 与保温油漆工程量",
             },
             RegisteredCommand {
                 id: "quote.open_dialog",
@@ -2647,6 +2748,18 @@ impl PvEngine {
                     tab.doc.dirty = true;
                     tab.rebuild_scene();
                     self.status_message = format!("已更新「{tag}」技术特性表并同步重算三态重量与划类");
+                }
+            }
+            EngineCommand::UpdateMaterialPreset { preset } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let summary = format!(
+                        "壳体 {} / 接管 {} / 锻件 {} / 支座 {}",
+                        preset.shell_plate, preset.nozzle_pipe, preset.flange_forging, preset.support_steel
+                    );
+                    tab.doc.meta.material_preset = preset;
+                    tab.doc.dirty = true;
+                    self.status_message = format!("已更新设备主材预设（{summary}），后续新建元件将自动继承");
                 }
             }
             EngineCommand::ApplyMaterialToNode {

@@ -21,192 +21,17 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
-/// GB/T 150.2-2024 常用压力容器钢材许用应力参考数据（MPa，20~350℃）
-#[derive(Debug, Clone, Copy)]
-struct MaterialStressCurve {
-    grade: &'static str,
-    standard_full: &'static str,
-    /// 常温 20℃ 许用应力 [σ]（MPa）
-    sigma_20: f64,
-    /// 100℃ 许用应力（MPa）
-    sigma_100: f64,
-    /// 200℃ 许用应力（MPa）
-    sigma_200: f64,
-    /// 300℃ 许用应力（MPa）
-    sigma_300: f64,
-    /// 350℃ 许用应力（MPa）
-    sigma_350: f64,
-    /// 常温弹性模量 E（MPa）
-    elastic_modulus_mpa: f64,
-    /// 钢板负偏差 C1（mm，按 GB/T 713-2023 / GB/T 24511-2017 取典型值）
-    mill_tolerance_mm: f64,
-}
 
-const MATERIAL_STRESS_TABLE: &[MaterialStressCurve] = &[
-    MaterialStressCurve {
-        grade: "Q345R",
-        standard_full: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        sigma_20: 189.0,
-        sigma_100: 189.0,
-        sigma_200: 183.0,
-        sigma_300: 161.0,
-        sigma_350: 147.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "Q245R",
-        standard_full: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        sigma_20: 148.0,
-        sigma_100: 148.0,
-        sigma_200: 140.0,
-        sigma_300: 120.0,
-        sigma_350: 111.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "16MnDR",
-        standard_full: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        sigma_20: 181.0,
-        sigma_100: 181.0,
-        sigma_200: 170.0,
-        sigma_300: 148.0,
-        sigma_350: 135.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "09MnNiDR",
-        standard_full: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        sigma_20: 163.0,
-        sigma_100: 163.0,
-        sigma_200: 152.0,
-        sigma_300: 136.0,
-        sigma_350: 125.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "Q370R",
-        standard_full: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        sigma_20: 196.0,
-        sigma_100: 196.0,
-        sigma_200: 190.0,
-        sigma_300: 173.0,
-        sigma_350: 159.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "S30408",
-        standard_full: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        sigma_20: 137.0,
-        sigma_100: 137.0,
-        sigma_200: 121.0,
-        sigma_300: 110.0,
-        sigma_350: 105.0,
-        elastic_modulus_mpa: 195_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "S31603",
-        standard_full: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        sigma_20: 120.0,
-        sigma_100: 120.0,
-        sigma_200: 105.0,
-        sigma_300: 96.0,
-        sigma_350: 92.0,
-        elastic_modulus_mpa: 195_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "S32168",
-        standard_full: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        sigma_20: 137.0,
-        sigma_100: 137.0,
-        sigma_200: 127.0,
-        sigma_300: 118.0,
-        sigma_350: 114.0,
-        elastic_modulus_mpa: 195_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-    MaterialStressCurve {
-        grade: "16MnII",
-        standard_full: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
-        sigma_20: 170.0,
-        sigma_100: 170.0,
-        sigma_200: 162.0,
-        sigma_300: 145.0,
-        sigma_350: 134.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.0,
-    },
-    MaterialStressCurve {
-        grade: "16MnIII",
-        standard_full: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
-        sigma_20: 170.0,
-        sigma_100: 170.0,
-        sigma_200: 162.0,
-        sigma_300: 145.0,
-        sigma_350: 134.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.0,
-    },
-    MaterialStressCurve {
-        grade: "20#",
-        standard_full: "GB/T 9948-2013 《石油裂化用无缝钢管》",
-        sigma_20: 130.0,
-        sigma_100: 130.0,
-        sigma_200: 122.0,
-        sigma_300: 109.0,
-        sigma_350: 100.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.5,
-    },
-    MaterialStressCurve {
-        grade: "Q235B",
-        standard_full: "GB/T 3274-2017 《碳素结构钢和低合金结构钢热轧钢板和钢带》",
-        sigma_20: 113.0,
-        sigma_100: 113.0,
-        sigma_200: 106.0,
-        sigma_300: 95.0,
-        sigma_350: 85.0,
-        elastic_modulus_mpa: 201_000.0,
-        mill_tolerance_mm: 0.3,
-    },
-];
 
-/// 按材料牌号与设计温度插值查询 GB/T 150.2-2024 许用应力（MPa）
-fn lookup_material_stress(material: &str, temp_c: f64) -> (f64, f64, f64, f64, &'static str) {
-    let up = material.trim().to_uppercase();
-    let curve = MATERIAL_STRESS_TABLE
-        .iter()
-        .find(|c| up.contains(&c.grade.to_uppercase()))
-        .copied()
-        .unwrap_or(MATERIAL_STRESS_TABLE[0]);
-
-    let lerp = |t: f64, t0: f64, t1: f64, v0: f64, v1: f64| -> f64 {
-        let ratio = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
-        v0 + (v1 - v0) * ratio
-    };
-
-    let sigma_t = if temp_c <= 100.0 {
-        curve.sigma_100
-    } else if temp_c <= 200.0 {
-        lerp(temp_c, 100.0, 200.0, curve.sigma_100, curve.sigma_200)
-    } else if temp_c <= 300.0 {
-        lerp(temp_c, 200.0, 300.0, curve.sigma_200, curve.sigma_300)
-    } else {
-        lerp(temp_c, 300.0, 350.0, curve.sigma_300, curve.sigma_350)
-    };
-
+/// 按材料牌号、名义厚度与设计温度查询 GB/T 150.2-2024 按厚度分组许用应力（MPa）
+fn lookup_material_stress(material: &str, thickness_mm: f64, temp_c: f64) -> (f64, f64, f64, f64, String) {
+    let q = crate::handbook::lookup_gb150_material(material, thickness_mm, temp_c);
     (
-        curve.sigma_20,
-        (sigma_t * 10.0).round() / 10.0,
-        curve.elastic_modulus_mpa,
-        curve.mill_tolerance_mm,
-        curve.standard_full,
+        q.sigma_20_mpa,
+        q.sigma_t_mpa,
+        q.elastic_modulus_mpa,
+        q.mill_tolerance_mm,
+        q.standard_full,
     )
 }
 
@@ -377,7 +202,19 @@ impl StrengthReportEngine {
                     elev_cursor_mm += advance_mm;
                 }
 
-                let (s20, st, e_mpa, c1, mat_std) = lookup_material_stress(&mc.material, temp_c);
+                let mc_nom_thk = match mc.kind {
+                    MainComponentKind::Cylinder { thickness_mm, .. }
+                    | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                    | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                    | MainComponentKind::Cone { thickness_mm, .. }
+                    | MainComponentKind::SphereShell { thickness_mm, .. }
+                    | MainComponentKind::Skirt { thickness_mm, .. }
+                    | MainComponentKind::FlatCover { thickness_mm, .. }
+                    | MainComponentKind::Tubesheet { thickness_mm, .. }
+                    | MainComponentKind::ExpansionJoint { thickness_mm, .. } => thickness_mm,
+                    _ => 12.0,
+                };
+                let (s20, st, e_mpa, c1, mat_std) = lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
                 match &mc.kind {
                     MainComponentKind::Cylinder {
                         inner_diameter_mm,
@@ -637,7 +474,7 @@ impl StrengthReportEngine {
                             ..
                         } = att.kind
                         {
-                            let (_, noz_st, _, noz_c1, _) = lookup_material_stress(&att.material, temp_c);
+                            let (_, noz_st, _, noz_c1, _) = lookup_material_stress(&att.material, wall_thickness_mm, temp_c);
                             let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
                             let d_op = dn_mm.max(15.0);
                             let noz_calc_t = (p * d_op) / (2.0 * noz_st - p).max(1.0);
@@ -1514,7 +1351,7 @@ fn evaluate_tower_wind_if_applicable(
         .unwrap_or((7, 0.10));
 
     let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
-    let (_, skirt_st, _, _, _) = lookup_material_stress(&skirt_mc.material, temp_c);
+    let (_, skirt_st, _, _, _) = lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
 
     let input = TowerWindSeismicInput {
         shell_id_mm,

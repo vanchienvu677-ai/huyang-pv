@@ -136,10 +136,22 @@ pub fn dialog_footer_ui(
     action
 }
 
-/// 获取当前设备主壳体（优先第一个筒体）的材料牌号，供新建/一键同步使用
+/// 获取当前文档的设备主材预设（借鉴 VCAD `mainmt`）
+#[must_use]
+pub fn active_material_preset(app: &HuyangPvApp) -> pv_model::MaterialPreset {
+    app.engine
+        .current()
+        .map(|t| t.doc.meta.material_preset.clone())
+        .unwrap_or_default()
+}
+
+/// 获取当前设备主壳体材料牌号（优先取设备主材预设，否则取第一个筒体材料）
 #[must_use]
 pub fn primary_shell_material(app: &HuyangPvApp) -> Option<String> {
     let tab = app.engine.current()?;
+    if !tab.doc.meta.material_preset.shell_plate.trim().is_empty() {
+        return Some(tab.doc.meta.material_preset.shell_plate.clone());
+    }
     tab.doc
         .assemblies
         .first()
@@ -152,37 +164,14 @@ pub fn primary_shell_material(app: &HuyangPvApp) -> Option<String> {
         .map(|m| m.material.clone())
 }
 
-/// 保守估算常见受压钢材在设计温度下的许用应力 `[σ]^t` (MPa)，用于弹窗实时内压壁厚参考
+/// 按 GB/T 150.2-2024 厚度分组与温度线性插值查询受压钢材许用应力、弹模与负偏差（与强度计算书共用单一真源）
 #[must_use]
-pub fn approx_allowable_stress_mpa(material: &str, temp_c: f64) -> f64 {
-    let m = material.trim().to_uppercase();
-    let base_20: f64 = if m.contains("Q370") {
-        196.0
-    } else if m.contains("Q345") || m.contains("16MN") {
-        189.0
-    } else if m.contains("Q245") || m.contains("20#") || m == "20" {
-        148.0
-    } else if m.contains("316") || m.contains("S316") {
-        137.0
-    } else if m.contains("304") || m.contains("S304") || m.contains("321") || m.contains("S321") {
-        137.0
-    } else if m.contains("Q235") {
-        113.0
-    } else {
-        150.0
-    };
-    let factor = if temp_c <= 100.0 {
-        1.0
-    } else if temp_c <= 200.0 {
-        0.92
-    } else if temp_c <= 300.0 {
-        0.82
-    } else if temp_c <= 400.0 {
-        0.72
-    } else {
-        0.60
-    };
-    (base_20 * factor * 10.0).round() / 10.0
+pub fn exact_gb150_material(
+    material: &str,
+    thickness_mm: f64,
+    temp_c: f64,
+) -> pv_engine::MaterialPropertyQueryResult {
+    pv_engine::lookup_gb150_material(material, thickness_mm, temp_c)
 }
 
 /// 目标依附主构件的上下文信息（用于附属件弹窗实时换算绝对标高 EL 与越界预警）

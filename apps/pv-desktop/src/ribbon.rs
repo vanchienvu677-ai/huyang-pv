@@ -154,6 +154,15 @@ pub fn show_top_chrome(app: &mut HuyangPvApp, ui: &mut Ui) {
                     });
 
                     ui.menu_button("设置", |ui| {
+                        if ui.button("设备主材预设 (VCAD mainmt)...").clicked() {
+                            app.open_material_preset_dialog();
+                            ui.close();
+                        }
+                        if ui.button("工程规范速查工具箱 (GB150/SCH/MAWP)...").clicked() {
+                            app.open_code_handbook_dialog();
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button("视口背景色设置 (Dlg_Config)").clicked() {
                             app.trigger_registered_command("view.config_bg");
                             ui.close();
@@ -507,6 +516,12 @@ fn render_tab_start(app: &mut HuyangPvApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::TechTable, "技术特性表", false, None).clicked() {
             app.open_tech_spec_dialog();
         }
+        if ribbon_large_btn(ui, CadIcon::Settings, "主材预设", false, None).clicked() {
+            app.open_material_preset_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "规范速查", false, None).clicked() {
+            app.open_code_handbook_dialog();
+        }
         if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
         }
@@ -536,35 +551,35 @@ fn render_tab_main_parts(app: &mut HuyangPvApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "承压壳体主构件", |ui| {
         if ribbon_large_btn(ui, CadIcon::Cylinder, "筒体", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_cylinder(di));
+            app.open_new_dialog(ActiveDialog::new_cylinder(di));
         }
         if ribbon_large_btn(ui, CadIcon::EllipticalHead, "椭圆封头", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_elliptical_head(di));
+            app.open_new_dialog(ActiveDialog::new_elliptical_head(di));
         }
         if ribbon_large_btn(ui, CadIcon::Cone, "锥壳", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_cone(di));
+            app.open_new_dialog(ActiveDialog::new_cone(di));
         }
         if ribbon_large_btn(ui, CadIcon::SphereHead, "球/碟封头", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_spherical_dished_head(di));
+            app.open_new_dialog(ActiveDialog::new_spherical_dished_head(di));
         }
         if ribbon_large_btn(ui, CadIcon::ExpansionJoint, "膨胀节", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_expansion_joint(di));
+            app.open_new_dialog(ActiveDialog::new_expansion_joint(di));
         }
     });
     ribbon_group(ui, "法兰与密封", |ui| {
         if ribbon_large_btn(ui, CadIcon::EquipmentFlange, "设备法兰", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_flange(di));
+            app.open_new_dialog(ActiveDialog::new_flange(di));
         }
         if ribbon_large_btn(ui, CadIcon::Gasket, "垫片", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_gasket(di));
+            app.open_new_dialog(ActiveDialog::new_gasket(di));
         }
         if ribbon_large_btn(ui, CadIcon::Tubesheet, "固定管板", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_tubesheet(di));
+            app.open_new_dialog(ActiveDialog::new_tubesheet(di));
         }
     });
     ribbon_group(ui, "支承与特种防腐", |ui| {
         if ribbon_large_btn(ui, CadIcon::Skirt, "裙座", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_skirt(di));
+            app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "湖阳内衬", false, None).clicked() {
             app.inspector_tab = InspectorTab::LiningQuote;
@@ -581,78 +596,80 @@ fn render_tab_attachments(app: &mut HuyangPvApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "接管与人孔", |ui| {
         if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺接管", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_nozzle_smart(app, false));
+            let dlg = ActiveDialog::new_nozzle_smart(app, false);
+            app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::Manhole, "法兰人孔", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_nozzle_smart(app, true));
+            let dlg = ActiveDialog::new_nozzle_smart(app, true);
+            app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_batch_nozzles(di));
+            app.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
         }
     });
     ribbon_group(ui, "支座与加强", |ui| {
         if ribbon_large_btn(ui, CadIcon::Saddle, "卧式鞍座", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_saddle(di));
+            app.open_new_dialog(ActiveDialog::new_saddle(di));
         }
         if ribbon_large_btn(ui, CadIcon::SupportLug, "立式耳座", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_support_lug());
+            app.open_new_dialog(ActiveDialog::new_support_lug());
         }
         if ribbon_large_btn(ui, CadIcon::StiffeningRing, "外加强圈", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_stiffening_ring());
+            app.open_new_dialog(ActiveDialog::new_stiffening_ring());
         }
     });
     ribbon_group(ui, "支腿/吊耳/视镜/塔内件", |ui| {
         if ribbon_large_btn(ui, CadIcon::SupportLeg, "A/C支腿", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_support_leg());
+            app.open_new_dialog(ActiveDialog::new_support_leg());
         }
         if ribbon_large_btn(ui, CadIcon::LiftingLug, "吊耳/轴耳", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_lifting_lug());
+            app.open_new_dialog(ActiveDialog::new_lifting_lug());
         }
         if ribbon_large_btn(ui, CadIcon::SightGlass, "视镜", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_sight_glass(di));
+            app.open_new_dialog(ActiveDialog::new_sight_glass(di));
         }
         if ribbon_large_btn(ui, CadIcon::TowerInternal, "塔盘/填料", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_tower_internal(di));
+            app.open_new_dialog(ActiveDialog::new_tower_internal(di));
         }
     });
     ribbon_group(ui, "高频通用附件 & 支承座", |ui| {
         if ribbon_large_btn(ui, CadIcon::TechTable, "铭牌/接地", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_nameplate_and_ground());
+            app.open_new_dialog(ActiveDialog::new_nameplate_and_ground());
         }
         if ribbon_large_btn(ui, CadIcon::SightGlass, "磁翻板液位计", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_level_gauge(di));
+            app.open_new_dialog(ActiveDialog::new_level_gauge(di));
         }
         if ribbon_large_btn(ui, CadIcon::Manhole, "快开手孔", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_handhole(di));
+            app.open_new_dialog(ActiveDialog::new_handhole(di));
         }
         if ribbon_large_btn(ui, CadIcon::StiffeningRing, "保温支承圈", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_insulation_support_ring());
+            app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
         }
         if ribbon_large_btn(ui, CadIcon::TowerInternal, "防冲板/内件", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_internal_baffle());
+            app.open_new_dialog(ActiveDialog::new_internal_baffle());
         }
         if ribbon_large_btn(ui, CadIcon::SupportLug, "支承式支座", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_bracket_support());
+            app.open_new_dialog(ActiveDialog::new_bracket_support());
         }
     });
     ribbon_group(ui, "安全泄放/夹套/搅拌/防腐", |ui| {
         if ribbon_large_btn(ui, CadIcon::Nozzle, "安全阀/爆破片", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_safety_relief(di));
+            app.open_new_dialog(ActiveDialog::new_safety_relief(di));
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "夹套/半管", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_external_jacket());
+            app.open_new_dialog(ActiveDialog::new_external_jacket());
         }
         if ribbon_large_btn(ui, CadIcon::TowerInternal, "顶置搅拌器", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_agitator(di));
+            app.open_new_dialog(ActiveDialog::new_agitator(di));
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "呼吸阀/阻火器", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_breather_arrestor(di));
+            app.open_new_dialog(ActiveDialog::new_breather_arrestor(di));
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "牺牲阳极块", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_cathodic_anode());
+            app.open_new_dialog(ActiveDialog::new_cathodic_anode());
         }
         if ribbon_large_btn(ui, CadIcon::Manhole, "排净/放空口", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::new_drain_vent(di));
+            app.open_new_dialog(ActiveDialog::new_drain_vent(di));
         }
     });
 }

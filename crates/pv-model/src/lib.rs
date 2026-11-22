@@ -274,6 +274,103 @@ impl Default for LiningSpec {
     }
 }
 
+/// 设备主材预设（借鉴 VCAD `mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MaterialPreset {
+    /// 主壳体、封头、锥壳、膨胀节默认钢板材质
+    pub shell_plate: String,
+    /// 工艺接管、排净口无缝钢管默认材质
+    pub nozzle_pipe: String,
+    /// 设备法兰、管法兰、固定管板默认锻件材质
+    pub flange_forging: String,
+    /// 法兰双头螺柱/紧固件默认材质
+    pub fastener_bolt: String,
+    /// 法兰密封垫片默认材质
+    pub gasket: String,
+    /// 鞍座、支腿、耳座、支承座、梯子平台等非受压结构钢默认材质
+    pub support_steel: String,
+    /// 塔内件、防冲板、视镜、液位计、安全阀等附件默认材质
+    pub internal_part: String,
+}
+
+impl Default for MaterialPreset {
+    fn default() -> Self {
+        Self::carbon_steel_q345r()
+    }
+}
+
+impl MaterialPreset {
+    /// 碳钢/低合金常规体系（Q345R 主壳体 + 20# 接管 + 16MnII 锻件 + Q235B 支座）
+    #[must_use]
+    pub fn carbon_steel_q345r() -> Self {
+        Self {
+            shell_plate: "Q345R".to_string(),
+            nozzle_pipe: "20#".to_string(),
+            flange_forging: "16MnII".to_string(),
+            fastener_bolt: "35CrMoA".to_string(),
+            gasket: "金属缠绕垫".to_string(),
+            support_steel: "Q235B".to_string(),
+            internal_part: "S30408".to_string(),
+        }
+    }
+
+    /// 304 奥氏体不锈钢体系（S30408 全不锈钢承压件）
+    #[must_use]
+    pub fn stainless_s30408() -> Self {
+        Self {
+            shell_plate: "S30408".to_string(),
+            nozzle_pipe: "S30408".to_string(),
+            flange_forging: "S30408".to_string(),
+            fastener_bolt: "S30408".to_string(),
+            gasket: "PTFE包覆垫".to_string(),
+            support_steel: "Q235B".to_string(),
+            internal_part: "S30408".to_string(),
+        }
+    }
+
+    /// 316L 耐蚀不锈钢体系（S31603 全耐蚀承压件）
+    #[must_use]
+    pub fn stainless_s31603() -> Self {
+        Self {
+            shell_plate: "S31603".to_string(),
+            nozzle_pipe: "S31603".to_string(),
+            flange_forging: "S31603".to_string(),
+            fastener_bolt: "35CrMoA".to_string(),
+            gasket: "PTFE包覆垫".to_string(),
+            support_steel: "Q235B".to_string(),
+            internal_part: "S31603".to_string(),
+        }
+    }
+
+    /// 低温容器体系（16MnDR -40℃）
+    #[must_use]
+    pub fn low_temp_16mndr() -> Self {
+        Self {
+            shell_plate: "16MnDR".to_string(),
+            nozzle_pipe: "16MnDG".to_string(),
+            flange_forging: "16MnDIII".to_string(),
+            fastener_bolt: "35CrMoA".to_string(),
+            gasket: "柔性石墨复合垫".to_string(),
+            support_steel: "Q345D".to_string(),
+            internal_part: "S30408".to_string(),
+        }
+    }
+
+    /// 不锈钢复合板体系（Q345R+S31603）
+    #[must_use]
+    pub fn clad_q345r_s31603() -> Self {
+        Self {
+            shell_plate: "Q345R+S31603".to_string(),
+            nozzle_pipe: "S31603".to_string(),
+            flange_forging: "16MnII+S31603".to_string(),
+            fastener_bolt: "35CrMoA".to_string(),
+            gasket: "PTFE包覆垫".to_string(),
+            support_steel: "Q235B".to_string(),
+            internal_part: "S31603".to_string(),
+        }
+    }
+}
+
 /// 工程设计总参数（1:1 对齐 GHPV View 右侧 `工程参数` 表）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectMeta {
@@ -309,6 +406,9 @@ pub struct ProjectMeta {
     pub medium: String,
     /// 焊缝系数
     pub weld_joint_efficiency: f64,
+    /// 设备主材预设（新建主构件/接管/法兰/支座时自动向下继承）
+    #[serde(default)]
+    pub material_preset: MaterialPreset,
     /// 自定义扩展属性键值对
     pub extra_params: BTreeMap<String, String>,
 }
@@ -332,6 +432,7 @@ impl Default for ProjectMeta {
             fluid_density_kg_m3: 1000.0,
             medium: "水/工艺介质".to_string(),
             weld_joint_efficiency: 0.85,
+            material_preset: MaterialPreset::default(),
             extra_params: BTreeMap::new(),
         }
     }
