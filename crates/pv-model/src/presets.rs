@@ -3022,7 +3022,7 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
     extra.insert("工作压力(MPa)".to_string(), "1.0".to_string());
     extra.insert("工作温度(℃)".to_string(), "16~25".to_string());
     extra.insert("最低设计金属温度(℃)".to_string(), "-12.1".to_string());
-    extra.insert("水压试验压力(立置/卧置)".to_string(), "1.53 MPa / 1.50 MPa".to_string());
+    extra.insert("水压试验压力(立置/卧置)".to_string(), "1.50 MPa / 1.53 MPa".to_string());
     extra.insert("无损检测".to_string(), "A/B类 20% RT-III，C/D/E类 100% PT-I".to_string());
     extra.insert("表面处理".to_string(), "不锈钢酸洗钝化；碳钢除锈涂底漆面漆各两遍".to_string());
     extra.insert("图纸净重/充水重(kg)".to_string(), "2859 / 12859".to_string());
@@ -3143,13 +3143,20 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
                     name: "E".to_string(),
                     material: "S30408".to_string(),
                     density_kg_m3: 7930.0,
-                    kind: AttachmentKind::DrainAndVentSet {
+                    kind: AttachmentKind::Nozzle {
                         dn_mm: 250.0,
                         projection_mm: 1450.0,
+                        wall_thickness_mm: 8.0,
                         axial_offset_mm: 314.0,
                         angle_deg: 135.0,
+                        has_repad: false,
                         pn_mpa: 1.6,
-                        has_siphon_or_elbow: true,
+                        is_manhole: false,
+                        flange_spec: NozzleFlangeSpec {
+                            has_elbow: true,
+                            service_purpose: "出料口".to_string(),
+                            ..pl_flange.clone()
+                        },
                     },
                     visual: PartVisual::rgb(182, 194, 208),
                     mfg: MfgStatus::default(),

@@ -127,6 +127,21 @@ pub fn show_enterprise_db_window(
                         );
                     });
                 });
+            if let Some(warn) = &state.db.load_warning {
+                ui.label(
+                    RichText::new(format!("⚠ {warn}"))
+                        .size(11.0)
+                        .strong()
+                        .color(Color32::from_rgb(198, 46, 46)),
+                );
+            } else if state.db.is_sample_seed {
+                ui.label(
+                    RichText::new("ℹ 当前为内置示例种子库（演示数据，不作为正式制造准入依据），请核对并保存为企业正式 .pvedb")
+                        .size(11.0)
+                        .strong()
+                        .color(Color32::from_rgb(186, 102, 16)),
+                );
+            }
             ui.add_space(4.0);
 
             // 五大页签切换
@@ -154,6 +169,8 @@ pub fn show_enterprise_db_window(
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("保存 .pvedb 企业库").clicked() {
+                    state.db.is_sample_seed = false;
+                    state.db.load_warning = None;
                     match state.db.save_to_file(&state.db_path) {
                         Ok(bytes) => {
                             *toast_msg = Some(format!(
@@ -186,6 +203,8 @@ pub fn show_enterprise_db_window(
                         )
                         .clicked()
                     {
+                        state.db.is_sample_seed = false;
+                        state.db.load_warning = None;
                         match state.db.save_to_file(&state.db_path) {
                             Ok(bytes) => {
                                 *toast_msg = Some(format!(
@@ -716,6 +735,8 @@ fn render_file_io_and_audit_tab(
                 ui.label("文件路径:");
                 ui.add(egui::TextEdit::singleline(&mut state.db_path).desired_width(300.0));
                 if ui.button("导出 .pvedb").clicked() {
+                    state.db.is_sample_seed = false;
+                    state.db.load_warning = None;
                     match state.db.save_to_file(&state.db_path) {
                         Ok(bytes) => {
                             *toast_msg = Some(format!("已导出 .pvedb 至 {}（{bytes} 字节）", state.db_path));
@@ -810,7 +831,15 @@ fn render_file_io_and_audit_tab(
                 audit.items.len(),
                 audit.welder_covered_count,
                 audit.items.len(),
-                if audit.all_passed { "全部满足制造准入" } else { "存在未覆盖项，请补录焊评或持证焊工" },
+                if audit.all_passed {
+                    "全部满足制造准入"
+                } else if state.db.load_warning.is_some() {
+                    "企业库加载失败回退态，不作为正式制造准入依据"
+                } else if state.db.is_sample_seed {
+                    "当前为示例种子库，不作为正式制造准入依据（请录入企业真实焊评/持证并保存）"
+                } else {
+                    "存在未覆盖项，请补录焊评或持证焊工"
+                },
             ))
             .size(11.2)
             .strong()
@@ -851,10 +880,20 @@ fn render_file_io_and_audit_tab(
 }
 
 fn csv_escape(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", field.replace('"', "\"\""))
+    let starts_formula = match field.as_bytes().first() {
+        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
+        Some(b'-') => field.len() > 1 && field.trim().parse::<f64>().is_err(),
+        _ => false,
+    };
+    let safe: std::borrow::Cow<'_, str> = if starts_formula {
+        std::borrow::Cow::Owned(format!("'{field}"))
     } else {
-        field.to_string()
+        std::borrow::Cow::Borrowed(field)
+    };
+    if safe.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe.into_owned()
     }
 }
 

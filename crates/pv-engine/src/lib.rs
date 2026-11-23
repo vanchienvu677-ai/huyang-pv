@@ -936,7 +936,7 @@ impl DocumentTab {
     ///
     /// 介质组按第二组常规介质、不做全负压外压校核——与导出技术特性表的既有口径一致，
     /// 确保 CAD 侧数值和 SW6 比对时不会因口径漂移产生假阳性。
-    /// 根据介质名称与附加参数自动推断 TSG 21-2016 介质分组（第一组极度/高度危害或易爆 vs 第二组常规）
+    /// 根据介质名称与附加参数自动推断 TSG 21-2016 介质分组（未知介质按 fail-safe 偏保守归入第一组）
     #[must_use]
     pub fn infer_hazard_group(&self) -> MediumHazardGroup {
         let m = self.doc.meta.medium.to_ascii_lowercase();
@@ -948,19 +948,34 @@ impl DocumentTab {
             .or_else(|| self.doc.meta.extra_params.get("TSG21介质分组"))
             .map(String::as_str)
             .unwrap_or("");
-        if extra_grp.contains("第一组")
-            || extra_grp.contains('1')
-            || [
-                "氯", "氨", "硫化氢", "h2s", "氢气", "h2", "苯", "一氧化碳", "甲醇", "丙烷",
-                "液化石油气", "lpg", "盐酸", "hcl", "氰", "光气", "环氧乙烷", "乙烯", "天然气",
-                "可燃", "易爆", "极度", "高度",
-            ]
-            .iter()
-            .any(|kw| m.contains(kw))
+        if extra_grp.contains("第一组") || extra_grp.contains('1') || m.contains("第一组") {
+            return MediumHazardGroup::Group1ToxicOrExplosive;
+        }
+        if extra_grp.contains("第二组") || extra_grp.contains('2') || m.contains("第二组") {
+            return MediumHazardGroup::Group2General;
+        }
+        if [
+            "氯", "氨", "硫化氢", "h2s", "氢气", "h2", "苯", "一氧化碳", "甲醇", "丙烷",
+            "液化石油气", "lpg", "盐酸", "hcl", "氰", "光气", "环氧乙烷", "乙烯", "天然气",
+            "可燃", "易爆", "极度", "高度",
+        ]
+        .iter()
+        .any(|kw| m.contains(kw))
         {
-            MediumHazardGroup::Group1ToxicOrExplosive
-        } else {
+            return MediumHazardGroup::Group1ToxicOrExplosive;
+        }
+        // 仅明确属于常见无毒非易爆第二组介质白名单时放行至第二组，其余未知介质按 fail-safe 保守归入第一组
+        if [
+            "水", "蒸汽", "氮气", "空气", "烟气", "废气", "烧碱", "氢氧化钠", "盐水",
+            "乙二醇", "导热油", "循环油", "润滑油", "二氧化碳", "co2", "n2", "air",
+            "h2o", "脱硫", "浆液", "粉粒料",
+        ]
+        .iter()
+        .any(|kw| m.contains(kw))
+        {
             MediumHazardGroup::Group2General
+        } else {
+            MediumHazardGroup::Group1ToxicOrExplosive
         }
     }
 
@@ -2710,10 +2725,20 @@ impl PvEngine {
                                         flange_spec.flange_material.as_str()
                                     };
                                     let csv_esc = |s: &str| -> String {
-                                        if s.contains([',', '"', '\n', '\r']) {
-                                            format!("\"{}\"", s.replace('"', "\"\""))
+                                        let starts_formula = match s.as_bytes().first() {
+                                            Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
+                                            Some(b'-') => s.len() > 1 && s.trim().parse::<f64>().is_err(),
+                                            _ => false,
+                                        };
+                                        let safe: std::borrow::Cow<'_, str> = if starts_formula {
+                                            std::borrow::Cow::Owned(format!("'{s}"))
                                         } else {
-                                            s.to_string()
+                                            std::borrow::Cow::Borrowed(s)
+                                        };
+                                        if safe.contains([',', '"', '\n', '\r']) {
+                                            format!("\"{}\"", safe.replace('"', "\"\""))
+                                        } else {
+                                            safe.into_owned()
                                         }
                                     };
                                     let _ = writeln!(

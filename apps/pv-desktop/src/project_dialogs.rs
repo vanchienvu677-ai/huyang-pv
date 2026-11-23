@@ -2067,10 +2067,20 @@ fn opt_f64_cell(ui: &mut egui::Ui, label: &str, field: &mut Option<f64>, speed: 
 }
 
 fn csv_escape(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", field.replace('"', "\"\""))
+    let starts_formula = match field.as_bytes().first() {
+        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
+        Some(b'-') => field.len() > 1 && field.trim().parse::<f64>().is_err(),
+        _ => false,
+    };
+    let safe: std::borrow::Cow<'_, str> = if starts_formula {
+        std::borrow::Cow::Owned(format!("'{field}"))
     } else {
-        field.to_string()
+        std::borrow::Cow::Borrowed(field)
+    };
+    if safe.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe.into_owned()
     }
 }
 

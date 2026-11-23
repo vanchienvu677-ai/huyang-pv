@@ -446,6 +446,12 @@ pub struct EnterpriseDatabase {
     /// 四、企业自定义可复用元件库
     #[serde(default)]
     pub custom_components: Vec<ReusableComponentItem>,
+    /// 标记当前是否为内置示例种子库（示例库仅作演示，不作为正式制造准入依据）
+    #[serde(default)]
+    pub is_sample_seed: bool,
+    /// 加载本地 `.pvedb` 失败时的告警信息（非空时禁止伪装为正式通过态）
+    #[serde(skip)]
+    pub load_warning: Option<String>,
 }
 
 fn default_pvedb_magic() -> String {
@@ -476,6 +482,8 @@ impl EnterpriseDatabase {
             db_name: default_db_name(),
             updated_at: "2026-11-22".to_string(),
             profile: EnterpriseProfile::default(),
+            is_sample_seed: true,
+            load_warning: None,
             pqr_library: vec![
                 WeldingPqrRecord {
                     pqr_no: "PQR-HY-2024-001".to_string(),
@@ -732,16 +740,25 @@ impl EnterpriseDatabase {
     /// 加载默认 `.pvedb` 文件；若不存在则自动尝试迁移旧版 `config/enterprise_profile.json` 到默认种子库
     #[must_use]
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        if let Ok(db) = Self::load_from_file(path) {
-            return db;
+        let p = path.as_ref();
+        match Self::load_from_file(p) {
+            Ok(db) => db,
+            Err(err) => {
+                let mut db = Self::default_seed();
+                if p.exists() {
+                    db.load_warning = Some(format!(
+                        "企业库 {} 加载失败（{err}），已临时回退至示例种子库，不作为正式制造准入依据",
+                        p.display()
+                    ));
+                }
+                if let Ok(raw) = std::fs::read_to_string("config/enterprise_profile.json")
+                    && let Ok(old_profile) = serde_json::from_str::<EnterpriseProfile>(&raw)
+                {
+                    db.profile = old_profile;
+                }
+                db
+            }
         }
-        let mut db = Self::default_seed();
-        if let Ok(raw) = std::fs::read_to_string("config/enterprise_profile.json")
-            && let Ok(old_profile) = serde_json::from_str::<EnterpriseProfile>(&raw)
-        {
-            db.profile = old_profile;
-        }
-        db
     }
 
     /// 基于当前设备全部承压主构件，自动审计企业焊评库（PQR）与持证焊工库覆盖状态
@@ -858,7 +875,10 @@ impl EnterpriseDatabase {
             }
         }
 
-        let all_passed = !items.is_empty() && items.iter().all(|i| i.passed);
+        let all_passed = !self.is_sample_seed
+            && self.load_warning.is_none()
+            && !items.is_empty()
+            && items.iter().all(|i| i.passed);
         EnterpriseAuditReport {
             items,
             pqr_covered_count,
