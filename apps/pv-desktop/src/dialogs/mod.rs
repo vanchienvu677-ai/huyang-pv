@@ -23,8 +23,8 @@ use pv_model::{
     Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
     LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
     Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind,
-    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TowerInternalKind,
-    spherical_head_dome_height_mm,
+    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind,
+    TowerInternalKind, spherical_head_dome_height_mm,
 };
 use pv_standards::{
     BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
@@ -496,6 +496,67 @@ pub enum ActiveDialog {
         decimals: usize,
         export_hint: String,
     },
+    /// 球形储罐球壳参数对话框（GB/T 12337-2014）
+    SphereShell {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        inner_diameter_mm: f64,
+        thickness_mm: f64,
+        petal_bands: u32,
+    },
+    /// 立式常压储罐底板参数对话框（GB 50341）
+    TankBottom {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        diameter_mm: f64,
+        plate_thickness_mm: f64,
+        annular_ring_thickness_mm: f64,
+        slope_ratio: f64,
+    },
+    /// 立式常压储罐顶盖参数对话框（GB 50341 自支撑拱顶/锥顶）
+    TankRoof {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        diameter_mm: f64,
+        thickness_mm: f64,
+        roof_kind: TankRoofKind,
+        rise_height_mm: f64,
+    },
+    /// 球罐赤道支柱组参数对话框（GB/T 12337）
+    SphereColumns {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        column_od_mm: f64,
+        drop_height_mm: f64,
+    },
+    /// 球罐/容器外壁预焊件组参数对话框
+    PreWeldClip {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        latitude_deg: f64,
+        clip_width_mm: f64,
+        clip_height_mm: f64,
+    },
+    /// 塔器防风振螺旋破风板参数对话框（NB/T 47041）
+    HelicalStrake {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_start_mm: f64,
+        height_mm: f64,
+        pitch_mm: f64,
+        starts: u32,
+        width_mm: f64,
+        thickness_mm: f64,
+        start_angle_deg: f64,
+    },
 }
 
 
@@ -601,6 +662,9 @@ impl ActiveDialog {
                 | Self::Platform { edit_id: None, .. }
                 | Self::Ladder { edit_id: None, .. }
                 | Self::Saddle { edit_id: None, .. }
+                | Self::SphereColumns { edit_id: None, .. }
+                | Self::PreWeldClip { edit_id: None, .. }
+                | Self::HelicalStrake { edit_id: None, .. }
         )
     }
 }
