@@ -2068,6 +2068,7 @@ dependencies = [
 name = "pv-model"
 version = "2.1.0"
 dependencies = [
+ "pv-standards",
  "schemars",
  "serde",
  "serde_json",

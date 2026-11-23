@@ -658,7 +658,7 @@ pub const DESIGN_QA_TABLE: &[DesignQaRecord] = &[
         category: "检验与法规",
         question: "碳钢（Q345R）压力容器厚度达到多少需要做焊后热处理（PWHT）？",
         standard_basis: "GB/T 150.4-2024",
-        answer: "碳素钢（Q245R）焊接厚度 > 32mm（预热 100℃ 以上时 > 38mm）、低合金钢 Q345R 焊接厚度 > 30mm（预热 100℃ 以上时 > 34mm），或盛装极度/高度危害介质及有应力腐蚀倾向工况，须进行焊后消除应力热处理。",
+        answer: "按表 4（不焊前预热口径）：耐热铬钼钢（15CrMoR/14Cr1MoR 等）任意厚度均须 PWHT；高强钢 Q370R/Q420R 与低温钢 09MnNiDR/08Ni3DR 焊接厚度 > 25mm；碳素钢（Q245R/Q235B）与普低合金钢（Q345R/16MnDR）> 32mm；纯奥氏体及双相不锈钢免除常规 PWHT。复合板按基层判定；盛装极度/高度危害介质或有应力腐蚀倾向时另行强制。焊前预热 100℃ 以上的放宽值以表 4 原文为准（判定逻辑见 pwht 模块，与报价、合规审计同源）。",
     },
     DesignQaRecord {
         code: "Q24",

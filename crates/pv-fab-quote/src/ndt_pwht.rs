@@ -12,6 +12,7 @@ use pv_calc::{
 };
 use pv_lining::LiningSystem;
 use pv_model::PvDocument;
+use pv_standards::gb150_pwht_threshold_mm;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -235,87 +236,5 @@ impl NdtPwhtEngine {
             pwht_total_cny,
             warnings,
         }
-    }
-}
-
-/// 依据 GB/T 150.4-2024 表 4《钢制压力容器焊后热处理要求》
-/// 返回各材料牌号在非应力腐蚀工况下的焊后消除应力热处理（PWHT）名义厚度门槛（单位 mm）。
-///
-/// - `Some(0.0)`：珠光体耐热铬钼钢（如 15CrMoR / 14Cr1MoR），依据标准无论厚度均必须进行焊后热处理；
-/// - `Some(25.0)`：高屈服强度板（Q370R / Q420R）或低温容器钢（09MnNiDR / 08Ni3DR）；
-/// - `Some(32.0)`：常规碳素钢（Q235B / 20#）与普通低合金高强钢（Q345R / 16MnDR）；
-/// - `None`：纯奥氏体不锈钢（S30408 / S31603 等）或双相不锈钢（S22053 等），严格免除常规消除应力热处理，严禁误触发。
-#[must_use]
-pub fn gb150_pwht_threshold_mm(material: &str) -> Option<f64> {
-    let m = material.trim().to_uppercase();
-    // 复合板（如 Q345R+S30408）：先取基层材料进行判断
-    if let Some((base, _)) = m.split_once('+') {
-        return gb150_pwht_threshold_mm(base);
-    }
-
-    // 纯奥氏体不锈钢与双相钢：免除常规 PWHT（避免相脆化或敏化腐蚀）
-    if m.contains("304")
-        || m.contains("316")
-        || m.contains("321")
-        || m.contains("310")
-        || m.contains("S304")
-        || m.contains("S316")
-        || m.contains("06CR19NI10")
-        || m.contains("022CR17NI12MO2")
-        || m.contains("2205")
-        || m.contains("S22053")
-        || m.contains("S25073")
-        || m.contains("904L")
-        || m.contains("C276")
-    {
-        return None;
-    }
-
-    // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R 等）：无论厚度必须 PWHT
-    if m.contains("CRMO") || m.contains("15CR") || m.contains("14CR") || m.contains("12CR") {
-        return Some(0.0);
-    }
-
-    // 高强低合金钢（Q370R, Q420R）与低温钢（09MnNiDR, 08Ni3DR）：厚度 > 25mm 必须 PWHT
-    if m.contains("Q370")
-        || m.contains("Q420")
-        || m.contains("09MNNIDR")
-        || m.contains("08NI3DR")
-    {
-        return Some(25.0);
-    }
-
-    // 普通碳钢（Q235B, 20#）与普低合金（Q345R, 16MnDR, 20G, 20R）：厚度 > 32mm 必须 PWHT
-    Some(32.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_gb150_pwht_threshold_distinction() {
-        // 奥氏体与双相钢严格免除 PWHT
-        assert_eq!(gb150_pwht_threshold_mm("S30408"), None);
-        assert_eq!(gb150_pwht_threshold_mm("06Cr19Ni10"), None);
-        assert_eq!(gb150_pwht_threshold_mm("S31603"), None);
-        assert_eq!(gb150_pwht_threshold_mm("S22053"), None);
-
-        // 铬钼钢无论厚度均必须 PWHT
-        assert_eq!(gb150_pwht_threshold_mm("15CrMoR"), Some(0.0));
-        assert_eq!(gb150_pwht_threshold_mm("14Cr1MoR"), Some(0.0));
-
-        // 高强/低温钢 25mm 阈值
-        assert_eq!(gb150_pwht_threshold_mm("Q370R"), Some(25.0));
-        assert_eq!(gb150_pwht_threshold_mm("09MnNiDR"), Some(25.0));
-
-        // 常规低合金与碳钢 32mm 阈值
-        assert_eq!(gb150_pwht_threshold_mm("Q345R"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("16MnDR"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("Q235B"), Some(32.0));
-
-        // 复合板按基层
-        assert_eq!(gb150_pwht_threshold_mm("Q345R+S30408"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("15CrMoR+S31603"), Some(0.0));
     }
 }

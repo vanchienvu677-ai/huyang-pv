@@ -9,10 +9,11 @@
 | 任务 | 负责会话/人 | worktree / 分支 | 状态 | 备注 |
 |---|---|---|---|---|
 | ai-worktree.sh + sccache + 守则真源切 AGENTS.md | Gemini 桌面 | 1a52d5b（直推 main，未走 PR） | 已合 | 软链已随提交拨正；`huyang.mdc` 过时文件由本 PR 删除 |
-| TASK_BOARD 认领板 + PR 模板 + setup-hooks + mdc 去重 | ZCode | docs/parallel-mechanism | 待审 | 本 PR |
+| TASK_BOARD 认领板 + PR 模板 + setup-hooks + mdc 去重 | ZCode | PR #9（abc702e） | 已合 | — |
 | 高惠 4 页签工艺接管/人孔标杆弹窗深化 | Antigravity | main | 已合 | 4 页签完整布局 + 无法兰/管口用途/SCH/斜插角/转臂联动 |
 | 视口滑杆毫米精确读出与 ViewCube 轴测快捷切换 | Antigravity | da0b4bb | 已合 | ViewCube ISO 按钮 + 三向剖切毫米输入 |
 | GB/T 150.4-2024 表 4 细分钢号 PWHT 判定 | Antigravity | da0b4bb | 已合 | 铬钼钢 0mm、低合金 25/32mm、不锈钢免除 |
+| PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | feat/pwht-unify | 待审 | 本 PR；只做结构收口不改阈值，表 4 数值待用户核对原文 |
 
 ## 历史认领（已合入，留存备查）
 

@@ -9,6 +9,7 @@ use crate::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, MainComponentKind,
     NodeId, PartVisual, PlatformDetailSpec, PvDocument, SaddleDetailSpec,
 };
+use pv_standards::gb150_pwht_required;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -787,13 +788,9 @@ impl EnterpriseDatabase {
                 } else {
                     mc.material.clone()
                 };
-                // 常规碳钢/低合金厚壁 PWHT 初筛（GB/T 150.4：Q245R > 32mm，Q345R/16MnDR/Q370R > 34mm）
-                let mat_up = mc.material.to_uppercase();
-                let needs_pwht = (mat_up.contains("Q245R") && thickness_mm > 32.0)
-                    || ((mat_up.contains("Q345R")
-                        || mat_up.contains("16MNDR")
-                        || mat_up.contains("Q370R"))
-                        && thickness_mm > 34.0);
+                // 与报价引擎 NdtPwhtEngine 同源：GB/T 150.4-2024 表 4 按基层牌号判定
+                // （复合板由 gb150_pwht_threshold_mm 取基层；禁止再各自硬编码阈值）
+                let needs_pwht = gb150_pwht_required(&mc.material, thickness_mm);
                 let matched_pqr = self
                     .pqr_library
                     .iter()
