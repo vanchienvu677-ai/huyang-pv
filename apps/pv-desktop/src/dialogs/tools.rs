@@ -781,6 +781,423 @@ pub(super) fn try_show_tool_dialog(
                     }
                 });
         }
+        ActiveDialog::SiloCalc {
+            tab,
+            input,
+            synced_from_model,
+        } => {
+            let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
+            let res = pv_engine::SiloEngine::calculate_detailed(input);
+            egui::Window::new("料仓计算 — GB 50077 / GB 50011 / NB/T 47041")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(true)
+                .default_size(gh_window_clamp_size(ctx, 780.0, 560.0))
+                .show(ctx, |ui| {
+                    // 顶部 5 页签（对标高惠料仓计算：设计主体参数 / 仓顶裙座数据 / 筒体数据 / 料斗数据 / 裙座数据）
+                    ui.horizontal(|ui| {
+                        for (idx, lbl) in [
+                            (0usize, "设计主体参数"),
+                            (1, "仓顶裙座数据"),
+                            (2, "筒体数据"),
+                            (3, "料斗数据"),
+                            (4, "裙座数据"),
+                        ] {
+                            if ui.selectable_label(*tab == idx, lbl).clicked() {
+                                *tab = idx;
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button("获取当前模型/裙座数据")
+                                .on_hover_text("从当前 3D 料仓模型自动抓取筒体、锥斗、仓顶与裙座实际几何尺寸")
+                                .clicked()
+                                && let Some(cur) = app.engine.current()
+                            {
+                                let mut cyl_h_sum = 0.0_f64;
+                                let mut max_cyl_d = 0.0_f64;
+                                let mut min_cyl_thk: Option<f64> = None;
+                                let mut hopper_found = false;
+                                for ap in &cur.doc.assemblies {
+                                    for mc in &ap.main_chain {
+                                        match &mc.kind {
+                                            MainComponentKind::Cylinder {
+                                                inner_diameter_mm,
+                                                thickness_mm,
+                                                length_mm,
+                                            } => {
+                                                if *inner_diameter_mm > max_cyl_d {
+                                                    max_cyl_d = *inner_diameter_mm;
+                                                }
+                                                min_cyl_thk = Some(match min_cyl_thk {
+                                                    Some(prev) => prev.min(*thickness_mm),
+                                                    None => *thickness_mm,
+                                                });
+                                                cyl_h_sum += *length_mm;
+                                            }
+                                            MainComponentKind::Cone {
+                                                d1_mm,
+                                                d2_mm,
+                                                thickness_mm,
+                                                length_mm,
+                                            } => {
+                                                let cand_out = d1_mm.min(*d2_mm);
+                                                if !hopper_found || cand_out < input.base.outlet_diameter_mm {
+                                                    input.base.outlet_diameter_mm = cand_out;
+                                                    input.base.hopper_height_mm = *length_mm;
+                                                    input.hopper_thickness_mm = *thickness_mm;
+                                                    hopper_found = true;
+                                                }
+                                            }
+                                            MainComponentKind::TankRoof {
+                                                thickness_mm,
+                                                rise_height_mm,
+                                                diameter_mm,
+                                                ..
+                                            } => {
+                                                input.roof_thickness_mm = *thickness_mm;
+                                                if *diameter_mm > 10.0 {
+                                                    input.roof_angle_deg = (*rise_height_mm / (*diameter_mm * 0.5))
+                                                        .atan()
+                                                        .to_degrees()
+                                                        .clamp(5.0, 45.0);
+                                                }
+                                            }
+                                            MainComponentKind::Skirt {
+                                                thickness_mm,
+                                                height_mm,
+                                                base_ring_od_mm,
+                                                base_ring_thickness_mm,
+                                                anchor_bolt_count,
+                                                bottom_diameter_mm,
+                                                ..
+                                            } => {
+                                                input.skirt_height_mm = *height_mm;
+                                                input.skirt_thickness_mm = *thickness_mm;
+                                                if *base_ring_od_mm > 100.0 {
+                                                    input.skirt_base_od_mm = *base_ring_od_mm;
+                                                }
+                                                let raw_id = (*bottom_diameter_mm - 180.0).max(200.0);
+                                                input.skirt_base_id_mm = if input.skirt_base_od_mm > 240.0 {
+                                                    raw_id.min(input.skirt_base_od_mm - 40.0)
+                                                } else {
+                                                    raw_id
+                                                };
+                                                if *base_ring_thickness_mm > 6.0 {
+                                                    input.skirt_base_thk_mm = *base_ring_thickness_mm;
+                                                }
+                                                if *anchor_bolt_count >= 4 {
+                                                    input.skirt_bolt_count = *anchor_bolt_count;
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                if max_cyl_d > 100.0 {
+                                    input.base.diameter_mm = max_cyl_d;
+                                }
+                                if let Some(t) = min_cyl_thk {
+                                    input.shell_thickness_mm = t;
+                                }
+                                if cyl_h_sum > 100.0 {
+                                    input.base.cylinder_height_mm = cyl_h_sum;
+                                }
+                                *synced_from_model = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+
+                    let hi_col = if *synced_from_model {
+                        Color32::from_rgb(196, 36, 36)
+                    } else {
+                        theme::TEXT_PRIMARY
+                    };
+
+                    egui::ScrollArea::vertical().max_height(355.0).show(ui, |ui| match *tab {
+                        0 => {
+                            gh_group_box(ui, "设计主体与地震工况参数", |ui| {
+                                Grid::new("silo_tab0").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+                                    ui.label(RichText::new("筒仓内径 D (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.base.diameter_mm).range(500.0..=20000.0).speed(50.0));
+                                    ui.label(RichText::new("直筒仓壁高 H (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.base.cylinder_height_mm).range(500.0..=40000.0).speed(100.0));
+                                    ui.end_row();
+                                    ui.label("散料堆积密度 (kg/m³):");
+                                    ui.add(egui::DragValue::new(&mut input.base.bulk_density_kg_m3).range(150.0..=3000.0).speed(10.0));
+                                    ui.label("结构材密度 (kg/m³):");
+                                    ui.add(egui::DragValue::new(&mut input.steel_density_kg_m3).range(2500.0..=8500.0).speed(50.0));
+                                    ui.end_row();
+                                    ui.label("壁摩擦系数 μ:");
+                                    ui.add(egui::DragValue::new(&mut input.base.wall_friction_mu).range(0.10..=0.85).speed(0.01));
+                                    ui.label("侧压力系数 k:");
+                                    ui.add(egui::DragValue::new(&mut input.base.lateral_pressure_ratio_k).range(0.20..=0.85).speed(0.01));
+                                    ui.end_row();
+                                    ui.label("阻尼比 ζ:");
+                                    ui.add(egui::DragValue::new(&mut input.damping_ratio).range(0.01..=0.15).speed(0.005));
+                                    ui.label("地震影响系数 αmax:");
+                                    ui.add(egui::DragValue::new(&mut input.seismic_alpha_max).range(0.04..=0.90).speed(0.01));
+                                    ui.end_row();
+                                    ui.label("扶梯平台总重 (kg):");
+                                    ui.add(egui::DragValue::new(&mut input.ladder_platform_mass_kg).range(0.0..=50000.0).speed(20.0));
+                                    ui.label("许用应力 [σ] (MPa):");
+                                    ui.add(egui::DragValue::new(&mut input.base.allowable_stress_mpa).range(40.0..=350.0).speed(2.0));
+                                    ui.end_row();
+                                });
+                            });
+                        }
+                        1 => {
+                            ui.columns(2, |cols| {
+                                gh_group_box(&mut cols[0], "仓顶参数", |ui| {
+                                    Grid::new("silo_tab1_roof").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label(RichText::new("仓顶板与水平夹角 (°):").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.roof_angle_deg).range(5.0..=45.0).speed(0.5));
+                                        ui.end_row();
+                                        ui.label(RichText::new("仓顶板厚度 (mm):").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.roof_thickness_mm).range(3.0..=40.0).speed(0.5));
+                                        ui.end_row();
+                                        ui.label("仓顶径向加强筋数量:");
+                                        ui.add(egui::DragValue::new(&mut input.roof_rib_count).range(0..=64));
+                                        ui.end_row();
+                                        ui.label("仓顶其他附件质量 (kg):");
+                                        ui.add(egui::DragValue::new(&mut input.roof_extra_mass_kg).range(0.0..=20000.0).speed(10.0));
+                                        ui.end_row();
+                                    });
+                                });
+                                gh_group_box(&mut cols[1], "裙座关键参数联动预览", |ui| {
+                                    Grid::new("silo_tab1_skirt").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label(RichText::new("基础环厚度 (mm):").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.skirt_base_thk_mm).range(10.0..=120.0).speed(1.0));
+                                        ui.end_row();
+                                        ui.label(RichText::new("基础环内径 (mm):").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.skirt_base_id_mm).range(300.0..=20000.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label(RichText::new("基础环外径 (mm):").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.skirt_base_od_mm).range(400.0..=22000.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label(RichText::new("螺栓座个数:").color(hi_col));
+                                        ui.add(egui::DragValue::new(&mut input.skirt_bolt_count).range(4..=96));
+                                        ui.end_row();
+                                    });
+                                });
+                            });
+                        }
+                        2 => {
+                            gh_group_box(ui, "仓壁筒体数据", |ui| {
+                                Grid::new("silo_tab2").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                                    ui.label(RichText::new("仓壁名义厚度 δn (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.shell_thickness_mm).range(4.0..=80.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("腐蚀/磨损裕量 C2 (mm):");
+                                    ui.add(egui::DragValue::new(&mut input.base.wear_allowance_mm).range(0.0..=10.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("材料负偏差 C1 (mm):");
+                                    ui.add(egui::DragValue::new(&mut input.shell_mill_tol_mm).range(0.0..=3.0).speed(0.1));
+                                    ui.end_row();
+                                });
+                            });
+                        }
+                        3 => {
+                            gh_group_box(ui, "卸料料斗分层计算数据", |ui| {
+                                Grid::new("silo_tab3").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                                    ui.label(RichText::new("料斗垂直高度 (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.base.hopper_height_mm).range(300.0..=15000.0).speed(50.0));
+                                    ui.end_row();
+                                    ui.label(RichText::new("卸料口内径 (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.base.outlet_diameter_mm).range(100.0..=5000.0).speed(20.0));
+                                    ui.end_row();
+                                    ui.label(RichText::new("料斗名义壁厚 (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.hopper_thickness_mm).range(4.0..=80.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("质量计算分层数:");
+                                    ui.add(egui::DragValue::new(&mut input.hopper_layers).range(2..=12));
+                                    ui.end_row();
+                                });
+                            });
+                        }
+                        _ => {
+                            gh_group_box(ui, "裙座与地脚螺栓校核参数", |ui| {
+                                Grid::new("silo_tab4").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
+                                    ui.label(RichText::new("裙座高度 (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.skirt_height_mm).range(500.0..=20000.0).speed(50.0));
+                                    ui.label(RichText::new("裙座筒体厚 (mm):").color(hi_col));
+                                    ui.add(egui::DragValue::new(&mut input.skirt_thickness_mm).range(6.0..=80.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("地脚螺栓型号 M:");
+                                    ui.add(egui::DragValue::new(&mut input.skirt_bolt_size_m).range(16.0..=72.0).speed(2.0));
+                                    ui.label("螺纹小径 (mm):");
+                                    ui.add(egui::DragValue::new(&mut input.skirt_bolt_root_dia_mm).range(12.0..=64.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("地脚螺栓腐蚀裕量 (mm):");
+                                    ui.add(egui::DragValue::new(&mut input.skirt_bolt_corr_mm).range(0.0..=6.0).speed(0.5));
+                                    ui.label("地脚螺栓许用应力 (MPa):");
+                                    ui.add(egui::DragValue::new(&mut input.skirt_bolt_allow_mpa).range(80.0..=350.0).speed(5.0));
+                                    ui.end_row();
+                                });
+                            });
+                        }
+                    });
+
+                    ui.add_space(4.0);
+                    let ok_all = res.shell_ok && res.hopper_ok && res.anchor_bolt_ok;
+                    gh_bottom_summary_bar(
+                        ui,
+                        "立式料仓校核摘要",
+                        &[
+                            ("总容积", format!("{:.1} m³", res.base.total_volume_m3), false),
+                            ("等效质量 m_eq", format!("{:.1} t", res.equivalent_mass_kg / 1000.0), false),
+                            ("阻尼 η2", format!("{:.3}", res.damping_factor_eta2), false),
+                            ("水平地震力", format!("{:.1} kN", res.horizontal_seismic_kn), false),
+                            (
+                                "校核状态",
+                                if ok_all { "✓ 仓壁/料斗/螺栓均合格" } else { "⚠ 存在超限项" }.to_string(),
+                                !ok_all,
+                            ),
+                        ],
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("📐 打开公式计算书 (CalculateView)").clicked() {
+                            open_formula_report = Some(res.formula_report.clone());
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("关闭").clicked() {
+                                close_clicked = true;
+                            }
+                            if ui.button("确定并写入状态栏").clicked() {
+                                app.engine.status_message = format!(
+                                    "料仓详细校核：V={:.1}m³ | m_eq={:.1}t | F_Ek={:.1}kN | σ_b={:.1}MPa | {}",
+                                    res.base.total_volume_m3,
+                                    res.equivalent_mass_kg / 1000.0,
+                                    res.horizontal_seismic_kn,
+                                    res.anchor_bolt_stress_mpa,
+                                    if ok_all { "仓壁/料斗/螺栓均合格" } else { "存在超限项" }
+                                );
+                                close_clicked = true;
+                            }
+                        });
+                    });
+                });
+            if let Some(report) = open_formula_report {
+                *dlg = ActiveDialog::FormulaCalcView {
+                    report,
+                    math_mode: true,
+                    decimals: 3,
+                    export_hint: String::new(),
+                };
+                keep_open = true;
+                close_clicked = false;
+            }
+        }
+        ActiveDialog::FormulaCalcView {
+            report,
+            math_mode,
+            decimals,
+            export_hint,
+        } => {
+            egui::Window::new(format!("CalculateView — {}", report.title))
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(true)
+                .default_size(gh_window_clamp_size(ctx, 820.0, 580.0))
+                .show(ctx, |ui| {
+                    // 顶部工具条（对标高惠 CalculateView：方程公式模式 / 保留小数 / 导出 HTML）
+                    ui.horizontal(|ui| {
+                        ui.label("方程公式:");
+                        ui.radio_value(math_mode, true, "数学公式");
+                        ui.radio_value(math_mode, false, "单行");
+                        ui.separator();
+                        ui.label("保留小数:");
+                        ui.add(egui::DragValue::new(decimals).range(1..=5));
+                        ui.separator();
+                        if ui.button("导出 HTML 计算书").clicked() {
+                            let html = report.to_html(*decimals);
+                            let raw_tag = app
+                                .engine
+                                .current()
+                                .map(|t| t.doc.meta.equipment_tag.as_str())
+                                .unwrap_or("silo");
+                            let safe_tag: String = raw_tag
+                                .chars()
+                                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+                                .collect();
+                            let safe_tag = if safe_tag.trim_matches('_').is_empty() { "silo".to_string() } else { safe_tag };
+                            let out_dir = std::path::Path::new("output");
+                            let _ = std::fs::create_dir_all(out_dir);
+                            let out_path = out_dir.join(format!("{safe_tag}_料仓计算书.html"));
+                            match std::fs::write(&out_path, html) {
+                                Ok(()) => {
+                                    *export_hint = format!("已导出至 {}", out_path.display());
+                                }
+                                Err(e) => {
+                                    *export_hint = format!("导出失败: {e}");
+                                }
+                            }
+                        }
+                        if !export_hint.is_empty() {
+                            ui.label(RichText::new(export_hint.as_str()).size(10.5).color(theme::WORKSHOP_GREEN));
+                        }
+                    });
+                    ui.separator();
+
+                    Frame::new()
+                        .fill(Color32::WHITE)
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                                ui.label(RichText::new(&report.title).size(15.0).strong().color(Color32::from_rgb(24, 52, 118)));
+                                ui.label(RichText::new(format!("依据标准：{}  |  {}", report.standard_ref, report.summary_line)).size(11.0).color(theme::TEXT_MUTED));
+                                ui.add_space(8.0);
+                                let prec = (*decimals).min(6);
+                                for sec in &report.sections {
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new(&sec.heading).size(13.0).strong().color(Color32::from_rgb(26, 72, 148)));
+                                    ui.add_space(2.0);
+                                    for st in &sec.steps {
+                                        let res_str = format!("{:.prec$}", st.result_value, prec = prec);
+                                        if *math_mode {
+                                            ui.label(RichText::new(format!("{}：", st.title)).size(11.5).color(Color32::from_rgb(55, 65, 81)));
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(RichText::new(&st.symbol_lhs).italics().color(Color32::from_rgb(29, 78, 216)));
+                                                ui.label("=");
+                                                ui.label(RichText::new(&st.symbol_rhs).italics().color(Color32::from_rgb(29, 78, 216)));
+                                                ui.label("=");
+                                                ui.label(RichText::new(&st.substituted_rhs).color(Color32::from_rgb(31, 41, 55)));
+                                                ui.label("=");
+                                                ui.label(RichText::new(&res_str).strong().color(Color32::BLACK));
+                                                if !st.unit.is_empty() {
+                                                    ui.label(RichText::new(&st.unit).color(Color32::from_rgb(21, 128, 61)));
+                                                }
+                                                if let Some(ok) = st.status_ok {
+                                                    ui.label(
+                                                        RichText::new(if ok { "✓ 合格" } else { "✗ 超限" })
+                                                            .strong()
+                                                            .color(if ok { Color32::from_rgb(21, 128, 61) } else { Color32::from_rgb(210, 38, 38) }),
+                                                    );
+                                                }
+                                            });
+                                            ui.add_space(4.0);
+                                        } else {
+                                            let badge = match st.status_ok {
+                                                Some(true) => "  [✓ 合格]",
+                                                Some(false) => "  [✗ 超限]",
+                                                None => "",
+                                            };
+                                            ui.label(format!(
+                                                "{}：{} = {} = {} {}{}",
+                                                st.title, st.symbol_lhs, st.substituted_rhs, res_str, st.unit, badge
+                                            ));
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                });
+        }
         _ => {
             handled = false;
         }

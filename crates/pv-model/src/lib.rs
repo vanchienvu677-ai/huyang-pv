@@ -556,6 +556,9 @@ pub enum MainComponentKind {
         facing: String,
         /// 公称压力（MPa）
         pn_mpa: f64,
+        /// 是否翻转朝向（配对法兰 `flange_overturn=1` 时为 true，法兰盘朝向终止端）
+        #[serde(default)]
+        flipped: bool,
     },
     /// 垫片（对齐 GHPV 树 `垫片1 / 垫片2`）
     Gasket {
@@ -3200,6 +3203,29 @@ pub struct PvDocument {
     pub next_node_id: NodeId,
 }
 
+/// 主构件工程计算几何与统计快照（单重、容积、内外表面积、质心偏移、下料展开长）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct ComponentComputedSnapshot {
+    /// 净重/单重（kg）
+    #[serde(default)]
+    pub weight_kg: f64,
+    /// 内部容积（m³）
+    #[serde(default)]
+    pub internal_volume_m3: f64,
+    /// 外表面积（m²）
+    #[serde(default)]
+    pub outer_area_m2: f64,
+    /// 内表面积（m²）
+    #[serde(default)]
+    pub inner_area_m2: f64,
+    /// 质心距起始截面偏移（mm）
+    #[serde(default)]
+    pub cg_offset_mm: f64,
+    /// 筒节/板材下料展开长度（mm）
+    #[serde(default)]
+    pub unfold_length_mm: f64,
+}
+
 impl PvDocument {
     /// 分配新的节点 ID
     pub fn alloc_id(&mut self) -> NodeId {
@@ -3366,6 +3392,22 @@ impl PvDocument {
             self.meta.extra_params.insert(key, json);
         }
         self.dirty = true;
+    }
+
+    /// 读取主构件的只读工程汇总快照（单重、容积、内外表面积、距起始焊缝线质心、下料展开长）
+    #[must_use]
+    pub fn get_computed_snapshot(&self, node_id: NodeId) -> Option<ComponentComputedSnapshot> {
+        self.meta
+            .extra_params
+            .get(&format!("__snap.{node_id}"))
+            .and_then(|s| serde_json::from_str::<ComponentComputedSnapshot>(s).ok())
+    }
+
+    /// 写入主构件的工程汇总快照（用于快速汇总与历史重量偏差对比）
+    pub fn set_computed_snapshot(&mut self, node_id: NodeId, snap: &ComponentComputedSnapshot) {
+        if let Ok(json) = serde_json::to_string(snap) {
+            self.meta.extra_params.insert(format!("__snap.{node_id}"), json);
+        }
     }
 
     /// 读取构件级设计条件（未设置时自动继承项目总工况）

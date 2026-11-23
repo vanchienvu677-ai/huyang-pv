@@ -28,6 +28,16 @@ pub enum StepExportMode {
     FullExpanded,
 }
 
+/// STEP 导出坐标系向上轴方向（适配不同下游 CAD/配管软件习惯）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum StepUpAxis {
+    /// Z 轴向上（PDMS / E3D / AutoCAD / 化工配管默认）
+    #[default]
+    ZUp,
+    /// Y 轴向上（SolidWorks / Inventor / WebGL 默认，自动施加绕 X 轴 -90° 装配变换）
+    YUp,
+}
+
 /// STEP AP214 导出配置项
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StepExportOptions {
@@ -39,6 +49,18 @@ pub struct StepExportOptions {
     pub use_workshop_colors: bool,
     /// 网格兜底顶点焊接容差（mm，默认 `1e-4`）
     pub mesh_weld_tolerance_mm: f64,
+    /// 导出坐标系向上轴方向（默认 Z 轴向上）
+    #[serde(default)]
+    pub up_axis: StepUpAxis,
+    /// 仅导出主体承压主构件（跳过全部附属件，极速提资用）
+    #[serde(default)]
+    pub main_components_only: bool,
+    /// 省略垫片等密封件细节
+    #[serde(default)]
+    pub hide_bolts_gaskets: bool,
+    /// 省略内部件（换热管束、塔盘、填料、防冲板、搅拌器、牺牲阳极）
+    #[serde(default)]
+    pub hide_internals: bool,
 }
 
 impl Default for StepExportOptions {
@@ -48,6 +70,10 @@ impl Default for StepExportOptions {
             prefer_analytic_brep: true,
             use_workshop_colors: false,
             mesh_weld_tolerance_mm: 1e-4,
+            up_axis: StepUpAxis::ZUp,
+            main_components_only: false,
+            hide_bolts_gaskets: false,
+            hide_internals: false,
         }
     }
 }

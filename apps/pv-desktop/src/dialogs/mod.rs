@@ -95,6 +95,7 @@ pub enum ActiveDialog {
         bolt_count: u32,
         facing: String,
         pn_mpa: f64,
+        flipped: bool,
         paired_with_gasket: bool,
         gasket_thickness_mm: f64,
         bolt_dia_mm: f64,
@@ -481,6 +482,19 @@ pub enum ActiveDialog {
     },
     /// 3D 干涉与 50mm 安全净距检查报告
     ClashReport,
+    /// 高惠 5 页签料仓专业计算弹窗（主体/仓顶裙座/筒体/料斗/裙座 + 模型一键抓取）
+    SiloCalc {
+        tab: usize,
+        input: pv_engine::SiloDetailedInput,
+        synced_from_model: bool,
+    },
+    /// 通用可视化公式计算书视图（对标高惠 CalculateView：符号公式 + 带单位代入 + 导出 HTML）
+    FormulaCalcView {
+        report: pv_engine::FormulaReport,
+        math_mode: bool,
+        decimals: usize,
+        export_hint: String,
+    },
 }
 
 

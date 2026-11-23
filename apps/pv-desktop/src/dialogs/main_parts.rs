@@ -1126,6 +1126,7 @@ pub(super) fn try_show_main_part_dialog(
             bolt_count,
             facing,
             pn_mpa,
+            flipped,
             paired_with_gasket,
             gasket_thickness_mm,
             bolt_dia_mm,
@@ -1261,6 +1262,9 @@ pub(super) fn try_show_main_part_dialog(
                                 ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」");
                                 ui.end_row();
                             }
+                            ui.label("安装朝向:");
+                            ui.checkbox(flipped, "反向翻转 (翻转安装朝向)");
+                            ui.end_row();
                         });
 
                         let pn_bar_preview = (*pn_mpa * 10.0).round() as u32;
@@ -1418,6 +1422,7 @@ pub(super) fn try_show_main_part_dialog(
                             bolt_count: *bolt_count,
                             facing: facing.clone(),
                             pn_mpa: *pn_mpa,
+                            flipped: *flipped,
                         };
                         if let Some(id) = *edit_id {
                             submit_cmd = Some(EngineCommand::UpdateMainComponent {
@@ -1445,12 +1450,21 @@ pub(super) fn try_show_main_part_dialog(
                                         thickness_mm: *gasket_thickness_mm,
                                     },
                                     visual: PartVisual::rgb(228, 76, 112),
-                                });
+                                    });
+                                let paired_kind = MainComponentKind::EquipmentFlange {
+                                    inner_diameter_mm: *di_mm,
+                                    outer_diameter_mm: *do_mm,
+                                    height_mm: *height_mm,
+                                    bolt_count: *bolt_count,
+                                    facing: facing.clone(),
+                                    pn_mpa: *pn_mpa,
+                                    flipped: !*flipped,
+                                };
                                 extra_cmds.push(EngineCommand::AppendMainComponent {
                                     assembly_index: active_ap_idx,
                                     name: format!("{name}-配对"),
                                     material: material.clone(),
-                                    kind,
+                                    kind: paired_kind,
                                     visual: PartVisual::rgb(112, 82, 214),
                                 });
                             }
