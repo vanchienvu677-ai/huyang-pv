@@ -10,13 +10,15 @@
 |---|---|---|---|---|
 | ai-worktree.sh + sccache + 守则真源切 AGENTS.md | Gemini 桌面 | 1a52d5b（直推 main，未走 PR） | 已合 | 软链已随提交拨正；`huyang.mdc` 过时文件由本 PR 删除 |
 | TASK_BOARD 认领板 + PR 模板 + setup-hooks + mdc 去重 | ZCode | docs/parallel-mechanism | 待审 | 本 PR |
-| 介质分组/PWHT/弯头半径等工程遗留 4 条 | 待派 | — | 待办 | PWHT 需用户提供 GB/T 150.4-2024 表 4 数值 |
-| vesselcad-rs 遗留 31 行未提交（视口滑杆读出/viewcube） | 待派 | — | 待办 | 低风险，宜提交或回退 |
+| 高惠 4 页签工艺接管/人孔标杆弹窗深化 | Antigravity | main | 已合 | 4 页签完整布局 + 无法兰/管口用途/SCH/斜插角/转臂联动 |
+| 视口滑杆毫米精确读出与 ViewCube 轴测快捷切换 | Antigravity | da0b4bb | 已合 | ViewCube ISO 按钮 + 三向剖切毫米输入 |
+| GB/T 150.4-2024 表 4 细分钢号 PWHT 判定 | Antigravity | da0b4bb | 已合 | 铬钼钢 0mm、低合金 25/32mm、不锈钢免除 |
 
 ## 历史认领（已合入，留存备查）
 
 | 任务 | 负责 | 提交 | 状态 |
 |---|---|---|---|
+| GB/T 150.4-2024 PWHT 细分钢号判定与 ViewCube 轴测 | Antigravity | da0b4bb | 已合 |
 | 企业数据库中心与元件库复用 | Gemini 桌面 | 52e8191 / 1d203c2 | 已合 |
 | CSV 公式注入 + 介质分组 fail-safe | Gemini 桌面 | 1d203c2 | 已合 |
 | 规则文件同源 + pre-push 钩子 + 沙盒纪律 | ZCode | 4c94750 / f196552 / 0984cdb | 已合 |

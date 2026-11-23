@@ -676,15 +676,20 @@ pub(super) fn try_show_tool_dialog(
                                         egui::Slider::new(&mut plane.ratio, 0.02..=0.98)
                                             .show_value(false),
                                     );
-                                    ui.label(
-                                        RichText::new(format!("{world_mm:.0} mm"))
-                                            .size(11.0)
-                                            .color(if plane.enabled {
-                                                theme::ACCENT_DARK
-                                            } else {
-                                                theme::TEXT_MUTED
-                                            }),
-                                    );
+                                    let mut edit_mm = world_mm;
+                                    if ui
+                                        .add_enabled(
+                                            plane.enabled,
+                                            egui::DragValue::new(&mut edit_mm)
+                                                .range(lo..=hi)
+                                                .speed(10.0)
+                                                .suffix(" mm"),
+                                        )
+                                        .changed()
+                                    {
+                                        let span = (hi - lo).max(1.0);
+                                        plane.ratio = ((edit_mm - lo) / span).clamp(0.01, 0.99);
+                                    }
                                     ui.add_enabled(
                                         plane.enabled,
                                         egui::Checkbox::new(&mut plane.invert, "反向"),

@@ -1835,7 +1835,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             });
                             ui.horizontal(|ui| {
                                 ui.label("文件路径:");
-                                ui.add(egui::TextEdit::singleline(load_path).desired_width(420.0));
+                                ui.add(egui::TextEdit::singleline(load_path).desired_width(340.0));
+                                if ui.button("浏览文件…").clicked() {
+                                    if let Some(chosen) = pick_model_file_native() {
+                                        *load_path = chosen.clone();
+                                        cmds.push(EngineCommand::LoadDocument { path: chosen });
+                                        close_clicked = true;
+                                    }
+                                }
                                 if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
                                     cmds.push(EngineCommand::LoadDocument {
                                         path: load_path.trim().to_string(),
@@ -2104,6 +2111,52 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
 }
 
 /// 调用系统原生文件夹选择弹窗（零外部依赖：macOS Finder / Windows PowerShell / Linux zenity）
+/// 调用系统原生文件选择对话框选择单个 `.pvdoc` 或 `.ghpv` 模型文件
+pub fn pick_model_file_native() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("POSIX path of (choose file with prompt \"选择压力容器模型文件 (.pvdoc / .ghpv)\")")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv)|*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let out = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title=选择压力容器模型文件",
+                "--file-filter=模型文件 | *.pvdoc *.ghpv",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+}
+
 pub fn pick_folder_native() -> Option<String> {
     #[cfg(target_os = "macos")]
     {

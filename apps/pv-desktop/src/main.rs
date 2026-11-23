@@ -114,11 +114,37 @@ impl PvStudioApp {
             }
         }
 
-        // 若命令行传入文件路径（如 `projects/3E-128.ghpv`），启动时自动加载并激活
-        if let Some(arg) = std::env::args().nth(1)
-            && std::path::Path::new(&arg).exists()
-        {
-            app.engine.dispatch(EngineCommand::LoadDocument { path: arg });
+        // 若命令行传入一个或多个文件/目录路径，启动时自动加载模型与参考底模并提示不存在路径
+        let mut cli_models: Vec<String> = Vec::new();
+        let mut cli_refs: Vec<String> = Vec::new();
+        let mut cli_missing: Vec<String> = Vec::new();
+        for arg in std::env::args().skip(1) {
+            if arg.starts_with('-') {
+                continue;
+            }
+            let p = std::path::Path::new(&arg);
+            if !p.exists() {
+                cli_missing.push(arg);
+            } else if p.is_dir() {
+                cli_models.extend(project_dialogs::scan_model_files_in_dir(p, 6));
+                cli_refs.extend(project_dialogs::scan_reference_mesh_files_in_dir(p, 6));
+            } else if project_dialogs::is_reference_mesh_file(p) {
+                cli_refs.push(arg);
+            } else {
+                cli_models.push(arg);
+            }
+        }
+        for p in cli_models.into_iter().take(12) {
+            app.engine.dispatch(EngineCommand::LoadDocument { path: p });
+        }
+        for mp in cli_refs.into_iter().take(6) {
+            app.engine.dispatch(EngineCommand::LoadReferenceMesh {
+                path: mp,
+                scale: 1.0,
+            });
+        }
+        if !cli_missing.is_empty() {
+            app.engine.status_message = format!("命令行指定路径不存在：{}", cli_missing.join("、"));
         }
 
         app
@@ -287,15 +313,16 @@ impl PvStudioApp {
     }
 
     pub fn open_project_file_io_dialog(&mut self) {
-        let tag = self
+        let (tag, existing_path) = self
             .engine
             .current()
-            .map(|t| t.doc.meta.equipment_tag.clone())
-            .unwrap_or_else(|| "vessel".to_string());
+            .map(|t| (t.doc.meta.equipment_tag.clone(), t.source_path.clone()))
+            .unwrap_or_else(|| ("vessel".to_string(), None));
+        let default_path = existing_path.unwrap_or_else(|| format!("projects/{tag}.pvdoc"));
         let scanned = project_dialogs::scan_local_pvdoc_files();
         self.project_dialog = Some(ProjectDialog::ProjectFileIo {
-            save_path: format!("projects/{tag}.pvdoc"),
-            load_path: format!("projects/{tag}.pvdoc"),
+            save_path: default_path.clone(),
+            load_path: default_path,
             scanned_files: scanned,
             folder_path: "projects".to_string(),
             folder_scanned_files: Vec::new(),
@@ -378,9 +405,18 @@ impl PvStudioApp {
         const MAX_REF: usize = 6;
         let total_models = model_paths.len();
         let mut loaded_models = 0_usize;
+        let mut failed_models = 0_usize;
+        let mut first_load_err: Option<String> = None;
         for p in model_paths.into_iter().take(MAX_BATCH) {
             self.engine.dispatch(EngineCommand::LoadDocument { path: p });
-            loaded_models += 1;
+            if self.engine.status_message.starts_with("加载文档失败") {
+                failed_models += 1;
+                if first_load_err.is_none() {
+                    first_load_err = Some(self.engine.status_message.clone());
+                }
+            } else {
+                loaded_models += 1;
+            }
         }
         let mut loaded_refs = 0_usize;
         for mp in ref_mesh_paths.into_iter().take(MAX_REF) {
@@ -390,7 +426,12 @@ impl PvStudioApp {
             });
             loaded_refs += 1;
         }
-        if total_models > MAX_BATCH {
+        if failed_models > 0 {
+            let err_hint = first_load_err.as_deref().unwrap_or("文件解析失败");
+            self.engine.status_message = format!(
+                "拖放导入完成：成功 {loaded_models} 个模型 / {loaded_refs} 个底模，失败 {failed_models} 个（{err_hint}）"
+            );
+        } else if total_models > MAX_BATCH {
             self.engine.status_message = format!(
                 "拖入目录共发现 {total_models} 个模型，已按上限打开前 {loaded_models} 个标签页（可在 文件→打开 中按需选择其余模型）"
             );
