@@ -15,3 +15,5 @@ workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
+# L1 -> L0 合法依赖：企业库合规审计的 PWHT 判定与报价引擎共用 GB/T 150.4-2024 表 4 真源
+pv-standards = { workspace = true }

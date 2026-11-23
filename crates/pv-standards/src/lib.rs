@@ -6,6 +6,7 @@ pub mod forging;
 pub mod handbook_tables;
 pub mod head;
 pub mod platform;
+pub mod pwht;
 pub mod saddle;
 pub mod vessel_flange;
 
@@ -38,5 +39,6 @@ pub use handbook_tables::{
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
+pub use pwht::{gb150_pwht_required, gb150_pwht_threshold_mm};
 pub use saddle::types::{SaddleStandardRecord, SaddleType};
 pub use vessel_flange::{VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType};
