@@ -453,3 +453,17 @@ fn leaf_equal(path: &str, a: &serde_json::Value, b: &serde_json::Value) -> bool 
     }
     a == b
 }
+
+/// 评分投影：把规格展开为 `路径 → 值` 点位表（Sourced 解包、管口位号键控、剥来源）。
+/// 供基准评分器与期望点位逐路比对（键空间与 diff_specs 一致）。
+#[must_use]
+pub fn spec_score_map(spec: &DesignSpec) -> BTreeMap<String, serde_json::Value> {
+    let norm = normalize_for_diff(spec.clone());
+    flatten(&serde_json::to_value(&norm).unwrap_or(serde_json::Value::Null))
+}
+
+/// 数值/字面量匹配（与 diff_specs 同容差：_mm=0.1、_mpa=0.001、_deg/_kv=0.5、其余 1e-9 相对）
+#[must_use]
+pub fn value_matches(path: &str, a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    leaf_equal(path, a, b)
+}

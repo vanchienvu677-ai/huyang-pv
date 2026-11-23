@@ -240,7 +240,7 @@ fn plan_from_nl(nl: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, Pl
     let di = di_user
         .map(user)
         .or_else(|| inherit(&|t| t.di_mm));
-    let len = number_after(nl, &["直段长", "筒体长", "长度", "长"])
+    let len = number_after(nl, &["直段长", "筒体长", "长度", "高度", "塔高", "高", "长"])
         .map(user)
         .or_else(|| inherit(&|t| t.shell_length_mm));
     let thk = number_after(nl, &["壁厚", "厚度", "δ", "δn"])

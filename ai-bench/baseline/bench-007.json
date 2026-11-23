@@ -1,0 +1,87 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "T-401",
+    "equipment_name": "喷淋塔",
+    "client": "合成基准",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "SprayTower",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 0.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 20.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": "水"
+  },
+  "shell": {
+    "di_mm": {
+      "value": 2400,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "straight_length_mm": {
+      "value": 12000,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "thickness_mm": {
+      "value": 8,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    }
+  },
+  "heads": [
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 10,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    }
+  ],
+  "nozzles": [],
+  "supports": null,
+  "lining": null,
+  "template_ref": null,
+  "open_questions": []
+}

@@ -1,0 +1,20 @@
+{
+  "id": "bench-006",
+  "kind": "AtmosphericStorageTank",
+  "input": {
+    "nl": "常压储罐 T-301，内径9000，长9600，壁厚6",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "AtmosphericStorageTank",
+    "shell.di_mm": 9000.0,
+    "shell.straight_length_mm": 9600.0,
+    "shell.thickness_mm": 6.0,
+    "conditions.design_pressure_a_mpa": 0.0
+  },
+  "invariants": {
+    "node_count_min": 2,
+    "volume_m3_min": 500
+  },
+  "tbd_expected": false
+}

@@ -11,7 +11,7 @@ pub const CURRENT_SPEC_VERSION: u32 = 1;
 
 /// 数值来源（五档，缺依据必须落 Tbd）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "kind", content = "detail")]
+#[serde(tag = "kind")]
 pub enum Provenance {
     /// 用户原文给定
     UserGiven,
@@ -463,7 +463,7 @@ pub fn parse_spec_json(text: &str) -> Result<DesignSpec, String> {
 }
 
 pub mod extract;
-pub use extract::{ExtractError, diff_specs, extract_spec};
+pub use extract::{ExtractError, diff_specs, extract_spec, spec_score_map, value_matches};
 
 /// 反提/比对产生的单条字段差异
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

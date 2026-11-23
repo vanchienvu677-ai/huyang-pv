@@ -1,0 +1,257 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "V-204",
+    "equipment_name": "立式容器",
+    "client": "合成基准",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "VerticalVessel",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 100.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": "水"
+  },
+  "shell": {
+    "di_mm": {
+      "value": 1400,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "straight_length_mm": {
+      "value": 3600,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "thickness_mm": {
+      "value": 12,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    }
+  },
+  "heads": [
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    },
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    }
+  ],
+  "nozzles": [
+    {
+      "name": "N1",
+      "dn_mm": {
+        "value": 100,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 150,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 4,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 600,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": false,
+      "pn_mpa": {
+        "value": 1.0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": false,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": null
+    },
+    {
+      "name": "N2",
+      "dn_mm": {
+        "value": 50,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 120,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 3.5,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 1800,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 90,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": false,
+      "pn_mpa": {
+        "value": 1.0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": false,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": null
+    },
+    {
+      "name": "N3",
+      "dn_mm": {
+        "value": 200,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 180,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 6,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 3000,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 270,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": true,
+      "pn_mpa": {
+        "value": 1.0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": false,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": null
+    }
+  ],
+  "supports": {
+    "kind": "SupportLug",
+    "count": 4,
+    "material": {
+      "value": "Q235B",
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    }
+  },
+  "lining": null,
+  "template_ref": null,
+  "open_questions": []
+}

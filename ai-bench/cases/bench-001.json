@@ -1,0 +1,24 @@
+{
+  "id": "bench-001",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": "帮我建一台卧式储罐 V-201，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度120℃，材质Q345R，介质为水",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "HorizontalVessel",
+    "shell.di_mm": 1600.0,
+    "shell.straight_length_mm": 4000.0,
+    "shell.thickness_mm": 14.0,
+    "shell.material": "Q345R",
+    "conditions.design_pressure_a_mpa": 1.0,
+    "conditions.design_temp_a_c": 120.0,
+    "conditions.medium": "水"
+  },
+  "invariants": {
+    "node_count_min": 6,
+    "dry_weight_kg_min": 300,
+    "volume_m3_min": 5
+  },
+  "tbd_expected": false
+}

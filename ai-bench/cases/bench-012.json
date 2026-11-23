@@ -1,0 +1,22 @@
+{
+  "id": "bench-012",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": "卧式容器 V-320，内径3000，长6000，壁厚18，设计压力2.5MPa，设计温度200℃，材质S30408",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "HorizontalVessel",
+    "shell.di_mm": 3000.0,
+    "shell.straight_length_mm": 6000.0,
+    "shell.thickness_mm": 18.0,
+    "shell.material": "S30408",
+    "conditions.design_pressure_a_mpa": 2.5,
+    "conditions.design_temp_a_c": 200.0
+  },
+  "invariants": {
+    "node_count_min": 4,
+    "volume_m3_min": 40
+  },
+  "tbd_expected": false
+}

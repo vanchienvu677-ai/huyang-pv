@@ -1,5 +1,9 @@
 //! HuyangPV 工业流水线 CLI 与 MCP Server 入口（纯无头，零 GUI/GPU 依赖）
 
+pub mod ai_bench;
+
+use std::path::PathBuf;
+
 use pv_cli::mcp;
 
 use pv_engine::{
@@ -55,6 +59,7 @@ fn run(args: &[String]) -> Result<(), String> {
     };
 
     match cmd {
+        "ai-bench" => run_ai_bench(&args[1..]),
         "version" | "-v" | "--version" => {
             println!("PVStudio CLI v{} (Edition 2024)", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -203,6 +208,43 @@ fn main() -> ExitCode {
     }
 }
 
+/// `pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]`
+fn run_ai_bench(rest: &[String]) -> Result<(), String> {
+    let Some(sub) = rest.first().map(String::as_str) else {
+        println!("用法: pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]");
+        return Ok(());
+    };
+    if sub != "run" {
+        return Err(format!("未知子命令: {sub}（仅支持 run）"));
+    }
+    let dir = flag_value(rest, "--dir").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ai-bench/cases"));
+    let mode = flag_value(rest, "--mode").map(str::to_string).unwrap_or_else(|| "template".to_string());
+    let out = flag_value(rest, "--out").map(PathBuf::from);
+    let cases = ai_bench::load_cases(&dir)?;
+    let bench_mode = match mode.as_str() {
+        "template" => ai_bench::BenchMode::Template,
+        "spec-dir" => {
+            let sd = flag_value(rest, "--spec-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("ai-bench/baseline"));
+            ai_bench::BenchMode::SpecDir(sd)
+        }
+        other => return Err(format!("未知评分模式: {other}（template | spec-dir）")),
+    };
+    let summary = ai_bench::run_bench(&cases, &bench_mode);
+    let label = match &bench_mode {
+        ai_bench::BenchMode::Template => "template",
+        ai_bench::BenchMode::SpecDir(_) => "spec-dir",
+    };
+    let js = ai_bench::summary_json(&summary, label);
+    println!("{}", serde_json::to_string_pretty(&js).unwrap_or_default());
+    if let Some(out_path) = out {
+        std::fs::write(&out_path, serde_json::to_string_pretty(&js).unwrap_or_default())
+            .map_err(|e| format!("写成绩文件失败: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,3 +297,4 @@ mod tests {
         Ok(())
     }
 }
+

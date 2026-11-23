@@ -1,0 +1,24 @@
+{
+  "id": "bench-002",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": "立式容器 V-1102，内径1200，长3000，壁厚10，设计压力0.6MPa，设计温度80℃",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "VerticalVessel",
+    "shell.di_mm": 1200.0,
+    "shell.straight_length_mm": 3000.0,
+    "shell.thickness_mm": 10.0,
+    "conditions.design_pressure_a_mpa": 0.6,
+    "conditions.design_temp_a_c": 80.0,
+    "supports.kind": "SupportLug",
+    "supports.count": 4
+  },
+  "invariants": {
+    "node_count_min": 4,
+    "dry_weight_kg_min": 1000,
+    "volume_m3_min": 3.0
+  },
+  "tbd_expected": false
+}

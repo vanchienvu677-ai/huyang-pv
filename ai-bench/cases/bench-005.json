@@ -1,0 +1,20 @@
+{
+  "id": "bench-005",
+  "kind": "UTubeHeatExchanger",
+  "input": {
+    "nl": "U形管换热器 E-205，内径500，长2500，壁厚8，设计压力2.5MPa，设计温度200℃",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "UTubeHeatExchanger",
+    "shell.di_mm": 500.0,
+    "shell.straight_length_mm": 2500.0,
+    "shell.thickness_mm": 8.0,
+    "conditions.design_pressure_a_mpa": 2.5
+  },
+  "invariants": {
+    "node_count_min": 8,
+    "instance_count_min": 1
+  },
+  "tbd_expected": false
+}
