@@ -4,6 +4,7 @@
 //! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
 pub mod policy;
+pub mod spec;
 pub mod enterprise_db;
 pub mod presets;
 
