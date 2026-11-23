@@ -16,6 +16,7 @@
 | PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | PR #12（ae2a663） | 已合 | 阈值数值未改；表 4 预热放宽值与铁素体不锈钢待用户核对 |
 | worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | PR #13（a75696d） | 已合 | — |
 | 合并门禁脚本 pr-merge-when-green + clean 目录校验 + clean-all 路径修复 | ZCode | feat/pr-ci-gate | 待审 | 本 PR；由该脚本自己合并（自举验证） |
+| 高惠资料审核失实修正（调研矩阵/弹窗规格/界面对照表）+ `.ghpv` 导入有损点修复 | AutoClaw | feat/gaohui-fidelity | 待审 | 依据《高惠PV资料全面审核报告_20261123》；ghpv.rs 新增导入审计报告与真实键回退（+2125 行，四件套本地通过）；遗留：PN换算近似、封头+2.0、罐顶厚度语义、equipment_tag 仍取文件名 |
 
 ## 历史认领（已合入，留存备查）
 
