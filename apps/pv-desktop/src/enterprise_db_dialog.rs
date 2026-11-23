@@ -41,6 +41,8 @@ pub struct EnterpriseDbDialogState {
     pub capture_code: String,
     pub capture_drawing_no: String,
     pub capture_notes: String,
+    /// 用户显式勾选确认已替换示例种子数据为企业真实记录后，才允许解除 `is_sample_seed` 标记
+    pub confirm_production_db: bool,
 }
 
 impl EnterpriseDbDialogState {
@@ -73,6 +75,7 @@ impl EnterpriseDbDialogState {
             }
         }
         let next_idx = db.custom_components.len() + 1;
+        let confirm_production_db = !db.is_sample_seed;
         Self {
             db,
             db_path: DEFAULT_PVEDB_PATH.to_string(),
@@ -84,6 +87,7 @@ impl EnterpriseDbDialogState {
             capture_code: format!("HY-COMP-{next_idx:03}"),
             capture_drawing_no: format!("HY-MOD-{next_idx:02}"),
             capture_notes: String::new(),
+            confirm_production_db,
         }
     }
 }
@@ -169,14 +173,29 @@ pub fn show_enterprise_db_window(
             }
 
             ui.separator();
+            if state.db.is_sample_seed {
+                ui.checkbox(
+                    &mut state.confirm_production_db,
+                    RichText::new("我确认已将示例焊评/持证替换为企业真实记录（勾选后保存将解除示例种子库标记）")
+                        .size(11.0)
+                        .color(Color32::from_rgb(186, 102, 16)),
+                );
+            }
             ui.horizontal(|ui| {
                 if ui.button("保存 .pvedb 企业库").clicked() {
-                    state.db.is_sample_seed = false;
+                    if state.confirm_production_db {
+                        state.db.is_sample_seed = false;
+                    }
                     state.db.load_warning = None;
                     match state.db.save_to_file(&state.db_path) {
                         Ok(bytes) => {
+                            let suffix = if state.db.is_sample_seed {
+                                "（仍保留示例库标记，待勾选确认真实记录后解除）"
+                            } else {
+                                ""
+                            };
                             *toast_msg = Some(format!(
-                                "已保存企业数据库至 {}（{bytes} 字节）",
+                                "已保存企业数据库至 {}（{bytes} 字节）{suffix}",
                                 state.db_path
                             ));
                         }
@@ -186,6 +205,7 @@ pub fn show_enterprise_db_window(
                 if ui.button("重新加载 .pvedb").clicked() {
                     match EnterpriseDatabase::load_from_file(&state.db_path) {
                         Ok(loaded) => {
+                            state.confirm_production_db = !loaded.is_sample_seed;
                             state.db = loaded;
                             *toast_msg = Some(format!("已加载企业数据库：{}", state.db_path));
                         }
@@ -205,12 +225,19 @@ pub fn show_enterprise_db_window(
                         )
                         .clicked()
                     {
-                        state.db.is_sample_seed = false;
+                        if state.confirm_production_db {
+                            state.db.is_sample_seed = false;
+                        }
                         state.db.load_warning = None;
                         match state.db.save_to_file(&state.db_path) {
                             Ok(bytes) => {
+                                let suffix = if state.db.is_sample_seed {
+                                    "（示例库标记未解除）"
+                                } else {
+                                    ""
+                                };
                                 *toast_msg = Some(format!(
-                                    "已保存 .pvedb（{bytes} 字节）并同步企业表头至当前文档"
+                                    "已保存 .pvedb（{bytes} 字节）并同步企业表头至当前文档{suffix}"
                                 ));
                             }
                             Err(e) => *toast_msg = Some(e),
@@ -521,7 +548,18 @@ fn render_cert_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                             ui.label("最大壁厚(mm):");
                             ui.add(egui::DragValue::new(&mut rec.max_thickness_mm).range(0.0..=300.0).speed(1.0));
                             ui.label("有效期至:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.expiry_date).desired_width(95.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.expiry_date)
+                                    .hint_text("YYYY-MM-DD")
+                                    .desired_width(95.0),
+                            );
+                            if !PersonnelCertRecord::is_valid_ymd(rec.expiry_date.trim()) {
+                                ui.label(
+                                    RichText::new("⚠ 需 YYYY-MM-DD（否则按失效拦截）")
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(198, 40, 40)),
+                                );
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("合格项目代号:");
@@ -737,11 +775,21 @@ fn render_file_io_and_audit_tab(
                 ui.label("文件路径:");
                 ui.add(egui::TextEdit::singleline(&mut state.db_path).desired_width(300.0));
                 if ui.button("导出 .pvedb").clicked() {
-                    state.db.is_sample_seed = false;
+                    if state.confirm_production_db {
+                        state.db.is_sample_seed = false;
+                    }
                     state.db.load_warning = None;
                     match state.db.save_to_file(&state.db_path) {
                         Ok(bytes) => {
-                            *toast_msg = Some(format!("已导出 .pvedb 至 {}（{bytes} 字节）", state.db_path));
+                            let suffix = if state.db.is_sample_seed {
+                                "（示例库标记未解除）"
+                            } else {
+                                ""
+                            };
+                            *toast_msg = Some(format!(
+                                "已导出 .pvedb 至 {}（{bytes} 字节）{suffix}",
+                                state.db_path
+                            ));
                         }
                         Err(e) => *toast_msg = Some(e),
                     }

@@ -340,6 +340,7 @@ impl Default for LiningSpec {
 
 /// 设备主材预设（借鉴 VCAD `mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct MaterialPreset {
     /// 主壳体、封头、锥壳、膨胀节默认钢板材质
     pub shell_plate: String,

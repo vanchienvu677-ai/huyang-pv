@@ -153,6 +153,7 @@ pub enum ProjectDialog {
     /// 2D DXF 工程图 & STEP AP214 三维装配与全套交付包导出配置弹窗
     ExportConfig {
         bundle_dir: String,
+        high_hazard_medium: bool,
         dxf_path: String,
         dxf_opts: DxfExportOptions,
         step_path: String,
@@ -648,19 +649,27 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     ui.label(RichText::new("金额（元 CNY，按分圆整）").strong());
                                     ui.end_row();
                                     for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
+                                        let col_idx = u8::try_from(idx + 1).unwrap_or(14);
+                                        let is_tbd = rep.column_is_tbd(col_idx);
+                                        let amt_txt = rep.format_column_amount(col_idx, *val);
                                         let highlight = idx == 11 || idx == 13;
                                         let txt_col = if idx == 13 {
                                             theme::ACCENT_DARK
                                         } else {
                                             theme::TEXT_PRIMARY
                                         };
+                                        let amt_col = if is_tbd {
+                                            Color32::from_rgb(186, 102, 16)
+                                        } else {
+                                            txt_col
+                                        };
                                         ui.label(RichText::new(*col_no).color(txt_col).strong());
                                         if highlight {
                                             ui.label(RichText::new(*desc).color(txt_col).strong());
-                                            ui.label(RichText::new(format!("¥{:.2}", round_cent(*val))).color(txt_col).strong());
+                                            ui.label(RichText::new(amt_txt).color(amt_col).strong());
                                         } else {
                                             ui.label(*desc);
-                                            ui.label(format!("¥{:.2}", round_cent(*val)));
+                                            ui.label(RichText::new(amt_txt).color(amt_col));
                                         }
                                         ui.end_row();
                                     }
@@ -691,9 +700,17 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 }
                                 if ui.button("导出 14 列报价单 CSV").clicked() {
                                     let path = format!("output/{}_14列报价单.csv", rep.equipment_tag);
-                                    let mut csv = String::from("列号,费用项目,金额(元)\n");
-                                    for (col_no, desc, val) in rows {
-                                        let _ = writeln!(csv, "{col_no},{},{:.2}", csv_escape(desc), round_cent(val));
+                                    let mut csv = String::from("列号,费用项目,金额(元),单价状态\n");
+                                    for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
+                                        let col_idx = u8::try_from(idx + 1).unwrap_or(14);
+                                        let is_tbd = rep.column_is_tbd(col_idx);
+                                        let val_cell = if is_tbd && round_cent(*val).abs() < 1e-6 {
+                                            "TBD".to_string()
+                                        } else {
+                                            format!("{:.2}", round_cent(*val))
+                                        };
+                                        let status = if is_tbd { "TBD" } else { "已核定" };
+                                        let _ = writeln!(csv, "{col_no},{},{val_cell},{status}", csv_escape(desc));
                                     }
                                     toast_msg = Some(write_utf8_csv(&path, &csv));
                                 }
@@ -1529,6 +1546,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
         }
         ProjectDialog::ExportConfig {
             bundle_dir,
+            high_hazard_medium,
             dxf_path,
             dxf_opts,
             step_path,
@@ -1558,6 +1576,10 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     .color(theme::TEXT_SECONDARY),
                             );
                             ui.add_space(4.0);
+                            ui.checkbox(
+                                high_hazard_medium,
+                                "第一组高危介质（剧毒/高度危害/易爆，已按当前文档介质自动推断，可人工覆写）",
+                            );
                             ui.horizontal(|ui| {
                                 ui.label("交付目录:");
                                 ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(390.0));
@@ -1575,7 +1597,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                             output_dir: bundle_dir.clone(),
                                             dxf_opts: dxf_opts.clone(),
                                             step_opts: step_opts.clone(),
-                                            high_hazard_medium: false,
+                                            high_hazard_medium: *high_hazard_medium,
                                             check_full_vacuum: false,
                                         });
                                     }

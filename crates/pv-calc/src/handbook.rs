@@ -202,6 +202,21 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         }],
     },
     Gb150MaterialSpec {
+        grade: "S30403",
+        standard_full: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
+        density_kg_m3: 7930.0,
+        max_temp_c: 425.0,
+        elastic_modulus_mpa: STAINLESS_E_MPA,
+        thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
+        bands: &[StressThicknessBand {
+            max_thickness_mm: 100.0,
+            thickness_label: "≤100 mm",
+            // GB/T 150.2-2024 / GB/T 24511-2017 S30403 (304L) 许用应力低于 S30408 (304)
+            sigma_mpa: [118.0, 118.0, 109.0, 100.0, 93.0, 88.0, 84.0, 81.0],
+            mill_tolerance_mm: 0.3,
+        }],
+    },
+    Gb150MaterialSpec {
         grade: "S31603",
         standard_full: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
         density_kg_m3: 7980.0,
@@ -375,11 +390,13 @@ pub fn lookup_gb150_material(
         .iter()
         .find(|m| up.contains(&m.grade.to_uppercase()))
         .or_else(|| {
-            // 处理常见别名，如 304 / 316L / 321 / 16Mn
+            // 处理常见别名，如 304L / 304 / 316L / 321 / 16Mn（必须先判 304L 再判 304）
             if up.contains("316") {
                 GB150_MATERIALS.iter().find(|m| m.grade == "S31603")
             } else if up.contains("321") {
                 GB150_MATERIALS.iter().find(|m| m.grade == "S32168")
+            } else if up.contains("304L") {
+                GB150_MATERIALS.iter().find(|m| m.grade == "S30403")
             } else if up.contains("304") {
                 GB150_MATERIALS.iter().find(|m| m.grade == "S30408")
             } else if up.contains("16MN") {

@@ -500,6 +500,8 @@ fn escape_html(s: &str) -> String {
 fn escape_js(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
         .replace('\n', " ")
         .replace('\r', "")
 }

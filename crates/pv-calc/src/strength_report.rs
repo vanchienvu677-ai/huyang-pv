@@ -23,8 +23,12 @@ use std::fmt::Write as _;
 
 
 
-/// 按材料牌号、名义厚度与设计温度查询 GB/T 150.2-2024 按厚度分组许用应力（MPa）
-fn lookup_material_stress(material: &str, thickness_mm: f64, temp_c: f64) -> (f64, f64, f64, f64, String) {
+/// 按材料牌号、名义厚度与设计温度查询 GB/T 150.2-2024 按厚度分组许用应力（MPa），返回末位 `exact_match` 标志
+fn lookup_material_stress(
+    material: &str,
+    thickness_mm: f64,
+    temp_c: f64,
+) -> (f64, f64, f64, f64, String, bool) {
     let q = crate::handbook::lookup_gb150_material(material, thickness_mm, temp_c);
     (
         q.sigma_20_mpa,
@@ -32,6 +36,7 @@ fn lookup_material_stress(material: &str, thickness_mm: f64, temp_c: f64) -> (f6
         q.elastic_modulus_mpa,
         q.mill_tolerance_mm,
         q.standard_full,
+        q.exact_match,
     )
 }
 
@@ -182,12 +187,14 @@ impl StrengthReportEngine {
                 let advance_mm = mc.kind.axial_advance_mm();
                 let is_skirt = matches!(mc.kind, MainComponentKind::Skirt { .. });
                 let seg_bottom_mm = liquid_cursor_mm;
-                // 立式容器按各筒节/下封头有效盛液标高叠加静液柱压强（NB/T 47003.1-2022 常压容器尤为关键）
-                let p_hydro_mpa = if !is_skirt
-                    && ap.orientation == Orientation::Vertical
-                    && max_level_mm > 0.0
-                {
-                    let h_head_m = ((max_level_mm - seg_bottom_mm).max(0.0)) / 1000.0;
+                // 依据 GB/T 150.1-2024 4.4.2 b) 与 NB/T 47003.1-2022：立式与卧式受压元件均须叠加介质静液柱压强
+                let p_hydro_mpa = if !is_skirt && max_level_mm > 0.0 {
+                    let h_head_m = if ap.orientation == Orientation::Vertical {
+                        ((max_level_mm - seg_bottom_mm).max(0.0)) / 1000.0
+                    } else {
+                        // 卧式/倾斜容器按最大有效盛液高度（通常为筒体内径）计入底部液柱静压
+                        max_level_mm.max(0.0) / 1000.0
+                    };
                     (fluid_rho * 9.80665 * h_head_m) / 1.0e6
                 } else {
                     0.0
@@ -213,7 +220,8 @@ impl StrengthReportEngine {
                     | MainComponentKind::ExpansionJoint { thickness_mm, .. } => thickness_mm,
                     _ => 12.0,
                 };
-                let (s20, st, e_mpa, c1, mat_std) = lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
+                let (s20, st, e_mpa, c1, mat_std, mat_exact) =
+                    lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
                 let prev_components_len = components.len();
                 match &mc.kind {
                     MainComponentKind::Cylinder {
@@ -469,9 +477,20 @@ impl StrengthReportEngine {
                     _ => {}
                 }
 
-                // 若该主构件为受压壳体，则对其挂载的所有工艺接管/人孔执行 GB/T 150.3-2024 第 6 章等面积法开孔补强校核
+                // 若主构件材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认 Q345R 放行
                 let pushed_shell_idx = (components.len() > prev_components_len)
                     .then(|| components.len().saturating_sub(1));
+                if !mat_exact
+                    && let Some(chk) = pushed_shell_idx.and_then(|i| components.get_mut(i))
+                {
+                    chk.passed = false;
+                    chk.formula_note = format!(
+                        "⚠ 材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）；{}",
+                        chk.formula_note
+                    );
+                }
+
+                // 若该主构件为受压壳体，则对其挂载的所有工艺接管/人孔执行 GB/T 150.3-2024 第 6 章等面积法开孔补强校核
                 if let Some(shell_chk) = pushed_shell_idx.and_then(|i| components.get(i)) {
                     let shell_calc_t = shell_chk.calculated_thickness_mm;
                     let shell_eff_t = shell_chk.effective_thickness_mm;
@@ -484,17 +503,22 @@ impl StrengthReportEngine {
                             ..
                         } = att.kind
                         {
-                            let (_, noz_st, _, noz_c1, _) = lookup_material_stress(&att.material, wall_thickness_mm, temp_c);
+                            let (_, noz_st, _, noz_c1, _, noz_exact) =
+                                lookup_material_stress(&att.material, wall_thickness_mm, temp_c);
                             let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
-                            let d_op = dn_mm.max(15.0);
+                            // GB/T 150.3-2024 第 6 章：开孔有效直径 d = 接管内径 + 2*C2
+                            let d_op = dn_mm.max(15.0) + 2.0 * c2;
                             let noz_calc_t = (p * d_op) / (2.0 * noz_st - p).max(1.0);
                             let noz_eff_t = (wall_thickness_mm - noz_c1 - c2).max(0.0);
 
+                            // GB/T 150.3-2024 式(6-2)/(6-7)：接管项采用有效厚度 δet (noz_eff_t)
                             let req_a = d_op * shell_calc_t
-                                + 2.0 * noz_calc_t * shell_calc_t * (1.0 - fr);
-                            let b_width = (2.0 * d_op).max(d_op + 2.0 * shell_eff_t + 2.0 * noz_eff_t);
+                                + 2.0 * noz_eff_t * shell_calc_t * (1.0 - fr);
+                            // GB/T 150.3-2024 式(6-6)：有效补强宽度 B 采用壳体与接管名义厚度
+                            let b_width = (2.0 * d_op)
+                                .max(d_op + 2.0 * mc_nom_thk + 2.0 * wall_thickness_mm);
                             let a1 = ((b_width - d_op) * (shell_eff_t - shell_calc_t)
-                                - 2.0 * noz_calc_t * (shell_eff_t - shell_calc_t) * (1.0 - fr))
+                                - 2.0 * noz_eff_t * (shell_eff_t - shell_calc_t) * (1.0 - fr))
                                 .max(0.0);
                             let h1 = (d_op * noz_eff_t).max(0.0).sqrt().min(2.5 * shell_eff_t);
                             let a2 = (2.0 * h1 * (noz_eff_t - noz_calc_t) * fr).max(0.0);
@@ -512,7 +536,10 @@ impl StrengthReportEngine {
                             let opening_ratio = d_op / shell_chk.calc_diameter_mm.max(1.0);
                             let is_oversized_opening = opening_ratio > 0.5;
                             let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
-                            let passed = !is_oversized_opening && (total_avail + 1e-6 >= req_a);
+                            let passed = mat_exact
+                                && noz_exact
+                                && !is_oversized_opening
+                                && (total_avail + 1e-6 >= req_a);
                             let std_basis = if is_oversized_opening {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章（超出 d/Di≤0.5 适用上限） / JB 4732-1995 《钢制压力容器—分析设计标准》"
                             } else if has_repad {
@@ -520,7 +547,11 @@ impl StrengthReportEngine {
                             } else {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔和开孔补强（等面积法）"
                             };
-                            let note = if is_oversized_opening {
+                            let note = if !noz_exact {
+                                "⚠ 接管材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
+                            } else if !mat_exact {
+                                "⚠ 所属壳体材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
+                            } else if is_oversized_opening {
                                 format!(
                                     "大开孔预警：开孔比 d/Di = {opening_ratio:.2} > 0.50，超出 GB/T 150.3-2024 第6章等面积法适用范围，须按 JB 4732-1995 或有限元应力分析（FEA）进行大开孔专项加强校核。"
                                 )
@@ -1646,7 +1677,8 @@ fn evaluate_tower_wind_if_applicable(
     let operating_weight_kg = empty_weight_kg + insulation_mass_kg + operating_fluid_kg;
 
     let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
-    let (_, skirt_st, _, _, _) = lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
+    let (_, skirt_st, _, _, _, skirt_exact) =
+        lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
 
     let input = TowerWindSeismicInput {
         shell_id_mm,
@@ -1675,7 +1707,17 @@ fn evaluate_tower_wind_if_applicable(
         base_ring_thickness_mm: *base_ring_thickness_mm,
         concrete_allowable_bearing_mpa: 10.0,
     };
-    Some(TowerWindSeismicEngine::evaluate(&input))
+    let mut res = TowerWindSeismicEngine::evaluate(&input);
+    if !skirt_exact {
+        res.skirt_passed = false;
+        res.skirt_top_passed = false;
+        res.passed = false;
+        res.note = format!(
+            "⚠ 裙座材料牌号「{}」未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）；{}",
+            skirt_mc.material, res.note
+        );
+    }
+    Some(res)
 }
 
 fn csv_escape(s: &str) -> String {
@@ -1758,5 +1800,63 @@ mod tests {
         let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
         assert!(html.contains("NB/T 47041-2014"));
         assert!(html.contains("混凝土基础承压"));
+    }
+
+    #[test]
+    fn h1_opening_reinforcement_uses_corroded_d_op_and_nominal_b_width() -> Result<(), String> {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.corr_allow_a_mm = 2.0;
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let noz = rep
+            .nozzle_checks
+            .first()
+            .ok_or_else(|| "3E-128 应包含接管开孔补强校核项".to_string())?;
+        let shell = rep
+            .components
+            .iter()
+            .find(|c| c.name == noz.parent_name)
+            .ok_or_else(|| "未找到接管所属壳体".to_string())?;
+        let d_op_expected = noz.dn_mm.max(15.0) + 2.0 * doc.meta.corr_allow_a_mm;
+        let min_req = d_op_expected * shell.calculated_thickness_mm;
+        if noz.required_area_mm2 + 0.1 < min_req {
+            return Err(format!(
+                "开孔补强所需面积未计入 2*C2: got={}, expected>={min_req:.2}",
+                noz.required_area_mm2
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn h2_unknown_material_and_s30403_are_strictly_handled() {
+        let q304l = crate::handbook::lookup_gb150_material("304L", 16.0, 100.0);
+        let q304 = crate::handbook::lookup_gb150_material("304", 16.0, 100.0);
+        assert!(q304l.exact_match);
+        assert_eq!(q304l.grade, "S30403");
+        assert!(q304l.sigma_t_mpa < q304.sigma_t_mpa);
+
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        if let Some(mc) = doc
+            .assemblies
+            .first_mut()
+            .and_then(|a| a.main_chain.iter_mut().find(|c| matches!(c.kind, MainComponentKind::Cylinder { .. })))
+        {
+            mc.material = "UNLISTED_EXOTIC_ALLOY_999".to_string();
+        }
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rep.all_passed, "未命中标准表的材料禁止静默放行");
+        assert!(rep.components.iter().any(|c| !c.passed && c.formula_note.contains("TBD")));
+    }
+
+    #[test]
+    fn h3_horizontal_atmospheric_vessel_includes_hydrostatic_head() {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.design_pressure_a_mpa = 0.0;
+        doc.meta.design_code = "NB/T 47003.1-2022".to_string();
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(
+            rep.components.iter().any(|c| c.calculated_thickness_mm > 0.0),
+            "卧式常压容器必须计入液柱静压，不得得出零计算壁厚"
+        );
     }
 }
