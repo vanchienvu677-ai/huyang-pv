@@ -15,7 +15,8 @@
 | GB/T 150.4-2024 表 4 细分钢号 PWHT 判定 | Antigravity | da0b4bb | 已合 | 铬钼钢 0mm、低合金 25/32mm、不锈钢免除 |
 | PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | PR #12（ae2a663） | 已合 | 阈值数值未改；表 4 预热放宽值与铁素体不锈钢待用户核对 |
 | worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | PR #13（a75696d） | 已合 | — |
-| 合并门禁脚本 pr-merge-when-green + clean 目录校验 + clean-all 路径修复 | ZCode | feat/pr-ci-gate | 待审 | 本 PR；由该脚本自己合并（自举验证） |
+| 合并门禁脚本 pr-merge-when-green + clean 目录校验 + clean-all 路径修复 | ZCode | PR #14（07448c8 / a505b8f） | 已合 | 由该脚本自己等 CI 绿后合并（自举验证），自测 26 例通过 |
+| 弯头弯曲半径单一真源（标准表下沉 L0 pv-standards，内核 / BOM / 弹窗同源） | ZCode | feat/elbow-single-source（工位 huyang-pv-elbow-single-source） | 待审 | 本 PR；36 行已对照 GB/T 12459-2017 表 2 / 表 5（公开转载全文，非官方发行渠道）；去掉 [60,450] 钳位；由门禁脚本等 CI 绿后合并 |
 
 ## 历史认领（已合入，留存备查）
 
