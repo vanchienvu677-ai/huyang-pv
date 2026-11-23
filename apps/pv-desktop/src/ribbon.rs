@@ -53,47 +53,33 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     vis.widgets.open.bg_stroke = Stroke::new(1.0, theme::ACCENT_BLUE);
 
                     ui.menu_button("文件", |ui| {
+                        if ui.button("向导新建设备...").clicked() {
+                            app.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                                pv_engine::EquipmentWizardSpec::default(),
+                            ));
+                            ui.close();
+                        }
                         if ui.button("新建空白文档 (Ctrl+N)").clicked() {
                             app.engine.dispatch(EngineCommand::NewEmptyDocument);
                             ui.close();
                         }
-                        ui.separator();
-                        if ui.button("打开示例：3E-128 卧式扩径换热器").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "3e128".to_string(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button("打开示例：V-1101 立式衬氟储罐").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "v1101".to_string(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button("打开示例：T-201 400m³ 球形储罐").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "sphere".to_string(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button("打开示例：E-208 AES 浮头式换热器").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "aes".to_string(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button("打开示例：Y-101 干熄焦喷淋塔 (Ø2500×30000)").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "y101".to_string(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button("打开示例：压送桶 VN=10m³ (DN2000×2455 S30408)").clicked() {
-                            app.engine.dispatch(EngineCommand::OpenPreset {
-                                key: "ydt10".to_string(),
-                            });
-                            ui.close();
-                        }
+                        ui.menu_button("打开内置示例 >", |ui| {
+                            for (key, lbl) in [
+                                ("3e128", "3E-128 卧式扩径换热器"),
+                                ("v1101", "V-1101 立式衬氟储罐"),
+                                ("sphere", "T-201 400m³ 球形储罐"),
+                                ("aes", "E-208 AES 浮头式换热器"),
+                                ("y101", "Y-101 干熄焦喷淋塔 (Ø2500×30000)"),
+                                ("ydt10", "压送桶 VN=10m³ (DN2000×2455 S30408)"),
+                            ] {
+                                if ui.button(lbl).clicked() {
+                                    app.engine.dispatch(EngineCommand::OpenPreset {
+                                        key: key.to_string(),
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        });
                         ui.separator();
                         if ui.button("导入 / 保存本地项目 (.pvdoc / .ghpv)...").clicked() {
                             app.open_project_file_io_dialog();
@@ -281,6 +267,15 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         if ui.button("切换壳体半透明 (X)").clicked() {
                             app.engine.toggle_xray();
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("2D 工程施工图预览...").clicked() {
+                            app.open_dxf_preview_dialog();
+                            ui.close();
+                        }
+                        if ui.button("筒体环纵焊缝展开预览...").clicked() {
+                            app.open_fab_unfold_preview_dialog();
                             ui.close();
                         }
                     });
@@ -680,55 +675,83 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
 }
 
 fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
-    ribbon_group(ui, "设备向导", |ui| {
+    ribbon_group(ui, "新建与向导", |ui| {
         if ribbon_large_btn(ui, CadIcon::Wizard, "向导建模", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::EquipmentWizard(pv_engine::EquipmentWizardSpec::default()));
-        }
-        if ribbon_large_btn(ui, CadIcon::TubeBundle, "换热器模板", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::OpenPreset {
-                key: "3e128".to_string(),
-            });
-        }
-        if ribbon_large_btn(ui, CadIcon::Cylinder, "立式衬氟罐", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::OpenPreset {
-                key: "v1101".to_string(),
-            });
-        }
-        if ribbon_large_btn(ui, CadIcon::SpherePetal, "球形储罐", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::OpenPreset {
-                key: "sphere".to_string(),
-            });
-        }
-        if ribbon_large_btn(ui, CadIcon::Cylinder, "Y-101喷淋塔", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::OpenPreset {
-                key: "y101".to_string(),
-            });
+            app.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                pv_engine::EquipmentWizardSpec::default(),
+            ));
         }
         if ribbon_large_btn(ui, CadIcon::NewDoc, "空白设备", false, None).clicked() {
             app.engine.dispatch(EngineCommand::NewEmptyDocument);
         }
+        if ribbon_large_btn(ui, CadIcon::TubeBundle, "3E-128示例", false, None).clicked() {
+            app.engine.dispatch(EngineCommand::OpenPreset {
+                key: "3e128".to_string(),
+            });
+        }
+        ribbon_stacked_col(ui, 94.0, |ui| {
+            let btn_sz = egui::vec2(94.0, 17.0);
+            if ui
+                .add(egui::Button::new(RichText::new("立式衬氟罐").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
+                app.engine.dispatch(EngineCommand::OpenPreset {
+                    key: "v1101".to_string(),
+                });
+            }
+            if ui
+                .add(egui::Button::new(RichText::new("球形储罐").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
+                app.engine.dispatch(EngineCommand::OpenPreset {
+                    key: "sphere".to_string(),
+                });
+            }
+            ui.menu_button(RichText::new("更多示例 >").size(11.0), |ui| {
+                for (key, lbl) in [
+                    ("y101", "Y-101 干熄焦喷淋塔"),
+                    ("aes", "E-208 AES 浮头式换热器"),
+                    ("ydt10", "压送桶 VN=10m³"),
+                ] {
+                    if ui.button(lbl).clicked() {
+                        app.engine.dispatch(EngineCommand::OpenPreset {
+                            key: key.to_string(),
+                        });
+                        ui.close();
+                    }
+                }
+            });
+        });
     });
-    ribbon_group(ui, "规范与成本业务", |ui| {
+    ribbon_group(ui, "设计与规范", |ui| {
         if ribbon_large_btn(ui, CadIcon::TechTable, "技术特性表", false, None).clicked() {
             app.open_tech_spec_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::Settings, "主材预设", false, None).clicked() {
             app.open_material_preset_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::Settings, "企业设置", false, None).clicked() {
-            app.open_enterprise_settings_dialog();
-        }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "规范速查", false, None).clicked() {
             app.open_code_handbook_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
-            app.inspector_tab = InspectorTab::LiningQuote;
+        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "强度计算书", false, None).clicked() {
+            app.open_strength_calc_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::Settings, "企业数据库", false, None).clicked() {
+            app.open_enterprise_settings_dialog();
+        }
+    });
+    ribbon_group(ui, "成本与工艺", |ui| {
+        if ribbon_large_btn(ui, CadIcon::BomExcel, "材料BOM", false, None).clicked() {
+            app.open_bom_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::QuotePrice, "14列报价", false, None).clicked() {
             app.open_quote14_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "强度计算书", false, None).clicked() {
-            app.open_strength_calc_dialog();
+        if ribbon_large_btn(ui, CadIcon::CappCard, "工艺过程卡", false, None).clicked() {
+            app.open_capp_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
+            app.inspector_tab = InspectorTab::LiningQuote;
         }
     });
     ribbon_group(ui, "效率与协同", |ui| {
@@ -760,6 +783,9 @@ fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::SphereHead, "球/碟封头", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_spherical_dished_head(di));
+        }
+        if ribbon_large_btn(ui, CadIcon::Tubesheet, "平盖封头", false, None).clicked() {
+            app.open_new_dialog(ActiveDialog::new_flat_cover(di));
         }
         if ribbon_large_btn(ui, CadIcon::ExpansionJoint, "膨胀节", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_expansion_joint(di));
@@ -1040,52 +1066,27 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "料仓仓壁", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "料仓仓壁".to_string(),
-                material: "Q345R".to_string(),
-                kind: pv_model::MainComponentKind::Cylinder {
-                    inner_diameter_mm: di,
-                    thickness_mm: 8.0,
-                    length_mm: 6000.0,
-                },
-                visual: pv_model::PartVisual::rgb(78, 168, 224),
-            });
+            let mut dlg = ActiveDialog::new_cylinder(di);
+            if let ActiveDialog::Cylinder { name, length_mm, thickness_mm, .. } = &mut dlg {
+                *name = "料仓仓壁".to_string();
+                *length_mm = 6000.0;
+                *thickness_mm = 8.0;
+            }
+            app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::Cone, "锥斗卸料", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "卸料锥斗".to_string(),
-                material: "Q345R".to_string(),
-                kind: pv_model::MainComponentKind::Cone {
-                    d1_mm: 500.0,
-                    d2_mm: di,
-                    thickness_mm: 10.0,
-                    length_mm: (di * 0.72).max(1800.0),
-                },
-                visual: pv_model::PartVisual::rgb(96, 162, 214),
-            });
+            let mut dlg = ActiveDialog::new_cone(di);
+            if let ActiveDialog::Cone { name, d1_mm, d2_mm, thickness_mm, length_mm, .. } = &mut dlg {
+                *name = "卸料锥斗".to_string();
+                *d1_mm = 500.0;
+                *d2_mm = di;
+                *thickness_mm = 10.0;
+                *length_mm = (di * 0.72).max(1800.0);
+            }
+            app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::Skirt, "支承裙座", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "料仓裙座".to_string(),
-                material: "Q235B".to_string(),
-                kind: pv_model::MainComponentKind::Skirt {
-                    top_diameter_mm: di,
-                    bottom_diameter_mm: di + 200.0,
-                    thickness_mm: 12.0,
-                    height_mm: 2400.0,
-                    overlap_bottom_head: false,
-                    base_ring_od_mm: di + 400.0,
-                    base_ring_thickness_mm: 24.0,
-                    anchor_bolt_count: 20,
-                    anchor_bolt_size: "M36".to_string(),
-                    anchor_bolt_circle_mm: di + 280.0,
-                    chair_spec: Default::default(),
-                },
-                visual: pv_model::PartVisual::rgb(122, 140, 162),
-            });
+            app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "Janssen计算", false, None).clicked() {
             app.engine.dispatch(EngineCommand::RunSiloCalc {
@@ -1120,17 +1121,14 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "罐壁圈板", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "罐壁圈板".to_string(),
-                material: "Q235B".to_string(),
-                kind: pv_model::MainComponentKind::Cylinder {
-                    inner_diameter_mm: di,
-                    thickness_mm: 8.0,
-                    length_mm: 2000.0,
-                },
-                visual: pv_model::PartVisual::rgb(78, 158, 214),
-            });
+            let mut dlg = ActiveDialog::new_cylinder(di);
+            if let ActiveDialog::Cylinder { name, material, length_mm, thickness_mm, .. } = &mut dlg {
+                *name = "罐壁圈板".to_string();
+                *material = "Q235B".to_string();
+                *length_mm = 2000.0;
+                *thickness_mm = 8.0;
+            }
+            app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::TankRoof, "自支撑拱顶", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
