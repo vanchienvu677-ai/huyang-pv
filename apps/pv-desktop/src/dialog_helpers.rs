@@ -373,6 +373,56 @@ pub fn exact_gb150_material(
     pv_engine::lookup_gb150_material(material, thickness_mm, temp_c)
 }
 
+/// 推断材料常见交货/热处理状态（对标高惠材料库 cndtn 联动展示）
+#[must_use]
+pub fn infer_material_delivery_condition(material: &str) -> &'static str {
+    let up = material.trim().to_ascii_uppercase();
+    if up.contains("S304") || up.contains("S316") || up.contains("S321") || up.contains("S2205") || up.contains("304") || up.contains("316") {
+        "固溶热处理"
+    } else if up.contains("16MN") || up.contains("20R") || up.contains("Q345") || up.contains("15CRMO") || up.contains("12CR1MOV") {
+        "正火 / 正火加回火"
+    } else if up.contains("09MNNIDR") || up.contains("16MND") {
+        "正火 / 调质"
+    } else {
+        "热轧 / 控轧"
+    }
+}
+
+/// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）
+pub fn render_material_mech_card(
+    ui: &mut Ui,
+    material: &str,
+    thickness_mm: f64,
+    design_t: f64,
+) {
+    let q = exact_gb150_material(material, thickness_mm, design_t);
+    let cond = infer_material_delivery_condition(material);
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("{}  |  {}  |  交货状态: {cond}", q.standard_full, q.thickness_range_label))
+                    .size(10.5)
+                    .color(theme::ACCENT_DARK),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "[σ]20={:.0}→[σ]t={:.1} MPa  |  Et={:.0} GPa  |  负偏差 C1={:.2} mm  |  Tmax≤{:.0}℃",
+                    q.sigma_20_mpa,
+                    q.sigma_t_mpa,
+                    q.elastic_modulus_mpa / 1000.0,
+                    q.mill_tolerance_mm,
+                    q.max_temp_c
+                ))
+                .size(10.5)
+                .color(theme::TEXT_MUTED),
+            );
+        });
+}
+
 /// 目标依附主构件的上下文信息（用于附属件弹窗实时换算绝对标高 EL 与越界预警）
 #[derive(Debug, Clone)]
 pub struct ParentMountContext {
@@ -717,14 +767,19 @@ pub fn show_skirt_dialog(
                                 let base_ok = *base_ring_thickness_mm >= rec_base_t;
                                 let bcd_ok = *anchor_bolt_circle_mm >= *bottom_diameter_mm + 80.0
                                     && *base_ring_od_mm >= *anchor_bolt_circle_mm + 2.2 * bolt_dia_num;
-                                ui.label(
-                                    RichText::new(format!(
-                                        "锥半角: {cone_half_deg:.1}° {} | 基础环悬臂 a={cantilever_a:.0}mm (建议 δb ≥ {rec_base_t:.0}mm)",
-                                        if cone_half_deg <= 15.0 { "✓ ≤15°" } else { "⚠ >15°" },
-                                    ))
-                                    .size(10.6)
-                                    .color(if base_ok && cone_half_deg <= 15.0 { theme::WORKSHOP_GREEN } else { Color32::from_rgb(196, 108, 16) }),
-                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "锥半角: {cone_half_deg:.1}° {} | 基础环悬臂 a={cantilever_a:.0}mm (建议 δb ≥ {rec_base_t:.0}mm)",
+                                            if cone_half_deg <= 15.0 { "✓ ≤15°" } else { "⚠ >15°" },
+                                        ))
+                                        .size(10.6)
+                                        .color(if base_ok && cone_half_deg <= 15.0 { theme::WORKSHOP_GREEN } else { Color32::from_rgb(196, 108, 16) }),
+                                    );
+                                    if !base_ok && ui.small_button(format!("套用 δb={rec_base_t:.0}")).clicked() {
+                                        *base_ring_thickness_mm = rec_base_t;
+                                    }
+                                });
                                 ui.label(
                                     RichText::new(if bcd_ok {
                                         format!("✓ 螺栓圆 BCD={anchor_bolt_circle_mm:.0} 与基础环 OD={base_ring_od_mm:.0} 满足扳手间隙")

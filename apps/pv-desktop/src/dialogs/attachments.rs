@@ -2413,6 +2413,7 @@ pub(super) fn try_show_attachment_dialog(
             projection_mm,
             wall_thickness_mm,
             axial_offset_mm,
+            from_end,
             angle_deg,
             has_repad,
             pn_mpa,
@@ -2783,8 +2784,30 @@ pub(super) fn try_show_attachment_dialog(
                                 1 => {
                                     gh_group_box(ui, "接管几何定位（轴向 / 方位 / 外伸 / 内伸 / 偏心）", |ui| {
                                         Grid::new("noz_tab1_geo").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                            ui.label("轴向距离 (mm):");
-                                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0));
+                                            let p_len = pctx.as_ref().map(|p| p.parent_length_mm).unwrap_or(0.0);
+                                            ui.label("轴向定位基准:");
+                                            ui.horizontal(|ui| {
+                                                if p_len > 1.0 {
+                                                    if ui.selectable_label(!*from_end, "起始端(+)").clicked() {
+                                                        *from_end = false;
+                                                    }
+                                                    if ui.selectable_label(*from_end, "终止端(-)").clicked() {
+                                                        *from_end = true;
+                                                    }
+                                                }
+                                                if *from_end && p_len > 1.0 {
+                                                    let mut dist_end = (p_len - *axial_offset_mm).max(0.0);
+                                                    if ui.add(egui::DragValue::new(&mut dist_end).range(0.0..=p_len).speed(20.0).suffix("mm")).changed() {
+                                                        *axial_offset_mm = (p_len - dist_end).clamp(0.0, p_len);
+                                                    }
+                                                    ui.label(RichText::new(format!("(距起点 {:.0})", *axial_offset_mm)).size(10.0).color(theme::TEXT_MUTED));
+                                                } else {
+                                                    ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0).suffix("mm"));
+                                                    if p_len > 1.0 {
+                                                        ui.label(RichText::new(format!("(距终点 {:.0})", (p_len - *axial_offset_mm).max(0.0))).size(10.0).color(theme::TEXT_MUTED));
+                                                    }
+                                                }
+                                            });
                                             ui.end_row();
                                             ui.label("周向方位角 (°):");
                                             ui.horizontal(|ui| {

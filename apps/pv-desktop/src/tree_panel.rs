@@ -38,7 +38,33 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
                     format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
                 ));
                 out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
-                out.push(("螺柱/螺母", format!("{p_str} 配对紧固件")));
+                let std_enum = if flange_spec.standard.contains("20623A") {
+                    pv_standards::FlangeStandard::Hgt20623A_2009
+                } else if flange_spec.standard.contains("20623B") {
+                    pv_standards::FlangeStandard::Hgt20623B_2009
+                } else if flange_spec.standard.contains("20615") {
+                    pv_standards::FlangeStandard::Hgt20615_2009
+                } else {
+                    pv_standards::FlangeStandard::Hgt20592_2009
+                };
+                let ft_enum = if flange_spec.flange_type.contains("SO") {
+                    pv_standards::FlangeType::SlipOn
+                } else if flange_spec.flange_type.contains("PL") {
+                    pv_standards::FlangeType::PlateWeld
+                } else if flange_spec.flange_type.contains("LWN") {
+                    pv_standards::FlangeType::LongWeldNeck
+                } else {
+                    pv_standards::FlangeType::WeldNeck
+                };
+                let bolt_info = pv_standards::StandardsCatalog::find_flange(
+                    std_enum,
+                    ft_enum,
+                    flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
+                    dn_mm.round(),
+                )
+                .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
+                .unwrap_or_else(|| format!("{p_str} 配对紧固件"));
+                out.push(("螺柱/螺母组", bolt_info));
             }
             if flange_spec.has_blind_flange || *is_manhole {
                 let p_str = flange_spec.pressure_display(*pn_mpa);
@@ -63,7 +89,8 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
             ("垫板", format!("有效包角>{:.0}° 鞍座垫板", wrap_angle_deg + 12.0)),
             ("底板", format!("宽 {width_mm:.0} mm {}", att.material)),
             ("腹板", format!("中心高 H={center_height_mm:.0} mm")),
-            ("筋板组", format!("包角 {wrap_angle_deg:.0}° 内外筋板")),
+            ("最外侧筋板", format!("×2 外侧加强筋板 (包角 {wrap_angle_deg:.0}°)")),
+            ("内侧筋板", "×2~4 内侧加强筋板 (NB/T 47065.1)".to_string()),
         ],
         AttachmentKind::SupportLeg {
             count,
@@ -115,23 +142,46 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
         ],
         AttachmentKind::Platform {
             width_mm,
+            sweep_angle_deg,
             guardrail_height_mm,
+            is_horizontal_vessel,
             ..
-        } => vec![
-            ("平台格栅/花纹板", format!("宽 {width_mm:.0} mm")),
-            ("托架/支撑梁", format!("{} 悬臂/角撑托架", att.material)),
-            ("护栏/踢脚板", format!("护栏高 {guardrail_height_mm:.0} mm")),
-        ],
+        } => {
+            let bracket_count = ((sweep_angle_deg / 35.0).ceil() as u32).clamp(2, 16);
+            let bracket_code = if *width_mm >= 1200.0 { "CTJ-15-1b" } else { "XTJ-10-2b" };
+            vec![
+                (
+                    "平台格栅/花纹板",
+                    format!(
+                        "{} 宽 {width_mm:.0} mm",
+                        if *is_horizontal_vessel { "卧式钢格栅" } else { "扇形格栅板" }
+                    ),
+                ),
+                (
+                    "托架组",
+                    format!("×{bracket_count} 副 ({bracket_code} 托架梁+垫板+M16螺栓)"),
+                ),
+                ("扶手/护栏", format!("护栏高 {guardrail_height_mm:.0} mm + 踢脚板")),
+            ]
+        }
         AttachmentKind::Ladder {
             start_elevation_mm,
             end_elevation_mm,
+            width_mm,
             has_safety_cage,
             ..
         } => {
-            let mut out = vec![("梯梁/踏棍", format!("EL{start_elevation_mm:.0}~{end_elevation_mm:.0}"))];
+            let climb_h = (end_elevation_mm - start_elevation_mm).abs().max(300.0);
+            let rung_count = (climb_h / 300.0).ceil() as u32;
+            let mut out = vec![
+                ("梯梁/边梁", format!("×2 宽 {width_mm:.0} mm EL{start_elevation_mm:.0}~{end_elevation_mm:.0}")),
+                ("踏棍组", format!("×{rung_count} 根 Φ20 踏棍 @300")),
+            ];
             if *has_safety_cage {
-                out.push(("安全护笼", "HG/T 21543 护笼箍+纵杆".to_string()));
+                let hoop_count = ((climb_h - 2000.0).max(600.0) / 800.0).ceil() as u32 + 1;
+                out.push(("安全护笼", format!("护笼箍×{hoop_count} + 竖杆×6 (HG/T 21543)")));
             }
+            out.push(("固定支耳", format!("×{} 对壳体支撑耳", ((climb_h / 2000.0).ceil() as u32).max(2))));
             out
         }
         AttachmentKind::LevelGauge {
@@ -284,8 +334,9 @@ fn main_component_sub_parts(mc: &MainComponent) -> Vec<(&'static str, String)> {
             bolt_count,
             facing,
             pn_mpa,
+            flipped,
         } => vec![
-            ("法兰本体", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing}")),
+            ("法兰本体", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})", if *flipped { "反向" } else { "正向" })),
             ("螺柱/螺母组", format!("×{bolt_count} 套配对紧固件")),
         ],
         MainComponentKind::Tubesheet {

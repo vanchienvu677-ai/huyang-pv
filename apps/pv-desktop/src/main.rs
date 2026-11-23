@@ -227,6 +227,13 @@ impl PvStudioApp {
     /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设（借鉴 VCAD `mainmt`）
     pub fn open_new_dialog(&mut self, mut dlg: ActiveDialog) {
         if let Some(tab) = self.engine.current() {
+            let has_main = tab.doc.assemblies.iter().any(|a| !a.main_chain.is_empty());
+            if dlg.requires_parent_main() && !has_main {
+                self.active_ribbon = RibbonTab::MainParts;
+                self.engine.status_message =
+                    "当前设备尚无主构件，已切至「主构件」页签，请先添加筒体或封头后再挂载附属件".to_string();
+                return;
+            }
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
             dlg.hydrate_from_doc(&tab.doc);
         }
@@ -968,8 +975,10 @@ impl PvStudioApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input();
-        if typing {
+        let modal_open = self.active_dialog.is_some()
+            || self.project_dialog.is_some()
+            || self.show_about_dialog;
+        if modal_open || ctx.egui_wants_keyboard_input() {
             return;
         }
         ctx.input(|i| {
@@ -1352,11 +1361,19 @@ impl eframe::App for PvStudioApp {
                                         }
                                     });
                                 });
-                            if let Some(i) = switch_to {
+                            if let Some(i) = switch_to
+                                && i != self.engine.active_tab
+                            {
                                 self.engine.active_tab = i;
+                                self.active_dialog = None;
+                                self.project_dialog = None;
+                                self.viewport_context_menu = None;
                             }
                             if let Some(i) = close_idx {
                                 self.engine.close_tab(i);
+                                self.active_dialog = None;
+                                self.project_dialog = None;
+                                self.viewport_context_menu = None;
                             }
 
                             if !self.show_inspector_panel {

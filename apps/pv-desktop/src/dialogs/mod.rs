@@ -95,6 +95,7 @@ pub enum ActiveDialog {
         bolt_count: u32,
         facing: String,
         pn_mpa: f64,
+        flipped: bool,
         paired_with_gasket: bool,
         gasket_thickness_mm: f64,
         bolt_dia_mm: f64,
@@ -325,6 +326,7 @@ pub enum ActiveDialog {
         projection_mm: f64,
         wall_thickness_mm: f64,
         axial_offset_mm: f64,
+        from_end: bool,
         angle_deg: f64,
         has_repad: bool,
         pn_mpa: f64,
@@ -481,6 +483,19 @@ pub enum ActiveDialog {
     },
     /// 3D 干涉与 50mm 安全净距检查报告
     ClashReport,
+    /// 高惠 5 页签料仓专业计算弹窗（主体/仓顶裙座/筒体/料斗/裙座 + 模型一键抓取）
+    SiloCalc {
+        tab: usize,
+        input: pv_engine::SiloDetailedInput,
+        synced_from_model: bool,
+    },
+    /// 通用可视化公式计算书视图（对标高惠 CalculateView：符号公式 + 带单位代入 + 导出 HTML）
+    FormulaCalcView {
+        report: pv_engine::FormulaReport,
+        math_mode: bool,
+        decimals: usize,
+        export_hint: String,
+    },
 }
 
 
@@ -555,6 +570,38 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
     }
     if state.keep_open && !state.close_clicked {
         app.active_dialog = Some(dlg);
+    }
+}
+
+impl ActiveDialog {
+    /// 判断新建弹窗是否必须依附于已有主构件（空设备时拦截提示先建筒体/封头）
+    #[must_use]
+    pub fn requires_parent_main(&self) -> bool {
+        matches!(
+            self,
+            Self::SupportLeg { edit_id: None, .. }
+                | Self::LiftingLug { edit_id: None, .. }
+                | Self::SightGlass { edit_id: None, .. }
+                | Self::TowerInternal { edit_id: None, .. }
+                | Self::NameplateAndGround { edit_id: None, .. }
+                | Self::LevelGauge { edit_id: None, .. }
+                | Self::Handhole { edit_id: None, .. }
+                | Self::InsulationSupportRing { edit_id: None, .. }
+                | Self::InternalBaffleOrPipe { edit_id: None, .. }
+                | Self::BracketSupport { edit_id: None, .. }
+                | Self::SafetyReliefDevice { edit_id: None, .. }
+                | Self::ExternalJacketOrCoil { edit_id: None, .. }
+                | Self::AgitatorAssembly { edit_id: None, .. }
+                | Self::BreatherAndArrestor { edit_id: None, .. }
+                | Self::CathodicAnode { edit_id: None, .. }
+                | Self::DrainAndVentSet { edit_id: None, .. }
+                | Self::Nozzle { edit_id: None, .. }
+                | Self::SupportLug { edit_id: None, .. }
+                | Self::StiffeningRing { edit_id: None, .. }
+                | Self::Platform { edit_id: None, .. }
+                | Self::Ladder { edit_id: None, .. }
+                | Self::Saddle { edit_id: None, .. }
+        )
     }
 }
 
