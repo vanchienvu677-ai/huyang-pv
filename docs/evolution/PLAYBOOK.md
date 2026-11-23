@@ -17,12 +17,23 @@
 - 标准数值无原文依据留 `TODO(溯源)`，禁止编造（AGENTS.md 第 11 条）。
 - 长任务（四件套）放后台跑，同时做代码侦察；冷编译一个新 worktree 约 3-5 分钟。
 
+## AI 建模闭环速查（第 1 代建立）
+
+- 类型链：`pv-model::spec`（DesignSpec/校验/extract/diff）→ `pv-engine::spec_builder`（BuildPlan/run_plan）→ `pv-engine::selfcheck`（build_from_spec/build_with_refine）→ `pv-engine::planner`（TemplatePlanner）。
+- MCP 工具面：build_from_spec / extract_spec / selfcheck / export_designspec_schema / plan_from_template / record_correction / save_template / list_templates；path 全部走工作区白名单（PVSTUDIO_WORKSPACE 或 cwd）。
+- 基准：`pv-cli ai-bench run --mode template|spec-dir`；指标：`cargo xtask metrics`。
+- 新增 EngineCommand 变体必须：①注册表加条目 ②tests/spec_registry.rs 的 exhaustive match 会编译失败逼你补。
+- 基准期望值改动须说明理由（防凑分）；用例先按实测定标再入库。
+
 ## 坑（第 1 代实测）
 
 - `sed -n "$N,+16p"` 在 BSD sed 不可用，用 `sed -n "$N,$M p"` 或先 grep 行号。
 - main 工作树共享，别在 main 里跑重型构建；用自己 worktree。
 - 测试计数：`cargo test --workspace 2>&1 | grep "^test result" | awk -F'[ ;]+' '{s+=$4} END {print s}'`。
 - `git diff main` 对比旧基工位会显示"新增文件被删"的假象（分支基点不同），判断他人改动范围要用 `git log main..分支`。
+- 函数追加到 main.rs 尾部会落进 `#[cfg(test)] mod tests` 之后——测试模块必须在文件最后，新函数插它前面。
+- 换热器主壳体选择：同径多筒取最长者（管箱筒体同径会污染"求和"启发式）。
+- serde 枚举标签：Provenance 用 `#[serde(tag="kind")]` 内部标签，手写 JSON 友好（相邻标签要求嵌套 detail）。
 
 ## 进化机制
 
