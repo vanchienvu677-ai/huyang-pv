@@ -13,7 +13,8 @@
 | 高惠 4 页签工艺接管/人孔标杆弹窗深化 | Antigravity | main | 已合 | 4 页签完整布局 + 无法兰/管口用途/SCH/斜插角/转臂联动 |
 | 视口滑杆毫米精确读出与 ViewCube 轴测快捷切换 | Antigravity | da0b4bb | 已合 | ViewCube ISO 按钮 + 三向剖切毫米输入 |
 | GB/T 150.4-2024 表 4 细分钢号 PWHT 判定 | Antigravity | da0b4bb | 已合 | 铬钼钢 0mm、低合金 25/32mm、不锈钢免除 |
-| PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | feat/pwht-unify | 待审 | 本 PR；只做结构收口不改阈值，表 4 数值待用户核对原文 |
+| PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | PR #12（ae2a663） | 已合 | 阈值数值未改；表 4 预热放宽值与铁素体不锈钢待用户核对 |
+| worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | feat/worktree-clean-fix | 待审 | 本 PR；macOS bash 3.2 空数组必崩、rebase 合并后删不掉分支 |
 
 ## 历史认领（已合入，留存备查）
 
