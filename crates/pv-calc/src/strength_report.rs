@@ -178,6 +178,8 @@ impl StrengthReportEngine {
         let mut nozzle_checks = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
+        // GB/T 150.1 注2：耐压试验应力比 [σ]/[σ]^t 取各受压元件最小值（保守取最高试验压力）
+        let mut min_ratio_sigma: Option<(f64, f64)> = None;
         // 外压稳定性候选：收集全部圆筒壳体（GB/T 150.3 外压初算须逐壳校核 t/D、L/D，取最不利，不得只挑最大外径）
         let mut vacuum_shell_candidates: Vec<(f64, f64, f64, f64, &str)> = Vec::new();
 
@@ -232,6 +234,13 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
+                        if st > 1.0
+                            && min_ratio_sigma
+                                .map(|(p20, pt)| s20 / st < p20 / pt)
+                                .unwrap_or(true)
+                        {
+                            min_ratio_sigma = Some((s20, st));
+                        }
                         let est = StrengthEstimator::estimate_cylinder_thickness(
                             p,
                             *inner_diameter_mm,
@@ -443,6 +452,13 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
+                        if st > 1.0
+                            && min_ratio_sigma
+                                .map(|(p20, pt)| s20 / st < p20 / pt)
+                                .unwrap_or(true)
+                        {
+                            min_ratio_sigma = Some((s20, st));
+                        }
                         let denom = (4.0 * st * phi - p).max(1.0);
                         let calc = (p * inner_diameter_mm) / denom;
                         let design = calc + c2;
@@ -587,10 +603,14 @@ impl StrengthReportEngine {
 
         let basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
         let max_h_mm = max_level_mm;
+        // 试验压力应力比取各元件 [σ]/[σ]^t 最小值（GB/T 150.1 注2）；无受压元件数据时退回主壳体值
+        // min_ratio_sigma 存 (s20, st)：allowed=[σ]^t=st，base=[σ]=s20
+        let (ratio_base, ratio_allowed) =
+            min_ratio_sigma.unwrap_or((primary_sigma_20, primary_sigma_t));
         let pressure_test = PressureTestEngine::calculate_with_static_head(
             doc.meta.design_pressure_a_mpa,
-            primary_sigma_t,
-            primary_sigma_20,
+            ratio_allowed,
+            ratio_base,
             basis,
             max_h_mm,
             1000.0,
@@ -707,6 +727,11 @@ impl StrengthReportEngine {
                 out,
                 "- **耐压试验压力**（GB/T 150.1-2024 《压力容器 第1部分：通用要求》）：{}\n",
                 rep.pressure_test.describe()
+            );
+            // GB/T 150.1 液压试验薄膜应力校核（σT ≤ 0.9·Rel·φ）：材料屈服强度 Rel 表未收录，显式 TBD
+            let _ = writeln!(
+                out,
+                "- **试验薄膜应力校核（σT ≤ 0.9·Rel·φ，GB/T 150.1）**：TBD——牌号常温规定塑性延伸强度 Rel 标准表待补，本计算书暂未完成该项校核，交付前须人工补核\n"
             );
         }
 
