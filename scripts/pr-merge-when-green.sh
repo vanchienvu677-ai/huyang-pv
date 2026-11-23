@@ -36,13 +36,18 @@ usage() {
       只判定一次并返回，不等待、不合并。
 
   $(basename "$0") --self-test
-      用数据回放验证判定表达式本身（20 个用例：失败 / 未完成 / 未触发 / 缺 job / 重跑并存 / 已合并等），不需要网络。
+      用数据回放验证脚本自身的纯逻辑（判定表达式 20 个用例 + 仓库地址推导 6 个用例），不需要网络。
 
   --expect   必须明确 SUCCESS 的 CI job 名称（默认：“${DEFAULT_EXPECT}”；
              .github/workflows/ci.yml 的 job 改名时须同步修改）
   --timeout  最长等待秒数（默认 1800）
   --poll     轮询间隔秒数（默认 20）
 EOF
+}
+
+# 从 origin 远端地址推导 GitHub 的 Owner/Name；不是形如 github.com[:/]owner/name[.git] 的地址则输出空。
+derive_repo() {
+  printf '%s\n' "$1" | sed -nE 's#^.*github\.com[:/]([^/]+)/([^/]+)/?$#\1/\2#p' | sed -E 's#\.git$##'
 }
 
 # 结构化判定：输出 GREEN / FAIL / PENDING / NOT_OPEN 之一；查询失败或结果不认识一律输出 UNKNOWN。
@@ -103,8 +108,28 @@ self_test() {
   t "CI 重跑后同一 job 新旧并存（旧的失败）"     FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
   t "PR 已合并"                                  NOT_OPEN MERGED "$both_ok"
   t "PR 已关闭"                                  NOT_OPEN CLOSED "$both_ok"
-  echo "自测结果：通过 ${passed}，失败 ${failed}"
+  echo "自测结果：判定表达式 通过 ${passed}，失败 ${failed}"
   [ "$failed" -eq 0 ] || return 1
+
+  # 仓库地址推导
+  local r_fail=0
+  r() {  # r <远端地址> <期望 Owner/Name（空串表示应拒绝）>
+    local got=""
+    got="$(derive_repo "$1")"
+    if [ "$got" = "$2" ]; then
+      printf '  ✓ %-44s -> %s\n' "$1" "${2:-（拒绝）}"
+    else
+      r_fail=$((r_fail + 1)); printf '  ✗ %-44s 期望 %s，实际 %s\n' "$1" "${2:-（拒绝）}" "${got:-（空）}"
+    fi
+  }
+  echo "仓库地址推导自测"
+  r "https://github.com/vanchienvu677-ai/huyang-pv.git"   "vanchienvu677-ai/huyang-pv"
+  r "https://github.com/vanchienvu677-ai/huyang-pv"        "vanchienvu677-ai/huyang-pv"
+  r "https://github.com/vanchienvu677-ai/huyang-pv/"       "vanchienvu677-ai/huyang-pv"
+  r "git@github.com:vanchienvu677-ai/huyang-pv.git"        "vanchienvu677-ai/huyang-pv"
+  r "https://gitlab.com/someone/other.git"                 ""
+  r "https://github.com/someone/other/extra/path"          ""
+  [ "$r_fail" -eq 0 ] || return 1
 }
 
 num=""
@@ -140,9 +165,9 @@ if ! [[ "$timeout" =~ ^[0-9]+$ ]] || ! [[ "$poll" =~ ^[0-9]+$ ]] || [ "$poll" -l
 fi
 
 # 从 origin 远端推导 Owner/Name（离线可用）
-repo="$(git remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]##; s#\.git$##; s#/.*$##' || true)"
+repo="$(derive_repo "$(git remote get-url origin 2>/dev/null || true)")"
 if [ -z "$repo" ] || ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "错误：无法从 origin 推导仓库，请在仓库主目录内运行" >&2
+  echo "错误：无法从 origin 推导 GitHub 仓库（origin 须为 github.com[:/]Owner/Name 形式），请在仓库内运行" >&2
   exit 4
 fi
 export GH_PROMPT_DISABLED=1
