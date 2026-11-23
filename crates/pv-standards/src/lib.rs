@@ -1,6 +1,7 @@
 pub mod accessories;
 pub mod catalog;
 pub mod component_tables;
+pub mod elbow;
 pub mod flange;
 pub mod forging;
 pub mod handbook_tables;
@@ -18,6 +19,7 @@ pub use accessories::{
     StudBoltCalcResult, StudBoltThreadSpec,
 };
 pub use catalog::StandardsCatalog;
+pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
 pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
     BracketSupportRecord, DAVIT_STANDARDS, DavitStandardRecord, GASKET_STANDARDS,

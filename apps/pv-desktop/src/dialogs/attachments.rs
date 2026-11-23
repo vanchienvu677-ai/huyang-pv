@@ -2840,20 +2840,22 @@ pub(super) fn try_show_attachment_dialog(
                                         });
                                     });
                                     ui.add_space(4.0);
-                                    gh_group_box(ui, "带 90° 弯头配置（GB/T 12459-2017 / VCAD 原表）", |ui| {
+                                    gh_group_box(ui, "带 90° 弯头配置（GB/T 12459-2017 表 2 / 表 5）", |ui| {
                                         ui.checkbox(has_elbow, "配置 90° 对焊弯头（穿裙座/转向引出）");
                                         if *has_elbow {
-                                            let std_elbow = vcad_tables::find_gb_elbow(dn_mm.round() as u32);
+                                            let std_elbow = pv_standards::find_elbow(dn_mm.round() as u32);
                                             let is_short = elbow_radius_kind.eq_ignore_ascii_case("SR");
-                                            let bend_r = if !is_short {
-                                                std_elbow
-                                                    .map(|e| e.long_radius_a_mm)
-                                                    .unwrap_or_else(|| (*dn_mm * 1.5).max(38.0))
+                                            // 与 3D 内核、BOM 同源：弹窗显示的半径就是实际建模与计重的半径
+                                            let bend_r =
+                                                pv_standards::elbow_bend_radius_mm(*dn_mm, elbow_radius_kind.as_str());
+                                            // 标准未作规定的规格（DN15 / DN20 短半径、DN600 以上短半径、表外 DN）
+                                            // 按 D 倍数估算，界面如实标注
+                                            let is_standard_radius =
+                                                std_elbow.is_some_and(|e| !is_short || e.short_radius_a_mm > 0.0);
+                                            let radius_note = if is_standard_radius {
+                                                String::new()
                                             } else {
-                                                std_elbow
-                                                    .filter(|e| e.short_radius_a_mm > 0.0)
-                                                    .map(|e| e.short_radius_a_mm)
-                                                    .unwrap_or_else(|| (*dn_mm * 1.0).max(25.0))
+                                                "（标准未作规定，按 D 倍数估算）".to_owned()
                                             };
                                             Grid::new("noz_tab1_elbow").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                                 ui.label("曲率半径型式:");
@@ -2864,7 +2866,11 @@ pub(super) fn try_show_attachment_dialog(
                                                     if ui.radio(is_short, "短半径 (1.0D)").clicked() {
                                                         *elbow_radius_kind = "SR".to_string();
                                                     }
-                                                    ui.label(RichText::new(format!("R = A = {bend_r:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                                    ui.label(
+                                                        RichText::new(format!("R = A = {bend_r:.0} mm{radius_note}"))
+                                                            .strong()
+                                                            .color(theme::ACCENT_DARK),
+                                                    );
                                                 });
                                                 ui.end_row();
                                                 ui.label("弯头转向方位 U:");
@@ -2879,10 +2885,21 @@ pub(super) fn try_show_attachment_dialog(
                                                 ui.end_row();
                                             });
                                             if let Some(el) = std_elbow {
+                                                // 标准不作规定的系列 / 规格在表里记为 0，界面显示为“—”而不是 Φ0
+                                                let od_series_ii = if el.od_series_ii_mm > 0.0 {
+                                                    format!("{:.0}", el.od_series_ii_mm)
+                                                } else {
+                                                    "—".to_owned()
+                                                };
+                                                let short_radius_a = if el.short_radius_a_mm > 0.0 {
+                                                    format!("{}mm", el.short_radius_a_mm)
+                                                } else {
+                                                    "—（标准不作规定）".to_owned()
+                                                };
                                                 ui.label(
                                                     RichText::new(format!(
-                                                        "✓ VCAD GB/T 12459 DN{}：I系列 Φ{:.1} / II系列 Φ{:.0} | 长半径 A={:.0}mm / 短半径 A={:.0}mm",
-                                                        el.dn_mm, el.od_series_i_mm, el.od_series_ii_mm, el.long_radius_a_mm, el.short_radius_a_mm
+                                                        "✓ GB/T 12459-2017 DN{}：I系列 Φ{:.1} / II系列 Φ{} | 长半径 A={:.0}mm / 短半径 A={}",
+                                                        el.dn_mm, el.od_series_i_mm, od_series_ii, el.long_radius_a_mm, short_radius_a
                                                     ))
                                                     .size(10.3)
                                                     .color(theme::WORKSHOP_GREEN),

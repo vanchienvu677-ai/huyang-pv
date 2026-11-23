@@ -1845,23 +1845,6 @@ fn default_elbow_radius_kind() -> String {
     "LR".to_string()
 }
 
-/// 配对 90° 弯头弯曲半径 R（mm）——几何内核与 BOM 报价共用的单一真源。
-///
-/// GB/T 12459-2017：长半径 LR=1.5D、短半径 SR=1.0D；为约束极端几何，
-/// 半径统一 clamp 到 `[60, 450] mm`。内核建弯管弧段与 BOM 计算弧长必须使用
-/// 同一个值，否则会出现几何重量与报价扣减不一致（双计/漏计）。
-#[must_use]
-pub const fn elbow_bend_radius_mm(dn_mm: f64, radius_kind: &str) -> f64 {
-    // const fn 中不能用 eq_ignore_ascii_case，逐字节比较 "SR"/"sr"
-    let is_sr = radius_kind.len() == 2
-        && matches!(
-            (radius_kind.as_bytes()[0], radius_kind.as_bytes()[1]),
-            (b'S' | b's', b'R' | b'r')
-        );
-    let factor = if is_sr { 1.0 } else { 1.5 };
-    (dn_mm * factor).clamp(60.0, 450.0)
-}
-
 /// 工艺接管配对管法兰选型与复合附件规格（HG/T 20592 / 20615 / 20623，持久化至 .pvdoc 并驱动 3D / 2D 管口表与 BOM）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NozzleFlangeSpec {
@@ -3585,21 +3568,6 @@ mod tests {
             assert!(!l.vent_hole);
             assert!(!l.extend_bolts);
         }
-    }
-
-    #[test]
-    fn elbow_bend_radius_clamps_consistently_for_lr_and_sr() {
-        // GB/T 12459 LR=1.5D / SR=1.0D，统一 clamp 到 [60, 450]
-        assert_eq!(elbow_bend_radius_mm(100.0, "LR"), 150.0);
-        assert_eq!(elbow_bend_radius_mm(100.0, "SR"), 100.0);
-        assert_eq!(elbow_bend_radius_mm(100.0, "sr"), 100.0);
-        // 小口径：下限 60
-        assert_eq!(elbow_bend_radius_mm(25.0, "SR"), 60.0);
-        assert_eq!(elbow_bend_radius_mm(32.0, "LR"), 60.0);
-        // 大口径：上限 450
-        assert_eq!(elbow_bend_radius_mm(400.0, "LR"), 450.0);
-        assert_eq!(elbow_bend_radius_mm(500.0, "LR"), 450.0);
-        assert_eq!(elbow_bend_radius_mm(500.0, "SR"), 450.0);
     }
 
     #[test]

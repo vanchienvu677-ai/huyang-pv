@@ -134,46 +134,6 @@ pub const I_BEAM_STEEL_SPECS: &[SteelSectionSpec] = &[
     SteelSectionSpec { model: "I22a", h_mm: 220.0, b_mm: 110.0, d_web_mm: 7.5, t_flange_mm: 12.3, kg_per_m: 33.070 },
 ];
 
-/// GB/T 12459 90° 对焊弯头标准规格（源自 VCAD `pipe/gbel.dat` 与 `pipe/gbes.dat`）
-#[derive(Debug, Clone, Copy)]
-pub struct GbElbowSpec {
-    pub dn_mm: u32,
-    pub od_series_i_mm: f64,
-    pub od_series_ii_mm: f64,
-    /// 长半径 1.5D 弯曲半径 A (mm)
-    pub long_radius_a_mm: f64,
-    /// 短半径 1.0D 弯曲半径 A (mm)（DN15/20 仅提供长半径时为 0）
-    pub short_radius_a_mm: f64,
-}
-
-pub const GB_ELBOW_SPECS: &[GbElbowSpec] = &[
-    GbElbowSpec { dn_mm: 15, od_series_i_mm: 21.3, od_series_ii_mm: 18.0, long_radius_a_mm: 38.0, short_radius_a_mm: 0.0 },
-    GbElbowSpec { dn_mm: 20, od_series_i_mm: 26.9, od_series_ii_mm: 25.0, long_radius_a_mm: 38.0, short_radius_a_mm: 0.0 },
-    GbElbowSpec { dn_mm: 25, od_series_i_mm: 33.7, od_series_ii_mm: 32.0, long_radius_a_mm: 38.0, short_radius_a_mm: 25.0 },
-    GbElbowSpec { dn_mm: 32, od_series_i_mm: 42.4, od_series_ii_mm: 38.0, long_radius_a_mm: 48.0, short_radius_a_mm: 32.0 },
-    GbElbowSpec { dn_mm: 40, od_series_i_mm: 48.3, od_series_ii_mm: 45.0, long_radius_a_mm: 57.0, short_radius_a_mm: 38.0 },
-    GbElbowSpec { dn_mm: 50, od_series_i_mm: 60.3, od_series_ii_mm: 57.0, long_radius_a_mm: 76.0, short_radius_a_mm: 51.0 },
-    GbElbowSpec { dn_mm: 65, od_series_i_mm: 73.0, od_series_ii_mm: 76.0, long_radius_a_mm: 95.0, short_radius_a_mm: 64.0 },
-    GbElbowSpec { dn_mm: 80, od_series_i_mm: 88.9, od_series_ii_mm: 89.0, long_radius_a_mm: 114.0, short_radius_a_mm: 76.0 },
-    GbElbowSpec { dn_mm: 100, od_series_i_mm: 114.3, od_series_ii_mm: 108.0, long_radius_a_mm: 152.0, short_radius_a_mm: 102.0 },
-    GbElbowSpec { dn_mm: 125, od_series_i_mm: 141.3, od_series_ii_mm: 133.0, long_radius_a_mm: 190.0, short_radius_a_mm: 127.0 },
-    GbElbowSpec { dn_mm: 150, od_series_i_mm: 168.3, od_series_ii_mm: 159.0, long_radius_a_mm: 229.0, short_radius_a_mm: 152.0 },
-    GbElbowSpec { dn_mm: 200, od_series_i_mm: 219.1, od_series_ii_mm: 219.0, long_radius_a_mm: 305.0, short_radius_a_mm: 203.0 },
-    GbElbowSpec { dn_mm: 250, od_series_i_mm: 273.0, od_series_ii_mm: 273.0, long_radius_a_mm: 381.0, short_radius_a_mm: 254.0 },
-    GbElbowSpec { dn_mm: 300, od_series_i_mm: 323.9, od_series_ii_mm: 325.0, long_radius_a_mm: 457.0, short_radius_a_mm: 305.0 },
-    GbElbowSpec { dn_mm: 350, od_series_i_mm: 355.6, od_series_ii_mm: 377.0, long_radius_a_mm: 533.0, short_radius_a_mm: 356.0 },
-    GbElbowSpec { dn_mm: 400, od_series_i_mm: 406.4, od_series_ii_mm: 426.0, long_radius_a_mm: 610.0, short_radius_a_mm: 406.0 },
-    GbElbowSpec { dn_mm: 450, od_series_i_mm: 457.0, od_series_ii_mm: 480.0, long_radius_a_mm: 686.0, short_radius_a_mm: 457.0 },
-    GbElbowSpec { dn_mm: 500, od_series_i_mm: 508.0, od_series_ii_mm: 530.0, long_radius_a_mm: 762.0, short_radius_a_mm: 508.0 },
-    GbElbowSpec { dn_mm: 600, od_series_i_mm: 610.0, od_series_ii_mm: 630.0, long_radius_a_mm: 914.0, short_radius_a_mm: 610.0 },
-];
-
-/// 按公称直径 DN 检索 GB/T 12459 弯头标准尺寸（源自 VCAD `pipe/gbel.dat` / `gbes.dat`）
-#[must_use]
-pub fn find_gb_elbow(dn_mm: u32) -> Option<&'static GbElbowSpec> {
-    GB_ELBOW_SPECS.iter().find(|r| r.dn_mm == dn_mm)
-}
-
 /// NB/T 47065.2 立式支腿细部尺寸表（源自 VCAD `nbsupport/nblega.dat` 与 `nblegc.dat`）
 #[derive(Debug, Clone, Copy)]
 pub struct VcadLegDetailSpec {

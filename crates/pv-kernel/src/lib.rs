@@ -1423,8 +1423,8 @@ fn build_attachment(
             };
             // 若配对 90° 弯头（GB/T 12459-2017），按 LR(1.5D)/SR(1.0D) 与转向角 U 附加 90° 转向弯管段
             let elbow_len_mm = if flange_spec.has_elbow {
-                // 弯曲半径取 pv-model 单一真源（含 clamp），与 BOM 报价弧长共用
-                let elbow_r = pv_model::elbow_bend_radius_mm(
+                // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 BOM 报价弧长、管口弹窗共用
+                let elbow_r = pv_standards::elbow_bend_radius_mm(
                     *dn_mm,
                     &flange_spec.elbow_radius_kind,
                 ) as f32;

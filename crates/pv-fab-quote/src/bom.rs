@@ -1071,9 +1071,9 @@ impl BomBuilder {
                                     } else {
                                         String::new()
                                     };
-                                    // 弯曲半径取 pv-model 单一真源（含 clamp），与 3D 内核共用，
-                                    // 保证扣减量与几何实际计入量一致，杜绝双计/漏计。
-                                    let elbow_r_mm = pv_model::elbow_bend_radius_mm(
+                                    // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 3D 内核、
+                                    // 管口弹窗共用，保证扣减量与几何实际计入量一致，杜绝双计/漏计。
+                                    let elbow_r_mm = pv_standards::elbow_bend_radius_mm(
                                         *dn_mm,
                                         &flange_spec.elbow_radius_kind,
                                     );
