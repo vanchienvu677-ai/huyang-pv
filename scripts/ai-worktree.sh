@@ -9,7 +9,10 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+# 通过 .git 公共目录定位主仓库：无论在主仓库还是任一并行工作树内运行，都解析到同一个主仓库。
+# （在 worktree 内 git rev-parse --show-toplevel 返回的是该 worktree 自身，会使同级目录推导错位。）
+GIT_COMMON_DIR="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+REPO_ROOT="$(dirname "$GIT_COMMON_DIR")"
 REPO_NAME="$(basename "$REPO_ROOT")"
 PARENT_DIR="$(dirname "$REPO_ROOT")"
 
@@ -159,6 +162,15 @@ delete_merged_branch() {
   fi
 }
 
+# 当前 shell 的物理目录是否位于给定目录内。
+# 用于清理前拦截：删掉当前 shell 所在的目录会让该 shell 失去工作目录（此后任何命令都报 ENOENT）。
+is_cwd_inside() {
+  local target here
+  target="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+  here="$(pwd -P)"
+  [[ "$here" == "$target" || "$here" == "$target"/* ]]
+}
+
 cmd_clean() {
   if [[ $# -lt 1 ]]; then
     echo "错误：请指定要清理的工作树名称，例如：$(basename "$0") clean calc" >&2
@@ -186,6 +198,11 @@ cmd_clean() {
     exit 0
   fi
 
+  if is_cwd_inside "$wt_dir"; then
+    echo "错误：当前 shell 正位于 ${wt_dir} 内。删除该目录会让当前 shell 失去工作目录；请先 cd 到其他目录再清理。" >&2
+    exit 1
+  fi
+
   local branch
   branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
 
@@ -203,13 +220,26 @@ cmd_clean() {
 cmd_clean_all() {
   local removed=0
   local skipped=0
-  while IFS= read -r line; do
-    local wt_path
-    wt_path="$(echo "$line" | awk '{print $1}')"
+  local wt_path
+  # 必须用 --porcelain 取路径：普通格式的 git worktree list 会把含非 ASCII 字符的路径
+  # 输出成八进制转义形式（如 /…/\345\274\200…），git -C 该路径必然失败；若再用 2>/dev/null 吞掉，
+  # 每个工位都会被误判为“干净”。
+  while IFS= read -r wt_path; do
+    [[ -n "$wt_path" ]] || continue
     if [[ "$wt_path" == "$REPO_ROOT" ]]; then
       continue
     fi
     if [[ "$(basename "$wt_path")" != "${REPO_NAME}-"* ]]; then
+      continue
+    fi
+    if is_cwd_inside "$wt_path"; then
+      echo "⚠ 跳过当前 shell 所在的工作树（请 cd 到其他目录后单独 clean）：${wt_path}"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    if ! git -C "$wt_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      echo "⚠ 跳过无法访问的工作树（请先 git worktree prune）：${wt_path}"
+      skipped=$((skipped + 1))
       continue
     fi
     if [[ -n "$(git -C "$wt_path" status --porcelain 2>/dev/null)" ]]; then
@@ -220,7 +250,7 @@ cmd_clean_all() {
     echo "正在移除干净工作树：${wt_path}"
     git -C "$REPO_ROOT" worktree remove "$wt_path"
     removed=$((removed + 1))
-  done < <(git -C "$REPO_ROOT" worktree list)
+  done < <(git -C "$REPO_ROOT" worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}')
 
   git -C "$REPO_ROOT" worktree prune
   echo "✅ 批量清理完成：已移除 ${removed} 个，跳过 ${skipped} 个。"
