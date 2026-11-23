@@ -461,3 +461,17 @@ pub fn parse_spec_json(text: &str) -> Result<DesignSpec, String> {
     }
     serde_json::from_str(text).map_err(|e| format!("DesignSpec 反序列化失败: {e}"))
 }
+
+pub mod extract;
+pub use extract::{ExtractError, diff_specs, extract_spec};
+
+/// 反提/比对产生的单条字段差异
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SpecDiffItem {
+    /// 字段路径（如 `shell.di_mm`、`nozzles[2].dn_mm`）
+    pub field_path: String,
+    /// 期望值（序列化字面量）
+    pub expected: String,
+    /// 实际值（序列化字面量）
+    pub actual: String,
+}
