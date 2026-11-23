@@ -7,7 +7,7 @@ use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Scroll
 use pv_engine::{
     CappEngine, CappProcessCard, DxfExportOptions, DxfTextEncoding, EngineCommand, IssueSeverity,
     MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine, QuoteReport, StepExportMode,
-    StepExportOptions, StrengthCalcReport, StrengthReportEngine, WeldClass, WeightSource,
+    StepExportOptions, StepUpAxis, StrengthCalcReport, StrengthReportEngine, WeldClass, WeightSource,
     round_cent,
 };
 use std::sync::Arc;
@@ -236,6 +236,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
     let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut cmds: Vec<EngineCommand> = Vec::new();
     let mut toast_msg: Option<String> = None;
+    let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
 
     let screen = ctx.content_rect().size();
     let clamp_sz = |w: f32, h: f32| -> [f32; 2] {
@@ -1381,6 +1382,22 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 .color(tw_col),
                             );
                         }
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!(
+                                "TSG 21-2016 双对数 p-V 划类曲线与工况落点（{}）",
+                                match hazard_group {
+                                    MediumHazardGroup::Group1ToxicOrExplosive => "图 A-1 第一组介质",
+                                    MediumHazardGroup::Group2General => "图 A-2 第二组介质",
+                                }
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            draw_tsg21_pv_chart(ui, *hazard_group, &rep.tsg21.chambers);
+                        });
                         ui.separator();
 
                         ScrollArea::vertical()
@@ -1538,6 +1555,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 let path = format!("output/{}_强度校核汇总.csv", rep.equipment_tag);
                                 let csv = StrengthReportEngine::to_csv(rep.as_ref());
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                            if ui
+                                .button("📐 打开公式计算书 (CalculateView)")
+                                .on_hover_text("打开高惠风格符号公式与带单位代入可视化计算书视图")
+                                .clicked()
+                            {
+                                open_formula_report =
+                                    Some(StrengthReportEngine::to_formula_report(rep.as_ref()));
                             }
                         });
                         }
@@ -1726,6 +1751,21 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
                                         ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
                                         ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
+                                    });
+                                    ui.end_row();
+
+                                    ui.label("向上坐标轴:");
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::ZUp, "Z 轴向上 (PDMS/AutoCAD)");
+                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::YUp, "Y 轴向上 (SolidWorks/Inventor)");
+                                    });
+                                    ui.end_row();
+
+                                    ui.label("构件过滤选项:");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.checkbox(&mut step_opts.main_components_only, "仅导出主体壳体");
+                                        ui.checkbox(&mut step_opts.hide_bolts_gaskets, "省略垫片细节");
+                                        ui.checkbox(&mut step_opts.hide_internals, "省略内部件(管束/塔盘/搅拌)");
                                     });
                                     ui.end_row();
                                 });
@@ -2079,8 +2119,195 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
     if let Some(msg) = toast_msg {
         app.engine.status_message = msg;
     }
+    if let Some(report) = open_formula_report {
+        app.active_dialog = Some(crate::dialogs::ActiveDialog::FormulaCalcView {
+            report,
+            math_mode: true,
+            decimals: 2,
+            export_hint: String::new(),
+        });
+    }
     if keep_open && !close_clicked {
         app.project_dialog = Some(dlg);
+    }
+}
+
+/// 绘制 TSG 21-2016 附件 A 图 A-1 / 图 A-2 双对数 p-V 划类曲线与当前工况红十字落点
+fn draw_tsg21_pv_chart(
+    ui: &mut egui::Ui,
+    hazard_group: MediumHazardGroup,
+    chambers: &[pv_engine::ChamberPlotPoint],
+) {
+    let desired = egui::vec2(ui.available_width().clamp(420.0, 860.0), 175.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(249, 252, 255));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+        egui::StrokeKind::Inside,
+    );
+
+    let pad_l = 52.0;
+    let pad_r = 18.0;
+    let pad_t = 16.0;
+    let pad_b = 28.0;
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + pad_l, rect.top() + pad_t),
+        egui::pos2(rect.right() - pad_r, rect.bottom() - pad_b),
+    );
+    if plot.width() <= 20.0 || plot.height() <= 20.0 {
+        return;
+    }
+
+    let log_v_min = 0.03_f64.log10();
+    let log_v_max = 1000.0_f64.log10();
+    let log_p_min = 0.1_f64.log10();
+    let log_p_max = 100.0_f64.log10();
+    let to_pos = |v: f64, p: f64| -> egui::Pos2 {
+        let lv = v.clamp(0.03, 1000.0).log10();
+        let lp = p.clamp(0.1, 100.0).log10();
+        let tx = ((lv - log_v_min) / (log_v_max - log_v_min)) as f32;
+        let ty = ((lp - log_p_min) / (log_p_max - log_p_min)) as f32;
+        egui::pos2(plot.left() + tx * plot.width(), plot.bottom() - ty * plot.height())
+    };
+
+    let grid_stroke = Stroke::new(0.7, Color32::from_rgb(218, 228, 238));
+    for &(v, lbl) in &[
+        (0.03, "0.03"),
+        (0.1, "0.1"),
+        (1.0, "1"),
+        (10.0, "10"),
+        (100.0, "100"),
+        (1000.0, "1000"),
+    ] {
+        let x = to_pos(v, 0.1).x;
+        painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], grid_stroke);
+        painter.text(
+            egui::pos2(x, plot.bottom() + 4.0),
+            egui::Align2::CENTER_TOP,
+            lbl,
+            egui::FontId::proportional(9.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+    for &(p, lbl) in &[(0.1, "0.1"), (1.0, "1.0"), (1.6, "1.6"), (10.0, "10"), (100.0, "100")] {
+        let y = to_pos(0.03, p).y;
+        painter.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)], grid_stroke);
+        painter.text(
+            egui::pos2(plot.left() - 5.0, y),
+            egui::Align2::RIGHT_CENTER,
+            lbl,
+            egui::FontId::proportional(9.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, theme::TEXT_SECONDARY), egui::StrokeKind::Inside);
+
+    painter.text(
+        egui::pos2(plot.center().x, rect.bottom() - 2.0),
+        egui::Align2::CENTER_BOTTOM,
+        "几何容积 V (m³，对数坐标)",
+        egui::FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 4.0, rect.top() + 3.0),
+        egui::Align2::LEFT_TOP,
+        "p (MPa)",
+        egui::FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
+    );
+
+    let bound_stroke = Stroke::new(1.8, theme::ACCENT_BLUE);
+    let bound_stroke_hi = Stroke::new(1.8, Color32::from_rgb(196, 86, 22));
+    match hazard_group {
+        MediumHazardGroup::Group1ToxicOrExplosive => {
+            let pts = vec![to_pos(0.03, 1.6), to_pos(0.125, 1.6), to_pos(2.0, 0.1)];
+            painter.add(egui::Shape::line(pts, bound_stroke_hi));
+            painter.text(
+                to_pos(0.22, 0.28),
+                egui::Align2::CENTER_CENTER,
+                "第 II 类",
+                egui::FontId::proportional(11.5),
+                theme::ACCENT_DARK,
+            );
+            painter.text(
+                to_pos(18.0, 8.0),
+                egui::Align2::CENTER_CENTER,
+                "第 III 类 (p≥1.6 或 p·V≥0.2)",
+                egui::FontId::proportional(11.5),
+                Color32::from_rgb(180, 60, 24),
+            );
+        }
+        MediumHazardGroup::Group2General => {
+            let pts_12 = vec![to_pos(0.03, 1.6), to_pos(0.625, 1.6), to_pos(10.0, 0.1)];
+            painter.add(egui::Shape::line(pts_12, bound_stroke));
+            let pts_23 = vec![
+                to_pos(0.03, 10.0),
+                to_pos(0.1, 10.0),
+                to_pos(0.625, 1.6),
+                to_pos(1000.0, 1.6),
+            ];
+            painter.add(egui::Shape::line(pts_23, bound_stroke_hi));
+            painter.text(
+                to_pos(0.35, 0.35),
+                egui::Align2::CENTER_CENTER,
+                "第 I 类",
+                egui::FontId::proportional(11.0),
+                Color32::from_rgb(16, 132, 58),
+            );
+            painter.text(
+                to_pos(60.0, 0.45),
+                egui::Align2::CENTER_CENTER,
+                "第 II 类",
+                egui::FontId::proportional(11.0),
+                theme::ACCENT_DARK,
+            );
+            painter.text(
+                to_pos(30.0, 12.0),
+                egui::Align2::CENTER_CENTER,
+                "第 III 类",
+                egui::FontId::proportional(11.5),
+                Color32::from_rgb(180, 60, 24),
+            );
+        }
+    }
+
+    let dot_col = Color32::from_rgb(216, 38, 38);
+    let cross_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(216, 38, 38, 135));
+    for ch in chambers {
+        if ch.design_pressure_mpa < 0.1 || ch.volume_m3 < 0.03 {
+            painter.text(
+                egui::pos2(plot.right() - 6.0, plot.bottom() - 6.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{}: 常压/微容积不入图 (p={:.2} MPa, V={:.3} m³)", ch.chamber_name, ch.design_pressure_mpa, ch.volume_m3),
+                egui::FontId::proportional(10.0),
+                theme::TEXT_MUTED,
+            );
+            continue;
+        }
+        let pt = to_pos(ch.volume_m3, ch.design_pressure_mpa);
+        painter.line_segment([egui::pos2(plot.left(), pt.y), egui::pos2(plot.right(), pt.y)], cross_stroke);
+        painter.line_segment([egui::pos2(pt.x, plot.top()), egui::pos2(pt.x, plot.bottom())], cross_stroke);
+        painter.circle_filled(pt, 4.5, dot_col);
+        painter.circle_stroke(pt, 6.5, Stroke::new(1.2, dot_col));
+        let lbl = format!("{} ({:.2}m³, {:.2}MPa)", ch.chamber_name, ch.volume_m3, ch.design_pressure_mpa);
+        let align = if pt.x > plot.center().x {
+            egui::Align2::RIGHT_BOTTOM
+        } else {
+            egui::Align2::LEFT_BOTTOM
+        };
+        let dx = if pt.x > plot.center().x { -8.0 } else { 8.0 };
+        painter.text(
+            egui::pos2(pt.x + dx, (pt.y - 6.0).max(plot.top() + 12.0)),
+            align,
+            lbl,
+            egui::FontId::proportional(10.2),
+            dot_col,
+        );
     }
 }
 

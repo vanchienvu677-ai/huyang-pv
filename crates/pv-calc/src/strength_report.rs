@@ -1309,6 +1309,229 @@ impl StrengthReportEngine {
         );
         h
     }
+
+    /// 将 `StrengthCalcReport` 转换为高惠风格可视化公式计算书 `FormulaReport`（供 `CalculateView` 展示与导出）
+    #[must_use]
+    pub fn to_formula_report(rep: &StrengthCalcReport) -> crate::silo::FormulaReport {
+        use crate::silo::{FormulaReport, FormulaSection, FormulaStep};
+
+        let mut sections = Vec::new();
+
+        // 1. TSG 21-2016 法定划类与耐压试验
+        let mut reg_steps = Vec::new();
+        for ch in &rep.tsg21.chambers {
+            reg_steps.push(FormulaStep {
+                title: format!("{} p·V 乘积（{}）", ch.chamber_name, ch.chart_id),
+                symbol_lhs: "p·V".to_string(),
+                symbol_rhs: "p_design · V_internal".to_string(),
+                substituted_rhs: format!(
+                    "{:.3} MPa × {:.3} m³ → {}",
+                    ch.design_pressure_mpa, ch.volume_m3, ch.category.display_name()
+                ),
+                result_value: ch.pv_mpa_m3,
+                unit: "MPa·m³".to_string(),
+                status_ok: Some(!ch.near_boundary_warning),
+            });
+        }
+        if !rep.pressure_test.is_atmospheric {
+            reg_steps.push(FormulaStep {
+                title: "顶部液压试验压力（GB/T 150.1-2024）".to_string(),
+                symbol_lhs: "p_T".to_string(),
+                symbol_rhs: format!(
+                    "{:.2} · p · ([σ] / [σ]^t)",
+                    rep.pressure_test.basis.hydraulic_factor()
+                ),
+                substituted_rhs: format!(
+                    "{:.2} × {:.3} MPa × {:.3}",
+                    rep.pressure_test.basis.hydraulic_factor(),
+                    rep.design_pressure_mpa,
+                    rep.pressure_test.stress_ratio
+                ),
+                result_value: rep.pressure_test.hydraulic_mpa,
+                unit: "MPa".to_string(),
+                status_ok: None,
+            });
+            if rep.pressure_test.liquid_static_head_mpa > 0.001 {
+                reg_steps.push(FormulaStep {
+                    title: "底部实测液压试验压力（叠加液柱静压）".to_string(),
+                    symbol_lhs: "p_T,bot".to_string(),
+                    symbol_rhs: "p_T + ρ·g·H / 10⁶".to_string(),
+                    substituted_rhs: format!(
+                        "{:.2} MPa + {:.3} MPa",
+                        rep.pressure_test.hydraulic_mpa,
+                        rep.pressure_test.liquid_static_head_mpa
+                    ),
+                    result_value: rep.pressure_test.hydraulic_bottom_mpa,
+                    unit: "MPa".to_string(),
+                    status_ok: None,
+                });
+            }
+        }
+        sections.push(FormulaSection {
+            heading: "1 法定划类与耐压试验参数（TSG 21-2016 / GB/T 150.1-2024）".to_string(),
+            steps: reg_steps,
+        });
+
+        // 2. 受压主构件壁厚与 MAWP 逐件校核
+        let mut comp_steps = Vec::new();
+        for c in &rep.components {
+            comp_steps.push(FormulaStep {
+                title: format!("{}（{}，{}）计算厚度", c.name, c.component_type, c.material),
+                symbol_lhs: "δ".to_string(),
+                symbol_rhs: c.formula_note.clone(),
+                substituted_rhs: format!(
+                    "D={:.0}mm, [σ]^t={:.1}MPa, φ={:.2} | 有效厚 δ_e={:.2}mm (名义 δ_n={:.1}mm)",
+                    c.calc_diameter_mm,
+                    c.allowable_stress_mpa,
+                    c.joint_efficiency,
+                    c.effective_thickness_mm,
+                    c.nominal_thickness_mm
+                ),
+                result_value: c.calculated_thickness_mm,
+                unit: "mm".to_string(),
+                status_ok: Some(c.passed),
+            });
+            comp_steps.push(FormulaStep {
+                title: format!("{} 最大允许工作压力", c.name),
+                symbol_lhs: "MAWP".to_string(),
+                symbol_rhs: "f(δ_e, [σ]^t, φ, D)".to_string(),
+                substituted_rhs: format!(
+                    "δ_e={:.2}mm, 推荐名义厚 δ_n≥{:.0}mm",
+                    c.effective_thickness_mm, c.recommended_nominal_mm
+                ),
+                result_value: c.mawp_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(c.mawp_mpa + 1e-4 >= rep.design_pressure_mpa),
+            });
+        }
+        if !comp_steps.is_empty() {
+            sections.push(FormulaSection {
+                heading: "2 受压主构件壁厚与 MAWP 校核（GB/T 150.3-2024）".to_string(),
+                steps: comp_steps,
+            });
+        }
+
+        // 3. 管口开孔补强等面积法
+        if !rep.nozzle_checks.is_empty() {
+            let noz_steps = rep
+                .nozzle_checks
+                .iter()
+                .map(|n| FormulaStep {
+                    title: format!("{}（母壳体 {}，DN{:.0}）有效补强面积", n.nozzle_tag, n.parent_name, n.dn_mm),
+                    symbol_lhs: "A_avail".to_string(),
+                    symbol_rhs: "A_1 + A_2 + A_3 + A_e".to_string(),
+                    substituted_rhs: format!(
+                        "{:.1} + {:.1} + {:.1} + {:.1}  [需补强 A={:.1} mm²]",
+                        n.shell_excess_a1_mm2,
+                        n.nozzle_excess_a2_mm2,
+                        n.weld_area_a3_mm2,
+                        n.repad_area_ae_mm2,
+                        n.required_area_mm2
+                    ),
+                    result_value: n.available_area_mm2,
+                    unit: "mm²".to_string(),
+                    status_ok: Some(n.passed),
+                })
+                .collect();
+            sections.push(FormulaSection {
+                heading: "3 管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章）".to_string(),
+                steps: noz_steps,
+            });
+        }
+
+        // 4. 外压全负压稳定性
+        if let Some(vac) = &rep.vacuum_check {
+            sections.push(FormulaSection {
+                heading: "4 主壳体全负压 (-0.1 MPa) 外压稳定性校核".to_string(),
+                steps: vec![FormulaStep {
+                    title: "许用外压校核".to_string(),
+                    symbol_lhs: "[p]".to_string(),
+                    symbol_rhs: "p_cr / 3.0".to_string(),
+                    substituted_rhs: format!(
+                        "{:.3} MPa / 3.0  [最大无支撑长 {:.0} mm]",
+                        vac.critical_pressure_mpa, vac.max_unsupported_length_mm
+                    ),
+                    result_value: vac.allowable_external_pressure_mpa,
+                    unit: "MPa".to_string(),
+                    status_ok: Some(vac.is_stable),
+                }],
+            });
+        }
+
+        // 5. 塔器风载荷与抗震校核
+        if let Some(tw) = &rep.tower_wind {
+            sections.push(FormulaSection {
+                heading: format!("5 塔式容器风载与抗震校核（{}）", tw.standard),
+                steps: vec![
+                    FormulaStep {
+                        title: format!("底部控制组合弯矩（{}）", tw.governing_case),
+                        symbol_lhs: "M_max".to_string(),
+                        symbol_rhs: "max(M_w, M_e)".to_string(),
+                        substituted_rhs: format!(
+                            "Mw={:.1} kN·m, Me={:.1} kN·m",
+                            tw.wind_base_moment_knm, tw.seismic_base_moment_knm
+                        ),
+                        result_value: tw.governing_moment_knm,
+                        unit: "kN·m".to_string(),
+                        status_ok: None,
+                    },
+                    FormulaStep {
+                        title: "裙座底截面轴向压应力".to_string(),
+                        symbol_lhs: "σ_skirt".to_string(),
+                        symbol_rhs: "M_max / W_skirt + W_op / A_skirt".to_string(),
+                        substituted_rhs: format!(
+                            "许用压应力 [σ]_c = {:.1} MPa",
+                            tw.skirt_allowable_stress_mpa
+                        ),
+                        result_value: tw.skirt_compressive_stress_mpa,
+                        unit: "MPa".to_string(),
+                        status_ok: Some(tw.skirt_passed),
+                    },
+                    FormulaStep {
+                        title: "地脚螺栓最大拉应力".to_string(),
+                        symbol_lhs: "σ_bolt".to_string(),
+                        symbol_rhs: "F_b,max / A_root".to_string(),
+                        substituted_rhs: format!(
+                            "最大拉力 {:.1} kN，许用拉应力 {:.1} MPa",
+                            tw.anchor_bolt_tension_kn, tw.bolt_allowable_stress_mpa
+                        ),
+                        result_value: tw.anchor_bolt_stress_mpa,
+                        unit: "MPa".to_string(),
+                        status_ok: Some(tw.bolts_passed),
+                    },
+                    FormulaStep {
+                        title: "基础环最小所需厚度".to_string(),
+                        symbol_lhs: "δ_base,min".to_string(),
+                        symbol_rhs: "f(σ_concrete, a_cantilever)".to_string(),
+                        substituted_rhs: format!(
+                            "实取 δ_base={:.0}mm，基础承压 {:.2}/{:.1} MPa",
+                            tw.base_ring_thickness_mm,
+                            tw.foundation_bearing_stress_mpa,
+                            tw.concrete_allowable_bearing_mpa
+                        ),
+                        result_value: tw.base_ring_min_thickness_mm,
+                        unit: "mm".to_string(),
+                        status_ok: Some(tw.base_ring_passed && tw.foundation_passed),
+                    },
+                ],
+            });
+        }
+
+        FormulaReport {
+            title: format!("压力容器强度校核公式计算书 — {} ({})", rep.equipment_tag, rep.equipment_name),
+            standard_ref: format!("{} / TSG 21-2016", rep.design_code),
+            summary_line: format!(
+                "{} | 设计条件 {:.3} MPa / {:.1} ℃ | C2={:.1} mm | φ={:.2} | 结论: {}",
+                rep.tsg21.category_name,
+                rep.design_pressure_mpa,
+                rep.design_temp_c,
+                rep.corrosion_allowance_mm,
+                rep.weld_joint_efficiency,
+                if rep.all_passed { "全部合格" } else { "存在不合格项" }
+            ),
+            sections,
+        }
+    }
 }
 
 /// 对带裙座的立式塔式容器自动组装 NB/T 47041-2014 风载与抗震输入并执行校核

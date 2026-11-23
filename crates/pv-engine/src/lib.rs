@@ -8,26 +8,27 @@
 pub mod nozzle_schedule;
 
 pub use pv_calc::{
-    ComponentStrengthCheck, FlangeMatGroup, InsulationPaintEstimate, IssueSeverity,
-    MaterialPropertyQueryResult, MediumHazardGroup, MediumPhase, NozzleReinforcementCheck,
-    PIPE_SCHEDULE_TABLE, PipeScheduleRecord, StrengthCalcReport, StrengthEstimator,
-    StrengthReportEngine, TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult,
-    estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
-    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
+    ChamberPlotPoint, ComponentStrengthCheck, FlangeMatGroup, FormulaReport, FormulaSection, FormulaStep,
+    InsulationPaintEstimate, IssueSeverity, MaterialPropertyQueryResult, MediumHazardGroup,
+    MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE, PipeScheduleRecord,
+    SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine, StrengthCalcReport,
+    StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine, TowerWindSeismicInput,
+    TowerWindSeismicResult, estimate_document_insulation_paint, list_gb150_materials,
+    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    recommend_nozzle_projection_mm,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,
-    PressureTestResult, SiloDesignInput, SiloEngine, SphericalTankEngine, SphericalTankInput,
-    StorageTankDesignInput, StorageTankEngine, TowerPlatformBatchConfig,
-    Tsg21ClassificationResult, Tsg21Classifier, ValidationIssue, WoundTubeEngine, WoundTubeInput,
-    build_document_lining_card, document_max_level_mm, evaluate_document_lining_area,
-    liquid_level_for_document,
+    PressureTestResult, SphericalTankEngine, SphericalTankInput, StorageTankDesignInput,
+    StorageTankEngine, TowerPlatformBatchConfig, Tsg21ClassificationResult, Tsg21Classifier,
+    ValidationIssue, WoundTubeEngine, WoundTubeInput, build_document_lining_card,
+    document_max_level_mm, evaluate_document_lining_area, liquid_level_for_document,
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
     HtmlDeliveryOptions, PaperSize, PdmsExportOptions, ShellWeldSeamEntry, ShellWeldSeamReport,
-    StepExportMode, StepExportOptions, analyze_shell_weld_seams,
+    StepExportMode, StepExportOptions, StepUpAxis, analyze_shell_weld_seams,
 };
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fabrication_dxf_r12,
@@ -863,6 +864,30 @@ impl DocumentTab {
     /// 重新求值几何与重量统计（同时令旧报价缓存失效并重新叠加只读参考底模）
     pub fn rebuild_scene(&mut self) {
         let mut evaluated = evaluate_document(&self.doc);
+        let snap_pairs: Vec<(NodeId, pv_model::ComponentComputedSnapshot)> = self
+            .doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .filter_map(|mc| {
+                evaluated.props_by_id.get(&mc.id).map(|p| {
+                    (
+                        mc.id,
+                        pv_model::ComponentComputedSnapshot {
+                            weight_kg: p.weight_kg,
+                            internal_volume_m3: p.internal_volume_m3,
+                            outer_area_m2: p.outer_area_m2,
+                            inner_area_m2: p.inner_area_m2,
+                            cg_offset_mm: p.cg_offset_mm,
+                            unfold_length_mm: p.unfold_length_mm,
+                        },
+                    )
+                })
+            })
+            .collect();
+        for (id, snap) in snap_pairs {
+            self.doc.set_computed_snapshot(id, &snap);
+        }
         for (idx, layer) in self.reference_meshes.iter().enumerate() {
             let mesh = layer.raw_mesh.scaled_translated(layer.scale, layer.offset_mm);
             let part = pv_kernel::build_reference_render_part(

@@ -426,6 +426,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 outer_diameter_mm,
                 height_mm,
                 bolt_count,
+                flipped,
                 ..
             } = &mc.kind
             {
@@ -443,13 +444,14 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                     (68, 196, 214),
                     (98, 206, 128),
                 ];
+                let bz = if *flipped { h * 0.10 } else { -h * 0.25 };
                 for bi in 0..n_bolts {
                     // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布
                     let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
                     let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
                     let bx = bcd_r * local_dir.x;
                     let by = bcd_r * local_dir.y;
-                    let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, -h * 0.25));
+                    let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, bz));
                     let mut bolt_world = CadMesh::default();
                     bolt_world.append_transformed(&bolt_unit, bolt_xform);
                     let bolt_aabb = bolt_world.compute_aabb();
@@ -748,24 +750,41 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             outer_diameter_mm,
             height_mm,
             bolt_count,
+            flipped,
             ..
         } => {
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = (*outer_diameter_mm * 0.5) as f32;
             let h = *height_mm as f32;
-            let mut mesh = make_hollow_frustum(ri, ro, ri, ro, 0.0, h * 0.55, 48, true);
-            // 颈部过渡
-            let neck = make_hollow_frustum(
-                ri,
-                ri + (ro - ri) * 0.35,
-                ri,
-                ri + (ro - ri) * 0.22,
-                h * 0.55,
-                h,
-                40,
-                false,
-            );
-            mesh.append_transformed(&neck, Mat4::IDENTITY);
+            let mesh = if *flipped {
+                let mut neck = make_hollow_frustum(
+                    ri,
+                    ri + (ro - ri) * 0.22,
+                    ri,
+                    ri + (ro - ri) * 0.35,
+                    0.0,
+                    h * 0.45,
+                    40,
+                    true,
+                );
+                let ring = make_hollow_frustum(ri, ro, ri, ro, h * 0.45, h, 48, true);
+                neck.append_transformed(&ring, Mat4::IDENTITY);
+                neck
+            } else {
+                let mut ring = make_hollow_frustum(ri, ro, ri, ro, 0.0, h * 0.55, 48, true);
+                let neck = make_hollow_frustum(
+                    ri,
+                    ri + (ro - ri) * 0.35,
+                    ri,
+                    ri + (ro - ri) * 0.22,
+                    h * 0.55,
+                    h,
+                    40,
+                    false,
+                );
+                ring.append_transformed(&neck, Mat4::IDENTITY);
+                ring
+            };
             let _ = bolt_count;
 
             let solid_vol = PI
@@ -786,7 +805,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 ),
                 outer_area_m2: outer_area,
                 inner_area_m2: PI * (*inner_diameter_mm / 1000.0) * (*height_mm / 1000.0),
-                cg_offset_mm: *height_mm * 0.45,
+                cg_offset_mm: if *flipped { *height_mm * 0.55 } else { *height_mm * 0.45 },
                 cg_world_mm: [0.0; 3],
                 unfold_length_mm: *outer_diameter_mm,
             };
@@ -923,8 +942,12 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 mesh.append_transformed(&base_ring, Mat4::IDENTITY);
                 let br_area_m2 = PI
                     * ((f64::from(br_ro) / 1000.0).powi(2) - (f64::from(br_ri) / 1000.0).powi(2));
+                let br_side_m2 = 2.0 * PI
+                    * ((f64::from(br_ro) + f64::from(br_ri)) / 1000.0)
+                    * (f64::from(br_t) / 1000.0);
                 solid_vol += br_area_m2 * (f64::from(br_t) / 1000.0);
-                outer_area += br_area_m2;
+                // 基础环顶底双面及内外周侧面均属涂装外露面
+                outer_area += br_area_m2 * 2.0 + br_side_m2;
 
                 if *anchor_bolt_count > 0 {
                     let n_bolts = (*anchor_bolt_count).clamp(4, 48);
@@ -994,7 +1017,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                             rot * Mat4::from_translation(Vec3::new(bcd_r, 0.0, 0.0)),
                         );
                     }
-                    // 计入螺栓座盖板（圈座/分体座）与双筋板钢材体积
+                    // 计入螺栓座盖板（圈座/分体座）与双筋板钢材体积及全部涂装表面积
                     if chair_kind != "单环板" {
                         let ribs_vol = f64::from(n_bolts)
                             * 2.0
@@ -1002,28 +1025,38 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                             * f64::from(chair_h)
                             * f64::from(rib_t)
                             / 1e9;
-                        let cap_vol = if chair_kind == "圈座" {
-                            PI * ((f64::from(br_ro) / 1000.0).powi(2)
-                                - (f64::from(r1 + t) / 1000.0).powi(2))
-                                * (f64::from(cap_t) / 1000.0)
+                        let ribs_area = f64::from(n_bolts)
+                            * 2.0
+                            * 2.0
+                            * f64::from(rib_w)
+                            * f64::from(chair_h)
+                            / 1e6;
+                        let (cap_vol, cap_area) = if chair_kind == "圈座" {
+                            let ring_a = PI
+                                * ((f64::from(br_ro) / 1000.0).powi(2)
+                                    - (f64::from(r1 + t) / 1000.0).powi(2));
+                            (ring_a * (f64::from(cap_t) / 1000.0), ring_a * 2.0)
                         } else {
-                            f64::from(n_bolts)
+                            let block_a = f64::from(n_bolts)
                                 * f64::from(rib_w)
                                 * f64::from(rib_span_y * 2.0 + rib_t)
-                                * f64::from(cap_t)
-                                / 1e9
+                                / 1e6;
+                            (block_a * (f64::from(cap_t) / 1000.0), block_a * 2.0)
                         };
                         solid_vol += ribs_vol + cap_vol;
+                        outer_area += ribs_area + cap_area;
                     }
                 }
             }
 
+            // 裙座为敞口非承压支座：油漆/防火面积包含裙座内外壁 + 基础环 + 螺栓座盖板与筋板，且不计入容器介质内衬面积
+            let total_coat_area = outer_area + inner_area;
             let props = PhysicalProps {
                 weight_kg: solid_vol * rho,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: outer_area,
-                inner_area_m2: inner_area,
+                outer_area_m2: total_coat_area,
+                inner_area_m2: 0.0,
                 cg_offset_mm: *height_mm * 0.45,
                 cg_world_mm: [0.0; 3],
                 unfold_length_mm: PI * *bottom_diameter_mm,
@@ -1063,7 +1096,19 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let r_base = (*diameter_mm * 0.5) as f32;
             let h = (*rise_height_mm as f32).max(100.0);
             let t = (*thickness_mm as f32).max(5.0);
-            let mesh = make_hollow_frustum(r_base - t, r_base, 12.0, 12.0 + t, 0.0, h, 48, true);
+            let mut mesh = make_hollow_frustum(r_base - t, r_base, 12.0, 12.0 + t, 0.0, h, 48, true);
+            // 放射状径向加强筋与顶环（对标高惠料仓/储罐拱顶结构）
+            let rib_count = if *diameter_mm >= 4000.0 { 16usize } else { 12usize };
+            let slant_len = (r_base * r_base + h * h).sqrt();
+            let slope_ang = h.atan2(r_base);
+            let rib_box = make_box(slant_len * 0.92, (t * 1.4).max(10.0), (t * 4.5).clamp(32.0, 80.0));
+            for i in 0..rib_count {
+                let yaw = (i as f32) * TAU / (rib_count as f32);
+                let xf = Mat4::from_rotation_z(yaw)
+                    * Mat4::from_translation(Vec3::new(r_base * 0.5, 0.0, h * 0.5 + t * 1.6))
+                    * Mat4::from_rotation_y(slope_ang);
+                mesh.append_transformed(&rib_box, xf);
+            }
             let (solid_vol, inner_vol, outer_area, inner_area) =
                 formulas::cone_props(*diameter_mm, 24.0, *thickness_mm, *rise_height_mm);
             let props = PhysicalProps {
@@ -1660,7 +1705,8 @@ fn build_attachment(
             wrap_angle_deg,
             ..
         } => {
-            let r = parent_radius_mm as f32;
+            let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32;
             let h = (*center_height_mm as f32).max(r + 120.0);
             let w = *width_mm as f32;
             let span_y = r * 1.72;
@@ -1732,20 +1778,34 @@ fn build_attachment(
             aabb.union(&base_aabb);
             scene.total_aabb.union(&aabb);
 
-            let solid_vol =
-                (f64::from(span_y) * f64::from(w) * 28.0 + f64::from(web_h) * f64::from(span_y) * 32.0)
-                    / 1e9;
+            let pad_arc_mm = f64::from(pad_r) * f64::from(wrap_rad);
+            let pad_w_mm = f64::from(w) * 1.15;
+            let base_w_mm = f64::from(w) * 1.25;
+            let span_f = f64::from(span_y);
+            let web_h_f = f64::from(web_h);
+            let rib_count = if r >= 1200.0 { 6.0_f64 } else { 4.0_f64 };
+            // 按垫板 + 底板 + 腹板 + 全部内外筋板逐件精确累加体积与外表面积（对标 NB/T 47065.1 / 高惠鞍座算量）
+            let pad_vol = pad_arc_mm * pad_w_mm * 16.0 / 1e9;
+            let base_vol = span_f * base_w_mm * 28.0 / 1e9;
+            let web_vol = span_f * 0.92 * web_h_f * 0.85 * 22.0 / 1e9;
+            let ribs_vol = rib_count * (web_h_f * 0.88) * (f64::from(w) * 1.05) * 18.0 / 1e9;
+            let solid_vol = pad_vol + base_vol + web_vol + ribs_vol;
+            let pad_area_m2 = (pad_arc_mm * pad_w_mm + 2.0 * (pad_arc_mm + pad_w_mm) * 16.0) / 1e6;
+            let base_area_m2 = (2.0 * span_f * base_w_mm + 2.0 * (span_f + base_w_mm) * 28.0) / 1e6;
+            let web_area_m2 = (2.0 * span_f * 0.92 * web_h_f * 0.85) / 1e6;
+            let ribs_area_m2 = (rib_count * 2.0 * (web_h_f * 0.88) * (f64::from(w) * 1.05)) / 1e6;
+            let saddle_outer_area_m2 = pad_area_m2 + base_area_m2 + web_area_m2 + ribs_area_m2;
             let weight = solid_vol * rho;
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: (f64::from(span_y) * f64::from(web_h) * 2.4) / 1e6,
+                outer_area_m2: saddle_outer_area_m2,
                 inner_area_m2: 0.0,
                 cg_offset_mm: *axial_offset_mm,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: f64::from(span_y),
+                unfold_length_mm: span_f,
             };
             *dry_weight += weight;
             *total_outer += props.outer_area_m2;

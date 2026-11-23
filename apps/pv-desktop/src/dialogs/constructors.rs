@@ -122,6 +122,7 @@ impl ActiveDialog {
             bolt_count,
             facing: "RF".to_string(),
             pn_mpa,
+            flipped: false,
             paired_with_gasket: false,
             gasket_thickness_mm: 4.5,
             bolt_dia_mm,
@@ -1273,6 +1274,7 @@ impl ActiveDialog {
                 bolt_count,
                 facing,
                 pn_mpa,
+                flipped,
             } => {
                 let flange_type = infer_vessel_flange_type(
                     *pn_mpa,
@@ -1298,6 +1300,7 @@ impl ActiveDialog {
                     bolt_count: *bolt_count,
                     facing: facing.clone(),
                     pn_mpa: *pn_mpa,
+                    flipped: *flipped,
                     paired_with_gasket: false,
                     gasket_thickness_mm: 4.5,
                     bolt_dia_mm,

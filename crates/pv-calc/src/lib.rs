@@ -53,7 +53,10 @@ pub use ladder_platform::{
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };
-pub use silo::{SiloCalcResult, SiloDesignInput, SiloEngine};
+pub use silo::{
+    FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput,
+    SiloDetailedInput, SiloDetailedResult, SiloEngine,
+};
 pub use spherical_tank::{
     SpherePetalBandSpec, SphericalTankCalcResult, SphericalTankEngine, SphericalTankInput,
 };

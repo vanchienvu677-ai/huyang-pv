@@ -8,10 +8,10 @@ use crate::step::analytic_brep::{
 use crate::step::encoding::quote_step_string;
 use crate::step::mesh_clean::{clean_cad_mesh, write_faceted_brep};
 use crate::step::writer::{StepId, StepWriter};
-use crate::step::{StepExportMode, StepExportOptions};
+use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Quat, Vec3};
 use pv_kernel::{EvaluatedScene, InstancedTubeBatch};
-use pv_model::{AttachmentKind, MfgStage, NodeId, Orientation, PartVisual, PvDocument};
+use pv_model::{AttachmentKind, MainComponentKind, MfgStage, NodeId, Orientation, PartVisual, PvDocument};
 use std::collections::HashMap;
 
 /// STEP AP214 共享上下文 ID 集合
@@ -75,6 +75,14 @@ pub fn build_step_assembly(
         .collect();
 
     let mut nauo_seq = 1_u32;
+    let ap_placement = match options.up_axis {
+        StepUpAxis::ZUp => ctx.origin_placement,
+        StepUpAxis::YUp => write_placement_from_mat4(
+            &mut writer,
+            "Y_UP_TRANSFORM",
+            Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+        ),
+    };
 
     // 2. 遍历装配点 -> 主构件 -> 附属件
     for ap in &doc.assemblies {
@@ -88,7 +96,7 @@ pub fn build_step_assembly(
             root_sr,
             ap_pd,
             ap_sr,
-            ctx.origin_placement,
+            ap_placement,
         );
 
         let base_rot = orientation_quat(ap.orientation);
@@ -113,6 +121,9 @@ pub fn build_step_assembly(
             let local_to_world = Mat4::from_translation(seg_origin) * Mat4::from_quat(base_rot);
             if !nested_in_skirt {
                 cursor_mm += advance;
+            }
+            if options.hide_bolts_gaskets && matches!(mc.kind, MainComponentKind::Gasket { .. }) {
+                continue;
             }
 
             let mc_label = format!("{} [{}]", mc.name, mc.kind.spec_description());
@@ -165,7 +176,22 @@ pub fn build_step_assembly(
             );
 
             // 附属件导出
+            if options.main_components_only {
+                continue;
+            }
             for att in &mc.attachments {
+                if options.hide_internals
+                    && matches!(
+                        att.kind,
+                        AttachmentKind::TubeBundle { .. }
+                            | AttachmentKind::TowerInternal { .. }
+                            | AttachmentKind::InternalBaffleOrPipe { .. }
+                            | AttachmentKind::AgitatorAssembly { .. }
+                            | AttachmentKind::CathodicAnode { .. }
+                    )
+                {
+                    continue;
+                }
                 match &att.kind {
                     AttachmentKind::TubeBundle { .. } => {
                         if options.mode == StepExportMode::PipingSimplified {

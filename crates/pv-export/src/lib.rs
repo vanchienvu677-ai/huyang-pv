@@ -29,7 +29,7 @@ pub use html_viewer::{
 };
 pub use pdms::{PdmsExportOptions, export_pdms_macro_to_file, export_pdms_macro_to_string};
 pub use step::{
-    StepExportMode, StepExportOptions, export_step_to_file, export_step_to_string,
+    StepExportMode, StepExportOptions, StepUpAxis, export_step_to_file, export_step_to_string,
 };
 
 use pv_kernel::EvaluatedScene;
