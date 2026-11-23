@@ -26,6 +26,13 @@ fn crate_layer(name: &str) -> Option<u8> {
 /// 禁止 L0~L4 核心引擎与无头服务端依赖的桌面 GUI/GPU 外部库
 const FORBIDDEN_HEADLESS_DEPS: &[&str] = &["egui", "eframe", "egui-wgpu", "wgpu", "winit", "rfd"];
 
+/// 无头纯净关键 crate：L0~L4 全部核心引擎 + L5 中的无头服务端/CLI（pv-server、pv-cli）
+/// —— 这些成员禁止依赖桌面 GUI/GPU 库（Linux 服务器无头编译与部署红线，审查中危2）
+#[must_use]
+fn is_headless_critical(name: &str, layer: u8) -> bool {
+    layer <= 4 || name == "pv-server" || name == "pv-cli"
+}
+
 /// 解析某个 Cargo.toml 的 `[dependencies]` 键名
 /// 是否为参与分层/无头校验的依赖段（普通 / dev / target cfg 三类）
 fn is_dependency_section(section: &str) -> bool {
@@ -130,8 +137,9 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
         };
 
         for dep in &deps {
-            // 规则 1：L0~L4 核心引擎严禁引入桌面 GUI / GPU 依赖，保障 Linux 服务器无头编译
-            if layer <= 4 && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
+            // 规则 1：核心引擎与无头服务端（pv-server/pv-cli）严禁引入桌面 GUI / GPU 依赖，
+            // 保障 Linux 服务器无头编译（此前注释声称覆盖无头服务端但实现只查 L<=4，注释与实现不符）
+            if is_headless_critical(&name, layer) && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
                 violations.push(format!(
                     "[无头纯净违反] L{layer} crate `{name}` 禁止依赖桌面/GPU 库 `{dep}`"
                 ));
@@ -454,5 +462,27 @@ sqlite = []
         assert!(deps.contains(&"serde".to_string()));
         assert!(!deps.contains(&"sqlite".to_string()), "features 段不得计入依赖");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::is_headless_critical;
+
+    /// 审查中危2：无头纯净禁令必须覆盖 pv-server / pv-cli（L5 无头成员）
+    #[test]
+    fn headless_critical_covers_l0_to_l4_and_headless_l5() {
+        assert!(is_headless_critical("pv-geom", 0));
+        assert!(is_headless_critical("pv-model", 1));
+        assert!(is_headless_critical("pv-kernel", 2));
+        assert!(is_headless_critical("pv-calc", 2));
+        assert!(is_headless_critical("pv-viewport", 3));
+        assert!(is_headless_critical("pv-engine", 4));
+        assert!(is_headless_critical("pv-server", 5));
+        assert!(is_headless_critical("pv-cli", 5));
+        // 桌面/GUI 成员不受该禁令约束（本就允许 GUI 依赖）
+        assert!(!is_headless_critical("pv-desktop", 5));
+        assert!(!is_headless_critical("pv-viewport-egui", 5));
+        assert!(!is_headless_critical("pv-ui-kit", 5));
     }
 }
