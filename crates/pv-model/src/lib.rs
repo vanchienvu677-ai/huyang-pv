@@ -3,6 +3,7 @@
 //! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
 //! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
+pub mod policy;
 pub mod enterprise_db;
 pub mod presets;
 

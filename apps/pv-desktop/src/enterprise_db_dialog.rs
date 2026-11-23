@@ -10,7 +10,7 @@
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::EngineCommand;
-use pv_model::{
+use pv_model::{policy::csv_escape, 
     DEFAULT_PVEDB_PATH, EnterpriseDatabase, PersonnelCertRecord, ReusableComponentItem,
     WeldingPqrRecord,
 };
@@ -929,23 +929,6 @@ fn render_file_io_and_audit_tab(
     }
 }
 
-fn csv_escape(field: &str) -> String {
-    let starts_formula = match field.as_bytes().first() {
-        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
-        Some(b'-') => field.len() > 1 && field.trim().parse::<f64>().is_err(),
-        _ => false,
-    };
-    let safe: std::borrow::Cow<'_, str> = if starts_formula {
-        std::borrow::Cow::Owned(format!("'{field}"))
-    } else {
-        std::borrow::Cow::Borrowed(field)
-    };
-    if safe.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", safe.replace('"', "\"\""))
-    } else {
-        safe.into_owned()
-    }
-}
 
 fn write_plain_file(path: &str, content: &str) -> String {
     let p = std::path::Path::new(path);

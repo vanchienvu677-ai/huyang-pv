@@ -16,6 +16,7 @@ use crate::compliance::{
 use crate::liquid::document_max_level_mm;
 use crate::tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 use crate::validation::{DocumentValidator, ValidationIssue};
+use pv_model::policy::csv_escape;
 use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1975,23 +1976,6 @@ fn evaluate_tower_wind_if_applicable(
     Some(res)
 }
 
-fn csv_escape(s: &str) -> String {
-    let starts_formula = match s.as_bytes().first() {
-        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
-        Some(b'-') => s.len() > 1 && s.trim().parse::<f64>().is_err(),
-        _ => false,
-    };
-    let safe: std::borrow::Cow<'_, str> = if starts_formula {
-        std::borrow::Cow::Owned(format!("'{s}"))
-    } else {
-        std::borrow::Cow::Borrowed(s)
-    };
-    if safe.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", safe.replace('"', "\"\""))
-    } else {
-        safe.into_owned()
-    }
-}
 
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
