@@ -475,3 +475,22 @@ pub struct SpecDiffItem {
     /// 实际值（序列化字面量）
     pub actual: String,
 }
+
+/// 底模/模板摘要（参考底模库与规划器检索的规格化投影）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TemplateDigest {
+    /// 模板 ID
+    pub template_id: String,
+    /// 模板名（人读）
+    pub name: String,
+    /// 型式
+    pub kind: EquipmentKind,
+    /// 主壳体内径（mm）
+    pub di_mm: f64,
+    /// 直段长（mm）
+    pub shell_length_mm: f64,
+    /// 壁厚（mm）
+    pub thickness_mm: f64,
+    /// 主材
+    pub material: String,
+}

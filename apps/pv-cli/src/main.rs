@@ -214,8 +214,26 @@ fn run_ai_bench(rest: &[String]) -> Result<(), String> {
         println!("用法: pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]");
         return Ok(());
     };
+    if sub == "promote" {
+        let cid = flag_value(rest, "--correction")
+            .ok_or("promote 需要 --correction <id")?
+            .parse::<u64>()
+            .map_err(|e| format!("id 非法: {e}"))?;
+        let root = env::current_dir().map_err(|e| e.to_string())?;
+        let all = pv_storage::correction_store::load_corrections(&root)
+            .map_err(|e| e.to_string())?;
+        let rec = all.iter().find(|r| r.id == cid)
+            .ok_or_else(|| format!("修正样本 {cid} 不存在"))?;
+        let draft = pv_storage::template_store::promote_draft_json(&rec.field_path, &rec.confirmed);
+        let out_dir = PathBuf::from("ai-bench");
+        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+        let out = out_dir.join(format!("pending_{cid}.json"));
+        std::fs::write(&out, draft).map_err(|e| e.to_string())?;
+        println!("草稿已写入 {}（人工审定后改名移入 cases/ 才计分）", out.display());
+        return Ok(());
+    }
     if sub != "run" {
-        return Err(format!("未知子命令: {sub}（仅支持 run）"));
+        return Err(format!("未知子命令: {sub}（仅支持 run | promote）"));
     }
     let dir = flag_value(rest, "--dir").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ai-bench/cases"));
     let mode = flag_value(rest, "--mode").map(str::to_string).unwrap_or_else(|| "template".to_string());

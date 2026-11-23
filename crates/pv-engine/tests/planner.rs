@@ -101,6 +101,7 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
     let templates = vec![
         pv_engine::planner::TemplateDigest {
             template_id: "tpl-v1101".to_string(),
+            name: "立式罐A".to_string(),
             kind: EquipmentKind::VerticalVessel,
             di_mm: 1200.0,
             shell_length_mm: 3000.0,
@@ -109,6 +110,7 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
         },
         pv_engine::planner::TemplateDigest {
             template_id: "tpl-v1102".to_string(),
+            name: "立式罐B".to_string(),
             kind: EquipmentKind::VerticalVessel,
             di_mm: 1400.0,
             shell_length_mm: 3200.0,

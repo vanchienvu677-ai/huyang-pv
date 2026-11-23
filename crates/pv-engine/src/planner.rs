@@ -15,22 +15,7 @@ use pv_model::spec::{
     Provenance, ShellSpec, Sourced, SupportKind, SupportsSpec,
 };
 
-/// 底模摘要（template_store / presets 播种产物的规格化投影）
-#[derive(Debug, Clone, PartialEq)]
-pub struct TemplateDigest {
-    /// 模板 ID
-    pub template_id: String,
-    /// 型式
-    pub kind: EquipmentKind,
-    /// 主壳体内径（mm）
-    pub di_mm: f64,
-    /// 直段长（mm）
-    pub shell_length_mm: f64,
-    /// 壁厚（mm）
-    pub thickness_mm: f64,
-    /// 主材
-    pub material: String,
-}
+pub use pv_model::spec::TemplateDigest;
 
 /// 规划输入
 pub struct PlannerInput {

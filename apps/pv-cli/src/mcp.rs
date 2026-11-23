@@ -272,6 +272,43 @@ fn mcp_tool_definitions() -> Value {
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
+            "name": "record_correction",
+            "description": "记录用户对规划建议值的修正（建议值→确认值，仅存本地 corrections.jsonl）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["field_path", "suggested", "confirmed"],
+                "properties": {
+                    "field_path": { "type": "string", "description": "DesignSpec 点位路径" },
+                    "suggested": { "type": "string" },
+                    "confirmed": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "save_template",
+            "description": "把当前文档存为参数化参考底模（供规划器检索继承）",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } }
+            }
+        },
+        {
+            "name": "list_templates",
+            "description": "列出参考底模库（空库自动从内置预置播种）",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "plan_from_template",
+            "description": "确定性模板规划器：自然语言/CSV → DesignSpec（零 LLM，底模检索继承）",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "nl": { "type": "string" },
+                    "csv": { "type": "string" }
+                }
+            }
+        },
+        {
             "name": "execute",
             "description": "分派强类型 EngineCommand JSON 执行建模、切换模板或报工",
             "inputSchema": {
@@ -512,6 +549,55 @@ fn dispatch_tool_call(
             let schema = schemars::schema_for!(pv_model::spec::DesignSpec);
             serde_json::to_value(&schema)
                 .map_err(|e| (-32603, format!("序列化 Schema 失败: {e}")))?
+        }
+        "record_correction" => {
+            let field_path = args.get("field_path").and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 field_path".to_string()))?;
+            let suggested = args.get("suggested").and_then(Value::as_str).unwrap_or("");
+            let confirmed = args.get("confirmed").and_then(Value::as_str).unwrap_or("");
+            let root = workspace_root().map_err(|e| (-32000, e))?;
+            let id = pv_storage::correction_store::append_correction(&root, field_path, suggested, confirmed)
+                .map_err(|e| (-32000, e))?;
+            json!({ "id": id, "stored": "corrections.jsonl（仅本地）" })
+        }
+        "save_template" => {
+            let name = args.get("name").and_then(Value::as_str).unwrap_or("未命名底模");
+            let Some(tab) = engine.current() else {
+                return Err((-32000, "当前无激活文档".to_string()));
+            };
+            let root = workspace_root().map_err(|e| (-32000, e))?;
+            let tid = pv_storage::template_store::save_template_from_doc(&root, name, &tab.doc)
+                .map_err(|e| (-32000, e))?;
+            json!({ "template_id": tid })
+        }
+        "list_templates" => {
+            let root = workspace_root().map_err(|e| (-32000, e))?;
+            pv_storage::template_store::seed_from_presets_if_empty(&root)
+                .map_err(|e| (-32000, e))?;
+            let list = pv_storage::template_store::load_templates(&root)
+                .map_err(|e| (-32000, e))?;
+            serde_json::to_value(list.iter().map(|t| json!({
+                "template_id": t.template_id, "name": t.name,
+                "kind": format!("{:?}", t.kind),
+                "di_mm": t.di_mm, "shell_length_mm": t.shell_length_mm,
+                "thickness_mm": t.thickness_mm, "material": t.material,
+            })).collect::<Vec<_>>())
+                .map_err(|e| (-32603, format!("序列化底模失败: {e}")))?
+        }
+        "plan_from_template" => {
+            let nl = args.get("nl").and_then(Value::as_str).map(str::to_string);
+            let csv = args.get("csv").and_then(Value::as_str).map(str::to_string);
+            let root = workspace_root().map_err(|e| (-32000, e))?;
+            pv_storage::template_store::seed_from_presets_if_empty(&root)
+                .map_err(|e| (-32000, e))?;
+            let templates = pv_storage::template_store::load_templates(&root)
+                .map_err(|e| (-32000, e))?;
+            use pv_engine::planner::Planner as _;
+            let spec = pv_engine::planner::TemplatePlanner
+                .plan(&pv_engine::planner::PlannerInput { nl, csv, templates })
+                .map_err(|e| (-32000, format!("规划失败: {e:?}")))?;
+            serde_json::to_value(&spec)
+                .map_err(|e| (-32603, format!("序列化规格失败: {e}")))?
         }
         "execute" => {
             let cmd_val = args
