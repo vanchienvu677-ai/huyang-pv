@@ -6,6 +6,7 @@
 #![allow(clippy::collapsible_if)]
 
 pub mod nozzle_schedule;
+pub mod spec_builder;
 
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,

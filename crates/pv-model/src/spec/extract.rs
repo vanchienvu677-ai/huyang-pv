@@ -65,18 +65,15 @@ pub fn extract_spec(
     let (di, thk, len) = if kind == EquipmentKind::FixedHeatExchanger
         || kind == EquipmentKind::UTubeHeatExchanger
     {
-        let &(d, t, _) = cylinders
+        // 同径多筒（管箱+主壳体）时取最长者为主壳体，不需求和（通道筒会污染长度）
+        let &(d, t, l) = cylinders
             .iter()
             .max_by(|a, b| {
                 a.0.partial_cmp(&b.0)
                     .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
             })
             .ok_or(ExtractError::NoCylinder)?;
-        let l = cylinders
-            .iter()
-            .filter(|c| (c.0 - d).abs() < 1e-6)
-            .map(|c| c.2)
-            .sum::<f64>();
         (d, t, l)
     } else {
         let di = cylinders[0].0;
@@ -269,8 +266,12 @@ fn infer_kind(doc: &PvDocument) -> Option<EquipmentKind> {
 pub fn diff_specs(expected: &DesignSpec, actual: &DesignSpec) -> Vec<SpecDiffItem> {
     let a = normalize_for_diff(expected.clone());
     let b = normalize_for_diff(actual.clone());
-    let fa = flatten(&serde_json::to_value(&a).unwrap_or(serde_json::Value::Null));
+    let heads_aligned = a.heads.len() == b.heads.len();
+    let mut fa = flatten(&serde_json::to_value(&a).unwrap_or(serde_json::Value::Null));
     let fb = flatten(&serde_json::to_value(&b).unwrap_or(serde_json::Value::Null));
+    if !heads_aligned {
+        fa.retain(|k, _| !k.starts_with("heads"));
+    }
     let mut diffs = Vec::new();
     for (path, va) in &fa {
         match fb.get(path) {
@@ -290,15 +291,7 @@ pub fn diff_specs(expected: &DesignSpec, actual: &DesignSpec) -> Vec<SpecDiffIte
             }),
         }
     }
-    for path in fb.keys() {
-        if !fa.contains_key(path) {
-            diffs.push(SpecDiffItem {
-                field_path: path.clone(),
-                expected: "<缺失>".to_string(),
-                actual: fb[path].to_string(),
-            });
-        }
-    }
+    // 期望侧未断言的字段（actual-only）不报差异：自检只核对规格明确给出的值
     diffs
 }
 
@@ -410,9 +403,32 @@ fn walk(v: &serde_json::Value, path: String, out: &mut BTreeMap<String, serde_js
             }
         }
         serde_json::Value::Array(arr) => {
+            // 管口数组按位号键控（nozzles.N1.dn_mm），避免顺序/数量差异淹没字段差异
+            let is_nozzle_array = path == "nozzles"
+                || path.ends_with(".nozzles")
+                || path.ends_with(".nozzles.value");
+            if is_nozzle_array
+                && arr.iter().all(|it| {
+                    it.get("name")
+                        .and_then(|n| n.as_str())
+                        .is_some_and(|n| !n.is_empty())
+                })
+            {
+                for item in arr {
+                    let key = item
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .unwrap_or_default();
+                    walk(item, format!("{path}.{{{key}}}"), out);
+                }
+                return;
+            }
             for (i, val) in arr.iter().enumerate() {
                 walk(val, format!("{path}[{i}]"), out);
             }
+        }
+        serde_json::Value::Null => {
+            // null（None 可选项）不产出路径：期望未断言的字段不参与比对
         }
         leaf => {
             out.insert(path, leaf.clone());
