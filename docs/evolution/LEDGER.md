@@ -22,7 +22,7 @@
 | 工作包 | 状态 | 证据（main@54d9803） | 备注 |
 |---|---|---|---|
 | WP1.1 开孔补强口径 | 部分修 | `pv-calc/src/strength_report.rs:507-519`：d_op=接管口径+2*C2 ✓、δet 有效厚度 ✓、B 名义厚度口径 ✓（`1d38a7a`）；内联测试 `h1_opening_reinforcement_uses_corroded_d_op_and_nominal_b_width`（:2029） | 缺口：①d_op 用 `dn_mm.max(15.0)` 近似接管内径（模型仅存 DN，无内径字段，属数据层限制）；②负压容器式(6-4)外压补强路径未实现；③golden 目录未建 |
-| WP1.2 材料查表 fail-closed | 部分修 | `pv-calc/src/handbook.rs:205-214,398-399`：S30403(304L) 独立条目 ✓、`exact_match` 标志 ✓（:353,410） | 缺口：未命中仍回退 Q345R（仅置 exact_match=false），计算书未显式告警"回退/待确认"——本代修（见 §2 A-1） |
+| WP1.2 材料查表 fail-closed | 已修 | `pv-calc/src/handbook.rs:205-214,398-399`：S30403(304L) 独立条目 ✓；`strength_report.rs:483-488,539-553,1939`：`mat_exact=false` → 构件 TBD 告警且 `passed=false`（`1d38a7a`）；测试 `h2_unknown_material_and_s30403_are_strictly_handled`（:2043） | 初判"部分修"系 grep 关键词失误（bool 解构名为 mat_exact），复核实为已修——教训见 §6 |
 | WP1.3 卧式静液柱 | 已修 | `strength_report.rs:190-264`：GB/T 150.1-2024 4.4.2 b) + NB/T 47003.1 计入卧式液柱；测试 `h3_horizontal_atmospheric_vessel_includes_hydrostatic_head`（:2075） | — |
 | WP1.4 外压最不利壳体 | 仍开放 | `strength_report.rs:181,251-255`：仍按最大外径挑单一壳体；`:605` 外压 0.1 硬编码 | 本代修壳体遍历部分（A-2）；0.1 全负压假设值保留并显式标注（真实外压值需设计数据承载，列为待办） |
 | WP1.5 试验应力 σT≤0.9Relφ | 仍开放 | `pv-calc/src/compliance.rs` 全文无 `0.9`/`Rel` 校核；`pv-standards/handbook_tables.rs` Q&A 已声称有此能力 | 本代修（A-3） |
@@ -44,13 +44,13 @@
 | 方向四：无头纯净扩 pv-server/pv-cli | 仍开放 | `xtask/src/main.rs:107-110` 规则 1 仅查 `layer <= 4`；:26 注释却声称"含无头服务端"——注释与实现不符 | 本代修（A-7，把 pv-server/pv-cli 纳入 GUI 依赖禁令并配测试） |
 | 方向四：CI 固定工具链 | 仍开放 | `.github/workflows/ci.yml:28,55` `dtolnay/rust-toolchain@stable` 浮动；`Cargo.toml:29` 注明 rust-version 已移除 | 涉及全员工具链切换的副作用，本代不盲改，列入"需用户决定" |
 
-**汇总**：已修 10 ｜ 部分修 5 ｜ 仍开放 7 ｜ 已被他人认领 1（GAOHUI 矩阵勘误属 PR #17 范围，本工位跳过，见 §5）。
+**汇总**：已修 11 ｜ 部分修 4 ｜ 仍开放 7 ｜ 已被他人认领 1（GAOHUI 矩阵勘误属 PR #17 范围，本工位跳过，见 §5）。
 
 ### 2. 本代修复清单（进行中，一条一提交）
 
 | 编号 | 内容 | 状态 | 提交 |
 |---|---|---|---|
-| A-1 | WP1.2 缺口：exact_match=false 时计算书显式"回退待确认"告警 | 待做 | — |
+| ~~A-1~~ | ~~WP1.2 缺口：exact_match 告警~~ 复核发现已修（见对账表勘误），撤销 | 无需修 | — |
 | A-2 | WP1.4：外压校核遍历全部圆筒壳取最不利（替代最大外径单壳） | 待做 | — |
 | A-3 | WP1.5：耐压试验 σT≤0.9Relφ 应力校核（GB/T 150.1） | 待做 | — |
 | A-4 | WP1.6 塔器自创系数补 TODO(溯源) 标注 | 待做 | — |

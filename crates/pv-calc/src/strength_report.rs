@@ -178,7 +178,8 @@ impl StrengthReportEngine {
         let mut nozzle_checks = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
-        let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
+        // 外压稳定性候选：收集全部圆筒壳体（GB/T 150.3 外压初算须逐壳校核 t/D、L/D，取最不利，不得只挑最大外径）
+        let mut vacuum_shell_candidates: Vec<(f64, f64, f64, f64, &str)> = Vec::new();
 
         for ap in &doc.assemblies {
             // 与 `liquid.rs::vertical_assembly_volume_and_height` 保持同一有效盛液基准坐标系（跳过裙座高度）
@@ -248,12 +249,7 @@ impl StrengthReportEngine {
                         let passed = eff + 1e-6 >= est.calculated_thickness_mm;
 
                         let od = inner_diameter_mm + 2.0 * thickness_mm;
-                        if primary_shell_for_vacuum
-                            .map(|(cur_od, _, _, _)| od > cur_od)
-                            .unwrap_or(true)
-                        {
-                            primary_shell_for_vacuum = Some((od, eff, *length_mm, e_mpa));
-                        }
+                        vacuum_shell_candidates.push((od, eff, *length_mm, e_mpa, mc.name.as_str()));
 
                         let std_basis = if is_atmospheric {
                             "NB/T 47003.1-2022 《钢制焊接常压容器》 第5章 圆筒体（含静液柱）"
@@ -601,9 +597,20 @@ impl StrengthReportEngine {
         );
 
         let vacuum_check = if !is_atmospheric && (check_full_vacuum || doc.meta.design_pressure_a_mpa < 0.0) {
-            primary_shell_for_vacuum.map(|(od, eff, len, e_mpa)| {
-                StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa)
-            })
+            // 逐壳计算许用外压，取许用值最小（最不利）的壳体作为整机结论；同一设计外压下其稳定性等价于全部壳体均须通过
+            vacuum_shell_candidates
+                .iter()
+                .map(|&(od, eff, len, e_mpa, name)| {
+                    let mut r =
+                        StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa);
+                    r.recommendation = format!("最不利壳体「{name}」(Φ{od:.0}×δe{eff:.1}×L{len:.0})：{}", r.recommendation);
+                    r
+                })
+                .min_by(|a, b| {
+                    a.allowable_external_pressure_mpa
+                        .partial_cmp(&b.allowable_external_pressure_mpa)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
         } else {
             None
         };
