@@ -980,6 +980,15 @@ impl PvStudioApp {
             "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             }),
+            "model.add_skirt" => {
+                self.open_new_dialog(ActiveDialog::new_skirt(di));
+            }
+            "attach.nozzle_schedule" => {
+                if let Some(tab) = self.engine.current() {
+                    let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
+                    self.active_dialog = Some(dlg);
+                }
+            }
             _ => {}
         }
     }
