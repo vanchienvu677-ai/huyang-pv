@@ -290,21 +290,32 @@ impl PvStudioApp {
     }
 
     pub fn open_strength_calc_dialog(&mut self) {
+        let hazard_group = self
+            .engine
+            .current()
+            .map(pv_engine::DocumentTab::infer_hazard_group)
+            .unwrap_or(pv_engine::MediumHazardGroup::Group2General);
         self.project_dialog = Some(ProjectDialog::StrengthCalc {
-            hazard_group: pv_engine::MediumHazardGroup::Group2General,
+            hazard_group,
             check_full_vacuum: false,
             cache: None,
         });
     }
 
     pub fn open_export_config_dialog(&mut self) {
-        let tag = self
+        let (tag, high_hazard_medium) = self
             .engine
             .current()
-            .map(|t| t.doc.meta.equipment_tag.clone())
-            .unwrap_or_else(|| "vessel".to_string());
+            .map(|t| {
+                (
+                    t.doc.meta.equipment_tag.clone(),
+                    t.infer_hazard_group() == pv_engine::MediumHazardGroup::Group1ToxicOrExplosive,
+                )
+            })
+            .unwrap_or_else(|| ("vessel".to_string(), false));
         self.project_dialog = Some(ProjectDialog::ExportConfig {
             bundle_dir: format!("output/{tag}_工程交付包"),
+            high_hazard_medium,
             dxf_path: format!("output/{tag}.dxf"),
             dxf_opts: pv_engine::DxfExportOptions::default(),
             step_path: format!("output/{tag}.stp"),
@@ -894,16 +905,22 @@ impl PvStudioApp {
                 });
             }
             "export.delivery_bundle" => {
-                let tag = self
+                let (tag, high_hazard_medium) = self
                     .engine
                     .current()
-                    .map(|t| t.doc.meta.equipment_tag.clone())
-                    .unwrap_or_else(|| "vessel".to_string());
+                    .map(|t| {
+                        (
+                            t.doc.meta.equipment_tag.clone(),
+                            t.infer_hazard_group()
+                                == pv_engine::MediumHazardGroup::Group1ToxicOrExplosive,
+                        )
+                    })
+                    .unwrap_or_else(|| ("vessel".to_string(), false));
                 self.engine.dispatch(EngineCommand::ExportDeliveryBundle {
                     output_dir: format!("output/{tag}_工程交付包"),
                     dxf_opts: pv_engine::DxfExportOptions::default(),
                     step_opts: pv_engine::StepExportOptions::default(),
-                    high_hazard_medium: false,
+                    high_hazard_medium,
                     check_full_vacuum: false,
                 });
             }

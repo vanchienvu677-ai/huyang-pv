@@ -113,6 +113,13 @@ impl WeldingPqrRecord {
         }
         let a_up = self.base_metal_a.to_uppercase();
         let b_up = self.base_metal_b.to_uppercase();
+        let side_has_grade = |side: &str, grade: &str| -> bool {
+            side.split(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, '(' | ')' | '（' | '）' | '/' | ',' | '，' | '、' | ';' | '；' | '+')
+            })
+            .any(|tok| !tok.is_empty() && tok == grade)
+        };
         // 复合板（如 Q345R+S30408）必须由同时覆盖基层与复层的复合板焊评匹配，禁止普通碳钢焊评误判放行
         if mat_up.contains('+') {
             let parts: Vec<&str> = mat_up
@@ -123,9 +130,10 @@ impl WeldingPqrRecord {
             if parts.len() < 2 {
                 return false;
             }
-            parts.iter().all(|p| a_up.contains(p)) || parts.iter().all(|p| b_up.contains(p))
+            (a_up.contains('+') && parts.iter().all(|p| side_has_grade(&a_up, p)))
+                || (b_up.contains('+') && parts.iter().all(|p| side_has_grade(&b_up, p)))
         } else {
-            let side_matches = |side: &str| !side.contains('+') && side.contains(&mat_up);
+            let side_matches = |side: &str| !side.contains('+') && side_has_grade(side, &mat_up);
             side_matches(&a_up) || side_matches(&b_up)
         }
     }
@@ -203,14 +211,48 @@ impl PersonnelCertRecord {
         st == "在用" || st == "临期"
     }
 
-    /// 结合当前日期（`YYYY-MM-DD`）判断是否未过期且可用
+    /// 校验 `YYYY-MM-DD` 日期字符串格式及公历大小月/闰年是否合法（fail-closed）
+    #[must_use]
+    pub fn is_valid_ymd(date: &str) -> bool {
+        let bytes = date.as_bytes();
+        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+            return false;
+        }
+        let Ok(year) = date[0..4].parse::<u16>() else {
+            return false;
+        };
+        let Ok(month) = date[5..7].parse::<u8>() else {
+            return false;
+        };
+        let Ok(day) = date[8..10].parse::<u8>() else {
+            return false;
+        };
+        if !(1900..=2200).contains(&year) || !(1..=12).contains(&month) {
+            return false;
+        }
+        let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+        let max_day = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if is_leap => 29,
+            2 => 28,
+            _ => return false,
+        };
+        (1..=max_day).contains(&day)
+    }
+
+    /// 结合当前日期（`YYYY-MM-DD`）判断是否未过期且可用（空或非法有效期按失效 fail-closed 拦截）
     #[must_use]
     pub fn is_active_on(&self, today_ymd: &str) -> bool {
         if !self.is_active() {
             return false;
         }
         let exp = self.expiry_date.trim();
-        !(exp.len() == 10 && today_ymd.len() == 10 && exp < today_ymd)
+        let today = today_ymd.trim();
+        if !Self::is_valid_ymd(exp) || !Self::is_valid_ymd(today) {
+            return false;
+        }
+        exp >= today
     }
 
     /// 判断该持证焊工在指定日期下是否可承接单个焊接方法与壁厚
@@ -988,5 +1030,49 @@ mod tests {
             return Err("应能从文档主构件提取可复用元件".to_string());
         }
         Ok(())
+    }
+
+    #[test]
+    fn h6_cert_expiry_is_fail_closed_and_m9_pqr_uses_exact_tokens() {
+        let mut cert = PersonnelCertRecord {
+            cert_no: "W-001".to_string(),
+            holder_name: "测试焊工".to_string(),
+            cert_role: "焊工".to_string(),
+            welding_process: "SMAW".to_string(),
+            qualified_items: "FeII-1G".to_string(),
+            max_thickness_mm: 30.0,
+            expiry_date: String::new(),
+            status: "在用".to_string(),
+            ..Default::default()
+        };
+        assert!(!cert.is_active_on("2026-11-23"), "空有效期必须按失效拦截");
+        cert.expiry_date = "2027/01/01".to_string();
+        assert!(!cert.is_active_on("2026-11-23"), "非法日期格式必须按失效拦截");
+        cert.expiry_date = "2026-02-29".to_string();
+        assert!(!cert.is_active_on("2026-02-28"), "非闰年 2 月 29 日必须按非法日期拦截");
+        cert.expiry_date = "2026-04-31".to_string();
+        assert!(!cert.is_active_on("2026-04-30"), "小月 31 日必须按非法日期拦截");
+        assert!(PersonnelCertRecord::is_valid_ymd("2028-02-29"), "闰年 2 月 29 日应判定合法");
+        cert.expiry_date = "2026-11-22".to_string();
+        assert!(!cert.is_active_on("2026-11-23"), "已过期证书必须拦截");
+        cert.expiry_date = "2026-11-23".to_string();
+        assert!(cert.is_active_on("2026-11-23"), "当日有效证书应放行");
+
+        let pqr = WeldingPqrRecord {
+            pqr_no: "PQR-001".to_string(),
+            wps_no: "WPS-001".to_string(),
+            welding_process: "SMAW/SAW".to_string(),
+            base_metal_a: "Q345R (Fe-1-2)".to_string(),
+            base_metal_b: "16MnDR (Fe-1-2)".to_string(),
+            thickness_min_mm: 6.0,
+            thickness_max_mm: 40.0,
+            pwht_required: false,
+            valid_status: "有效".to_string(),
+            ..Default::default()
+        };
+        assert!(pqr.covers("Q345R", 16.0, false));
+        assert!(pqr.covers("16MnDR", 16.0, false));
+        assert!(!pqr.covers("Q345", 16.0, false), "Q345 不得误匹配 Q345R");
+        assert!(!pqr.covers("16Mn", 16.0, false), "16Mn 不得误匹配 16MnDR");
     }
 }

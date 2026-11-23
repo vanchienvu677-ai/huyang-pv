@@ -324,27 +324,49 @@ impl Default for PricingProfile {
 }
 
 impl PricingProfile {
-    /// 列出尚未录入的 TBD 关键配置项（供 UI 与审计报告透明提示）
+    /// 列出全部尚未录入的 TBD 配置项（覆盖全部 33 个 `Option<f64>` 单价/费率字段，供 UI 与审计报告透明提示）
     #[must_use]
     pub fn missing_tbd_fields(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
-        if self.carbon_steel_price_cny_per_kg.is_none() {
-            missing.push("carbon_steel_price_cny_per_kg");
-        }
-        if self.material_utilization_ratio.is_none() {
-            missing.push("material_utilization_ratio");
-        }
-        if self.cold_work_cny_per_ton.is_none() {
-            missing.push("cold_work_cny_per_ton");
-        }
-        if self.welding_labor_cny_per_hr.is_none() {
-            missing.push("welding_labor_cny_per_hr");
-        }
-        if self.overhead_rate.is_none() {
-            missing.push("overhead_rate");
-        }
-        if self.profit_rate.is_none() {
-            missing.push("profit_rate");
+        let checks: [(&'static str, Option<f64>); 33] = [
+            ("carbon_steel_price_cny_per_kg", self.carbon_steel_price_cny_per_kg),
+            ("stainless_steel_price_cny_per_kg", self.stainless_steel_price_cny_per_kg),
+            ("clad_plate_price_cny_per_kg", self.clad_plate_price_cny_per_kg),
+            ("material_utilization_ratio", self.material_utilization_ratio),
+            ("standard_part_price_cny_per_kg", self.standard_part_price_cny_per_kg),
+            ("bolt_set_price_cny_each", self.bolt_set_price_cny_each),
+            ("lining_nozzle_surcharge_factor", self.lining_nozzle_surcharge_factor),
+            ("carbon_weld_consumable_cny_per_kg", self.carbon_weld_consumable_cny_per_kg),
+            ("stainless_weld_consumable_cny_per_kg", self.stainless_weld_consumable_cny_per_kg),
+            ("transition_weld_consumable_cny_per_kg", self.transition_weld_consumable_cny_per_kg),
+            ("saw_flux_cny_per_kg", self.saw_flux_cny_per_kg),
+            ("shielding_gas_cny_per_cylinder", self.shielding_gas_cny_per_cylinder),
+            ("cold_work_cny_per_ton", self.cold_work_cny_per_ton),
+            ("tubesheet_drill_cny_per_hole", self.tubesheet_drill_cny_per_hole),
+            ("welding_labor_cny_per_hr", self.welding_labor_cny_per_hr),
+            ("welding_duty_cycle", self.welding_duty_cycle),
+            ("rt_film_cny_each", self.rt_film_cny_each),
+            ("pt_mt_cny_per_m", self.pt_mt_cny_per_m),
+            ("pressure_test_base_cny", self.pressure_test_base_cny),
+            ("spark_test_cny_per_m2", self.spark_test_cny_per_m2),
+            ("vacuum_test_cny", self.vacuum_test_cny),
+            ("pwht_cny_per_ton", self.pwht_cny_per_ton),
+            ("pwht_min_furnace_cny", self.pwht_min_furnace_cny),
+            ("carbon_paint_cny_per_m2", self.carbon_paint_cny_per_m2),
+            ("stainless_pickling_cny_per_m2", self.stainless_pickling_cny_per_m2),
+            ("transport_distance_km", self.transport_distance_km),
+            ("transport_cny_per_ton_km", self.transport_cny_per_ton_km),
+            ("oversize_transport_factor", self.oversize_transport_factor),
+            ("packing_lifting_base_cny", self.packing_lifting_base_cny),
+            ("design_engineering_cny", self.design_engineering_cny),
+            ("gov_inspection_cny", self.gov_inspection_cny),
+            ("overhead_rate", self.overhead_rate),
+            ("profit_rate", self.profit_rate),
+        ];
+        for (name, val) in checks {
+            if val.is_none() {
+                missing.push(name);
+            }
         }
         missing
     }

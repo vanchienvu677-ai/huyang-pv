@@ -108,6 +108,9 @@ pub struct QuoteReport {
     pub ndt_pwht: NdtPwhtReport,
     pub columns: Quote14Columns,
     pub missing_tbd_fields: Vec<String>,
+    /// 因缺失关键厂内单价/费率而处于待核定 (TBD) 状态的 14 列列号（1..=14）
+    #[serde(default)]
+    pub tbd_columns: Vec<u8>,
     pub warnings: Vec<String>,
 }
 
@@ -411,6 +414,89 @@ impl Quote14Engine {
             cent_rounding_diff_cny,
         };
 
+        let mut tbd_columns = Vec::new();
+        if (bom.carbon_steel_weight_kg > 0.0 && profile.carbon_steel_price_cny_per_kg.is_none())
+            || (bom.stainless_steel_weight_kg > 0.0
+                && profile.stainless_steel_price_cny_per_kg.is_none())
+            || (bom.clad_plate_weight_kg > 0.0 && profile.clad_plate_price_cny_per_kg.is_none())
+            || (bom.total_net_weight_kg > 0.0 && profile.material_utilization_ratio.is_none())
+        {
+            tbd_columns.push(1);
+        }
+        if (bom.standard_parts_weight_kg > 0.0 && profile.standard_part_price_cny_per_kg.is_none())
+            || (bom.total_bolts > 0 && profile.bolt_set_price_cny_each.is_none())
+        {
+            tbd_columns.push(2);
+        }
+        if lining_price_key(doc.lining.kind).is_some_and(|key| {
+            !profile.lining_price_cny_per_m2.contains_key(key)
+                || profile.lining_nozzle_surcharge_factor.is_none()
+        }) {
+            tbd_columns.push(3);
+        }
+        if (welds.carbon_consumable_kg > 0.0
+            && profile.carbon_weld_consumable_cny_per_kg.is_none())
+            || (welds.stainless_consumable_kg > 0.0
+                && profile.stainless_weld_consumable_cny_per_kg.is_none())
+            || (welds.transition_consumable_kg > 0.0
+                && profile.transition_weld_consumable_cny_per_kg.is_none())
+            || (welds.saw_flux_kg > 0.0 && profile.saw_flux_cny_per_kg.is_none())
+            || (welds.shielding_gas_cylinders > 0.0
+                && profile.shielding_gas_cny_per_cylinder.is_none())
+        {
+            tbd_columns.push(4);
+        }
+        if (total_tons > 0.0 && profile.cold_work_cny_per_ton.is_none())
+            || (bom.total_tubesheet_holes > 0 && profile.tubesheet_drill_cny_per_hole.is_none())
+        {
+            tbd_columns.push(5);
+        }
+        if welds.total_arc_hours > 0.0
+            && (profile.welding_labor_cny_per_hr.is_none() || profile.welding_duty_cycle.is_none())
+        {
+            tbd_columns.push(6);
+        }
+        if profile.pressure_test_base_cny.is_none()
+            || profile.rt_film_cny_each.is_none()
+            || profile.pt_mt_cny_per_m.is_none()
+            || (lining_net_area_m2 > 0.0 && profile.spark_test_cny_per_m2.is_none())
+        {
+            tbd_columns.push(7);
+        }
+        if ndt_pwht.pwht_triggered
+            && (profile.pwht_cny_per_ton.is_none() || profile.pwht_min_furnace_cny.is_none())
+        {
+            tbd_columns.push(8);
+        }
+        if (bom.carbon_outer_area_m2 > 0.0 && profile.carbon_paint_cny_per_m2.is_none())
+            || (bom.stainless_surface_area_m2 > 0.0
+                && profile.stainless_pickling_cny_per_m2.is_none())
+        {
+            tbd_columns.push(9);
+        }
+        if profile.packing_lifting_base_cny.is_none()
+            || profile.transport_distance_km.is_none()
+            || profile.transport_cny_per_ton_km.is_none()
+            || (oversize_transport && profile.oversize_transport_factor.is_none())
+        {
+            tbd_columns.push(10);
+        }
+        if profile.design_engineering_cny.is_none()
+            || (tsg21.requires_gov_inspection && profile.gov_inspection_cny.is_none())
+            || profile.overhead_rate.is_none()
+        {
+            tbd_columns.push(11);
+        }
+        if !tbd_columns.is_empty() {
+            tbd_columns.push(12);
+        }
+        if profile.profit_rate.is_none() || tbd_columns.contains(&12) {
+            tbd_columns.push(13);
+        }
+        if tbd_columns.contains(&12) || tbd_columns.contains(&13) {
+            tbd_columns.push(14);
+        }
+
         Ok(QuoteReport {
             equipment_tag: doc.meta.equipment_tag.clone(),
             equipment_name: doc.meta.equipment_name.clone(),
@@ -425,12 +511,34 @@ impl Quote14Engine {
             ndt_pwht,
             columns,
             missing_tbd_fields,
+            tbd_columns,
             warnings,
         })
     }
 }
 
 impl QuoteReport {
+    /// 判断指定列号（1..=14）是否因缺失厂内单价/费率而处于待核定 (TBD) 状态
+    #[must_use]
+    pub fn column_is_tbd(&self, col_no: u8) -> bool {
+        self.tbd_columns.contains(&col_no)
+    }
+
+    /// 格式化单列展示文本：缺失单价且金额为 0 时显式标出 `TBD`，避免静默显示 `¥0.00`
+    #[must_use]
+    pub fn format_column_amount(&self, col_no: u8, amount: f64) -> String {
+        let rounded = round_cent(amount);
+        if self.column_is_tbd(col_no) {
+            if rounded.abs() < 1e-6 {
+                "TBD（待录单价）".to_string()
+            } else {
+                format!("¥{rounded:.2} (含TBD)")
+            }
+        } else {
+            format!("¥{rounded:.2}")
+        }
+    }
+
     /// 导出可浏览器直接打印 / 另存为 PDF 的湖阳工业 14 列正式报价单 A4 HTML
     #[must_use]
     pub fn to_printable_html(&self, company_name: &str, client: &str) -> String {
@@ -569,7 +677,11 @@ impl QuoteReport {
             "  <table>\n    <thead><tr><th class=\"ctr\" style=\"width:12%\">列号</th><th>14 列费用项目</th><th class=\"num\" style=\"width:22%\">金额 (元 CNY)</th><th class=\"num\" style=\"width:14%\">占成本比</th></tr></thead>\n    <tbody>\n",
         );
         for (idx, (col_no, desc, val, hl)) in rows.iter().enumerate() {
-            let pct = if idx < 11 {
+            let col_idx = u8::try_from(idx + 1).unwrap_or(14);
+            let is_tbd = self.column_is_tbd(col_idx);
+            let pct = if is_tbd && round_cent(*val).abs() < 1e-6 {
+                "TBD".to_string()
+            } else if idx < 11 {
                 format!("{:.1}%", (val / denom_cost) * 100.0)
             } else if idx == 11 {
                 "100.0%".to_string()
@@ -577,10 +689,10 @@ impl QuoteReport {
                 "-".to_string()
             };
             let tr_cls = if *hl { " class=\"hl\"" } else { "" };
+            let amt_str = self.format_column_amount(col_idx, *val);
             let _ = writeln!(
                 h,
-                "      <tr{tr_cls}><td class=\"ctr\">{col_no}</td><td>{desc}</td><td class=\"num\">¥{:.2}</td><td class=\"num\">{pct}</td></tr>",
-                round_cent(*val)
+                "      <tr{tr_cls}><td class=\"ctr\">{col_no}</td><td>{desc}</td><td class=\"num\">{amt_str}</td><td class=\"num\">{pct}</td></tr>",
             );
         }
         let _ = write!(
