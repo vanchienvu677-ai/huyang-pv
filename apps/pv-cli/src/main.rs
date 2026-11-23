@@ -1,6 +1,6 @@
 //! HuyangPV 工业流水线 CLI 与 MCP Server 入口（纯无头，零 GUI/GPU 依赖）
 
-mod mcp;
+use pv_cli::mcp;
 
 use pv_engine::{
     DxfExportOptions, EngineCommand, FeaExportOptions, PdmsExportOptions, PvEngine,

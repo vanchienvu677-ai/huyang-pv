@@ -19,7 +19,7 @@ use pv_fab_quote::PricingProfile;
 use pv_viewport::save_headless_png;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// 运行基于标准输入/输出行分隔 JSON-RPC 2.0 的 MCP 服务主循环
 pub fn run_stdio_mcp(engine: &mut PvEngine) -> Result<(), String> {
@@ -51,6 +51,75 @@ pub fn run_stdio_mcp(engine: &mut PvEngine) -> Result<(), String> {
             let _ = writeln!(out, "{resp}");
             let _ = out.flush();
         }
+    }
+    Ok(())
+}
+
+/// 工作区白名单根：`PVSTUDIO_WORKSPACE` 显式指定，否则进程启动目录。
+/// 所有 MCP 落盘路径（含 `execute` 内嵌命令的 path 字段）必须落在根内。
+fn workspace_root() -> Result<PathBuf, String> {
+    if let Ok(p) = std::env::var("PVSTUDIO_WORKSPACE")
+        && !p.trim().is_empty()
+    {
+        return Ok(PathBuf::from(p));
+    }
+    std::env::current_dir().map_err(|e| format!("无法确定工作区根: {e}"))
+}
+
+/// 解析并校验白名单路径：拒绝 `..` 逃逸、根外绝对路径与符号链接逃逸
+fn resolve_workspace_path(raw: &str) -> Result<PathBuf, String> {
+    let root = workspace_root()?;
+    let root_c = root.canonicalize().unwrap_or(root.clone());
+    let p = Path::new(raw);
+    let joined = if p.is_absolute() { p.to_path_buf() } else { root_c.join(p) };
+    let mut norm = PathBuf::new();
+    for comp in joined.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                if !norm.pop() {
+                    return Err(format!("路径 {raw} 逃逸工作区根 {}", root_c.display()));
+                }
+            }
+            std::path::Component::CurDir => {}
+            c => norm.push(c.as_os_str()),
+        }
+    }
+    if !norm.starts_with(&root_c) {
+        return Err(format!(
+            "路径 {raw} 超出工作区白名单 {}（如需扩展请设置 PVSTUDIO_WORKSPACE）",
+            root_c.display()
+        ));
+    }
+    // 符号链接逃逸：目标已存在时按真实路径复核
+    if let Ok(real) = norm.canonicalize()
+        && !real.starts_with(&root_c)
+    {
+        return Err(format!("路径 {raw} 经符号链接逃逸工作区根"));
+    }
+    Ok(norm)
+}
+
+/// `execute` 旁路封堵：递归扫描命令 JSON 中全部写盘键并过白名单
+const WRITE_PATH_KEYS: &[&str] = &["path", "output_dir", "output_md_path"];
+
+fn scan_command_paths(val: &Value) -> Result<(), String> {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                if WRITE_PATH_KEYS.contains(&k.as_str())
+                    && let Some(path_str) = v.as_str()
+                {
+                    resolve_workspace_path(path_str)?;
+                }
+                scan_command_paths(v)?;
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                scan_command_paths(item)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -175,6 +244,34 @@ fn mcp_tool_definitions() -> Value {
             }
         },
         {
+            "name": "build_from_spec",
+            "description": "按 DesignSpec JSON 经命令引擎构建设备并返回自检首报（差异/DRC/不变量）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["spec_json"],
+                "properties": { "spec_json": { "type": "object", "description": "DesignSpec（见 export_designspec_schema）" } }
+            }
+        },
+        {
+            "name": "extract_spec",
+            "description": "从当前激活文档反提 DesignSpec（模型 → 规格方向）",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "selfcheck",
+            "description": "对当前激活文档按给定 DesignSpec 执行自检（差异/DRC/不变量），不重新构建",
+            "inputSchema": {
+                "type": "object",
+                "required": ["spec_json"],
+                "properties": { "spec_json": { "type": "object" } }
+            }
+        },
+        {
+            "name": "export_designspec_schema",
+            "description": "导出 DesignSpec JSON Schema（宿主 Agent 生成规格的契约）",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
             "name": "execute",
             "description": "分派强类型 EngineCommand JSON 执行建模、切换模板或报工",
             "inputSchema": {
@@ -186,6 +283,19 @@ fn mcp_tool_definitions() -> Value {
             }
         }
     ])
+}
+
+fn report_summary(report: &pv_engine::selfcheck::SelfcheckReport) -> Value {
+    json!({
+        "converged": report.converged,
+        "tab_index": report.tab_index,
+        "diff_count": report.diffs.len(),
+        "diffs": report.diffs.iter().map(|d| json!({
+            "field_path": d.field_path, "expected": d.expected, "actual": d.actual,
+        })).collect::<Vec<_>>(),
+        "drc_issues": report.drc_issues,
+        "invariant_failures": report.invariant_failures,
+    })
 }
 
 fn dispatch_tool_call(
@@ -201,6 +311,21 @@ fn dispatch_tool_call(
                 return Err((-32000, "当前无激活文档".to_string()));
             };
             let (done, total) = tab.doc.workshop_progress();
+            let nodes: Vec<Value> = tab
+                .doc
+                .assemblies
+                .iter()
+                .flat_map(|ap| ap.main_chain.iter())
+                .flat_map(|mc| {
+                    let head = json!({"id": mc.id, "name": mc.name, "kind": "main"});
+                    let atts: Vec<Value> = mc
+                        .attachments
+                        .iter()
+                        .map(|a| json!({"id": a.id, "name": a.name, "kind": "attachment"}))
+                        .collect();
+                    std::iter::once(head).chain(atts)
+                })
+                .collect();
             json!({
                 "title": tab.doc.title,
                 "equipment_tag": tab.doc.meta.equipment_tag,
@@ -214,6 +339,7 @@ fn dispatch_tool_call(
                 "cg_world_mm": tab.scene.summary.cg_world_mm,
                 "instance_count": tab.scene.summary.instance_count,
                 "tsg21_category": tab.scene.summary.tsg21_category,
+                "nodes": nodes,
             })
         }
         "check_clash" => {
@@ -257,29 +383,34 @@ fn dispatch_tool_call(
             }
         }
         "export_step" => {
-            let path = args
+            let raw = args
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+            let path = resolve_workspace_path(raw).map_err(|e| (-32002, e))?;
             let mode = match args.get("mode").and_then(Value::as_str) {
                 Some("piping_simplified") => StepExportMode::PipingSimplified,
                 Some("full_expanded") => StepExportMode::FullExpanded,
                 _ => StepExportMode::AssemblyInstanced,
             };
+            let path_str = path.display().to_string();
             engine.dispatch(EngineCommand::ExportStep {
-                path: path.to_string(),
+                path: path_str.clone(),
                 options: StepExportOptions {
                     mode,
                     ..Default::default()
                 },
             });
-            json!({ "path": path, "status": engine.status_message })
+            json!({ "path": path_str, "status": engine.status_message })
         }
         "export_dxf" => {
             let path = args
                 .get("path")
                 .and_then(Value::as_str)
-                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?
+                .to_string();
+            let path = resolve_workspace_path(&path).map_err(|e| (-32002, e))?;
+            let path = path.to_string_lossy().into_owned();
             let include_unfold = args
                 .get("include_unfold")
                 .and_then(Value::as_bool)
@@ -297,7 +428,10 @@ fn dispatch_tool_call(
             let path = args
                 .get("path")
                 .and_then(Value::as_str)
-                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?
+                .to_string();
+            let path = resolve_workspace_path(&path).map_err(|e| (-32002, e))?;
+            let path = path.to_string_lossy().into_owned();
             let mut options = FabricationDxfOptions::default();
             if let Some(pw) = args.get("plate_width_mm").and_then(Value::as_f64) {
                 options.plate_width_mm = pw;
@@ -315,13 +449,16 @@ fn dispatch_tool_call(
             let path = args
                 .get("path")
                 .and_then(Value::as_str)
-                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?
+                .to_string();
+            let path = resolve_workspace_path(&path).map_err(|e| (-32002, e))?;
+            let path = path.to_string_lossy().into_owned();
             let w = args.get("width").and_then(Value::as_u64).unwrap_or(800).clamp(64, 4096) as u32;
             let h = args.get("height").and_then(Value::as_u64).unwrap_or(600).clamp(64, 4096) as u32;
             let Some(tab) = engine.current() else {
                 return Err((-32000, "当前无激活文档".to_string()));
             };
-            let out_path = Path::new(path);
+            let out_path = Path::new(&path);
             if let Some(parent) = out_path.parent()
                 && !parent.as_os_str().is_empty()
             {
@@ -340,10 +477,48 @@ fn dispatch_tool_call(
             .map_err(|e| (-32000, e))?;
             json!({ "path": path, "width": w, "height": h })
         }
+        "build_from_spec" => {
+            let spec_val = args
+                .get("spec_json")
+                .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
+            let spec: pv_model::spec::DesignSpec = serde_json::from_value(spec_val.clone())
+                .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
+            let report = pv_engine::selfcheck::build_from_spec(engine, &spec)
+                .map_err(|e| (-32000, format!("构建失败: {e:?}")))?;
+            serde_json::to_value(report_summary(&report))
+                .map_err(|e| (-32603, format!("序列化自检报告失败: {e}")))?
+        }
+        "extract_spec" => {
+            let Some(tab) = engine.current() else {
+                return Err((-32000, "当前无激活文档".to_string()));
+            };
+            let spec = pv_model::spec::extract_spec(&tab.doc, None)
+                .map_err(|e| (-32000, format!("反提失败: {e:?}")))?;
+            serde_json::to_value(&spec)
+                .map_err(|e| (-32603, format!("序列化规格失败: {e}")))?
+        }
+        "selfcheck" => {
+            let spec_val = args
+                .get("spec_json")
+                .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
+            let spec: pv_model::spec::DesignSpec = serde_json::from_value(spec_val.clone())
+                .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
+            let idx = engine.active_tab;
+            let report = pv_engine::selfcheck::run_selfcheck_on_tab(engine, &spec, idx);
+            serde_json::to_value(report_summary(&report))
+                .map_err(|e| (-32603, format!("序列化自检报告失败: {e}")))?
+        }
+        "export_designspec_schema" => {
+            let schema = schemars::schema_for!(pv_model::spec::DesignSpec);
+            serde_json::to_value(&schema)
+                .map_err(|e| (-32603, format!("序列化 Schema 失败: {e}")))?
+        }
         "execute" => {
             let cmd_val = args
                 .get("command")
                 .ok_or_else(|| (-32602, "缺少 command 参数".to_string()))?;
+            // 旁路封堵：命令 JSON 内嵌的写盘 path 键同样过白名单
+            scan_command_paths(cmd_val).map_err(|e| (-32002, e))?;
             let cmd: EngineCommand = serde_json::from_value(cmd_val.clone())
                 .map_err(|e| (-32602, format!("EngineCommand 解析失败: {e}")))?;
             engine.dispatch(cmd);

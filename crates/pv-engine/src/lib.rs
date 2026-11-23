@@ -7,6 +7,7 @@
 
 pub mod nozzle_schedule;
 pub mod spec_builder;
+pub mod selfcheck;
 
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
