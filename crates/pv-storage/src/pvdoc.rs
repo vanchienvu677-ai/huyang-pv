@@ -44,19 +44,49 @@ pub fn save_pvdoc(path: impl AsRef<Path>, doc: &PvDocument) -> Result<usize, Sto
     Ok(bytes.len())
 }
 
-/// 从磁盘加载并校验 `.pvdoc` 或 `.ghpv` 设备文档（自动根据格式分发）
+/// 单个 `.pvdoc` / `.ghpv` 文档允许读取的最大体积（64 MiB，防误选超大文件导致 OOM）
+pub const MAX_PVDOC_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 从磁盘加载并校验 `.pvdoc` 或 `.ghpv` 设备文档（同时支持扩展名与内容魔数分发）
 pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
     let target = path.as_ref();
     if !target.exists() {
         return Err(StorageError::NotFound(target.display().to_string()));
     }
-    // 若为高惠 .ghpv 归档格式，自动调用专用解析器
-    if crate::ghpv::is_ghpv_file(target) {
+    let meta = fs::metadata(target)
+        .map_err(|e| StorageError::Io(format!("读取文件元数据失败 {}: {e}", target.display())))?;
+    if meta.is_dir() {
+        return Err(StorageError::Io(format!(
+            "目标路径是目录而非模型文件: {}",
+            target.display()
+        )));
+    }
+    if meta.len() > MAX_PVDOC_FILE_BYTES {
+        return Err(StorageError::Io(format!(
+            "文件体积 {:.1} MiB 超出允许上限 ({} MiB): {}",
+            meta.len() as f64 / (1024.0 * 1024.0),
+            MAX_PVDOC_FILE_BYTES / (1024 * 1024),
+            target.display()
+        )));
+    }
+
+    // 窥探文件头 4 字节魔数：识别 ZIP 归档（PK\x03\x04）与旧版高惠 BINFILE，避免仅靠后缀误判
+    let mut header = [0u8; 4];
+    let has_zip_or_bin_magic = fs::File::open(target)
+        .ok()
+        .and_then(|mut f| {
+            use std::io::Read as _;
+            f.read_exact(&mut header).ok()
+        })
+        .is_some_and(|()| &header == b"PK\x03\x04" || &header == b"BINF");
+
+    if crate::ghpv::is_ghpv_file(target) || has_zip_or_bin_magic {
         return crate::ghpv::load_ghpv(target);
     }
     let text = fs::read_to_string(target)
         .map_err(|e| StorageError::Io(format!("读取 .pvdoc 失败 {}: {e}", target.display())))?;
-    let mut doc: PvDocument = serde_json::from_str(&text)
+    let clean_text = text.trim_start_matches('\u{feff}');
+    let mut doc: PvDocument = serde_json::from_str(clean_text)
         .map_err(|e| StorageError::Deserialize(format!("解析 .pvdoc 失败: {e}")))?;
     if doc.schema_version == 0 || doc.schema_version > MAX_SUPPORTED_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedSchemaVersion(doc.schema_version));

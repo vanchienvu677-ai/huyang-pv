@@ -801,6 +801,8 @@ pub struct ReferenceMeshLayer {
 pub struct DocumentTab {
     /// 核心设备文档
     pub doc: PvDocument,
+    /// 磁盘源文件路径（打开或保存后记录，用于重复打开去重与原位保存）
+    pub source_path: Option<String>,
     /// 已求值的 3D 几何与物理属性缓存（Arc 共享，供视口零拷贝复用）
     pub scene: Arc<EvaluatedScene>,
     /// 该文档独立的 3D 视口状态与相机
@@ -817,6 +819,13 @@ pub struct DocumentTab {
     undo_stack: Vec<PvDocument>,
     /// 重做栈
     redo_stack: Vec<PvDocument>,
+}
+
+fn normalize_doc_path_key(path: &str) -> String {
+    let trimmed = path.trim();
+    std::fs::canonicalize(trimmed)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| trimmed.to_string())
 }
 
 impl DocumentTab {
@@ -839,6 +848,7 @@ impl DocumentTab {
             .map(|m| m.id);
         Self {
             doc,
+            source_path: None,
             scene,
             viewport,
             selected_node: first_node,
@@ -2440,6 +2450,7 @@ impl PvEngine {
                     match save_pvdoc(&path, &tab.doc) {
                         Ok(bytes) => {
                             tab.doc.dirty = false;
+                            tab.source_path = Some(path.clone());
                             self.status_message =
                                 format!("文档已保存至 {path}（{bytes} 字节）");
                         }
@@ -2463,17 +2474,32 @@ impl PvEngine {
                     }
                 }
             }
-            EngineCommand::LoadDocument { path } => match load_pvdoc(&path) {
-                Ok(doc) => {
-                    let title = doc.title.clone();
-                    self.tabs.push(DocumentTab::from_document(doc));
-                    self.active_tab = self.tabs.len().saturating_sub(1);
-                    self.status_message = format!("已加载文档「{title}」（来自 {path}）");
+            EngineCommand::LoadDocument { path } => {
+                let req_key = normalize_doc_path_key(&path);
+                if let Some(existing_idx) = self.tabs.iter().position(|t| {
+                    t.source_path
+                        .as_deref()
+                        .is_some_and(|sp| normalize_doc_path_key(sp) == req_key)
+                }) {
+                    self.active_tab = existing_idx;
+                    let title = self.tabs[existing_idx].doc.title.clone();
+                    self.status_message = format!("文档「{title}」已打开，已切换至对应标签页");
+                } else {
+                    match load_pvdoc(&path) {
+                        Ok(doc) => {
+                            let title = doc.title.clone();
+                            let mut tab = DocumentTab::from_document(doc);
+                            tab.source_path = Some(path.clone());
+                            self.tabs.push(tab);
+                            self.active_tab = self.tabs.len().saturating_sub(1);
+                            self.status_message = format!("已加载文档「{title}」（来自 {path}）");
+                        }
+                        Err(err) => {
+                            self.status_message = format!("加载文档失败：{err}");
+                        }
+                    }
                 }
-                Err(err) => {
-                    self.status_message = format!("加载文档失败：{err}");
-                }
-            },
+            }
             EngineCommand::BatchAddTowerPlatforms {
                 parent_main_id,
                 levels,

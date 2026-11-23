@@ -72,7 +72,7 @@ pub fn show_cad_viewport(
         None
     };
     let pointer_in_cube = response.hover_pos().is_some_and(|p| {
-        cube_rect.contains(p)
+        cube_rect.expand(4.0).contains(p)
             || home_rect.contains(p)
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
     });
@@ -942,6 +942,37 @@ fn draw_interactive_view_cube(
         vp_state,
         18.0,
     );
+
+    // ViewCube 顶部药丸按钮：一键切换至经典等轴测视角 (ISO)
+    let iso_pill_rect = Rect::from_center_size(
+        pos2(cube_rect.center().x, cube_rect.top() - 1.0),
+        Vec2::new(54.0, 16.0),
+    );
+    let iso_resp = ui
+        .interact(iso_pill_rect, ui.scope_id().with("vc_iso_btn"), Sense::click())
+        .on_hover_text("快速切换到标准西南等轴测视角（双击立方体亦可）");
+    let iso_fill = if iso_resp.hovered() {
+        Color32::from_rgb(180, 220, 254)
+    } else {
+        Color32::from_rgba_unmultiplied(240, 246, 252, 235)
+    };
+    painter.rect(
+        iso_pill_rect,
+        CornerRadius::same(3),
+        iso_fill,
+        Stroke::new(1.0, Color32::from_rgb(116, 146, 178)),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        iso_pill_rect.center(),
+        Align2::CENTER_CENTER,
+        "ISO 轴测",
+        FontId::proportional(10.0),
+        Color32::from_rgb(32, 60, 92),
+    );
+    if iso_resp.clicked() {
+        clicked_view = Some(StandardView::Isometric);
+    }
 
     if resp.double_clicked() {
         return Some(StandardView::Isometric);
