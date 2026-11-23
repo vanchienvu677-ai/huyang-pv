@@ -142,6 +142,33 @@ struct GhpvColor {
     a: u8,
 }
 
+/// 辅助函数：从装配点名称（如 `装配点2(X:-650 Y:0 Z:5150 卧)`）解析原点坐标
+fn parse_ap_origin_from_name(name: &str) -> Option<[f64; 3]> {
+    let start = name.find('(').or_else(|| name.find('（'))?;
+    let inner = &name[start + 1..];
+    let mut coords = [0.0_f64; 3];
+    let mut found_any = false;
+    for token in inner.split(|c: char| c.is_whitespace() || c == ')' || c == '）' || c == ',') {
+        if let Some(rest) = token.strip_prefix("X:").or_else(|| token.strip_prefix("x:")) {
+            if let Ok(v) = rest.parse::<f64>() {
+                coords[0] = v;
+                found_any = true;
+            }
+        } else if let Some(rest) = token.strip_prefix("Y:").or_else(|| token.strip_prefix("y:")) {
+            if let Ok(v) = rest.parse::<f64>() {
+                coords[1] = v;
+                found_any = true;
+            }
+        } else if let Some(rest) = token.strip_prefix("Z:").or_else(|| token.strip_prefix("z:"))
+            && let Ok(v) = rest.parse::<f64>()
+        {
+            coords[2] = v;
+            found_any = true;
+        }
+    }
+    found_any.then_some(coords)
+}
+
 /// 辅助函数：从属性表中提取浮点数值
 fn extract_f64(props: &HashMap<String, GhpvProperty>, key: &str) -> Option<f64> {
     props
@@ -491,7 +518,11 @@ fn convert_ghpv_to_pvdoc(
             } else {
                 Orientation::Horizontal
             };
-            let origin_mm = ap_node.ax3_loc.map_or([0.0, 0.0, 0.0], GhpvPoint3::to_array);
+            let origin_mm = ap_node
+                .ax3_loc
+                .map(GhpvPoint3::to_array)
+                .or_else(|| parse_ap_origin_from_name(&ap_name))
+                .unwrap_or([0.0, 0.0, 0.0]);
 
             let mut main_chain = Vec::new();
             let sub_nodes = ap_node.children.unwrap_or_default();
@@ -538,7 +569,7 @@ fn convert_ghpv_to_pvdoc(
         }
     }
 
-    Ok(PvDocument {
+    let mut doc = PvDocument {
         schema_version: 1,
         title: format!("{equipment_tag}.pvdoc"),
         dirty: false,
@@ -549,7 +580,27 @@ fn convert_ghpv_to_pvdoc(
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: next_id,
-    })
+    };
+
+    // 保留高惠 additionalData 的只读工程统计快照，便于快速汇总和前后重量核对
+    for ap in &doc.assemblies.clone() {
+        for mc in &ap.main_chain {
+            let mut snap = pv_model::ComponentComputedSnapshot::default();
+            let mut has_any = false;
+            for seg in mc.mfg.remark.split('|') {
+                let s = seg.trim();
+                if let Some(v) = s.strip_prefix("重量=").and_then(|x| x.trim_end_matches("kg").trim().parse::<f64>().ok()) {
+                    snap.weight_kg = v;
+                    has_any = true;
+                }
+            }
+            if has_any {
+                doc.set_computed_snapshot(mc.id, &snap);
+            }
+        }
+    }
+
+    Ok(doc)
 }
 
 /// 将构件链节点（kind=1）下的主要部件（kind=2）与附属部件（kind=3）整合为 `MainComponent`
@@ -777,7 +828,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             let anchor_bolt_size = extract_str_any(
                 &props,
                 contrast,
-                &["m_boltSize", "bolt_size"],
+                &["m_boltSize", "skirt_anchorboltsize", "bolt_size"],
                 &["地脚螺栓规格", "螺栓规格"],
             )
             .unwrap_or_else(|| "M36".to_string());
@@ -791,28 +842,28 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             let base_ring_od_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["base_ring_od_mm", "base_ring_od"],
+                &["base_ring_od_mm", "base_ring_od", "q_basePlateOD", "skirt_baseod"],
                 &["基础环外径"],
             )
             .unwrap_or(bottom_diameter_mm + 260.0);
             let base_ring_thickness_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["base_ring_thickness_mm", "base_ring_thk"],
+                &["base_ring_thickness_mm", "base_ring_thk", "r_basePlateTHK", "skirt_detb"],
                 &["基础环厚度"],
             )
             .unwrap_or(24.0);
             let anchor_bolt_count = extract_f64_any(
                 &props,
                 contrast,
-                &["anchor_bolt_count", "bolt_count"],
+                &["anchor_bolt_count", "bolt_count", "n_boltNumber", "skirt_anchorboltquantity"],
                 &["地脚螺栓数量"],
             )
             .map_or(16u32, |n| (n.round() as u32).clamp(4, 64));
             let anchor_bolt_circle_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["anchor_bolt_circle_mm", "bolt_circle"],
+                &["anchor_bolt_circle_mm", "bolt_circle", "o_BCD", "skirt_basebcd"],
                 &["地脚螺栓分布圆"],
             )
             .unwrap_or(bottom_diameter_mm + 160.0);
@@ -853,31 +904,38 @@ fn convert_component_node<F: FnMut() -> NodeId>(
         }
         // 1010: 锥壳 (Cone)
         1010 => {
-            let d1_mm = extract_f64_any(
+            let raw_d1_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["i_cone_d_", "d1", "cone_d1"],
+                &["i_cone_d_", "cone_d_", "d1", "cone_d1"],
                 &["小端内径", "小端直径"],
             )
             .unwrap_or(500.0);
-            let d2_mm = extract_f64_any(
+            let raw_d2_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["j_cone_D", "d2", "cone_d2"],
+                &["j_cone_D", "cone_D", "d2", "cone_d2"],
                 &["大端内径", "大端直径"],
             )
             .unwrap_or(1000.0);
+            let cone_overturn = extract_str_any(&props, contrast, &["cone_overturn"], &["锥壳反向"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            let (d1_mm, d2_mm) = if cone_overturn {
+                (raw_d2_mm, raw_d1_mm)
+            } else {
+                (raw_d1_mm, raw_d2_mm)
+            };
             let thickness_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["k_cone_t", "thk", "thickness"],
+                &["k_cone_t", "cone_t", "thk", "thickness"],
                 &["厚度", "壁厚"],
             )
             .unwrap_or(16.0);
             let length_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["l_cone_H", "cone_h", "length"],
+                &["l_cone_H", "cone_H", "cone_h", "length"],
                 &["锥体总长", "总长", "高度"],
             )
             .unwrap_or(800.0);
@@ -893,28 +951,28 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             let inner_diameter_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["p_Bdflid", "inner_dia", "k_Bdflstddn"],
+                &["p_Bdflid", "bdflid", "inner_dia", "k_Bdflstddn", "bdflstddn"],
                 &["法兰内径", "公称直径", "公称通径"],
             )
             .unwrap_or(600.0);
             let outer_diameter_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["q_Bdflod", "outer_dia", "od"],
+                &["q_Bdflod", "bdflod", "outer_dia", "od"],
                 &["法兰外径", "外径"],
             )
             .unwrap_or(900.0);
             let height_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["s_TotalHeight", "o_Bdflthk", "thk"],
+                &["s_TotalHeight", "bdflwh", "o_Bdflthk", "bdflthk", "thk"],
                 &["法兰总高", "法兰盘厚度", "法兰厚度"],
             )
             .unwrap_or(120.0);
             let pn_mpa = extract_f64_any(
                 &props,
                 contrast,
-                &["j_Bdflstdpn", "pn"],
+                &["j_Bdflstdpn", "bdflstdpn", "pn"],
                 &["公称压力", "法兰压力等级"],
             )
             .map_or(2.5, |p| {
@@ -927,14 +985,14 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             let facing = extract_str_any(
                 &props,
                 contrast,
-                &["n_Bdflfacetype", "facing"],
+                &["n_Bdflfacetype", "bdflfacetype", "facing"],
                 &["法兰密封面", "密封面"],
             )
             .unwrap_or_else(|| "RF".to_string());
             let bolt_count = extract_f64_any(
                 &props,
                 contrast,
-                &["so_nn", "bolt_count"],
+                &["so_nn", "bdflboltnumb", "bolt_count"],
                 &["螺栓孔数", "螺栓数量"],
             )
             .map_or(24u32, |n| {
@@ -944,6 +1002,8 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                     24u32
                 }
             });
+            let flipped = extract_str_any(&props, contrast, &["flange_overturn"], &["法兰反向"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
             MainComponentKind::EquipmentFlange {
                 inner_diameter_mm,
@@ -952,6 +1012,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 bolt_count,
                 facing,
                 pn_mpa,
+                flipped,
             }
         }
         // 1050: 垫片 (Gasket)
@@ -1044,8 +1105,8 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 )
                 .unwrap_or_else(|| "GB/T 25198-2023".to_string());
 
-                // 核心：封头朝向（flipped）判别：优先显式 head_flipped，次选质心，最后按装配链位置
-                let explicit_flipped = extract_str_any(&props, contrast, &["head_flipped"], &["封头反向"])
+                // 核心：封头朝向（flipped）判别：优先显式 isOverturn / head_flipped，次选质心，最后按装配链位置
+                let explicit_flipped = extract_str_any(&props, contrast, &["isOverturn", "head_flipped"], &["封头反向"])
                     .map(|v| v == "1" || v.eq_ignore_ascii_case("true"));
                 let cg = extract_f64_any(
                     &props,
@@ -1110,6 +1171,116 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 }
             }
         }
+        // 1110: 波纹膨胀节 (ExpansionJoint)
+        1110 => {
+            let inner_diameter_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["expan_dns", "k_expan_do", "expan_do"],
+                &["公称直径", "外径"],
+            )
+            .unwrap_or(1000.0);
+            let thickness_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["expan_s", "l_expan_s", "thk"],
+                &["壁厚", "厚度"],
+            )
+            .unwrap_or(10.0);
+            let length_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["expan_total_length", "o_expan_total_length", "length"],
+                &["总长", "膨胀节总长"],
+            )
+            .unwrap_or(320.0);
+            let wave_count = extract_f64_any(&props, contrast, &["expan_nb", "h_expan_nb"], &["波数"])
+                .map_or(2u32, |v| (v.round() as u32).clamp(1, 20));
+            let wave_height_mm = extract_f64_any(&props, contrast, &["expan_h", "i_expan_h"], &["波高"])
+                .unwrap_or(80.0);
+            let wave_pitch_mm = extract_f64_any(&props, contrast, &["expan_p", "n_expan_p"], &["波距"])
+                .unwrap_or(120.0);
+            let standard = extract_str_any(&props, contrast, &["expan_standard", "p_expan_standard"], &["执行标准"])
+                .unwrap_or_else(|| "GB/T 16749-2018".to_string());
+            MainComponentKind::ExpansionJoint {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+                wave_count,
+                wave_height_mm,
+                wave_pitch_mm,
+                ply_count: 1,
+                standard,
+            }
+        }
+        // 1210: 夹套筒体
+        1210 => {
+            let inner_diameter_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["h_dj", "f_ds", "InnerShellDsi"],
+                &["夹套内径", "内筒直径"],
+            )
+            .unwrap_or(1200.0);
+            let thickness_mm = extract_f64_any(&props, contrast, &["i_tj", "g_ts", "InnerShellts"], &["夹套壁厚", "壁厚"])
+                .unwrap_or(10.0);
+            let length_mm = extract_f64_any(&props, contrast, &["ia_Hj", "length"], &["夹套长度", "长度"])
+                .unwrap_or(2000.0);
+            MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+            }
+        }
+        // 1280: 夹套椭圆封头
+        1280 => {
+            let inner_diameter_mm = extract_f64_any(&props, contrast, &["Jkehab_dj", "Jkehab_di"], &["夹套封头直径", "封头直径"])
+                .unwrap_or(1200.0);
+            let thickness_mm = extract_f64_any(&props, contrast, &["Jkehab_detn", "Jkehab_deti", "headthkBFforming"], &["名义厚度", "厚度"])
+                .unwrap_or(10.0);
+            let straight_flange_mm = extract_f64_any(&props, contrast, &["Jkehab_hj", "Jkehab_hi"], &["直边高度"])
+                .unwrap_or(25.0);
+            let min_formed_thickness_mm = extract_f64_any(&props, contrast, &["Jkehab_minthk"], &["最小成型厚度"])
+                .unwrap_or(thickness_mm * 0.85);
+            let flipped = extract_str_any(&props, contrast, &["isOverturn"], &["封头反向"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            let standard = extract_str_any(&props, contrast, &["ellipstandard"], &["执行标准"])
+                .unwrap_or_else(|| "GB/T 25198-2023".to_string());
+            MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                thickness_mm,
+                blank_thickness_mm: thickness_mm,
+                min_formed_thickness_mm,
+                straight_flange_mm,
+                flipped,
+                standard,
+            }
+        }
+        // 1260: 三通/四通管件
+        1260 => {
+            let inner_diameter_mm = extract_f64_any(&props, contrast, &["id1", "Tees_d0", "DN", "Tees_dn"], &["公称直径", "内径"])
+                .unwrap_or(100.0);
+            let thickness_mm = extract_f64_any(&props, contrast, &["thk1", "Tees_t0"], &["壁厚", "厚度"])
+                .unwrap_or(6.0);
+            let length_mm = extract_f64_any(&props, contrast, &["length1", "Tees_c1"], &["长度"])
+                .unwrap_or(150.0);
+            MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+            }
+        }
+        // 1270: 虚拟筒体
+        1270 => {
+            let inner_diameter_mm = extract_f64_any(&props, contrast, &["vshell_id"], &["内径"]).unwrap_or(300.0);
+            let thickness_mm = extract_f64_any(&props, contrast, &["vshell_thk"], &["厚度"]).unwrap_or(10.0);
+            let length_mm = extract_f64_any(&props, contrast, &["vshell_length"], &["长度"]).unwrap_or(200.0);
+            MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+            }
+        }
         _ => MainComponentKind::Cylinder {
             inner_diameter_mm: 1000.0,
             thickness_mm: 14.0,
@@ -1150,8 +1321,21 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             Some(*height_mm),
             Some((*top_diameter_mm + *thickness_mm * 2.0) * 0.5),
         ),
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => (
+            Some(*length_mm),
+            Some((*d1_mm + *d2_mm) * 0.25 + *thickness_mm),
+        ),
         _ => (None, None),
     };
+    let is_parent_head = matches!(
+        kind,
+        MainComponentKind::EllipticalHead { .. } | MainComponentKind::SphericalDishedHead { .. }
+    );
 
     // 收集挂载在当前主构件链上的全部附属构件 (kind == 3)
     let mut attachments = Vec::new();
@@ -1162,6 +1346,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 sub,
                 cylinder_len,
                 cylinder_radius,
+                is_parent_head,
                 att_idx,
                 alloc_id,
             )
@@ -1192,6 +1377,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
     node: &GhpvNode,
     parent_cylinder_len: Option<f64>,
     parent_radius: Option<f64>,
+    is_parent_head: bool,
     att_index: usize,
     alloc_id: &mut F,
 ) -> Option<Attachment> {
@@ -1301,12 +1487,34 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 })
                 .unwrap_or(6.0);
 
-            let direct_axial = extract_f64_any(
-                &props,
-                contrast,
-                &["att_gbfl_startl", "att_gbfl_Lu", "L2", "startl", "axial_loc", "axial_offset"],
-                &["安装位置", "轴向定位", "轴向定位L2", "起始距", "筒节基准距"],
-            );
+            let is_head_nozzle = is_parent_head
+                || extract_str_any(&props, contrast, &["rgNozzleFlangePosition"], &[])
+                    .is_some_and(|v| v == "1");
+
+            let direct_axial = if is_head_nozzle {
+                extract_f64_any(
+                    &props,
+                    contrast,
+                    &["L2", "elliptical_head_L4", "axial_loc", "axial_offset"],
+                    &["轴向定位", "轴向定位L2"],
+                )
+            } else {
+                extract_f64_any(
+                    &props,
+                    contrast,
+                    &["att_gbfl_startl", "L2", "startl", "axial_loc", "axial_offset"],
+                    &["安装位置", "轴向定位", "轴向定位L2", "起始距", "筒节基准距"],
+                )
+                .map(|ax| {
+                    if ax < 0.0
+                        && let Some(cyl_len) = parent_cylinder_len
+                    {
+                        (cyl_len + ax).max(0.0)
+                    } else {
+                        ax
+                    }
+                })
+            };
 
             let loc_axial = node.ax3_loc.map(|pt| {
                 let arr = pt.to_array();
@@ -1319,7 +1527,9 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 }
             }).filter(|&d| d > 1.0);
 
-            let default_nozzle_loc = if let Some(cyl_len) = parent_cylinder_len && cyl_len > 100.0 {
+            let default_nozzle_loc = if is_head_nozzle {
+                0.0
+            } else if let Some(cyl_len) = parent_cylinder_len && cyl_len > 100.0 {
                 let step = (cyl_len * 0.6) / 5.0;
                 ((cyl_len * 0.2) + (att_index as f64) * step).min(cyl_len - 100.0).max(100.0)
             } else {
@@ -1662,7 +1872,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             insulation_thickness_mm: 60.0,
             has_ground_lug: true,
         },
-        // 3240 / 3270: 直梯/盘梯 (Ladder)
+        // 3240 / 3270: 立式直梯/盘梯 与 卧式容器梯子 (Ladder)
         3240 | 3270 => {
             let start_elevation_mm = extract_f64_any(
                 &props,
@@ -1678,31 +1888,35 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["结束标高"],
             )
             .unwrap_or(4000.0);
-            let angle_deg = extract_f64_any(
-                &props,
-                contrast,
-                &["ed_angle", "angle"],
-                &["起始角度", "角度"],
-            )
-            .unwrap_or(0.0);
+            let width_mm = extract_f64_any(&props, contrast, &["ld_W", "width"], &["梯宽", "宽度"])
+                .unwrap_or(500.0);
+            let angle_deg = if part_type == 3270 {
+                // 卧式梯子按 ed_Direction (1/3) 与 ec_Yp 符号映射至前/后侧方位
+                let yp = extract_f64_any(&props, contrast, &["ec_Yp", "ld_Yp"], &[]).unwrap_or(0.0);
+                if yp < 0.0 { 270.0 } else { 90.0 }
+            } else {
+                extract_f64_any(&props, contrast, &["ed_angle", "ld_angle", "angle"], &["起始角度", "角度"])
+                    .unwrap_or(0.0)
+            };
             AttachmentKind::Ladder {
                 start_elevation_mm,
                 end_elevation_mm,
                 angle_deg,
-                width_mm: 500.0,
+                width_mm,
                 is_spiral: name.contains("盘梯"),
-                has_safety_cage: end_elevation_mm - start_elevation_mm > 3000.0,
+                has_safety_cage: end_elevation_mm - start_elevation_mm > 2200.0,
             }
         }
-        // 3250 / 3260: 操作平台 (Platform)
-        3250 | 3260 => {
+        // 3250 / 3260 / 3520: 立式操作平台 & 卧式容器平台 (Platform)
+        3250 | 3260 | 3520 => {
+            let is_horizontal_vessel = part_type == 3520;
             let elevation_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["g_startHeight", "platform_h"],
+                &["g_startHeight", "f_Distance", "HCP_H", "platform_h"],
                 &["平台标高", "标高"],
             )
-            .unwrap_or(3000.0);
+            .unwrap_or(if is_horizontal_vessel { 700.0 } else { 3000.0 });
             let start_angle_deg = extract_f64_any(
                 &props,
                 contrast,
@@ -1721,9 +1935,10 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let width_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["i_W", "g_W1", "width"],
+                &["i_W", "g_W1", "HCP_dpLength", "width"],
                 &["实际宽度", "平台宽", "宽度"],
             )
+            .map(|w| if is_horizontal_vessel { w.clamp(600.0, 2200.0) } else { w })
             .unwrap_or(1000.0);
             AttachmentKind::Platform {
                 elevation_mm,
@@ -1731,7 +1946,21 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 sweep_angle_deg,
                 width_mm,
                 guardrail_height_mm: 1050.0,
-                is_horizontal_vessel: false,
+                is_horizontal_vessel,
+            }
+        }
+        // 3310 / 3510: 卧式平台托架梁 / 卧式平台支耳
+        3310 | 3510 => {
+            let axial_offset_mm = extract_f64_any(&props, contrast, &["HCPS_X1", "h_lc"], &["定位"]).unwrap_or(1000.0);
+            let base_width_mm = extract_f64_any(&props, contrast, &["HCPS_W", "j_W"], &["宽度"]).unwrap_or(300.0);
+            let support_height_mm = extract_f64_any(&props, contrast, &["i_H", "HCPS_Length2"], &["高度"]).unwrap_or(400.0);
+            AttachmentKind::BracketSupport {
+                count: 1,
+                support_height_mm,
+                base_width_mm,
+                axial_offset_mm,
+                start_angle_deg: 0.0,
+                has_repad: true,
             }
         }
         // 3320: 保温支承圈 (InsulationSupportRing)
@@ -2150,8 +2379,14 @@ fn build_ghpv_main_subnode(
             thickness_mm,
             length_mm,
         } => {
-            props.insert("i_cone_d_".to_string(), ghpv_prop("小端内径", format!("{d1_mm}")));
-            props.insert("j_cone_D".to_string(), ghpv_prop("大端内径", format!("{d2_mm}")));
+            let (small_d, large_d, overturn) = if d1_mm > d2_mm {
+                (d2_mm, d1_mm, "1")
+            } else {
+                (d1_mm, d2_mm, "0")
+            };
+            props.insert("i_cone_d_".to_string(), ghpv_prop("小端内径", format!("{small_d}")));
+            props.insert("j_cone_D".to_string(), ghpv_prop("大端内径", format!("{large_d}")));
+            props.insert("cone_overturn".to_string(), ghpv_prop("锥壳反向", overturn));
             props.insert("k_cone_t".to_string(), ghpv_prop("厚度", format!("{thickness_mm}")));
             props.insert("l_cone_H".to_string(), ghpv_prop("锥体总长", format!("{length_mm}")));
             1010
@@ -2163,6 +2398,7 @@ fn build_ghpv_main_subnode(
             bolt_count,
             facing,
             pn_mpa,
+            flipped,
         } => {
             props.insert("p_Bdflid".to_string(), ghpv_prop("法兰内径", format!("{inner_diameter_mm}")));
             props.insert("q_Bdflod".to_string(), ghpv_prop("法兰外径", format!("{outer_diameter_mm}")));
@@ -2170,6 +2406,7 @@ fn build_ghpv_main_subnode(
             props.insert("j_Bdflstdpn".to_string(), ghpv_prop("公称压力", format!("{pn_mpa}")));
             props.insert("n_Bdflfacetype".to_string(), ghpv_prop("法兰密封面", facing.clone()));
             props.insert("bolt_count".to_string(), ghpv_prop("螺栓数量", format!("{bolt_count}")));
+            props.insert("flange_overturn".to_string(), ghpv_prop("法兰反向", if *flipped { "1" } else { "0" }));
             1040
         }
         MainComponentKind::Gasket {

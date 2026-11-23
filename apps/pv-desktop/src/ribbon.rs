@@ -1088,11 +1088,13 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Skirt, "支承裙座", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "Janssen计算", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::RunSiloCalc {
-                diameter_mm: di,
-                cylinder_height_mm: 9000.0,
-                hopper_height_mm: 3600.0,
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "料仓计算", false, None).clicked() {
+            let mut inp = pv_engine::SiloDetailedInput::default();
+            inp.base.diameter_mm = di;
+            app.open_new_dialog(ActiveDialog::SiloCalc {
+                tab: 0,
+                input: inp,
+                synced_from_model: false,
             });
         }
     });
