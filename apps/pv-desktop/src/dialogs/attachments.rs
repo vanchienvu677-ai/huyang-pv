@@ -59,6 +59,7 @@ pub(super) fn try_show_attachment_dialog(
     let mut submit_cmd: Option<EngineCommand> = None;
     let mut extra_cmds: Vec<EngineCommand> = Vec::new();
     let mut apply_bg: Option<BackgroundConfig> = None;
+    let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
     let mut handled = true;
 
     match dlg {
@@ -422,6 +423,45 @@ pub(super) fn try_show_attachment_dialog(
                                 }
                             });
                     }
+                    // HG/T 21574-2018 实时强度校核与公式计算书直达
+                    let lug_mat_q = exact_gb150_material(material, std_lug.map_or(24.0, |l| l.thickness_or_dia_mm), 20.0);
+                    let lug_t_or_d = std_lug.map_or_else(
+                        || if matches!(lug_kind, LiftingLugKind::TrunnionShaft) { (*rated_load_ton * 3.2).clamp(60.0, 260.0) } else { (*rated_load_ton * 1.4).clamp(16.0, 60.0) },
+                        |l| l.thickness_or_dia_mm,
+                    );
+                    let lug_pin_d = std_lug.map_or(0.0, |l| l.pin_hole_dia_mm);
+                    let lug_inp = pv_engine::LiftingLugCalcInput::new(
+                        name.as_str(),
+                        *lug_kind,
+                        material.as_str(),
+                        lug_mat_q.sigma_20_mpa,
+                        *count,
+                        *rated_load_ton,
+                        *projection_mm,
+                        lug_t_or_d,
+                        lug_pin_d,
+                    );
+                    let lug_res = pv_engine::LiftingLugEngine::calculate(&lug_inp);
+                    ui.horizontal(|ui| {
+                        let col = if lug_res.passed {
+                            theme::WORKSHOP_GREEN
+                        } else {
+                            Color32::from_rgb(206, 42, 42)
+                        };
+                        ui.label(
+                            RichText::new(format!("HG/T 21574 校核：{}", lug_res.summary))
+                                .size(10.6)
+                                .strong()
+                                .color(col),
+                        );
+                        if ui
+                            .small_button("📐 吊耳公式计算书")
+                            .on_hover_text("打开 HG/T 21574 吊耳强度计算书（支持导出 Word .doc / 打印 PDF）")
+                            .clicked()
+                        {
+                            open_formula_report = Some(pv_engine::LiftingLugEngine::to_formula_report(&lug_inp, &lug_res));
+                        }
+                    });
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
@@ -3546,6 +3586,16 @@ pub(super) fn try_show_attachment_dialog(
         }
     }
 
+    if let Some(report) = open_formula_report {
+        *dlg = ActiveDialog::FormulaCalcView {
+            report,
+            math_mode: true,
+            decimals: 2,
+            export_hint: String::new(),
+        };
+        keep_open = true;
+        close_clicked = false;
+    }
     state.keep_open = keep_open;
     state.close_clicked = close_clicked;
     if submit_cmd.is_some() {

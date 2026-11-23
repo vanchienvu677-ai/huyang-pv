@@ -1113,24 +1113,42 @@ pub(super) fn try_show_tool_dialog(
                         ui.label("保留小数:");
                         ui.add(egui::DragValue::new(decimals).range(1..=5));
                         ui.separator();
-                        if ui.button("导出 HTML 计算书").clicked() {
+                        let raw_tag = app
+                            .engine
+                            .current()
+                            .map(|t| t.doc.meta.equipment_tag.as_str())
+                            .unwrap_or("PV");
+                        let stem = report.suggested_file_stem(raw_tag);
+                        if ui
+                            .button("📄 导出 HTML / 打印 PDF")
+                            .on_hover_text("导出带 A4 分页样式的 HTML 计算书，浏览器打开按 Ctrl+P / Cmd+P 即可另存为 PDF")
+                            .clicked()
+                        {
                             let html = report.to_html(*decimals);
-                            let raw_tag = app
-                                .engine
-                                .current()
-                                .map(|t| t.doc.meta.equipment_tag.as_str())
-                                .unwrap_or("silo");
-                            let safe_tag: String = raw_tag
-                                .chars()
-                                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
-                                .collect();
-                            let safe_tag = if safe_tag.trim_matches('_').is_empty() { "silo".to_string() } else { safe_tag };
                             let out_dir = std::path::Path::new("output");
                             let _ = std::fs::create_dir_all(out_dir);
-                            let out_path = out_dir.join(format!("{safe_tag}_料仓计算书.html"));
+                            let out_path = out_dir.join(format!("{stem}.html"));
                             match std::fs::write(&out_path, html) {
                                 Ok(()) => {
-                                    *export_hint = format!("已导出至 {}", out_path.display());
+                                    *export_hint = format!("已导出 HTML(可打印PDF): {}", out_path.display());
+                                }
+                                Err(e) => {
+                                    *export_hint = format!("导出失败: {e}");
+                                }
+                            }
+                        }
+                        if ui
+                            .button("📘 导出 Word (.doc)")
+                            .on_hover_text("导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）")
+                            .clicked()
+                        {
+                            let doc_html = report.to_word_doc(*decimals);
+                            let out_dir = std::path::Path::new("output");
+                            let _ = std::fs::create_dir_all(out_dir);
+                            let out_path = out_dir.join(format!("{stem}.doc"));
+                            match std::fs::write(&out_path, doc_html) {
+                                Ok(()) => {
+                                    *export_hint = format!("已导出 Word: {}", out_path.display());
                                 }
                                 Err(e) => {
                                     *export_hint = format!("导出失败: {e}");

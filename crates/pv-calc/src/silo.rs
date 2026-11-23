@@ -435,19 +435,47 @@ pub struct FormulaReport {
 }
 
 impl FormulaReport {
-    /// 渲染为独立 HTML 计算书（浏览器打开可直接打印 PDF）
+    /// 按设备位号与计算书标题生成安全的文件名前缀（不含扩展名）
+    #[must_use]
+    pub fn suggested_file_stem(&self, equipment_tag: &str) -> String {
+        let safe_tag: String = equipment_tag
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let tag_clean = safe_tag.trim_matches('_');
+        let prefix = if tag_clean.is_empty() { "PV" } else { tag_clean };
+        let kind_suffix = if self.title.contains("料仓") {
+            "料仓计算书"
+        } else if self.title.contains("吊耳") {
+            "吊耳强度计算书"
+        } else if self.title.contains("强度") || self.title.contains("GB/T 150") {
+            "强度计算书"
+        } else {
+            "工程计算书"
+        };
+        format!("{prefix}_{kind_suffix}")
+    }
+
+    /// 渲染为独立 HTML 计算书（内含 A4 `@media print` 分页样式，浏览器打开可直接另存为标准 PDF）
     #[must_use]
     pub fn to_html(&self, decimals: usize) -> String {
         let prec = decimals.min(6);
         let mut out = String::from(
             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
-             <title>计算书</title><style>\
+             <title>工程计算书</title><style>\
+             @page{size:A4 portrait;margin:16mm 14mm;}\
              body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;max-width:920px;margin:24px auto;padding:0 20px;color:#1f2937;line-height:1.7;}\
              h1{font-size:20px;border-bottom:2px solid #1d4ed8;padding-bottom:6px;margin-bottom:4px;}\
              .meta{color:#4b5563;font-size:13px;margin-bottom:14px;}\
              .summary{background:#eff6ff;border:1px solid #bfdbfe;padding:8px 12px;border-radius:6px;font-weight:600;margin-bottom:18px;}\
-             h2{font-size:15px;color:#1e3a8a;margin-top:20px;border-left:4px solid #2563eb;padding-left:8px;}\
-             .step{margin:10px 0 12px 10px;}\
+             h2{font-size:15px;color:#1e3a8a;margin-top:20px;border-left:4px solid #2563eb;padding-left:8px;page-break-after:avoid;break-after:avoid;}\
+             .step{margin:10px 0 12px 10px;page-break-inside:avoid;break-inside:avoid;}\
              .step-title{font-size:13px;color:#374151;margin-bottom:2px;}\
              .eq{font-family:'Cambria Math','Times New Roman',serif;font-size:15px;}\
              .sym{color:#1d4ed8;font-style:italic;}\
@@ -455,11 +483,57 @@ impl FormulaReport {
              .res{font-weight:700;color:#111827;}\
              .ok{color:#15803d;font-weight:600;margin-left:8px;}\
              .ng{color:#dc2626;font-weight:600;margin-left:8px;}\
+             @media print{body{margin:0;max-width:none;padding:0;}.summary{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}\
              </style></head><body>",
         );
+        self.append_body_html(&mut out, prec);
+        out.push_str("</body></html>");
+        out
+    }
+
+    /// 渲染为 Microsoft Word / WPS 兼容的 `.doc` 文档（Office Word HTML 封装，A4 页面与工程排版）
+    #[must_use]
+    pub fn to_word_doc(&self, decimals: usize) -> String {
+        let prec = decimals.min(6);
+        let mut out = String::from(
+            "<html xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
+             xmlns:w=\"urn:schemas-microsoft-com:office:word\" \
+             xmlns=\"http://www.w3.org/TR/REC-html40\">\
+             <head><meta charset=\"utf-8\">\
+             <title>工程计算书</title>\
+             <style>\
+             @page WordSection1{size:21.0cm 29.7cm;margin:2.0cm 1.8cm 2.0cm 1.8cm;}\
+             div.WordSection1{page:WordSection1;}\
+             body{font-family:'SimSun','Microsoft YaHei',serif;font-size:10.5pt;color:#111827;line-height:1.65;}\
+             h1{font-family:'Microsoft YaHei','SimHei',sans-serif;font-size:16pt;color:#1e3a8a;border-bottom:1.5pt solid #1d4ed8;padding-bottom:4pt;margin-bottom:6pt;}\
+             .meta{color:#4b5563;font-size:9.5pt;margin-bottom:10pt;}\
+             .summary{background:#eff6ff;border:1pt solid #93c5fd;padding:6pt 10pt;font-weight:bold;margin-bottom:12pt;}\
+             h2{font-family:'Microsoft YaHei','SimHei',sans-serif;font-size:12pt;color:#1e3a8a;margin-top:14pt;border-left:3pt solid #2563eb;padding-left:6pt;}\
+             .step{margin:6pt 0 8pt 8pt;}\
+             .step-title{font-size:10pt;color:#374151;margin-bottom:2pt;}\
+             .eq{font-family:'Cambria Math','Times New Roman',serif;font-size:11pt;}\
+             .sym{color:#1d4ed8;font-style:italic;}\
+             .unit{color:#15803d;font-size:10pt;}\
+             .res{font-weight:bold;color:#111827;}\
+             .ok{color:#15803d;font-weight:bold;margin-left:6pt;}\
+             .ng{color:#dc2626;font-weight:bold;margin-left:6pt;}\
+             </style></head><body><div class=\"WordSection1\">",
+        );
+        self.append_body_html(&mut out, prec);
+        out.push_str("</div></body></html>");
+        out
+    }
+
+    fn append_body_html(&self, out: &mut String, prec: usize) {
         out.push_str(&format!("<h1>{}</h1>", escape_html(&self.title)));
-        out.push_str(&format!("<div class=\"meta\">依据标准：{}</div>", escape_html(&self.standard_ref)));
-        out.push_str(&format!("<div class=\"summary\">{}</div>", escape_html(&self.summary_line)));
+        out.push_str(&format!(
+            "<div class=\"meta\">依据标准：{}</div>",
+            escape_html(&self.standard_ref)
+        ));
+        out.push_str(&format!(
+            "<div class=\"summary\">{}</div>",
+            escape_html(&self.summary_line)
+        ));
         for sec in &self.sections {
             out.push_str(&format!("<h2>{}</h2>", escape_html(&sec.heading)));
             for st in &sec.steps {
@@ -487,8 +561,6 @@ impl FormulaReport {
                 ));
             }
         }
-        out.push_str("</body></html>");
-        out
     }
 }
 

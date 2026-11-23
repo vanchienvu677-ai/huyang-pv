@@ -8,13 +8,14 @@
 pub mod nozzle_schedule;
 
 pub use pv_calc::{
-    ChamberPlotPoint, ComponentStrengthCheck, FlangeMatGroup, FormulaReport, FormulaSection, FormulaStep,
-    InsulationPaintEstimate, IssueSeverity, MaterialPropertyQueryResult, MediumHazardGroup,
+    ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
+    FormulaSection, FormulaStep, InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput,
+    LiftingLugCalcResult, LiftingLugEngine, MaterialPropertyQueryResult, MediumHazardGroup,
     MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE, PipeScheduleRecord,
     SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine, StrengthCalcReport,
     StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine, TowerWindSeismicInput,
-    TowerWindSeismicResult, estimate_document_insulation_paint, list_gb150_materials,
-    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    TowerWindSeismicResult, check_coil_nozzle_avoidance, estimate_document_insulation_paint,
+    list_gb150_materials, lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
     recommend_nozzle_projection_mm,
 };
 use pv_calc::{
@@ -36,8 +37,9 @@ use pv_export::{
     export_step_ap214, export_visible_projection_dxf_r12,
 };
 pub use pv_fab_quote::{
-    BomCategory, CappEngine, CappProcessCard, MaterialProcurementRow, NozzleGroupSummary,
-    PricingProfile, QuoteEngine, QuoteReport, WeldClass, WeightSource, round_cent,
+    BomCategory, CappEngine, CappProcessCard, GrooveAreaBreakdown, GrooveParams, GrooveType,
+    MaterialProcurementRow, NozzleGroupSummary, PricingProfile, QuoteEngine, QuoteReport,
+    WeldClass, WeightSource, compute_groove_area, round_cent,
 };
 use pv_fab_quote::{FabQuoteError, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
@@ -1803,6 +1805,20 @@ impl PvEngine {
                 category: "换热器",
                 shortcut: "",
                 description: "打开 E-208 AES 浮头式换热器（含平盖/固定管板/可抽芯浮头管束/外头盖）",
+            },
+            RegisteredCommand {
+                id: "model.add_skirt",
+                title: "添加主构件：塔器裙座 (NB/T 47041 5页签)",
+                category: "主构件",
+                shortcut: "",
+                description: "打开 5 页签裙座参数弹窗（含螺栓座查表、检查孔、引出管与排气孔）",
+            },
+            RegisteredCommand {
+                id: "attach.nozzle_schedule",
+                title: "管口表：既有管口表双向驱动编辑弹窗",
+                category: "附属件",
+                shortcut: "",
+                description: "从当前 3D 模型提取全部管口在线批量修改并按位号回写模型",
             },
         ]
     }
