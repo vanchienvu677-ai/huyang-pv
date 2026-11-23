@@ -1,0 +1,14 @@
+---
+description: HuyangPV 多 AI 并行开发、分层架构与压力容器领域强制守则
+alwaysApply: true
+---
+
+# HuyangPV 开发守则（Cursor Rules 入口）
+
+完整规则以仓库唯一真源 `AGENTS.md` 为准：
+
+1. **并行隔离**：写前先看 `git status` / `git log`，不碰其他 AI 会话的未提交改动；新任务用 `./scripts/ai-worktree.sh create <名称>` 在同级目录建独立 worktree，不在 `main` 直接开发。
+2. **门禁与如实声明**：禁止 `--no-verify`；提交前须通过 `cargo check --workspace --all-targets`、`cargo xtask layers`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；无法运行 `cargo` 的沙盒会话须如实声明“待本地验证”；未经用户明确确认严禁 `git push`。
+3. **提交格式**：中文 Conventional Commits（`type(scope): 动宾短语≤50字`）。
+4. **架构红线**：严格 L0~L5 单向分层（新 crate 注册进 `xtask/src/main.rs`）；`unsafe` / `unwrap` / `expect` / `panic!` / `todo!` 全线禁止。
+5. **领域红线**：标准件参数必须有官方标准原文依据，不编造数值；UI 1:1 复刻 GHPV V2.1 亮色浅蓝；不做 FRP/玻璃钢设备。

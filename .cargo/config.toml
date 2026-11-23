@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --package xtask --"
+
+# 多 AI 并行开发（多 git worktree）共享编译缓存配置：
+# 1. 本地先安装：brew install sccache
+# 2. 取消下方注释即可让所有 worktree 共享编译缓存，避免重复全量编译且互不抢 target/ 锁
+# [build]
+# rustc-wrapper = "sccache"
