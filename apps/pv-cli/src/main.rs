@@ -6,16 +6,20 @@ use pv_engine::{
     DxfExportOptions, EngineCommand, FeaExportOptions, PdmsExportOptions, PvEngine,
     StepExportMode, StepExportOptions,
 };
+use pv_storage::is_ghpv_file;
 use pv_viewport::save_headless_png;
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// `inspect` 默认输出的导入告警明细条数（`--warnings <n>` 可调）
+const INSPECT_WARNING_SAMPLE_DEFAULT: usize = 20;
+
 fn print_usage() {
     println!("PVStudio CLI & MCP Server v{}", env!("CARGO_PKG_VERSION"));
     println!("用法:");
     println!("  pv-cli --version | -v       显示软件版本并退出");
-    println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc>]");
+    println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc> | <path>] [--warnings <n>]");
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
     println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
     println!("  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]");
@@ -31,9 +35,35 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.get(pos + 1).map(String::as_str)
 }
 
+/// 取子命令后的裸路径参数：跳过 `--flag value` 型参数及其取值，以及无值开关
+fn bare_path_arg<'a>(args: &'a [String], from: usize, value_flags: &[&str]) -> Option<&'a str> {
+    let mut i = from;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if value_flags.contains(&a) {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(a);
+    }
+    None
+}
+
 fn load_engine_from_args(args: &[String]) -> Result<PvEngine, String> {
+    load_engine_from_args_with_file(args, None)
+}
+
+/// `file_override`（如裸路径）优先于 `--file`；两者皆无时按 `--preset` 打开预设
+fn load_engine_from_args_with_file(
+    args: &[String],
+    file_override: Option<&str>,
+) -> Result<PvEngine, String> {
     let mut engine = PvEngine::new();
-    if let Some(file) = flag_value(args, "--file") {
+    if let Some(file) = file_override.or_else(|| flag_value(args, "--file")) {
         engine.dispatch(EngineCommand::LoadDocument {
             path: file.to_string(),
         });
@@ -68,9 +98,12 @@ fn run(args: &[String]) -> Result<(), String> {
             mcp::run_stdio_mcp(&mut engine)
         }
         "inspect" => {
-            let engine = load_engine_from_args(args)?;
+            // R5：兼容裸路径参数（`--file` 优先；`--preset/--file/--warnings` 的取值不计为路径）
+            let file_arg = flag_value(args, "--file")
+                .or_else(|| bare_path_arg(args, 1, &["--preset", "--file", "--warnings"]));
+            let engine = load_engine_from_args_with_file(args, file_arg)?;
             let tab = engine.current().ok_or("当前无激活文档")?;
-            let summary = serde_json::json!({
+            let mut summary = serde_json::json!({
                 "title": tab.doc.title,
                 "equipment_tag": tab.doc.meta.equipment_tag,
                 "equipment_name": tab.doc.meta.equipment_name,
@@ -82,6 +115,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 "tsg21_category": tab.scene.summary.tsg21_category,
                 "clash_count": tab.scene.clash_alerts.len(),
             });
+            // .ghpv：输出导入有损告警与统计（独立只读审计；引擎加载路径与既有字段不变）
+            if let Some(file) = file_arg.filter(|f| is_ghpv_file(f)) {
+                let sample_limit = flag_value(args, "--warnings")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(INSPECT_WARNING_SAMPLE_DEFAULT);
+                summary["ghpv_import_audit"] = match pv_storage::load_ghpv_with_report(file) {
+                    Ok((_, report)) => report.audit_json(sample_limit),
+                    Err(e) => serde_json::json!({ "error": e.to_string() }),
+                };
+            }
             let text = serde_json::to_string_pretty(&summary)
                 .map_err(|e| format!("序列化失败: {e}"))?;
             println!("{text}");
@@ -207,6 +250,34 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bare_path_arg_skips_flag_values_and_switches() {
+        let args: Vec<String> = [
+            "inspect",
+            "--preset",
+            "v1101",
+            "--warnings",
+            "5",
+            "--verbose",
+            "/tmp/a.ghpv",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            bare_path_arg(&args, 1, &["--preset", "--file", "--warnings"]),
+            Some("/tmp/a.ghpv")
+        );
+        let only_flag: Vec<String> = ["inspect", "--file", "/tmp/b.pvdoc"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            bare_path_arg(&only_flag, 1, &["--preset", "--file", "--warnings"]),
+            None
+        );
+    }
 
     #[test]
     fn mcp_initialize_list_and_tool_calls_work_end_to_end() -> Result<(), String> {
