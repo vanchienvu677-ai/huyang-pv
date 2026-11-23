@@ -1,0 +1,17 @@
+#!/bin/bash
+# HuyangPV 并行开发：禁止直推 main。
+# 私有仓库无 GitHub 端分支保护（需 Pro），此钩子是本地唯一硬闸门：
+# 所有会话一律走 PR（CI 绿 + 审查后合），从机制上杜绝"编译不过的代码直推 main"。
+# 正确流程：git push origin HEAD:refs/heads/feat/<任务> && gh pr create --base main
+# 应急：git push --no-verify（仅限明确知情的场景，需用户批准）
+protected="main"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/"$protected")
+      echo "❌ pre-push: 禁止直推 main —— 多 AI 并行仓库一律走 PR。" >&2
+      echo "   正确姿势：git push origin HEAD:refs/heads/feat/<任务名> && gh pr create --base main" >&2
+      exit 1
+      ;;
+  esac
+done
+exit 0
