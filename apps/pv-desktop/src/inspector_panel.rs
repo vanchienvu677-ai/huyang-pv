@@ -331,6 +331,38 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             ),
                         );
                     } else {
+                        match &mc.kind {
+                            MainComponentKind::SphereShell {
+                                inner_diameter_mm,
+                                thickness_mm,
+                                petal_bands,
+                            } => {
+                                prop_row(ui, "球壳内径 Di", &format!("{inner_diameter_mm:.0} mm"));
+                                prop_row(ui, "名义壁厚 δn", &format!("{thickness_mm:.1} mm"));
+                                prop_row(ui, "瓜瓣分带", &format!("{petal_bands} 带 (GB/T 12337)"));
+                            }
+                            MainComponentKind::TankBottom {
+                                diameter_mm,
+                                plate_thickness_mm,
+                                annular_ring_thickness_mm,
+                                slope_ratio,
+                            } => {
+                                prop_row(ui, "罐底外径 D", &format!("{diameter_mm:.0} mm"));
+                                prop_row(ui, "中幅/边缘板厚", &format!("{plate_thickness_mm:.1} / {annular_ring_thickness_mm:.1} mm"));
+                                prop_row(ui, "底板坡度 i", &format!("{slope_ratio:.3} (GB 50341)"));
+                            }
+                            MainComponentKind::TankRoof {
+                                diameter_mm,
+                                thickness_mm,
+                                roof_kind,
+                                rise_height_mm,
+                            } => {
+                                prop_row(ui, "罐顶型式", roof_kind.label());
+                                prop_row(ui, "内径 / 顶板厚", &format!("Φ{diameter_mm:.0} × {thickness_mm:.1} mm"));
+                                prop_row(ui, "拱(锥)高 H", &format!("{rise_height_mm:.0} mm"));
+                            }
+                            _ => {}
+                        }
                         prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
                         prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
                         prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
@@ -386,6 +418,37 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             props.cg_world_mm[0], props.cg_world_mm[1], props.cg_world_mm[2]
                         ),
                     );
+                    match &att.kind {
+                        AttachmentKind::SphereColumns {
+                            count,
+                            column_od_mm,
+                            drop_height_mm,
+                        } => {
+                            prop_row(ui, "支柱数 / 外径", &format!("×{count}  Φ{column_od_mm:.0} mm"));
+                            prop_row(ui, "球心至底高", &format!("{drop_height_mm:.0} mm"));
+                        }
+                        AttachmentKind::PreWeldClip {
+                            count,
+                            latitude_deg,
+                            clip_width_mm,
+                            clip_height_mm,
+                        } => {
+                            prop_row(ui, "数量 / 纬度角", &format!("×{count}  {latitude_deg:.1}°"));
+                            prop_row(ui, "单件尺寸", &format!("{clip_width_mm:.0}×{clip_height_mm:.0} mm"));
+                        }
+                        AttachmentKind::HelicalStrake {
+                            height_mm,
+                            pitch_mm,
+                            starts,
+                            width_mm,
+                            thickness_mm,
+                            ..
+                        } => {
+                            prop_row(ui, "头数 / 覆罩高", &format!("{starts}头  H={height_mm:.0} mm"));
+                            prop_row(ui, "螺距 / 截面", &format!("P={pitch_mm:.0}  {width_mm:.0}×{thickness_mm:.0} mm"));
+                        }
+                        _ => {}
+                    }
                     prop_row(ui, "规格描述", &att.kind.spec_description());
                 }
             });

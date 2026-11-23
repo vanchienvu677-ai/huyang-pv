@@ -5,10 +5,10 @@
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, CappProcessCard, DxfExportOptions, DxfTextEncoding, EngineCommand, IssueSeverity,
-    MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine, QuoteReport, StepExportMode,
-    StepExportOptions, StepUpAxis, StrengthCalcReport, StrengthReportEngine, WeldClass, WeightSource,
-    round_cent,
+    CappEngine, CappProcessCard, DxfExportOptions, DxfTextEncoding, EngineCommand, GrooveParams,
+    GrooveType, IssueSeverity, MediumHazardGroup, PaperSize, PricingProfile, QuoteEngine,
+    QuoteReport, StepExportMode, StepExportOptions, StepUpAxis, StrengthCalcReport,
+    StrengthReportEngine, WeldClass, WeightSource, compute_groove_area, round_cent,
 };
 use std::sync::Arc;
 use pv_model::ProjectMeta;
@@ -675,6 +675,92 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         ui.end_row();
                                     }
                                 });
+                        });
+                        ui.add_space(4.0);
+                        egui::CollapsingHeader::new(
+                            RichText::new("🔧 焊接节点坡口型式配置与熔敷量试算 (GB/T 985.1)")
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        )
+                        .id_salt("quote14_groove_cfg_hdr")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            let gp_id = egui::Id::NULL.with("pv_quote14_groove_params");
+                            let mut gp = ctx
+                                .data_mut(|d| d.get_temp::<GrooveParams>(gp_id))
+                                .unwrap_or_else(|| GrooveParams::single_v(14.0, 2.0, 2.0, 60.0, 2.5, 2.0));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("坡口型式:");
+                                for (gt, lbl) in [
+                                    (GrooveType::SquareI, "I形对接"),
+                                    (GrooveType::SingleV, "单V形"),
+                                    (GrooveType::DoubleX, "X形(双V)"),
+                                    (GrooveType::SingleU, "单U形"),
+                                    (GrooveType::FilletDouble, "双面角焊缝"),
+                                ] {
+                                    if ui.radio_value(&mut gp.groove_type, gt, lbl).clicked() {
+                                        if matches!(gt, GrooveType::DoubleX | GrooveType::FilletDouble) {
+                                            gp.double_sided = true;
+                                            gp.front_depth_ratio = 0.5;
+                                        }
+                                        if matches!(gt, GrooveType::SingleU) && gp.u_root_radius_mm < 1.0 {
+                                            gp.u_root_radius_mm = 6.0;
+                                            gp.groove_angle_deg = 20.0;
+                                        }
+                                        if matches!(gt, GrooveType::FilletDouble) && gp.fillet_leg_mm < 1.0 {
+                                            gp.fillet_leg_mm = (gp.thickness_mm * 0.7).clamp(6.0, 20.0);
+                                        }
+                                    }
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("板厚 δ:");
+                                ui.add(egui::DragValue::new(&mut gp.thickness_mm).range(4.0..=150.0).speed(0.5).suffix("mm"));
+                                if matches!(gp.groove_type, GrooveType::FilletSingle | GrooveType::FilletDouble) {
+                                    ui.label("焊脚 K:");
+                                    ui.add(egui::DragValue::new(&mut gp.fillet_leg_mm).range(3.0..=30.0).speed(0.5).suffix("mm"));
+                                } else {
+                                    ui.label("间隙 b:");
+                                    ui.add(egui::DragValue::new(&mut gp.root_gap_mm).range(0.0..=6.0).speed(0.2).suffix("mm"));
+                                    ui.label("钝边 p:");
+                                    ui.add(egui::DragValue::new(&mut gp.root_face_mm).range(0.0..=6.0).speed(0.2).suffix("mm"));
+                                    if !matches!(gp.groove_type, GrooveType::SquareI) {
+                                        ui.label("坡口角 α:");
+                                        ui.add(egui::DragValue::new(&mut gp.groove_angle_deg).range(10.0..=90.0).speed(1.0).suffix("°"));
+                                    }
+                                    ui.label("余高 h:");
+                                    ui.add(egui::DragValue::new(&mut gp.cap_height_mm).range(0.0..=6.0).speed(0.2).suffix("mm"));
+                                }
+                            });
+                            match compute_groove_area(&gp) {
+                                Ok(br) => {
+                                    let kg_per_m = br.total_area_mm2 * 1e-6 * 7850.0;
+                                    let est_total_kg = kg_per_m * rep.welds.total_weld_length_m;
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "坡口主体: {:.1} mm² | 余高: {:.1} mm² | 总熔敷截面: {:.1} mm² (顶宽 {:.1} mm) → 每米熔敷 {:.2} kg/m（按当前整机 {:.2}m 焊缝估算 {:.1} kg）",
+                                            br.groove_body_area_mm2,
+                                            br.reinforcement_area_mm2,
+                                            br.total_area_mm2,
+                                            br.front_top_width_mm,
+                                            kg_per_m,
+                                            rep.welds.total_weld_length_m,
+                                            est_total_kg
+                                        ))
+                                        .size(10.6)
+                                        .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
+                                Err(e) => {
+                                    ui.label(
+                                        RichText::new(format!("坡口参数校核提示: {e}"))
+                                            .size(10.5)
+                                            .color(Color32::from_rgb(196, 62, 42)),
+                                    );
+                                }
+                            }
+                            ctx.data_mut(|d| d.insert_temp(gp_id, gp));
                         });
                         ui.separator();
                         ui.horizontal(|ui| {

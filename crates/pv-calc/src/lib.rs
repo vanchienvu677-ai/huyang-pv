@@ -12,6 +12,7 @@
 pub mod compliance;
 pub mod handbook;
 pub mod ladder_platform;
+pub mod lifting_lug;
 pub mod liquid;
 pub mod nozzle_drc;
 pub mod seam_layout;
@@ -50,6 +51,8 @@ pub use ladder_platform::{
     LadderPlatformPlanner, PlannedLadder, PlannedPlatform, TowerPlatformBatchConfig,
     TowerPlatformBatchPlan,
 };
+pub use lifting_lug::{LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine};
+pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };

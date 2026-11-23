@@ -286,6 +286,58 @@ impl DocumentValidator {
                                         });
                                     }
                                 }
+                                // 门禁 C：外半管盘管 / 夹套与接管自动避让检测（对标 GHPV 1.9 盘管避让）
+                                for other in &mc.attachments {
+                                    if let AttachmentKind::ExternalJacketOrCoil {
+                                        jacket_kind,
+                                        axial_start_mm,
+                                        jacket_length_mm,
+                                        gap_or_pipe_dn_mm,
+                                        coil_pitch_mm,
+                                        ..
+                                    } = other.kind
+                                    {
+                                        let is_coil = matches!(jacket_kind, pv_model::JacketKind::HalfPipeCoil);
+                                        if let Some(conf) = nozzle_drc::check_coil_nozzle_avoidance(
+                                            &att.name,
+                                            axial_offset_mm,
+                                            dn_mm,
+                                            has_repad,
+                                            &other.name,
+                                            axial_start_mm,
+                                            jacket_length_mm,
+                                            gap_or_pipe_dn_mm,
+                                            coil_pitch_mm,
+                                            is_coil,
+                                            25.0,
+                                        ) {
+                                            let turn_desc = if conf.turn_index > 0 {
+                                                format!("第 {} 圈盘管 (L={:.0}mm)", conf.turn_index, conf.coil_center_mm)
+                                            } else {
+                                                "夹套覆罩区间".to_string()
+                                            };
+                                            issues.push(ValidationIssue {
+                                                severity: if conf.actual_clearance_mm < 0.0 {
+                                                    IssueSeverity::Error
+                                                } else {
+                                                    IssueSeverity::Warning
+                                                },
+                                                component_tag: format!("管口 {} ↔ {}", att.name, other.name),
+                                                title: "[DRC-COIL] 接管与外半管盘管/夹套存在避让冲突".to_string(),
+                                                message: format!(
+                                                    "管口 {} (L={:.0}mm) 与 {} 的{}净距仅 {:.1}mm（要求 ≥ {:.0}mm）。建议将管口轴向偏移调整至 L={:.0}mm 以落入相邻盘管正中避让，或按穿夹套短节结构出图",
+                                                    att.name,
+                                                    conf.nozzle_axial_mm,
+                                                    other.name,
+                                                    turn_desc,
+                                                    conf.actual_clearance_mm,
+                                                    conf.required_clearance_mm,
+                                                    conf.suggested_axial_mm
+                                                ),
+                                            });
+                                        }
+                                    }
+                                }
 
                                 // SEC-15 (DRC-3): 动态扳手/螺柱行程包络模型（废除固定 120/180mm 一刀切常数）
                                 push_nozzle_drc3_if_needed(

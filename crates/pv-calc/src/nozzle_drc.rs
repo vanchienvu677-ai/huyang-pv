@@ -381,6 +381,128 @@ pub fn nozzle_clearance_demand(
     }
 }
 
+// ---------------------------------------------------------------------------
+// 外半管盘管 / 夹套与筒体接管自动避让检查（对标 GHPV 1.9 盘管避让）
+// ---------------------------------------------------------------------------
+
+/// 盘管/夹套与接管的轴向避让冲突条目
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CoilNozzleConflict {
+    /// 接管位号
+    pub nozzle_name: String,
+    /// 盘管/夹套名称
+    pub coil_name: String,
+    /// 发生干涉的盘管圈次（1-based；整段夹套为 0）
+    pub turn_index: u32,
+    /// 冲突盘管中心轴向位置（mm）
+    pub coil_center_mm: f64,
+    /// 当前接管轴向位置（mm）
+    pub nozzle_axial_mm: f64,
+    /// 实际净距（mm，负值表示直接重叠）
+    pub actual_clearance_mm: f64,
+    /// 要求最小避让净距（mm，默认 ≥ 25mm 焊缝操作空间）
+    pub required_clearance_mm: f64,
+    /// 推荐的新接管轴向偏移位置（mm，自动落入相邻两圈盘管正中）
+    pub suggested_axial_mm: f64,
+}
+
+/// 检验外半管盘管（或夹套）与筒体接管是否存在焊缝干涉，并给出建议避让轴向坐标。
+///
+/// - 对于螺旋外半管盘管（`coil_pitch_mm > 1.0`）：逐圈计算盘管中心轴向位置与半管半宽，
+///   检查接管外径（含补强圈预留）与半管边缘的净距是否满足 `min_clearance_mm`（默认 25mm）。
+/// - 发生干涉时，自动计算最近的相邻两圈中间安全位作为 `suggested_axial_mm`。
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn check_coil_nozzle_avoidance(
+    nozzle_name: &str,
+    nozzle_axial_mm: f64,
+    nozzle_dn_mm: f64,
+    has_repad: bool,
+    coil_name: &str,
+    coil_start_mm: f64,
+    coil_length_mm: f64,
+    pipe_dn_mm: f64,
+    coil_pitch_mm: f64,
+    is_half_pipe_coil: bool,
+    min_clearance_mm: f64,
+) -> Option<CoilNozzleConflict> {
+    let req_clear = min_clearance_mm.max(15.0);
+    let nozzle_half_span = if has_repad {
+        nozzle_dn_mm * 0.85
+    } else {
+        nozzle_dn_mm * 0.55
+    };
+    let coil_end = coil_start_mm + coil_length_mm.max(0.0);
+
+    // 整体夹套：仅检查接管是否落入夹套覆罩段（需要加装穿夹套短节）
+    if !is_half_pipe_coil || coil_pitch_mm <= 1.0 {
+        let in_range = nozzle_axial_mm + nozzle_half_span + req_clear > coil_start_mm
+            && nozzle_axial_mm - nozzle_half_span - req_clear < coil_end;
+        if in_range {
+            let dist_low = (nozzle_axial_mm - coil_start_mm).abs();
+            let dist_high = (coil_end - nozzle_axial_mm).abs();
+            let suggested = if dist_low <= dist_high {
+                (coil_start_mm - nozzle_half_span - req_clear).max(0.0)
+            } else {
+                coil_end + nozzle_half_span + req_clear
+            };
+            return Some(CoilNozzleConflict {
+                nozzle_name: nozzle_name.to_string(),
+                coil_name: coil_name.to_string(),
+                turn_index: 0,
+                coil_center_mm: 0.5 * (coil_start_mm + coil_end),
+                nozzle_axial_mm,
+                actual_clearance_mm: -nozzle_half_span,
+                required_clearance_mm: req_clear,
+                suggested_axial_mm: suggested.round(),
+            });
+        }
+        return None;
+    }
+
+    // 外半管盘管：逐圈扫描
+    let pipe_half_w = (pipe_dn_mm * 0.55).max(20.0);
+    let turns = ((coil_length_mm / coil_pitch_mm).floor() as u32).saturating_add(1).min(500);
+    let mut worst: Option<CoilNozzleConflict> = None;
+
+    for idx in 0..turns {
+        let center = coil_start_mm + f64::from(idx) * coil_pitch_mm;
+        if center > coil_end + 1.0 {
+            break;
+        }
+        let dist = (nozzle_axial_mm - center).abs();
+        let actual_clear = dist - nozzle_half_span - pipe_half_w;
+        if actual_clear < req_clear {
+            // 推荐落入该圈上方或下方相邻两圈正中
+            let mid_up = center + 0.5 * coil_pitch_mm;
+            let mid_dn = (center - 0.5 * coil_pitch_mm).max(0.0);
+            let suggested = if (nozzle_axial_mm - mid_up).abs() <= (nozzle_axial_mm - mid_dn).abs()
+            {
+                mid_up
+            } else {
+                mid_dn
+            };
+            let candidate = CoilNozzleConflict {
+                nozzle_name: nozzle_name.to_string(),
+                coil_name: coil_name.to_string(),
+                turn_index: idx + 1,
+                coil_center_mm: center,
+                nozzle_axial_mm,
+                actual_clearance_mm: actual_clear,
+                required_clearance_mm: req_clear,
+                suggested_axial_mm: suggested.round(),
+            };
+            if worst
+                .as_ref()
+                .is_none_or(|w| candidate.actual_clearance_mm < w.actual_clearance_mm)
+            {
+                worst = Some(candidate);
+            }
+        }
+    }
+    worst
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

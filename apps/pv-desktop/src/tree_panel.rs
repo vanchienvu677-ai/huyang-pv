@@ -131,6 +131,35 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
             }
             out
         }
+        AttachmentKind::SphereColumns {
+            count,
+            column_od_mm,
+            drop_height_mm,
+        } => vec![
+            ("赤道支柱钢管", format!("×{count} Φ{column_od_mm:.0} H={drop_height_mm:.0} {}", att.material)),
+            ("底板/地脚螺栓", format!("×{count} 柱脚底板与锚栓")),
+            ("柱间拉杆", format!("×{count} 交叉防风抗震拉杆")),
+        ],
+        AttachmentKind::PreWeldClip {
+            count,
+            latitude_deg,
+            clip_width_mm,
+            clip_height_mm,
+        } => vec![
+            ("预焊支耳/卡子", format!("×{count} {clip_width_mm:.0}×{clip_height_mm:.0} {}", att.material)),
+            ("安装纬带", format!("纬度角 {latitude_deg:.1}° 周向均布")),
+        ],
+        AttachmentKind::HelicalStrake {
+            height_mm,
+            pitch_mm,
+            starts,
+            width_mm,
+            thickness_mm,
+            ..
+        } => vec![
+            ("螺旋破风板条", format!("{starts}头 宽{width_mm:.0}×厚{thickness_mm:.0} {}", att.material)),
+            ("覆罩与螺距", format!("覆罩高 H={height_mm:.0} / 螺距 P={pitch_mm:.0}")),
+        ],
         _ => Vec::new(),
     }
 }
