@@ -4,9 +4,10 @@
 
 ## 提交纪律
 1. 任何写操作/提交前先看 `git status` + `git log` 快照：其他会话进行中的改动（M/?? 状态文件）不碰、不 stage、不替人提交。
-2. pre-commit 钩子会强制跑 `cargo check --workspace` + `cargo xtask layers`（L0~L5 分层门禁）。**禁止 `--no-verify` 绕过**——唯一例外：用户明确要求。
+2. pre-commit 钩子会强制跑 `cargo check --workspace` + `cargo xtask layers`（L0~L5 分层门禁）+ `cargo clippy --workspace --all-targets -- -D warnings`（含测试目标）。**禁止 `--no-verify` 绕过**——唯一例外：用户明确要求。
 3. 提交信息用中文 Conventional Commits：`type(scope): 动宾短语≤50字`（feat/fix/docs/refactor/perf/test/chore），body 写清楚为什么改 + 怎么改 + 影响范围。
-4. 多步任务先开分支（`git checkout -b feat/xxx`）完成后合回 main；单步小改动可直接 main。提交前自跑 `cargo check --workspace` + 相关 crate 测试。
+4. **并行隔离**：每个任务用 `./scripts/ai-worktree.sh create <名称>` 建独立工作树（同级目录 `../huyang-pv-<名称>`，分支 `feat/<名称>`）。多 AI 应用（Antigravity / ZCode / Claude Code / Cursor / Codex）**绝不共享同一工作目录和同一分支**；完成后 `sync` 到最新 main 走 PR 合并，`main` 工作树只做合并、不直接开发。提交前自跑四件套：`cargo check --workspace --all-targets` + `cargo xtask layers` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace`。
+5. 多 worktree 共享编译缓存：`brew install sccache` 后在 `.cargo/config.toml` 取消 `rustc-wrapper = "sccache"` 注释即可（共享缓存且互不抢 target 锁）。
 
 ## 架构红线
 5. 严格 L0~L5 单向分层：L0 pv-geom/pv-standards → L1 pv-model → L2 pv-kernel → L3 pv-viewport → L4 pv-engine → L5 GUI（pv-ui-kit/pv-viewport-gpu/pv-viewport-egui/pv-desktop）。新 crate 必须注册进 `xtask/src/main.rs` 层表。
