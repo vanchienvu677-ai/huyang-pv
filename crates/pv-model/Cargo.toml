@@ -10,8 +10,8 @@ publish = false
 workspace = true
 
 [dependencies]
-pv-geom = { workspace = true }
+# pv-geom / thiserror 已移除：clippy 1.100 的 unused_crate_dependencies 确认本 crate
+# 未直接引用二者（此前为历史遗留声明）。
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
-thiserror = { workspace = true }

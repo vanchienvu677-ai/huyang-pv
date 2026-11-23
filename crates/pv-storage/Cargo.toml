@@ -16,7 +16,7 @@ sqlite = []
 
 [dependencies]
 # 严格遵循 L0~L2 下层依赖红线：禁依赖同层 L3（pv-fab-quote/pv-export/pv-viewport）与任何 GUI/GPU 库
-pv-geom = { workspace = true }
+# pv-geom 已移除：clippy 1.100 的 unused_crate_dependencies 确认本 crate 未直接引用。
 pv-model = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

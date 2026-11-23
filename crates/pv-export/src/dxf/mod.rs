@@ -279,7 +279,8 @@ pub fn export_visible_projection_dxf_to_string(
         if !part.visual.visible {
             continue;
         }
-        for seg in part.mesh.edge_positions.chunks_exact(2) {
+        // clippy 1.100 起 chunks_exact(常量) 建议改用 as_chunks::<N>().0
+        for seg in part.mesh.edge_positions.as_chunks::<2>().0 {
             let x0 = f64::from(seg[0][0]);
             let y0 = f64::from(seg[0][2]);
             let x1 = f64::from(seg[1][0]);

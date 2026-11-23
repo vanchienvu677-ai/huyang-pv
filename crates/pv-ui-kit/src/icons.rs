@@ -703,7 +703,8 @@ pub fn rasterize_svg(icon: CadIcon, size_px: u32, dimmed: bool) -> Option<egui::
 
     if dimmed {
         let data = pixmap.data_mut();
-        for px in data.chunks_exact_mut(4) {
+        // clippy 1.100 起 chunks_exact_mut(常量) 建议改用 as_chunks_mut::<N>().0
+        for px in data.as_chunks_mut::<4>().0 {
             let a = px[3] as f32;
             if a > 0.0 {
                 let r = px[0] as f32;

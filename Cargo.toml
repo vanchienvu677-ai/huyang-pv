@@ -26,7 +26,8 @@ version = "2.1.0"
 edition = "2024"
 license-file = "LICENSE-PROPRIETARY.txt"
 authors = ["PVStudio Team"]
-rust-version = "1.88"
+# 注：原 rust-version = "1.88" 已移除——没有任何成员通过 rust-version.workspace = true
+# 继承它，clippy 1.100 起会报 unused field。MSRV 意图改由 CI 固定工具链版本承载。
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
