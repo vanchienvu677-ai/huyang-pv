@@ -1,0 +1,75 @@
+name: CI
+
+# 触发范围：main 的推送与 PR，另留手动触发便于临时复跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支有新推送即取消旧的在跑实例，省额度。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------
+  # Job 1：静态门禁 —— 不产生最终链接产物，无需系统图形库。
+  # 这三项与本地 scripts/hooks/pre-commit 完全一致，确保远程与本地同口径。
+  # ---------------------------------------------------------------------
+  static-gate:
+    name: 编译 / 分层 / clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets
+
+      - name: cargo xtask layers（L0→L5 分层门禁）
+        run: cargo run -p xtask -- layers
+
+      - name: cargo clippy --workspace --all-targets -D warnings
+        # 必须带 --all-targets：默认不含测试目标，而本仓 expect_used / panic /
+        # too_many_arguments 均为 deny，漏测目标会让这些 lint 静默通过。
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # ---------------------------------------------------------------------
+  # Job 2：单元测试 —— 需链接测试二进制，pv-desktop 依赖 egui/wgpu，
+  # Linux 下必须装图形系统库（取自 egui 官方 CI 的依赖清单）。
+  # ---------------------------------------------------------------------
+  test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: 安装 egui/wgpu 链接所需系统库
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libasound2-dev \
+            libudev-dev \
+            libvulkan-dev \
+            pkg-config
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
