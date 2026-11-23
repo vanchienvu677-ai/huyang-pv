@@ -909,40 +909,51 @@ impl BomBuilder {
                                 remarks: String::new(),
                     });
 
-                    // 螺栓座（圈座 / 加筋座）独立 BOM 明细行，按 SkirtChairSpec 精确算重
-                    // 注：pv-kernel 已将螺栓座钢材计入裙座实体总重，拆出独立行时须从母裙座行扣减避免双计
+                    // 螺栓座（圈座 / 加筋座）独立 BOM 明细行。
+                    // 筋板与盖板的派生尺寸、钢材量取自 pv-kernel 的 skirt_chair_steel——3D 内核就是按它
+                    // 把钢材计入裙座实体总重的；这里按内核的实际计入量从母裙座行扣减再单列，杜绝双计或漏计。
+                    // 垫板 3D 未建模（SkirtChairSpec 只有厚度），其重量是 BOM 独有的增量，在备注中注明。
                     let chair_kind = chair_spec.chair_type.trim();
                     let skirt_od = bottom_diameter_mm + 2.0 * thickness_mm;
-                    if *base_ring_od_mm > skirt_od
-                        && *base_ring_thickness_mm > 0.0
-                        && chair_kind != "单环板"
-                        && !chair_kind.is_empty()
+                    if !chair_kind.is_empty()
+                        && let Some(chair) = pv_kernel::skirt_chair_steel(
+                            *bottom_diameter_mm,
+                            skirt_od,
+                            *base_ring_od_mm,
+                            *base_ring_thickness_mm,
+                            *anchor_bolt_count,
+                            *anchor_bolt_circle_mm,
+                            chair_spec,
+                        )
+                        && chair.total_volume_m3() > 0.0
                     {
-                        let radial_out = ((base_ring_od_mm - skirt_od) * 0.5).max(55.0);
-                        let rib_h = chair_spec.rib_height_mm.clamp(80.0, 600.0);
-                        let rib_t = chair_spec.rib_thickness_mm.clamp(8.0, 40.0);
-                        let cap_t = chair_spec.cap_thickness_mm.clamp(10.0, 60.0);
-                        let pad_t = chair_spec.pad_thickness_mm.clamp(8.0, 50.0);
-                        let n_f = f64::from(*anchor_bolt_count);
-                        let rib_vol = 2.0 * n_f * radial_out * rib_h * rib_t / 1e9;
-                        let cap_vol = if chair_kind == "圈座" {
-                            let ro = (skirt_od * 0.5 + radial_out) / 1000.0;
-                            let ri = (skirt_od * 0.5) / 1000.0;
-                            std::f64::consts::PI * (ro * ro - ri * ri) * (cap_t / 1000.0)
+                        // 与 3D 内核同一密度（裙座实体重 ÷ 实体体积）；内核未给出体积时退回材料分类密度
+                        let kernel_rho = if geom_props.solid_volume_m3 > 1.0e-9 {
+                            geom_props.weight_kg / geom_props.solid_volume_m3
                         } else {
-                            let span_w = (bolt_d_mm * 3.8).max(110.0);
-                            n_f * radial_out * span_w * cap_t / 1e9
+                            mat_cls.weld_metal_density_kg_m3
                         };
+                        let rib_h = chair.rib_height_mm;
+                        let rib_t = chair.rib_thickness_mm;
+                        let cap_t = chair.cap_thickness_mm;
+                        let pad_t = chair_spec.pad_thickness_mm.clamp(8.0, 50.0);
+                        // 垫板边长按地脚螺栓直径估算，不是 NB/T 47041 的查表尺寸
+                        // TODO(溯源): 待录入标准螺栓座尺寸表后以查表值替换
                         let pad_w = (bolt_d_mm * 2.4).max(75.0);
-                        let pad_vol = n_f * pad_w * pad_w * pad_t / 1e9;
-                        let chair_total_wt = (rib_vol + cap_vol + pad_vol) * mat_cls.weld_metal_density_kg_m3;
+                        let pad_volume_m3 = f64::from(chair.bolt_count) * pad_w * pad_w * pad_t / 1.0e9;
+                        let chair_steel_wt = chair.total_volume_m3() * kernel_rho;
+                        let pad_wt = pad_volume_m3 * kernel_rho;
+                        let chair_total_wt = chair_steel_wt + pad_wt;
                         if let Some(skirt_row) = items.get_mut(main_item_idx) {
-                            let deduct = chair_total_wt.min(skirt_row.total_weight_kg);
+                            let deduct = chair_steel_wt.min(skirt_row.total_weight_kg);
                             skirt_row.total_weight_kg = (skirt_row.total_weight_kg - deduct).max(0.0);
                             skirt_row.unit_weight_kg = skirt_row.total_weight_kg;
                         }
                         let chair_qty = if chair_kind == "圈座" { 1 } else { *anchor_bolt_count };
                         let unit_chair_wt = chair_total_wt / f64::from(chair_qty.max(1));
+                        let remarks = format!(
+                            "筋板盖板 {chair_steel_wt:.1}kg 与 3D 内核同源；含垫板估算 {pad_wt:.1}kg（{pad_w:.0}×{pad_w:.0}×δ{pad_t:.0}，3D 未建垫板，非查表尺寸）"
+                        );
                         items.push(BomItem {
                             node_id: mc.id,
                             name: format!("{} 螺栓座({chair_kind})", mc.name),
@@ -971,7 +982,7 @@ impl BomBuilder {
                             is_standard_purchased: false,
                             bolt_count: None,
                             extended_bolt_length_mm: None,
-                                remarks: String::new(),
+                                remarks,
                         });
                     }
                 }
@@ -2561,22 +2572,164 @@ mod tests {
                 skirt_item.is_some_and(|it| it.cutting_size.contains("基础环")),
                 "裙座下料尺寸应标注基础环规格"
             );
-            // 校验裙座主行 + 螺栓座行之和等于 3D 实体重，杜绝双计
-            if let Some(skirt_mc) = doc.assemblies.iter().flat_map(|a| &a.main_chain).find(|m| matches!(m.kind, MainComponentKind::Skirt { .. })) {
-                let geom_wt = scene.props_by_id.get(&skirt_mc.id).map_or(0.0, |p| p.weight_kg);
-                let bom_skirt_plus_chair: f64 = bom
+            // 校验裙座行 / 螺栓座行与 3D 内核的拆分关系：裙座行恰好扣除内核计入的筋板盖板重，
+            // 螺栓座行 = 筋板盖板重 + 垫板估算重（垫板 3D 未建模，是 BOM 独有的增量）
+            if let Some(skirt_mc) = doc
+                .assemblies
+                .iter()
+                .flat_map(|a| &a.main_chain)
+                .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+                && let MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
+                    anchor_bolt_count,
+                    anchor_bolt_circle_mm,
+                    chair_spec,
+                    ..
+                } = &skirt_mc.kind
+                && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
+            {
+                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                    *bottom_diameter_mm,
+                    *bottom_diameter_mm + 2.0 * *thickness_mm,
+                    *base_ring_od_mm,
+                    *base_ring_thickness_mm,
+                    *anchor_bolt_count,
+                    *anchor_bolt_circle_mm,
+                    chair_spec,
+                )
+                .map_or(0.0, |c| c.total_volume_m3());
+                let mut own_rows = bom
                     .items
                     .iter()
-                    .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"))
-                    .map(|it| it.total_weight_kg)
-                    .sum();
-                assert!(
-                    (bom_skirt_plus_chair - geom_wt).abs() < 1e-6,
-                    "裙座与螺栓座重量存在双计：bom={bom_skirt_plus_chair}, geom={geom_wt}"
-                );
+                    .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"));
+                let skirt_row = own_rows.find(|it| !it.name.contains("螺栓座"));
+                let chair_row = own_rows.find(|it| it.name.contains("螺栓座"));
+                assert_skirt_chair_split("Y-101 预设", props.weight_kg, props.solid_volume_m3, steel_volume_m3, skirt_row, chair_row);
             }
             assert!(bom.total_bolts >= 24);
         }
+    }
+
+    /// 校验裙座行 / 螺栓座行与 3D 内核的拆分关系：
+    /// 裙座行 = 3D 裙座实体重 − 内核计入的筋板盖板重；螺栓座行 = 筋板盖板重 + 垫板估算重。
+    fn assert_skirt_chair_split(
+        case: &str,
+        geom_wt: f64,
+        geom_vol: f64,
+        steel_vol: f64,
+        skirt_row: Option<&BomItem>,
+        chair_row: Option<&BomItem>,
+    ) {
+        let mut problems = Vec::new();
+        let steel_wt = steel_vol * geom_wt / geom_vol;
+        match skirt_row {
+            None => problems.push("缺少裙座主行".to_string()),
+            Some(row) if steel_vol > 0.0 => {
+                if (row.total_weight_kg - (geom_wt - steel_wt)).abs() >= 1.0e-6 {
+                    problems.push(format!(
+                        "裙座行 {} 应恰好扣除内核计入的筋板盖板重，期望 {}",
+                        row.total_weight_kg,
+                        geom_wt - steel_wt
+                    ));
+                }
+            }
+            Some(row) => {
+                if (row.total_weight_kg - geom_wt).abs() >= 1.0e-6 {
+                    problems.push(format!("裙座行 {} 应等于 3D 实体重 {geom_wt}", row.total_weight_kg));
+                }
+            }
+        }
+        match chair_row {
+            None if steel_vol > 0.0 => problems.push("内核计入筋板盖板却没有螺栓座行".to_string()),
+            Some(row) if steel_vol <= 0.0 => problems.push(format!(
+                "内核未计入筋板盖板却拆出了螺栓座行（{} kg）",
+                row.total_weight_kg
+            )),
+            Some(row) => {
+                if row.total_weight_kg <= steel_wt {
+                    problems.push(format!(
+                        "螺栓座行 {} 应大于筋板盖板重 {steel_wt}（含垫板）",
+                        row.total_weight_kg
+                    ));
+                }
+                if !row.remarks.contains("垫板") {
+                    problems.push(format!("螺栓座行备注应注明垫板为估算：{}", row.remarks));
+                }
+            }
+            None => {}
+        }
+        assert!(problems.is_empty(), "{case}: {problems:?}");
+    }
+
+    #[test]
+    fn bom_skirt_chair_split_follows_the_kernel_for_every_chair_type() {
+        let mut checked = 0;
+        for chair_type in ["圈座", "加筋座", "单环板"] {
+            let mut doc = pv_model::presets::preset_y101_spray_tower();
+            if let Some(skirt_mc) = doc
+                .assemblies
+                .iter_mut()
+                .flat_map(|a| &mut a.main_chain)
+                .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+                && let MainComponentKind::Skirt { chair_spec, .. } = &mut skirt_mc.kind
+            {
+                chair_spec.chair_type = chair_type.to_string();
+            }
+            let scene = evaluate_document(&doc);
+            if let Some(skirt_mc) = doc
+                .assemblies
+                .iter()
+                .flat_map(|a| &a.main_chain)
+                .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+                && let MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
+                    anchor_bolt_count,
+                    anchor_bolt_circle_mm,
+                    chair_spec,
+                    ..
+                } = &skirt_mc.kind
+                && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
+                && let Ok(bom) = BomBuilder::build(&doc, &scene, false)
+            {
+                checked += 1;
+                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                    *bottom_diameter_mm,
+                    *bottom_diameter_mm + 2.0 * *thickness_mm,
+                    *base_ring_od_mm,
+                    *base_ring_thickness_mm,
+                    *anchor_bolt_count,
+                    *anchor_bolt_circle_mm,
+                    chair_spec,
+                )
+                .map_or(0.0, |c| c.total_volume_m3());
+                let mut own_rows = bom
+                    .items
+                    .iter()
+                    .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"));
+                let skirt_row = own_rows.find(|it| !it.name.contains("螺栓座"));
+                let chair_row = own_rows.find(|it| it.name.contains("螺栓座"));
+                assert_skirt_chair_split(
+                    chair_type,
+                    props.weight_kg,
+                    props.solid_volume_m3,
+                    steel_volume_m3,
+                    skirt_row,
+                    chair_row,
+                );
+                match chair_type {
+                    "单环板" => assert!(chair_row.is_none(), "单环板座不拆螺栓座行"),
+                    "圈座" => assert!(chair_row.is_some_and(|r| r.quantity == 1), "圈座按 1 圈计"),
+                    _ => assert!(chair_row.is_some_and(|r| r.quantity > 1), "加筋座按座数计"),
+                }
+            }
+        }
+        assert_eq!(checked, 3, "三种螺栓座型式都必须走到拆分校验");
     }
 
     #[test]

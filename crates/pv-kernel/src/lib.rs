@@ -9,6 +9,8 @@
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
 pub mod heat_exchanger;
+pub mod skirt_chair;
+pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
 
 use glam::{Mat4, Quat, Vec3};
 use heat_exchanger::{
@@ -949,19 +951,24 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 // 基础环顶底双面及内外周侧面均属涂装外露面
                 outer_area += br_area_m2 * 2.0 + br_side_m2;
 
-                if *anchor_bolt_count > 0 {
-                    let n_bolts = (*anchor_bolt_count).clamp(4, 48);
-                    let bcd_r = if *anchor_bolt_circle_mm > *bottom_diameter_mm {
-                        (*anchor_bolt_circle_mm * 0.5) as f32
-                    } else {
-                        0.5 * (r1 + t + br_ro)
-                    };
+                // 派生尺寸与钢材量取自 skirt_chair_steel——与报价 BOM 拆行扣减同源
+                if let Some(chair) = skirt_chair_steel(
+                    *bottom_diameter_mm,
+                    skirt_od,
+                    *base_ring_od_mm,
+                    *base_ring_thickness_mm,
+                    *anchor_bolt_count,
+                    *anchor_bolt_circle_mm,
+                    chair_spec,
+                ) {
+                    let n_bolts = chair.bolt_count;
+                    let bcd_r = chair.bolt_circle_radius_mm as f32;
                     let chair_kind = chair_spec.chair_type.trim();
-                    let chair_h = (chair_spec.rib_height_mm as f32).clamp(80.0, 600.0);
-                    let rib_w = radial_out.max(55.0);
-                    let rib_t = (chair_spec.rib_thickness_mm as f32).clamp(8.0, 40.0);
-                    let cap_t = (chair_spec.cap_thickness_mm as f32).clamp(10.0, 60.0);
-                    let rib_span_y = (TAU * bcd_r / (n_bolts as f32) * 0.36).clamp(38.0, 95.0);
+                    let chair_h = chair.rib_height_mm as f32;
+                    let rib_w = chair.rib_width_mm as f32;
+                    let rib_t = chair.rib_thickness_mm as f32;
+                    let cap_t = chair.cap_thickness_mm as f32;
+                    let rib_span_y = chair.rib_half_span_mm as f32;
                     let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
                     let bolt_len = if chair_kind == "单环板" {
                         br_t * 3.5
@@ -1017,35 +1024,10 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                             rot * Mat4::from_translation(Vec3::new(bcd_r, 0.0, 0.0)),
                         );
                     }
-                    // 计入螺栓座盖板（圈座/分体座）与双筋板钢材体积及全部涂装表面积
-                    if chair_kind != "单环板" {
-                        let ribs_vol = f64::from(n_bolts)
-                            * 2.0
-                            * f64::from(rib_w)
-                            * f64::from(chair_h)
-                            * f64::from(rib_t)
-                            / 1e9;
-                        let ribs_area = f64::from(n_bolts)
-                            * 2.0
-                            * 2.0
-                            * f64::from(rib_w)
-                            * f64::from(chair_h)
-                            / 1e6;
-                        let (cap_vol, cap_area) = if chair_kind == "圈座" {
-                            let ring_a = PI
-                                * ((f64::from(br_ro) / 1000.0).powi(2)
-                                    - (f64::from(r1 + t) / 1000.0).powi(2));
-                            (ring_a * (f64::from(cap_t) / 1000.0), ring_a * 2.0)
-                        } else {
-                            let block_a = f64::from(n_bolts)
-                                * f64::from(rib_w)
-                                * f64::from(rib_span_y * 2.0 + rib_t)
-                                / 1e6;
-                            (block_a * (f64::from(cap_t) / 1000.0), block_a * 2.0)
-                        };
-                        solid_vol += ribs_vol + cap_vol;
-                        outer_area += ribs_area + cap_area;
-                    }
+                    // 计入螺栓座盖板（圈座环板 / 分体座盖板）与双筋板钢材体积及涂装表面积；
+                    // 单环板座无筋板与盖板，量为 0
+                    solid_vol += chair.total_volume_m3();
+                    outer_area += chair.coat_area_m2;
                 }
             }
 
