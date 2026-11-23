@@ -23,6 +23,25 @@ use std::fmt::Write as _;
 
 
 
+/// 从附件名提取圈数（如“加强圈×3”“加强圈x2圈”“第2圈”）；未标注时按 1 圈计
+fn ring_count_of(name: &str) -> u32 {
+    let digits = |s: &str| -> Option<u32> {
+        let n: String = s.chars().filter(char::is_ascii_digit).collect();
+        n.parse::<u32>().ok().filter(|v| *v > 0)
+    };
+    if let Some(idx) = name.find(['×', 'x', 'X'])
+        && let Some(v) = digits(&name[idx + 1..])
+    {
+        return v.clamp(1, 200);
+    }
+    if let Some(idx) = name.find("圈")
+        && let Some(v) = digits(&name[..idx])
+    {
+        return v.clamp(1, 200);
+    }
+    1
+}
+
 /// 按材料牌号、名义厚度与设计温度查询 GB/T 150.2-2024 按厚度分组许用应力（MPa），返回末位 `exact_match` 标志
 fn lookup_material_stress(
     material: &str,
@@ -106,10 +125,44 @@ pub struct NozzleReinforcementCheck {
     pub needs_repad: bool,
     /// 等面积法校核是否通过（A_avail >= A）
     pub passed: bool,
-    /// 校核依据标准（含年号与《完整标准名称》）
+    /// 校核依据标准（含年号与《完整标准名程》）
     pub standard_basis: String,
     /// 结论与建议说明
     pub note: String,
+}
+
+/// GB/T 150.3-2024 外/内压加强圈截面惯性矩实有值记录
+///
+/// 说明：截面惯性矩按 `pv_model::StiffeningRingSection::moment_of_inertia_mm4` 计算
+/// （与管口弹窗“截面力学实时输出”完全同源）。GB/T 150.3-2024 对加强圈“所需惯性矩 I_req”
+/// 的规定（按外压失稳临界长度与筒体有效截面折算）**尚无原文依据**，故本结构只输出
+/// 实有值 `I_actual`，不下合格判定；`I_req` 判据接入前 `status_ok` 一律为 `None`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StiffeningRingInertiaItem {
+    /// 所属装配节名称
+    pub assembly_name: String,
+    /// 加强圈名称
+    pub name: String,
+    /// 型钢类型（"扁钢" / "等边角钢" / "槽钢" / "工字钢" / "T型钢"）
+    pub profile_kind: String,
+    /// 型钢标准规格型号（如 "∠100×10" / "[12.6" / "-120×14"）
+    pub section_model: String,
+    /// 安装位置（"筒体外侧" / "筒体内侧"）
+    pub position: String,
+    /// 计算用高度 h（mm）
+    pub height_mm: f64,
+    /// 计算用厚度 t（mm）
+    pub thickness_mm: f64,
+    /// 截面实有惯性矩 I（mm⁴）
+    pub inertia_mm4: f64,
+    /// 截面形心距 C（mm）
+    pub centroid_mm: f64,
+    /// 单圈理论净重（kg）
+    pub unit_weight_kg: f64,
+    /// 圈数
+    pub count: u32,
+    /// 所属母体内径 Di（mm）
+    pub parent_di_mm: f64,
 }
 
 /// 整台压力容器 GB/T 150.1~150.4-2024 强度校核与设计计算书
@@ -142,6 +195,9 @@ pub struct StrengthCalcReport {
     pub components: Vec<ComponentStrengthCheck>,
     /// 全部工艺接管/人孔开孔补强等面积法校核列表
     pub nozzle_checks: Vec<NozzleReinforcementCheck>,
+    /// 外/内压加强圈截面惯性矩实有值（无 I_req 原文依据，只输出实有值、不下判定）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stiffening_rings: Vec<StiffeningRingInertiaItem>,
     /// 工程与湖阳特种防腐内衬门禁告警
     pub validation_issues: Vec<ValidationIssue>,
     /// 整机强度校核是否全部通过
@@ -176,6 +232,7 @@ impl StrengthReportEngine {
 
         let mut components = Vec::new();
         let mut nozzle_checks = Vec::new();
+        let mut stiffening_rings: Vec<StiffeningRingInertiaItem> = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
         let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
@@ -496,6 +553,39 @@ impl StrengthReportEngine {
                     let shell_eff_t = shell_chk.effective_thickness_mm;
                     let shell_sigma = shell_chk.allowable_stress_mpa;
                     for att in &mc.attachments {
+                        // 外/内压加强圈：记录截面实有惯性矩（与管口弹窗同一函数）。
+                        // GB/T 150.3-2024 所需惯性矩 I_req 尚无原文依据，故只记实有值、不下合格判定。
+                        if let AttachmentKind::StiffeningRing {
+                            height_mm,
+                            thickness_mm,
+                            section,
+                            ..
+                        } = &att.kind
+                        {
+                            let a_rho = if att.density_kg_m3 > 100.0 { att.density_kg_m3 } else { 7850.0 };
+                            // 母体内径取该受压壳体的计算直径（GB/T 150.3-2024 计算基准）
+                            let parent_di_mm = shell_chk.calc_diameter_mm.max(mc.kind.end_diameter_mm());
+                            stiffening_rings.push(StiffeningRingInertiaItem {
+                                assembly_name: ap.name.clone(),
+                                name: att.name.clone(),
+                                profile_kind: section.profile_kind.trim().to_string(),
+                                section_model: section.section_model.trim().to_string(),
+                                position: if section.on_inside {
+                                    "筒体内侧".to_string()
+                                } else {
+                                    "筒体外侧".to_string()
+                                },
+                                height_mm: *height_mm,
+                                thickness_mm: *thickness_mm,
+                                inertia_mm4: section.moment_of_inertia_mm4(*height_mm, *thickness_mm),
+                                centroid_mm: section.centroid_mm(*height_mm, *thickness_mm),
+                                unit_weight_kg: section.ring_weight_kg(
+                                    parent_di_mm, *height_mm, *thickness_mm, a_rho,
+                                ),
+                                count: ring_count_of(att.name.as_str()),
+                                parent_di_mm,
+                            });
+                        }
                         if let AttachmentKind::Nozzle {
                             dn_mm,
                             wall_thickness_mm,
@@ -631,6 +721,7 @@ impl StrengthReportEngine {
             tower_wind,
             components,
             nozzle_checks,
+            stiffening_rings,
             validation_issues,
             all_passed,
         }
@@ -809,6 +900,37 @@ impl StrengthReportEngine {
             }
         }
 
+        if !rep.stiffening_rings.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n## 七、外/内压加强圈截面惯性矩实有值（I_req 判据待 GB/T 150.3-2024 原文接入）\n"
+            );
+            out.push_str(
+                "> 本节只输出截面实有惯性矩 I（与管口弹窗“截面力学实时输出”同一函数、完全同源）。\
+                 GB/T 150.3-2024 对加强圈所需惯性矩 I_req 的规定尚无原文依据，故本节**不下合格判定**，接入原文后再补判据。\n\n",
+            );
+            out.push_str("| 装配节 | 加强圈 | 型钢类型 | 规格型号 | 安装位置 | h(mm) | t(mm) | 实有 I(mm⁴) | 形心C(mm) | 单圈重(kg) | 圈数 | 母体内径Di(mm) |\n");
+            out.push_str("|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
+            for r in &rep.stiffening_rings {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} | {} | {:.0} | {:.0} | {:.0} | {:.1} | {:.1} | {} | {:.0} |",
+                    r.assembly_name,
+                    r.name,
+                    r.profile_kind,
+                    r.section_model,
+                    r.position,
+                    r.height_mm,
+                    r.thickness_mm,
+                    r.inertia_mm4,
+                    r.centroid_mm,
+                    r.unit_weight_kg,
+                    r.count,
+                    r.parent_di_mm,
+                );
+            }
+        }
+
         if !rep.validation_issues.is_empty() {
             let _ = writeln!(out, "\n## 六、工程与特种防腐内衬门禁自检\n");
             for issue in &rep.validation_issues {
@@ -868,6 +990,27 @@ impl StrengthReportEngine {
                     n.available_area_mm2,
                     if n.passed { "合格" } else { "需补强" },
                     csv_escape(&n.standard_basis),
+                );
+            }
+        }
+        if !rep.stiffening_rings.is_empty() {
+            csv.push_str("\n装配节,加强圈名称,型钢类型,规格型号,安装位置,h(mm),t(mm),实有惯性矩I(mm4),形心C(mm),单圈重(kg),圈数,母体内径Di(mm),结论\n");
+            for r in &rep.stiffening_rings {
+                let _ = writeln!(
+                    csv,
+                    "{},{},{},{},{},{:.0},{:.0},{:.0},{:.1},{:.1},{},{:.0},仅实有值(I_req待标准原文)",
+                    csv_escape(&r.assembly_name),
+                    csv_escape(&r.name),
+                    csv_escape(&r.profile_kind),
+                    csv_escape(&r.section_model),
+                    csv_escape(&r.position),
+                    r.height_mm,
+                    r.thickness_mm,
+                    r.inertia_mm4,
+                    r.centroid_mm,
+                    r.unit_weight_kg,
+                    r.count,
+                    r.parent_di_mm,
                 );
             }
         }
@@ -1280,6 +1423,43 @@ impl StrengthReportEngine {
             h.push_str("  </div>\n");
         }
 
+        if !rep.stiffening_rings.is_empty() {
+            h.push_str(
+                r#"  <h2>六、外/内压加强圈截面惯性矩实有值（I_req 判据待 GB/T 150.3-2024 原文接入）</h2>
+  <div class="note-box">本节只输出截面实有惯性矩 I（与管口弹窗“截面力学实时输出”同一函数、完全同源）。GB/T 150.3-2024 对加强圈所需惯性矩 I_req 的规定尚无原文依据，故本节<b>不下合格判定</b>，接入原文后再补判据。</div>
+  <table>
+    <thead>
+      <tr>
+        <th>装配节</th><th>加强圈</th><th>型钢类型</th><th>规格型号</th><th>安装位置</th>
+        <th class="num">h(mm)</th><th class="num">t(mm)</th><th class="num">实有 I(mm⁴)</th>
+        <th class="num">形心C(mm)</th><th class="num">单圈重(kg)</th><th class="ctr">圈数</th>
+        <th class="num">母体内径Di(mm)</th>
+      </tr>
+    </thead>
+    <tbody>
+"#,
+            );
+            for r in &rep.stiffening_rings {
+                let _ = writeln!(
+                    h,
+                    "      <tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.1}</td><td class=\"num\">{:.1}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.0}</td></tr>",
+                    html_escape(&r.assembly_name),
+                    html_escape(&r.name),
+                    html_escape(&r.profile_kind),
+                    html_escape(&r.section_model),
+                    html_escape(&r.position),
+                    r.height_mm,
+                    r.thickness_mm,
+                    r.inertia_mm4,
+                    r.centroid_mm,
+                    r.unit_weight_kg,
+                    r.count,
+                    r.parent_di_mm,
+                );
+            }
+            h.push_str("    </tbody>\n  </table>\n");
+        }
+
         let footer_basis = if rep.design_pressure_mpa <= 0.0 {
             "依据 NB/T 47003.1-2022 《钢制焊接常压容器》 及 NB/T 47041-2014 《塔式容器》 生成"
         } else {
@@ -1455,6 +1635,37 @@ impl StrengthReportEngine {
                     unit: "MPa".to_string(),
                     status_ok: Some(vac.is_stable),
                 }],
+            });
+        }
+
+        // 6. 外/内压加强圈截面惯性矩（只输出实有值，不下合格判定）
+        if !rep.stiffening_rings.is_empty() {
+            let ring_steps = rep
+                .stiffening_rings
+                .iter()
+                .map(|r| FormulaStep {
+                    title: format!(
+                        "{}（{}{}，{}圈）实有惯性矩",
+                        r.name,
+                        if r.section_model.is_empty() { r.profile_kind.clone() } else { r.section_model.clone() },
+                        if r.section_model.is_empty() { String::new() } else { format!(" {}", r.position) },
+                        r.count
+                    ),
+                    symbol_lhs: "I".to_string(),
+                    symbol_rhs: "f(型钢截面, h, t)（pv-model 单一真源，与管口弹窗同源）".to_string(),
+                    substituted_rhs: format!(
+                        "h={:.0}mm, t={:.0}mm, C={:.1}mm, 单圈 {:.1}kg, Di={:.0}mm",
+                        r.height_mm, r.thickness_mm, r.centroid_mm, r.unit_weight_kg, r.parent_di_mm
+                    ),
+                    result_value: r.inertia_mm4,
+                    unit: "mm4".to_string(),
+                    // GB/T 150.3-2024 所需惯性矩 I_req 判据尚无原文依据，禁止臆造合格结论
+                    status_ok: None,
+                })
+                .collect();
+            sections.push(FormulaSection {
+                heading: "6 外/内压加强圈截面惯性矩实有值（I_req 判据待 GB/T 150.3-2024 原文接入）".to_string(),
+                steps: ring_steps,
             });
         }
 
@@ -2003,6 +2214,61 @@ mod tests {
             assert!(html.contains("编制 / 设计"));
             assert!(html.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
         }
+    }
+
+    #[test]
+    fn stiffening_ring_inertia_reports_actual_value_only() {
+        // V-1101（外加强圈1：h=95, t=14, 扁钢）与 S-401（仓壁加强圈：h=120, t=12, 扁钢）
+        // 应各自产出一行实有惯性矩；扁钢 I = t·h³/12，可手算复核
+        let mut found = 0;
+        for doc in [presets::preset_v1101_vertical_ptfe_tank(), presets::preset_s401_industrial_silo()] {
+            let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+            assert!(
+                !rep.stiffening_rings.is_empty(),
+                "{} 应记录加强圈实有惯性矩",
+                doc.meta.equipment_tag
+            );
+            for r in &rep.stiffening_rings {
+                found += 1;
+                assert!(r.inertia_mm4 > 0.0, "实有惯性矩必须为正");
+                assert_eq!(r.profile_kind, "扁钢");
+                assert!(!r.position.is_empty());
+                // 扁钢：I = t·h³/12
+                let expected = r.thickness_mm * r.height_mm.powi(3) / 12.0;
+                assert!(
+                    (r.inertia_mm4 - expected).abs() < 1e-6 * expected.max(1.0),
+                    "{} 实有 I={:.0} 与手算 {:.0} 不符",
+                    r.name,
+                    r.inertia_mm4,
+                    expected
+                );
+                // 与管口弹窗同一函数：形心距取 h/2
+                assert!((r.centroid_mm - r.height_mm * 0.5).abs() < 1e-6);
+                assert!(r.count >= 1);
+            }
+            // 报告书三处输出都要带这一节，且不得出现“合格/不合格”字样（无 I_req 判据）
+            let md = StrengthReportEngine::to_markdown(&rep);
+            assert!(md.contains("七、外/内压加强圈截面惯性矩实有值"));
+            assert!(md.contains("I_req 判据待 GB/T 150.3-2024 原文接入"));
+            assert!(md.contains(&r_name_of(&rep)));
+            let csv = StrengthReportEngine::to_csv(&rep);
+            assert!(csv.contains("实有惯性矩I(mm4)"));
+            assert!(csv.contains("仅实有值(I_req待标准原文)"));
+            let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
+            assert!(html.contains("六、外/内压加强圈截面惯性矩实有值"));
+            // 可视化公式视图（CalculateView）也应带上这一节
+            let fr = StrengthReportEngine::to_formula_report(&rep);
+            assert!(fr.sections.iter().any(|sec| sec.heading.contains("加强圈截面惯性矩")));
+        }
+        assert!(found >= 2, "至少两个预设应产出加强圈行，实际 {found}");
+    }
+
+    /// 取报告里第一个加强圈名称（供断言用）
+    fn r_name_of(rep: &StrengthCalcReport) -> String {
+        rep.stiffening_rings
+            .first()
+            .map(|r| r.name.clone())
+            .unwrap_or_default()
     }
 
     #[test]
