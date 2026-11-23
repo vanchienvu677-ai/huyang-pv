@@ -3022,7 +3022,7 @@ impl PvEngine {
                         tab.push_undo();
                         let new_id = tab.doc.alloc_id();
                         cloned.id = new_id;
-                        cloned.name = format!("{}_副本", cloned.name);
+                        cloned.name = next_unique_node_name(&tab.doc, &cloned.name);
                         for att in &mut cloned.attachments {
                             att.id = tab.doc.alloc_id();
                         }
@@ -3047,7 +3047,7 @@ impl PvEngine {
                             tab.push_undo();
                             let new_id = tab.doc.alloc_id();
                             cloned.id = new_id;
-                            cloned.name = format!("{}_副本", cloned.name);
+                            cloned.name = next_unique_node_name(&tab.doc, &cloned.name);
                             match &mut cloned.kind {
                                 AttachmentKind::Nozzle { axial_offset_mm, .. }
                                 | AttachmentKind::Saddle { axial_offset_mm, .. }
@@ -4026,6 +4026,40 @@ fn render_delivery_bundle_index_html(
         env!("CARGO_PKG_VERSION")
     ));
     out
+}
+
+/// 生成防重名的递增节点名称（例如：`筒体1` → `筒体2`，`N1` → `N2`，`鞍座` → `鞍座2`）
+fn next_unique_node_name(doc: &PvDocument, current: &str) -> String {
+    let mut existing = std::collections::HashSet::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            existing.insert(mc.name.as_str());
+            for att in &mc.attachments {
+                existing.insert(att.name.as_str());
+            }
+        }
+    }
+    let trimmed = current.trim();
+    let prefix = trimmed.trim_end_matches(|c: char| c.is_ascii_digit());
+    if !prefix.is_empty() && !prefix.contains('×') {
+        let start_idx: u32 = trimmed[prefix.len()..].parse::<u32>().unwrap_or(1) + 1;
+        let mut idx = start_idx;
+        loop {
+            let cand = format!("{prefix}{idx}");
+            if !existing.contains(cand.as_str()) {
+                return cand;
+            }
+            idx += 1;
+        }
+    }
+    let mut idx = 2_u32;
+    loop {
+        let cand = format!("{trimmed}#{idx}");
+        if !existing.contains(cand.as_str()) {
+            return cand;
+        }
+        idx += 1;
+    }
 }
 
 #[cfg(test)]
