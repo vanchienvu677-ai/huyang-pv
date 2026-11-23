@@ -20,7 +20,7 @@ usage() {
 用法：
   $(basename "$0") create <名称> [分支名] [基准分支]
       在同级目录创建独立工作树 ../${REPO_NAME}-<名称>
-      默认分支名：feat/<名称>，默认基准分支：main
+      默认分支名：feat/<名称>，默认基准分支：origin/main（无远端时回退 main）
       示例：$(basename "$0") create dxf
             $(basename "$0") create ui fix/dialog-layout main
 
@@ -47,7 +47,12 @@ cmd_create() {
   fi
   local name="$1"
   local branch="${2:-feat/${name}}"
-  local base="${3:-main}"
+  local base="${3:-}"
+  if [[ -z "$base" ]]; then
+    base="main"
+    git -C "$REPO_ROOT" fetch origin --quiet 2>/dev/null || true
+    if git -C "$REPO_ROOT" show-ref --verify --quiet refs/remotes/origin/main; then base="origin/main"; fi
+  fi
   local wt_dir="${PARENT_DIR}/${REPO_NAME}-${name}"
 
   if [[ -e "$wt_dir" ]]; then
@@ -60,7 +65,8 @@ cmd_create() {
     git -C "$REPO_ROOT" worktree add "$wt_dir" "$branch"
   else
     echo "基于 ${base} 创建新分支 ${branch} 并检出至 ${wt_dir}..."
-    git -C "$REPO_ROOT" worktree add -b "$branch" "$wt_dir" "$base"
+    # --no-track：避免 feat 分支的 upstream 被设成 origin/main（否则 push 可能误指向 main）
+    git -C "$REPO_ROOT" worktree add -b "$branch" --no-track "$wt_dir" "$base"
   fi
 
   cat <<EOF
@@ -116,9 +122,41 @@ cmd_sync() {
     echo "错误：${wt_dir} 存在未提交改动，请先提交或暂存后再同步 main。" >&2
     exit 1
   fi
-  echo "正在将 ${wt_dir} rebase 到 main..."
-  git -C "$wt_dir" rebase main
+  # 以 origin/main 为基准（尽力 fetch 刷新），避免 rebase 到过期的本地 main
+  local upstream="main"
+  git -C "$wt_dir" fetch origin --quiet 2>/dev/null || echo "⚠ 拉取远端失败（离线？），按本地已有的 origin/main 同步"
+  if git -C "$wt_dir" show-ref --verify --quiet refs/remotes/origin/main; then upstream="origin/main"; fi
+  echo "正在将 ${wt_dir} rebase 到 ${upstream}..."
+  git -C "$wt_dir" rebase "$upstream"
   echo "✅ 同步完成。"
+}
+
+# 删除“内容已合入”的本地分支：
+#   - SHA 祖先关系成立（fast-forward / merge 合并）或补丁内容已全部在上游（rebase / squash 合并后 SHA 已变）→ 删除；
+#   - 仍含上游没有的提交 → 拒绝删除，交由用户确认。
+#   上游默认 origin/main（尽力 fetch 刷新，离线时沿用本地认知）；无远端跟踪分支时回退本地 main。
+delete_merged_branch() {
+  local branch="$1"
+  local upstream="origin/main"
+  if git -C "$REPO_ROOT" show-ref --verify --quiet "refs/remotes/${upstream}"; then
+    git -C "$REPO_ROOT" fetch origin --quiet 2>/dev/null || true
+  else
+    upstream="main"
+  fi
+  local unique=""
+  unique="$(git -C "$REPO_ROOT" cherry "$upstream" "$branch" 2>/dev/null | grep '^+' || true)"
+  if git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" "$upstream" 2>/dev/null || [[ -z "$unique" ]]; then
+    echo "分支 ${branch} 的内容已全部合入 ${upstream}，删除本地分支..."
+    if git -C "$REPO_ROOT" branch -D "$branch" >/dev/null 2>&1; then
+      echo "✅ 已删除本地分支 ${branch}"
+    else
+      echo "⚠ 本地分支 ${branch} 删除失败（可能被其他工作树占用），请手动处理" >&2
+    fi
+  else
+    echo "⚠ 分支 ${branch} 仍含未合入 ${upstream} 的提交，已保留本地分支：" >&2
+    printf '%s\n' "$unique" | head -5 >&2
+    echo "   确认后可手动执行：git branch -D ${branch}" >&2
+  fi
 }
 
 cmd_clean() {
@@ -152,12 +190,12 @@ cmd_clean() {
   branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
 
   echo "正在移除工作树 ${wt_dir}..."
-  git -C "$REPO_ROOT" worktree remove "${force_flag[@]}" "$wt_dir"
+  # bash 3.2（macOS 自带 /bin/bash）在 set -u 下展开空数组会报 unbound variable，须用 ${arr[@]+...} 守卫
+  git -C "$REPO_ROOT" worktree remove ${force_flag[@]+"${force_flag[@]}"} "$wt_dir"
   git -C "$REPO_ROOT" worktree prune
 
   if [[ "$delete_branch" == true && -n "$branch" && "$branch" != "HEAD" && "$branch" != "main" ]]; then
-    echo "正在删除本地已合并分支 ${branch}..."
-    git -C "$REPO_ROOT" branch -d "$branch"
+    delete_merged_branch "$branch"
   fi
   echo "✅ 清理完成。"
 }
