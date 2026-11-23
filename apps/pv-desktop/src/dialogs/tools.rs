@@ -293,7 +293,8 @@ pub(super) fn try_show_tool_dialog(
                             if let Some(par) = p.parent() && !par.as_os_str().is_empty() {
                                 let _ = std::fs::create_dir_all(par);
                             }
-                            match std::fs::write(p, tpl.as_bytes()) {
+                            let tpl_bom = format!("\u{feff}{tpl}");
+                            match std::fs::write(p, tpl_bom.as_bytes()) {
                                 Ok(()) => app.engine.status_message = format!("已导出管口表模板至 {csv_file_path}"),
                                 Err(e) => app.engine.status_message = format!("导出模板失败：{e}"),
                             }
@@ -344,8 +345,11 @@ pub(super) fn try_show_tool_dialog(
                                         parent_main_id: pid,
                                         nozzles: rows.clone(),
                                     });
+                                    close_clicked = true;
+                                } else {
+                                    app.engine.status_message =
+                                        "当前文档无主构件，请先添加筒体后再批量挂载".to_string();
                                 }
-                                close_clicked = true;
                             }
                         });
                     });
@@ -379,11 +383,12 @@ pub(super) fn try_show_tool_dialog(
                     } else {
                         egui::ScrollArea::both().max_height(350.0).show(ui, |ui| {
                             Grid::new("nozzle_schedule_editor_grid")
-                                .num_columns(13)
+                                .num_columns(14)
                                 .spacing([6.0, 4.0])
                                 .striped(true)
                                 .show(ui, |ui| {
                                     ui.label(RichText::new("位号").strong());
+                                    ui.label(RichText::new("用途").strong());
                                     ui.label(RichText::new("DN").strong());
                                     ui.label(RichText::new("PN").strong());
                                     ui.label(RichText::new("外伸H").strong());
@@ -401,9 +406,13 @@ pub(super) fn try_show_tool_dialog(
                                     for (i, r) in rows.iter_mut().enumerate() {
                                         let tag = r.tag.clone().unwrap_or_default();
                                         ui.label(RichText::new(&tag).strong());
-                                        drag_opt(ui, &mut r.dn_mm, 10.0, 0.0..=6000.0);
+                                        let purpose = r.service_purpose.get_or_insert_with(String::new);
+                                        ui.add(
+                                            egui::TextEdit::singleline(purpose).desired_width(78.0),
+                                        );
+                                        drag_opt(ui, &mut r.dn_mm, 10.0, 15.0..=6000.0);
                                         drag_opt(ui, &mut r.pn_mpa, 0.1, 0.0..=42.0);
-                                        drag_opt(ui, &mut r.projection_mm, 10.0, 0.0..=12000.0);
+                                        drag_opt(ui, &mut r.projection_mm, 10.0, 50.0..=12000.0);
                                         drag_opt(ui, &mut r.wall_thickness_mm, 0.5, 1.0..=300.0);
                                         drag_opt(ui, &mut r.axial_offset_mm, 20.0, 0.0..=60000.0);
                                         drag_opt(ui, &mut r.angle_deg, 5.0, 0.0..=360.0);
@@ -481,10 +490,10 @@ pub(super) fn try_show_tool_dialog(
                                 )
                                 .fill(theme::ACCENT_BLUE);
                                 if ui.add(btn).clicked() {
-                                    submit_cmd = Some(EngineCommand::ApplyNozzleSchedule {
+                                    app.engine.dispatch(EngineCommand::ApplyNozzleSchedule {
                                         rows: rows.clone(),
                                     });
-                                    // 回写后从模型重新提取，让用户立刻看到驱动结果
+                                    // 回写完成后再从模型重新提取，确保弹窗同步显示最新状态与回写结果
                                     if let Some(tab) = app.engine.current() {
                                         *rows = extract_nozzle_schedule(&tab.doc);
                                     }
@@ -637,7 +646,6 @@ pub(super) fn try_show_tool_dialog(
                             }
                         });
                     });
-                    apply_scheme = Some(scheme.clone());
                 });
         }
         ActiveDialog::TriClip => {

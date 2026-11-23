@@ -274,6 +274,7 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.end_row();
 
                 if let Some(mc) = tab.doc.find_main(sel_id) {
+                    let clad = tab.doc.get_clad(mc.id);
                     prop_row(ui, "元件名", &mc.name);
                     prop_row(
                         ui,
@@ -286,16 +287,69 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     }
                     ui.end_row();
                     prop_row(ui, "元件类型", mc.kind.type_label());
-                    prop_row(ui, "材料", &mc.material);
-                    prop_row(ui, "材料密度", &format!("{:.2} g/cm³", mc.density_kg_m3 / 1000.0));
+                    prop_row(ui, "材料", &clad.combined_material(&mc.material));
+                    prop_row(
+                        ui,
+                        "材料密度",
+                        &format!("{} g/cm³", clad.combined_density_label(mc.density_kg_m3)),
+                    );
                     prop_row(ui, "单重(kg)", &format!("{:.2}", props.weight_kg));
-                    prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
-                    prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
-                    prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
-                    prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
-                    prop_row(ui, "质心(距起始点)", &format!("{:.1} mm", props.cg_offset_mm));
-                    prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
-                    prop_row(ui, "规格描述", &mc.kind.spec_description());
+                    if clad.is_active() {
+                        let clad_wt = clad.clad_weight_kg(props.inner_area_m2);
+                        prop_row(ui, "处理方式", &clad.process_kind);
+                        prop_row(ui, "复(覆)层厚度", &format!("{:.1} mm", clad.clad_thickness_mm));
+                        prop_row(ui, "复(覆)层质量", &format!("{clad_wt:.2} kg"));
+                    }
+                    if let MainComponentKind::EllipticalHead {
+                        blank_thickness_mm,
+                        min_formed_thickness_mm,
+                        straight_flange_mm,
+                        inner_diameter_mm,
+                        thickness_mm,
+                        standard,
+                        ..
+                    } = &mc.kind
+                    {
+                        prop_row(ui, "投料厚度", &format!("{blank_thickness_mm:.1} mm"));
+                        prop_row(ui, "最小成形厚度", &format!("{min_formed_thickness_mm:.2} mm"));
+                        prop_row(ui, "直边高度", &format!("{straight_flange_mm:.0} mm"));
+                        prop_row(ui, "封头标准", standard);
+                        prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
+                        prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
+                        prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
+                        prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
+                        prop_row(ui, "质心(距焊缝线)", &format!("{:.2} mm", props.cg_offset_mm));
+                        prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
+                        prop_row(
+                            ui,
+                            "规格描述",
+                            &clad.head_spec_description(
+                                *inner_diameter_mm,
+                                *thickness_mm,
+                                *min_formed_thickness_mm,
+                                *straight_flange_mm,
+                            ),
+                        );
+                    } else {
+                        prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
+                        prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
+                        prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
+                        prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
+                        prop_row(ui, "质心(距起始点)", &format!("{:.1} mm", props.cg_offset_mm));
+                        prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
+                        let spec_desc = if clad.is_active() {
+                            format!(
+                                "{} [{}+{} δc={:.0}]",
+                                mc.kind.spec_description(),
+                                clad.clad_material,
+                                mc.material,
+                                clad.clad_thickness_mm
+                            )
+                        } else {
+                            mc.kind.spec_description()
+                        };
+                        prop_row(ui, "规格描述", &spec_desc);
+                    }
                 } else if let Some(att) = tab.doc.find_attachment(sel_id) {
                     let can_edit_att = crate::dialogs::ActiveDialog::from_attachment(att).is_some();
                     prop_row(ui, "元件名", &att.name);

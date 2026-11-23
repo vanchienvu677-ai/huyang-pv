@@ -174,6 +174,8 @@ pub enum ProjectDialog {
     MaterialPresetEditor(pv_model::MaterialPreset),
     /// 工程规范速查工具箱（GB/T 150.2 厚度分组许用应力/弹模、SCH壁厚、法兰MAWP、油漆保温与液位容积）
     CodeHandbook(crate::handbook_dialog::CodeHandbookState),
+    /// 企业数据库管理中心（自定义 `.pvedb`：企业档案、焊评库、持证库、自定义元件复用库与合规审计）
+    EnterpriseDb(Box<crate::enterprise_db_dialog::EnterpriseDbDialogState>),
 }
 
 /// 14 列报价单弹窗缓存
@@ -439,12 +441,12 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             let path = format!("output/{}_技术特性表.csv", meta.equipment_tag);
                             let csv = format!(
                                 "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n",
-                                meta.equipment_tag,
-                                meta.equipment_name,
-                                meta.client,
-                                meta.company_name,
-                                meta.design_code,
-                                meta.equipment_type,
+                                csv_escape(&meta.equipment_tag),
+                                csv_escape(&meta.equipment_name),
+                                csv_escape(&meta.client),
+                                csv_escape(&meta.company_name),
+                                csv_escape(&meta.design_code),
+                                csv_escape(&meta.equipment_type),
                                 meta.design_life_years,
                                 meta.design_pressure_a_mpa,
                                 meta.design_pressure_b_mpa,
@@ -452,7 +454,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 meta.design_temp_b_c,
                                 meta.corr_allow_a_mm,
                                 meta.corr_allow_b_mm,
-                                meta.medium,
+                                csv_escape(&meta.medium),
                                 meta.fluid_density_kg_m3,
                                 meta.weld_joint_efficiency,
                             );
@@ -464,11 +466,11 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             for (idx, s) in all_stds.iter().enumerate() {
                                 let _ = writeln!(
                                     csv,
-                                    "{},{},《{}»,{}",
+                                    "{},{},{},{}",
                                     idx + 1,
-                                    s.code_with_year,
-                                    s.full_title,
-                                    s.display_full()
+                                    csv_escape(s.code_with_year),
+                                    csv_escape(&format!("《{}》", s.full_title)),
+                                    csv_escape(&s.display_full())
                                 );
                             }
                             toast_msg = Some(write_utf8_csv(&path, &csv));
@@ -691,7 +693,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     let path = format!("output/{}_14列报价单.csv", rep.equipment_tag);
                                     let mut csv = String::from("列号,费用项目,金额(元)\n");
                                     for (col_no, desc, val) in rows {
-                                        let _ = writeln!(csv, "{col_no},{desc},{:.2}", round_cent(val));
+                                        let _ = writeln!(csv, "{col_no},{},{:.2}", csv_escape(desc), round_cent(val));
                                     }
                                     toast_msg = Some(write_utf8_csv(&path, &csv));
                                 }
@@ -1235,13 +1237,13 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 for s in &card.steps {
                                     let _ = writeln!(
                                         csv,
-                                        "{},{},{},{},{},\"{}\"",
+                                        "{},{},{},{},{},{}",
                                         s.step_no,
-                                        s.operation_name,
-                                        s.workshop,
-                                        s.qc_point.code(),
-                                        s.standard_ref,
-                                        s.key_requirements.replace('"', "\"\"")
+                                        csv_escape(&s.operation_name),
+                                        csv_escape(&s.workshop),
+                                        csv_escape(s.qc_point.code()),
+                                        csv_escape(&s.standard_ref),
+                                        csv_escape(&s.key_requirements)
                                     );
                                 }
                                 toast_msg = Some(write_utf8_csv(&path, &csv));
@@ -2027,6 +2029,19 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
         ProjectDialog::CodeHandbook(state) => {
             crate::handbook_dialog::show_code_handbook_window(app, ctx, &mut keep_open, state);
         }
+        ProjectDialog::EnterpriseDb(state) => {
+            if crate::enterprise_db_dialog::show_enterprise_db_window(
+                app,
+                ctx,
+                &mut keep_open,
+                clamp_sz(940.0, 610.0),
+                state,
+                &mut cmds,
+                &mut toast_msg,
+            ) {
+                close_clicked = true;
+            }
+        }
     }
 
     for c in cmds {
@@ -2066,8 +2081,14 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     {
         let _ = std::fs::create_dir_all(parent);
     }
-    match std::fs::write(p, content.as_bytes()) {
-        Ok(()) => format!("已导出文件至 {path}（{} 字节）", content.len()),
+    let payload: std::borrow::Cow<'_, str> =
+        if path.to_ascii_lowercase().ends_with(".csv") && !content.starts_with('\u{feff}') {
+            std::borrow::Cow::Owned(format!("\u{feff}{content}"))
+        } else {
+            std::borrow::Cow::Borrowed(content)
+        };
+    match std::fs::write(p, payload.as_bytes()) {
+        Ok(()) => format!("已导出文件至 {path}（{} 字节）", payload.len()),
         Err(e) => format!("写出文件 {path} 失败：{e}"),
     }
 }

@@ -81,6 +81,18 @@ pub fn draw_elliptical_head_diagram(
     thk_mm: f64,
     h_mm: f64,
 ) {
+    draw_elliptical_head_diagram_clad(painter, rect, di_mm, thk_mm, h_mm, 0.0);
+}
+
+/// 绘制标准 2:1 椭圆封头工程剖面图（支持粉色内复层 δc 示意，对齐高惠 PV 复层弹窗）
+pub fn draw_elliptical_head_diagram_clad(
+    painter: &Painter,
+    rect: Rect,
+    di_mm: f64,
+    thk_mm: f64,
+    h_mm: f64,
+    clad_thk_mm: f64,
+) {
     draw_canvas(painter, rect);
 
     let cx = rect.center().x;
@@ -108,6 +120,30 @@ pub fn draw_elliptical_head_diagram(
         }
         pts.push(pos2(cx + rx - offset, base_y));
         painter.add(Shape::line(pts, blue_thick));
+    }
+
+    // 若启用复合板/堆焊复层，内壁叠加洋红色复层弧与 δc 标注
+    if clad_thk_mm > 0.05 {
+        let clad_off = 9.0_f32;
+        let mut cpts = Vec::with_capacity(segs + 3);
+        cpts.push(pos2(cx - rx + clad_off, base_y));
+        cpts.push(pos2(cx - rx + clad_off, tl_y));
+        for i in 0..=segs {
+            let a = std::f32::consts::PI * (1.0 - i as f32 / segs as f32);
+            cpts.push(pos2(
+                cx + (rx - clad_off) * a.cos(),
+                tl_y - (ry - clad_off * 0.7) * a.sin(),
+            ));
+        }
+        cpts.push(pos2(cx + rx - clad_off, base_y));
+        painter.add(Shape::line(cpts, Stroke::new(2.2, Color32::from_rgb(206, 56, 152))));
+        painter.text(
+            pos2(cx - rx + 16.0, tl_y - ry * 0.45),
+            Align2::LEFT_CENTER,
+            format!("δc={clad_thk_mm:.1}"),
+            FontId::proportional(11.0),
+            Color32::from_rgb(186, 36, 132),
+        );
     }
 
     // T.L. 切线与底边
@@ -151,6 +187,100 @@ pub fn draw_elliptical_head_diagram(
         format!("δn={thk_mm:.1}"),
         FontId::proportional(12.0),
         theme::TEXT_PRIMARY,
+    );
+}
+
+/// 绘制 HG/T 21543 圆形塔平台黑底 CAD 实时平面布置图（0°/90°/180°/270°、ain/aend 与槽钢托架）
+#[allow(clippy::too_many_arguments)]
+pub fn draw_platform_plan_preview(
+    painter: &Painter,
+    rect: Rect,
+    elevation_mm: f64,
+    shell_r_mm: f64,
+    plat_inner_r_mm: f64,
+    width_mm: f64,
+    start_deg: f64,
+    sweep_deg: f64,
+    bracket_angles: &str,
+) {
+    // 黑底 CAD 画布（对齐高惠 HG/T 21543 平台弹窗右侧实时图）
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(10, 12, 16));
+    painter.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, Color32::from_rgb(56, 68, 82)),
+        egui::StrokeKind::Inside,
+    );
+
+    let cx = rect.center().x;
+    let cy = rect.center().y - 6.0;
+    let max_px = (rect.width().min(rect.height()) * 0.40).max(40.0);
+    let r_out_mm = (plat_inner_r_mm + width_mm.max(400.0)).max(shell_r_mm + 500.0);
+    let scale = max_px / (r_out_mm as f32).max(1.0);
+    let r_shell = (shell_r_mm as f32 * scale).clamp(16.0, max_px * 0.55);
+    let r_in = (plat_inner_r_mm as f32 * scale).clamp(r_shell + 4.0, max_px * 0.72);
+    let r_out = (r_out_mm as f32 * scale).min(max_px);
+
+    // 红色 0°/90°/180°/270° 十字中心线
+    let axis_r = max_px + 14.0;
+    let red_st = Stroke::new(0.9, Color32::from_rgb(220, 62, 62));
+    painter.line_segment([pos2(cx, cy - axis_r), pos2(cx, cy + axis_r)], red_st);
+    painter.line_segment([pos2(cx - axis_r, cy), pos2(cx + axis_r, cy)], red_st);
+    let cyan_txt = Color32::from_rgb(64, 224, 224);
+    painter.text(pos2(cx, cy - axis_r - 7.0), Align2::CENTER_CENTER, "0°", FontId::proportional(10.5), cyan_txt);
+    painter.text(pos2(cx + axis_r + 12.0, cy), Align2::CENTER_CENTER, "90°", FontId::proportional(10.5), cyan_txt);
+    painter.text(pos2(cx, cy + axis_r + 8.0), Align2::CENTER_CENTER, "180°", FontId::proportional(10.5), cyan_txt);
+    painter.text(pos2(cx - axis_r - 14.0, cy), Align2::CENTER_CENTER, "270°", FontId::proportional(10.5), cyan_txt);
+
+    // 黄色设备外圆
+    painter.circle_stroke(pos2(cx, cy), r_shell, Stroke::new(1.5, Color32::from_rgb(236, 224, 58)));
+
+    // 方位角映射：0° 朝上 (-Y)，顺时针递增
+    let polar = |r: f32, deg: f64| -> Pos2 {
+        let rad = (deg as f32).to_radians();
+        pos2(cx + r * rad.sin(), cy - r * rad.cos())
+    };
+
+    // 绿色平台内外弧 + 端封线
+    let green_st = Stroke::new(1.6, Color32::from_rgb(56, 228, 96));
+    let blue_st = Stroke::new(1.1, Color32::from_rgb(76, 152, 248));
+    let segs = 36_usize;
+    let mut in_pts = Vec::with_capacity(segs + 1);
+    let mut out_pts = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let d = start_deg + sweep_deg * (i as f64 / segs as f64);
+        in_pts.push(polar(r_in, d));
+        out_pts.push(polar(r_out, d));
+    }
+    painter.add(Shape::line(in_pts, green_st));
+    painter.add(Shape::line(out_pts, green_st));
+    painter.line_segment([polar(r_in, start_deg), polar(r_out, start_deg)], green_st);
+    painter.line_segment([polar(r_in, start_deg + sweep_deg), polar(r_out, start_deg + sweep_deg)], green_st);
+
+    // 托架径向槽钢与方位线
+    for tok in bracket_angles.split('*') {
+        if let Ok(deg) = tok.trim().parse::<f64>() {
+            painter.line_segment([polar(r_shell, deg), polar(r_out, deg)], blue_st);
+            // 简化的槽钢截面标记
+            let p_mid = polar(0.5 * (r_in + r_out), deg);
+            painter.circle_filled(p_mid, 2.2, cyan_txt);
+        }
+    }
+
+    // ain / aend 紫色引出标注
+    let magenta = Color32::from_rgb(228, 74, 212);
+    let p_in_lbl = polar(r_out + 12.0, start_deg);
+    let p_end_lbl = polar(r_out + 12.0, start_deg + sweep_deg);
+    painter.text(p_in_lbl, Align2::CENTER_CENTER, "ain", FontId::proportional(10.0), magenta);
+    painter.text(p_end_lbl, Align2::CENTER_CENTER, "aend", FontId::proportional(10.0), magenta);
+
+    // 底部青色工程图名
+    painter.text(
+        pos2(cx, rect.bottom() - 10.0),
+        Align2::CENTER_CENTER,
+        format!("EL +{elevation_mm:.0} 平台平面布置图"),
+        FontId::proportional(10.5),
+        cyan_txt,
     );
 }
 

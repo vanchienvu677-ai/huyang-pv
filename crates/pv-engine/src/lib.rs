@@ -43,9 +43,10 @@ use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
-    AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
-    MaterialPreset, MfgStage, MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual,
-    ProjectMeta, PvDocument, ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode, presets,
+    AssemblyPoint, Attachment, AttachmentKind, CladSpec, ComponentDesignCondition,
+    EnterpriseProfile, LiningSpec, MainComponent, MainComponentKind, MaterialPreset, MfgStage,
+    MfgStatus, NamedCheckpoint, NodeId, Orientation, PartVisual, PlatformDetailSpec, ProjectMeta,
+    PvDocument, ReviewNote, TubeBundleKind, TubeLayoutPattern, WorkMode, presets,
 };
 use pv_viewport::{DisplayMode, StandardView, ViewportState};
 use schemars::JsonSchema;
@@ -715,6 +716,34 @@ pub enum EngineCommand {
         /// 新的设备主材预设
         preset: MaterialPreset,
     },
+    /// 设置构件复合板/堆焊复层规格与单构件设计条件（node_id=0 时自动作用于当前选中构件）
+    SetNodeCladAndDesignCond {
+        /// 目标主构件节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 复合板/堆焊复层配置
+        clad: CladSpec,
+        /// 单构件设计条件
+        design_cond: ComponentDesignCondition,
+    },
+    /// 设置 HG/T 21543 平台托架角度、槽钢方向与绝热细部（node_id=0 时自动作用于当前选中构件）
+    SetPlatformDetailSpec {
+        /// 目标平台节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 平台细部规格
+        spec: PlatformDetailSpec,
+    },
+    /// 更新企业基础数据与图纸/BOM 表头模板
+    UpdateEnterpriseProfile {
+        /// 企业配置
+        profile: EnterpriseProfile,
+    },
+    /// 从企业自定义元件复用库 (.pvedb) 一键插入主构件或附属件（自动恢复复层、设计条件与平台细部）
+    InsertReusableComponent {
+        /// 复用库元件条目
+        item: pv_model::ReusableComponentItem,
+        /// 附属件挂载目标主构件 ID（为空时自动挂载至选中主构件或首个筒体）
+        parent_main_id: Option<NodeId>,
+    },
     /// 将材料库选定牌号与密度应用至单个主构件或附属件
     ApplyMaterialToNode {
         /// 目标节点 ID
@@ -907,9 +936,57 @@ impl DocumentTab {
     ///
     /// 介质组按第二组常规介质、不做全负压外压校核——与导出技术特性表的既有口径一致，
     /// 确保 CAD 侧数值和 SW6 比对时不会因口径漂移产生假阳性。
+    /// 根据介质名称与附加参数自动推断 TSG 21-2016 介质分组（第一组极度/高度危害或易爆 vs 第二组常规）
+    #[must_use]
+    pub fn infer_hazard_group(&self) -> MediumHazardGroup {
+        let m = self.doc.meta.medium.to_ascii_lowercase();
+        let extra_grp = self
+            .doc
+            .meta
+            .extra_params
+            .get("介质分组")
+            .or_else(|| self.doc.meta.extra_params.get("TSG21介质分组"))
+            .map(String::as_str)
+            .unwrap_or("");
+        if extra_grp.contains("第一组")
+            || extra_grp.contains('1')
+            || [
+                "氯", "氨", "硫化氢", "h2s", "氢气", "h2", "苯", "一氧化碳", "甲醇", "丙烷",
+                "液化石油气", "lpg", "盐酸", "hcl", "氰", "光气", "环氧乙烷", "乙烯", "天然气",
+                "可燃", "易爆", "极度", "高度",
+            ]
+            .iter()
+            .any(|kw| m.contains(kw))
+        {
+            MediumHazardGroup::Group1ToxicOrExplosive
+        } else {
+            MediumHazardGroup::Group2General
+        }
+    }
+
+    /// 提取主受压壳体（首段圆筒或球壳）在设计温度/常温下的许用应力 `([σ]^t, [σ]^20)`（MPa）
+    #[must_use]
+    pub fn primary_shell_stresses(&self) -> (f64, f64) {
+        let temp_c = self.doc.meta.design_temp_a_c;
+        for ap in &self.doc.assemblies {
+            for mc in &ap.main_chain {
+                let thk = match mc.kind {
+                    MainComponentKind::Cylinder { thickness_mm, .. }
+                    | MainComponentKind::SphereShell { thickness_mm, .. } => Some(thickness_mm),
+                    _ => None,
+                };
+                if let Some(t) = thk {
+                    let q = lookup_gb150_material(&mc.material, t, temp_c);
+                    return (q.sigma_t_mpa, q.sigma_20_mpa);
+                }
+            }
+        }
+        (0.0, 0.0)
+    }
+
     #[must_use]
     pub fn build_strength_report(&self) -> StrengthCalcReport {
-        StrengthReportEngine::evaluate(&self.doc, MediumHazardGroup::Group2General, false)
+        StrengthReportEngine::evaluate(&self.doc, self.infer_hazard_group(), false)
     }
 
     /// 执行当前文档的 TSG 21-2016 法定合规划类
@@ -973,10 +1050,11 @@ impl DocumentTab {
     ) -> Result<DrawingSheet, String> {
         let tsg = self.classify_tsg21(
             self.doc.meta.design_pressure_a_mpa,
-            MediumHazardGroup::Group2General,
+            self.infer_hazard_group(),
             MediumPhase::GasOrLiquefiedGas,
         );
-        let ptest = self.compute_pressure_test(0.0, 0.0);
+        let (st, s20) = self.primary_shell_stresses();
+        let ptest = self.compute_pressure_test(st, s20);
         let tech = ExportTechSummary {
             tsg21_category: tsg.category_name,
             requires_gov_inspection: tsg.requires_gov_inspection,
@@ -1001,6 +1079,12 @@ impl DocumentTab {
         options: &FabricationDxfOptions,
     ) -> Result<DrawingSheet, String> {
         pv_export::dxf::fabrication::build_fabrication_sheet(&self.doc, &self.scene, options)
+            .map_err(|e| e.to_string())
+    }
+
+    /// 生成用于桌面端实时预览的「当前可见构件正交投影轮廓」矢量 `DrawingSheet`
+    pub fn build_visible_projection_preview_sheet(&self) -> Result<DrawingSheet, String> {
+        pv_export::dxf::build_visible_projection_sheet(&self.doc, &self.scene)
             .map_err(|e| e.to_string())
     }
 
@@ -1050,7 +1134,8 @@ impl DocumentTab {
             hazard_group,
             MediumPhase::GasOrLiquefiedGas,
         );
-        let ptest = self.compute_pressure_test(0.0, 0.0);
+        let (st, s20) = self.primary_shell_stresses();
+        let ptest = self.compute_pressure_test(st, s20);
         let tech = ExportTechSummary {
             tsg21_category: tsg.category_name.clone(),
             requires_gov_inspection: tsg.requires_gov_inspection,
@@ -1607,6 +1692,13 @@ impl PvEngine {
                 description: "预先设定设备主材体系，后续新建元件弹窗自动向下继承",
             },
             RegisteredCommand {
+                id: "project.enterprise_profile",
+                title: "企业设置：企业数据与图纸/BOM 表头配置",
+                category: "设置",
+                shortcut: "",
+                description: "配置公司名称、资质号、项目/装置/合同号、四级签审与默认设计规范",
+            },
+            RegisteredCommand {
                 id: "calc.code_handbook",
                 title: "规范速查：GB/T 150.2 许用应力/弹模、SCH壁厚、法兰MAWP与保温油漆",
                 category: "项目/规范",
@@ -1744,6 +1836,7 @@ impl PvEngine {
                     "aes" | "floating" => presets::preset_aes_floating_head_exchanger(),
                     "y101" | "spray_tower" => presets::preset_y101_spray_tower(),
                     "v1101" => presets::preset_v1101_vertical_ptfe_tank(),
+                    "ydt10" | "yasongtong" => presets::preset_pressure_transfer_drum_10m3(),
                     "tank" => presets::preset_t301_atmospheric_storage_tank(),
                     "silo" => presets::preset_s401_industrial_silo(),
                     "wound" => presets::preset_e301_spiral_wound_exchanger(),
@@ -1811,13 +1904,14 @@ impl PvEngine {
                             main_chain: Vec::new(),
                         });
                     }
+                    let mat_density = lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3;
                     let target_idx = assembly_index.min(tab.doc.assemblies.len().saturating_sub(1));
                     if let Some(ap) = tab.doc.assemblies.get_mut(target_idx) {
                         ap.main_chain.push(MainComponent {
                             id,
                             name: name.clone(),
                             material,
-                            density_kg_m3: 7850.0,
+                            density_kg_m3: mat_density,
                             kind,
                             visual,
                             mfg: MfgStatus::default(),
@@ -1838,9 +1932,11 @@ impl PvEngine {
             } => {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
+                    let mat_density = lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3;
                     if let Some(mc) = tab.doc.find_main_mut(node_id) {
                         mc.name = name.clone();
                         mc.material = material;
+                        mc.density_kg_m3 = mat_density;
                         mc.kind = kind;
                         tab.doc.dirty = true;
                     }
@@ -1858,12 +1954,13 @@ impl PvEngine {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
                     let id = tab.doc.alloc_id();
+                    let mat_density = lookup_gb150_material(&material, 12.0, 20.0).density_kg_m3;
                     if let Some(mc) = tab.doc.find_main_mut(parent_main_id) {
                         mc.attachments.push(Attachment {
                             id,
                             name: name.clone(),
                             material,
-                            density_kg_m3: 7850.0,
+                            density_kg_m3: mat_density,
                             kind,
                             visual,
                             mfg: MfgStatus::default(),
@@ -2013,6 +2110,7 @@ impl PvEngine {
                 content,
             } => {
                 if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
                     let next_id = tab.doc.notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
                     tab.doc.notes.push(ReviewNote {
                         id: next_id,
@@ -2027,10 +2125,13 @@ impl PvEngine {
             }
             EngineCommand::ToggleNoteResolved { note_id } => {
                 if let Some(tab) = self.current_mut()
-                    && let Some(n) = tab.doc.notes.iter_mut().find(|n| n.id == note_id)
+                    && tab.doc.notes.iter().any(|n| n.id == note_id)
                 {
-                    n.resolved = !n.resolved;
-                    tab.doc.dirty = true;
+                    tab.push_undo();
+                    if let Some(n) = tab.doc.notes.iter_mut().find(|n| n.id == note_id) {
+                        n.resolved = !n.resolved;
+                        tab.doc.dirty = true;
+                    }
                 }
             }
             EngineCommand::SaveCheckpoint { label } => {
@@ -2190,10 +2291,11 @@ impl PvEngine {
                 if let Some(tab) = self.current() {
                     let tsg = tab.classify_tsg21(
                         tab.doc.meta.design_pressure_a_mpa,
-                        MediumHazardGroup::Group2General,
+                        tab.infer_hazard_group(),
                         MediumPhase::GasOrLiquefiedGas,
                     );
-                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let (st, s20) = tab.primary_shell_stresses();
+                    let ptest = tab.compute_pressure_test(st, s20);
                     let tech = ExportTechSummary {
                         tsg21_category: tsg.category_name,
                         requires_gov_inspection: tsg.requires_gov_inspection,
@@ -2222,10 +2324,11 @@ impl PvEngine {
                 if let Some(tab) = self.current() {
                     let tsg = tab.classify_tsg21(
                         tab.doc.meta.design_pressure_a_mpa,
-                        MediumHazardGroup::Group2General,
+                        tab.infer_hazard_group(),
                         MediumPhase::GasOrLiquefiedGas,
                     );
-                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let (st, s20) = tab.primary_shell_stresses();
+                    let ptest = tab.compute_pressure_test(st, s20);
                     let tech = ExportTechSummary {
                         tsg21_category: tsg.category_name,
                         requires_gov_inspection: tsg.requires_gov_inspection,
@@ -2606,11 +2709,18 @@ impl PvEngine {
                                     } else {
                                         flange_spec.flange_material.as_str()
                                     };
+                                    let csv_esc = |s: &str| -> String {
+                                        if s.contains([',', '"', '\n', '\r']) {
+                                            format!("\"{}\"", s.replace('"', "\"\""))
+                                        } else {
+                                            s.to_string()
+                                        }
+                                    };
                                     let _ = writeln!(
                                         csv,
                                         "{},{},{:.0},{:.2},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},{},{},{},{}",
-                                        att.name,
-                                        mc.name,
+                                        csv_esc(&att.name),
+                                        csv_esc(&mc.name),
                                         dn_mm,
                                         pn_mpa,
                                         wall_thickness_mm,
@@ -2619,11 +2729,11 @@ impl PvEngine {
                                         flange_spec.eccentricity_mm,
                                         axial_offset_mm,
                                         angle_deg,
-                                        flange_spec.standard,
-                                        flange_spec.flange_type,
-                                        flange_spec.facing,
-                                        att.material,
-                                        flg_mat,
+                                        csv_esc(&flange_spec.standard),
+                                        csv_esc(&flange_spec.flange_type),
+                                        csv_esc(&flange_spec.facing),
+                                        csv_esc(&att.material),
+                                        csv_esc(flg_mat),
                                         if *has_repad { "是" } else { "否" },
                                         if flange_spec.has_blind_flange { "是" } else { "否" },
                                         if flange_spec.has_elbow { "是" } else { "否" },
@@ -2653,10 +2763,11 @@ impl PvEngine {
                 if let Some(tab) = self.current() {
                     let tsg = tab.classify_tsg21(
                         tab.doc.meta.design_pressure_a_mpa,
-                        MediumHazardGroup::Group2General,
+                        tab.infer_hazard_group(),
                         MediumPhase::GasOrLiquefiedGas,
                     );
-                    let ptest = tab.compute_pressure_test(0.0, 0.0);
+                    let (st, s20) = tab.primary_shell_stresses();
+                    let ptest = tab.compute_pressure_test(st, s20);
                     let tech = ExportTechSummary {
                         tsg21_category: tsg.category_name,
                         requires_gov_inspection: tsg.requires_gov_inspection,
@@ -2796,6 +2907,7 @@ impl PvEngine {
                             main_chain: Vec::new(),
                         });
                     }
+                    let mat_density = lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3;
                     let target_idx = assembly_index.min(tab.doc.assemblies.len().saturating_sub(1));
                     if let Some(ap) = tab.doc.assemblies.get_mut(target_idx) {
                         let pos = insert_index.min(ap.main_chain.len());
@@ -2805,7 +2917,7 @@ impl PvEngine {
                                 id,
                                 name: name.clone(),
                                 material,
-                                density_kg_m3: 7850.0,
+                                density_kg_m3: mat_density,
                                 kind,
                                 visual,
                                 mfg: MfgStatus::default(),
@@ -3030,11 +3142,14 @@ impl PvEngine {
                         for (i, nz) in nozzles.into_iter().enumerate() {
                             let id = tab.doc.alloc_id();
                             let (r, g, b) = palette[i % palette.len()];
+                            let mat_density =
+                                lookup_gb150_material(&nz.material, nz.wall_thickness_mm, 20.0)
+                                    .density_kg_m3;
                             added_atts.push(Attachment {
                                 id,
                                 name: nz.name,
                                 material: nz.material,
-                                density_kg_m3: 7850.0,
+                                density_kg_m3: mat_density,
                                 kind: AttachmentKind::Nozzle {
                                     dn_mm: nz.dn_mm,
                                     projection_mm: nz.projection_mm,
@@ -3128,6 +3243,188 @@ impl PvEngine {
                     self.status_message = format!("已更新设备主材预设（{summary}），后续新建元件将自动继承");
                 }
             }
+            EngineCommand::SetNodeCladAndDesignCond {
+                node_id,
+                clad,
+                design_cond,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    let target_id = if node_id == 0 {
+                        tab.selected_node
+                    } else {
+                        Some(node_id)
+                    };
+                    if let Some(nid) = target_id {
+                        tab.push_undo();
+                        tab.doc.set_clad(nid, &clad);
+                        tab.doc.set_design_cond(nid, &design_cond);
+                        tab.rebuild_scene();
+                        if clad.is_active() {
+                            self.status_message = format!(
+                                "已同步复(覆)层配置（{}+{} δc={:.1}mm）与构件设计条件",
+                                clad.clad_material, clad.process_kind, clad.clad_thickness_mm
+                            );
+                        }
+                    }
+                }
+            }
+            EngineCommand::SetPlatformDetailSpec { node_id, spec } => {
+                if let Some(tab) = self.current_mut() {
+                    let target_id = if node_id == 0 {
+                        tab.selected_node
+                    } else {
+                        Some(node_id)
+                    };
+                    if let Some(nid) = target_id {
+                        tab.push_undo();
+                        tab.doc.set_platform_spec(nid, &spec);
+                        self.status_message = format!(
+                            "已保存 HG/T 21543 平台细部（{}，{}）",
+                            spec.platform_kind, spec.deck_type
+                        );
+                    }
+                }
+            }
+            EngineCommand::UpdateEnterpriseProfile { profile } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    let co = profile.company_name.clone();
+                    tab.doc.set_enterprise_profile(&profile);
+                    self.status_message = format!("已更新企业数据与图纸/BOM 表头配置（{co}）");
+                }
+            }
+            EngineCommand::InsertReusableComponent { item, parent_main_id } => {
+                if let Some(tab) = self.current_mut() {
+                    match item.payload {
+                        pv_model::ReusableComponentPayload::Main {
+                            name,
+                            material,
+                            density_kg_m3,
+                            kind,
+                            visual,
+                            clad,
+                            design_cond,
+                        } => {
+                            tab.push_undo();
+                            let id = tab.doc.alloc_id();
+                            if tab.doc.assemblies.is_empty() {
+                                let ap_id = tab.doc.alloc_id();
+                                tab.doc.assemblies.push(AssemblyPoint {
+                                    id: ap_id,
+                                    name: "装配点1".to_string(),
+                                    origin_mm: [0.0; 3],
+                                    orientation: Orientation::Vertical,
+                                    main_chain: Vec::new(),
+                                });
+                            }
+                            let density = if density_kg_m3 > 0.0 {
+                                density_kg_m3
+                            } else {
+                                7850.0
+                            };
+                            // 优先插入当前选中节点所在的装配点，未选中则顺接至首个装配点
+                            let target_ap_idx = tab
+                                .selected_node
+                                .and_then(|sel| {
+                                    tab.doc.assemblies.iter().position(|ap| {
+                                        ap.main_chain.iter().any(|m| {
+                                            m.id == sel
+                                                || m.attachments.iter().any(|a| a.id == sel)
+                                        })
+                                    })
+                                })
+                                .unwrap_or(0);
+                            if let Some(ap) = tab.doc.assemblies.get_mut(target_ap_idx) {
+                                ap.main_chain.push(MainComponent {
+                                    id,
+                                    name: name.clone(),
+                                    material,
+                                    density_kg_m3: density,
+                                    kind,
+                                    visual,
+                                    mfg: MfgStatus::default(),
+                                    attachments: Vec::new(),
+                                });
+                            }
+                            if let Some(c) = clad {
+                                tab.doc.set_clad(id, &c);
+                            }
+                            if let Some(dc) = design_cond {
+                                tab.doc.set_design_cond(id, &dc);
+                            }
+                            tab.doc.dirty = true;
+                            tab.selected_node = Some(id);
+                            tab.rebuild_scene();
+                            self.status_message = format!(
+                                "已从企业复用库插入主构件「{name}」（编码 {}）",
+                                item.code
+                            );
+                        }
+                        pv_model::ReusableComponentPayload::Attachment {
+                            name,
+                            material,
+                            density_kg_m3,
+                            kind,
+                            visual,
+                            platform_spec,
+                        } => {
+                            let resolved_parent = parent_main_id
+                                .filter(|pid| tab.doc.find_main(*pid).is_some())
+                                .or_else(|| {
+                                    tab.selected_node
+                                        .filter(|sid| tab.doc.find_main(*sid).is_some())
+                                })
+                                .or_else(|| {
+                                    tab.doc.assemblies.first().and_then(|a| {
+                                        a.main_chain
+                                            .iter()
+                                            .find(|m| {
+                                                matches!(
+                                                    m.kind,
+                                                    MainComponentKind::Cylinder { .. }
+                                                )
+                                            })
+                                            .or_else(|| a.main_chain.first())
+                                            .map(|m| m.id)
+                                    })
+                                });
+                            if let Some(pid) = resolved_parent {
+                                tab.push_undo();
+                                let id = tab.doc.alloc_id();
+                                let density = if density_kg_m3 > 0.0 {
+                                    density_kg_m3
+                                } else {
+                                    7850.0
+                                };
+                                if let Some(mc) = tab.doc.find_main_mut(pid) {
+                                    mc.attachments.push(Attachment {
+                                        id,
+                                        name: name.clone(),
+                                        material,
+                                        density_kg_m3: density,
+                                        kind,
+                                        visual,
+                                        mfg: MfgStatus::default(),
+                                    });
+                                }
+                                if let Some(ps) = platform_spec {
+                                    tab.doc.set_platform_spec(id, &ps);
+                                }
+                                tab.doc.dirty = true;
+                                tab.selected_node = Some(id);
+                                tab.rebuild_scene();
+                                self.status_message = format!(
+                                    "已从企业复用库挂载附属件「{name}」（编码 {}）",
+                                    item.code
+                                );
+                            } else {
+                                self.status_message =
+                                    "当前设备无可用主构件，请先添加筒体后再插入附属件".to_string();
+                            }
+                        }
+                    }
+                }
+            }
             EngineCommand::ApplyMaterialToNode {
                 node_id,
                 material,
@@ -3165,8 +3462,10 @@ impl PvEngine {
                                 mc.kind,
                                 MainComponentKind::Cylinder { .. }
                                     | MainComponentKind::EllipticalHead { .. }
+                                    | MainComponentKind::SphericalDishedHead { .. }
                                     | MainComponentKind::Cone { .. }
                                     | MainComponentKind::SphereShell { .. }
+                                    | MainComponentKind::ExpansionJoint { .. }
                             ) {
                                 mc.material = material.clone();
                                 mc.density_kg_m3 = density_kg_m3;
@@ -3270,6 +3569,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     let di = spec.inner_diameter_mm.clamp(300.0, 12000.0);
     let len = spec.shell_length_mm.clamp(500.0, 40000.0);
     let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
+    let wizard_density = lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
     let orientation = match spec.equipment_type {
         WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => Orientation::Vertical,
         WizardEquipmentType::HorizontalVessel
@@ -3316,7 +3616,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "塔器裙座".to_string(),
             material: spec.material.clone(),
-            density_kg_m3: 7850.0,
+            density_kg_m3: wizard_density,
             kind: MainComponentKind::Skirt {
                 top_diameter_mm: di,
                 bottom_diameter_mm: di + 160.0,
@@ -3328,6 +3628,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 anchor_bolt_count: 16,
                 anchor_bolt_size: "M36".to_string(),
                 anchor_bolt_circle_mm: di + 200.0,
+                chair_spec: Default::default(),
             },
             visual: PartVisual::rgb(112, 134, 158),
             mfg: MfgStatus::default(),
@@ -3343,7 +3644,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             "左椭圆封头".to_string()
         },
         material: spec.material.clone(),
-        density_kg_m3: 7850.0,
+        density_kg_m3: wizard_density,
         kind: MainComponentKind::EllipticalHead {
             inner_diameter_mm: di,
             thickness_mm: thk,
@@ -3363,7 +3664,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "前管箱筒体".to_string(),
             material: spec.material.clone(),
-            density_kg_m3: 7850.0,
+            density_kg_m3: wizard_density,
             kind: MainComponentKind::Cylinder {
                 inner_diameter_mm: di,
                 thickness_mm: thk,
@@ -3377,7 +3678,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板1".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: 7850.0,
+            density_kg_m3: wizard_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -3403,12 +3704,13 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                         id: doc.alloc_id(),
                         name: lbl.to_string(),
                         material: "Q235B".to_string(),
-                        density_kg_m3: 7850.0,
+                        density_kg_m3: wizard_density,
                         kind: AttachmentKind::Saddle {
                             axial_offset_mm: pos,
                             center_height_mm: h_center,
                             wrap_angle_deg: 120.0,
                             width_mm: 240.0,
+                            spec: Default::default(),
                         },
                         visual: PartVisual::rgb(138, 184, 52),
                         mfg: MfgStatus::default(),
@@ -3420,7 +3722,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                     id: doc.alloc_id(),
                     name: "耳座×4".to_string(),
                     material: "Q235B".to_string(),
-                    density_kg_m3: 7850.0,
+                    density_kg_m3: wizard_density,
                     kind: AttachmentKind::SupportLug {
                         axial_offset_mm: len * 0.55,
                         count: 4,
@@ -3473,7 +3775,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         id: doc.alloc_id(),
         name: "主壳体筒体".to_string(),
         material: spec.material.clone(),
-        density_kg_m3: 7850.0,
+        density_kg_m3: wizard_density,
         kind: MainComponentKind::Cylinder {
             inner_diameter_mm: di,
             thickness_mm: thk,
@@ -3493,7 +3795,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板2".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: 7850.0,
+            density_kg_m3: wizard_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -3509,7 +3811,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "后管箱筒体".to_string(),
             material: spec.material.clone(),
-            density_kg_m3: 7850.0,
+            density_kg_m3: wizard_density,
             kind: MainComponentKind::Cylinder {
                 inner_diameter_mm: di,
                 thickness_mm: thk,

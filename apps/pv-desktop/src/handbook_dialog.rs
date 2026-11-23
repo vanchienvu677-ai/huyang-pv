@@ -16,10 +16,10 @@ use pv_engine::{
 };
 use pv_model::MaterialPreset;
 use pv_standards::{
-    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, GASKET_MY_TABLE, GASKET_STANDARDS,
-    HX_TOLERANCE_TABLE, MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE,
-    RAL_PAINT_TABLE, REINFORCING_PAD_STANDARDS, WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE,
-    recommend_nelson_steel,
+    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, DESIGN_QA_TABLE, GASKET_MY_TABLE,
+    GASKET_STANDARDS, HX_TOLERANCE_TABLE, MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE,
+    NELSON_CURVE_TABLE, RAL_PAINT_TABLE, REINFORCING_PAD_STANDARDS, WELD_CONSUMABLE_TABLE,
+    WRENCH_CLEARANCE_TABLE, recommend_nelson_steel,
 };
 use pv_ui_kit::theme;
 
@@ -47,6 +47,8 @@ pub enum HandbookTab {
     NelsonAndHazard,
     /// 常用压力容器焊材推荐与 RAL 油漆色卡 (VCAD hjcl / ral)
     WeldAndRal,
+    /// 过程设备设计百问与审图避坑速查（国标/行标实战问答）
+    DesignQa,
 }
 
 /// 工程规范速查工具箱状态
@@ -73,6 +75,10 @@ pub struct CodeHandbookState {
     pub nelson_h2_mpa: f64,
     /// 介质危害分类检索词
     pub hazard_query: String,
+    /// 设计百问关键词检索
+    pub qa_query: String,
+    /// 设计百问专业分类筛选（空串表示全部）
+    pub qa_category: String,
 }
 
 impl CodeHandbookState {
@@ -136,6 +142,8 @@ impl CodeHandbookState {
             nelson_temp_c: temp.max(200.0),
             nelson_h2_mpa: pn.max(2.0),
             hazard_query: String::new(),
+            qa_query: String::new(),
+            qa_category: String::new(),
         }
     }
 }
@@ -318,6 +326,11 @@ pub fn show_code_handbook_window(
                     HandbookTab::WeldAndRal,
                     "10. 焊材推荐与 RAL 色卡",
                 );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::DesignQa,
+                    "11. 设计百问速查",
+                );
             });
             ui.separator();
 
@@ -332,6 +345,7 @@ pub fn show_code_handbook_window(
                 HandbookTab::WrenchClearance => render_wrench_clearance_tab(ui),
                 HandbookTab::NelsonAndHazard => render_nelson_and_hazard_tab(ui, state),
                 HandbookTab::WeldAndRal => render_weld_and_ral_tab(ui),
+                HandbookTab::DesignQa => render_design_qa_tab(ui, state),
             }
         });
 }
@@ -1097,4 +1111,98 @@ fn render_weld_and_ral_tab(ui: &mut egui::Ui) {
                 }
             });
     });
+}
+
+fn render_design_qa_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
+    ui.label(
+        RichText::new("过程设备设计百问与审图避坑速查（依据 GB/T 150-2024 · TSG 21-2016 · GB/T 151 · HG/T 20583 · HG/T 21543）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for (val, lbl) in [
+            ("", "全部"),
+            ("壳体与封头", "壳体与封头"),
+            ("开孔与人手孔", "开孔与人手孔"),
+            ("支座与梯台", "支座与梯台"),
+            ("法兰与换热器", "法兰与换热器"),
+            ("检验与法规", "检验与法规"),
+        ] {
+            let selected = state.qa_category == val;
+            if ui.selectable_label(selected, lbl).clicked() {
+                state.qa_category = val.to_string();
+            }
+        }
+        ui.separator();
+        ui.add(
+            egui::TextEdit::singleline(&mut state.qa_query)
+                .hint_text("搜索关键词（如 人孔、复合板、错缝、鞍座、PWHT、信号孔）...")
+                .desired_width(260.0),
+        );
+    });
+    ui.add_space(6.0);
+
+    let q = state.qa_query.trim().to_lowercase();
+    let mut matched = 0_usize;
+    ScrollArea::vertical()
+        .id_salt("hb_design_qa_scroll")
+        .max_height(385.0)
+        .show(ui, |ui| {
+            for item in DESIGN_QA_TABLE {
+                if !state.qa_category.is_empty() && item.category != state.qa_category {
+                    continue;
+                }
+                if !q.is_empty()
+                    && !item.code.to_lowercase().contains(&q)
+                    && !item.category.to_lowercase().contains(&q)
+                    && !item.question.to_lowercase().contains(&q)
+                    && !item.standard_basis.to_lowercase().contains(&q)
+                    && !item.answer.to_lowercase().contains(&q)
+                {
+                    continue;
+                }
+                matched += 1;
+                Frame::new()
+                    .fill(theme::SURFACE_TOP)
+                    .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("[{}] {}", item.code, item.category))
+                                    .size(10.8)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.label(
+                                RichText::new(format!("依据：{}", item.standard_basis))
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(16, 132, 58)),
+                            );
+                        });
+                        ui.label(
+                            RichText::new(format!("问：{}", item.question))
+                                .size(11.8)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            RichText::new(format!("答：{}", item.answer))
+                                .size(11.2)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                ui.add_space(4.0);
+            }
+            if matched == 0 {
+                ui.label(
+                    RichText::new("未检索到匹配的设计问答条目，可清空关键词或切换分类查看。")
+                        .size(11.2)
+                        .color(theme::TEXT_MUTED),
+                );
+            }
+        });
 }

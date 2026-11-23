@@ -88,6 +88,12 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             });
                             ui.close();
                         }
+                        if ui.button("打开示例：压送桶 VN=10m³ (DN2000×2455 S30408)").clicked() {
+                            app.engine.dispatch(EngineCommand::OpenPreset {
+                                key: "ydt10".to_string(),
+                            });
+                            ui.close();
+                        }
                         ui.separator();
                         if ui.button("导入 / 保存本地项目 (.pvdoc / .ghpv)...").clicked() {
                             app.open_project_file_io_dialog();
@@ -156,8 +162,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         ui.separator();
                         if ui.button("立式 / 卧式姿态转换").clicked() {
+                            let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
                             app.engine
-                                .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
+                                .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
                             ui.close();
                         }
                         if ui.button("隔离仅显示选中构件").clicked() {
@@ -285,6 +292,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         if ui.button("设备主材预设 (VCAD mainmt)...").clicked() {
                             app.open_material_preset_dialog();
+                            ui.close();
+                        }
+                        if ui.button("企业数据与图纸表头设置...").clicked() {
+                            app.open_enterprise_settings_dialog();
                             ui.close();
                         }
                         if ui.button("工程规范速查工具箱 (GB150/SCH/MAWP)...").clicked() {
@@ -517,8 +528,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn(ui, CadIcon::OrientationFlip, "立式 / 卧式姿态转换", false)
                     .clicked()
                 {
+                    let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
                     app.engine
-                        .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
+                        .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
                 }
                 if toolbar_icon_btn(ui, CadIcon::Delete, "删除当前选中构件", false).clicked() {
                     let del_id = app.engine.current().and_then(|t| t.selected_node);
@@ -703,6 +715,9 @@ fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Settings, "主材预设", false, None).clicked() {
             app.open_material_preset_dialog();
         }
+        if ribbon_large_btn(ui, CadIcon::Settings, "企业设置", false, None).clicked() {
+            app.open_enterprise_settings_dialog();
+        }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "规范速查", false, None).clicked() {
             app.open_code_handbook_dialog();
         }
@@ -770,8 +785,9 @@ fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
             app.engine.status_message = "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
         if ribbon_large_btn(ui, CadIcon::OrientationFlip, "立/卧转换", false, None).clicked() {
+            let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
             app.engine
-                .dispatch(EngineCommand::ToggleOrientation { assembly_index: 0 });
+                .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
         }
     });
 }
@@ -812,15 +828,24 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::StiffeningRing, "外加强圈", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_stiffening_ring());
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            if ui.small_button("A/C 支腿...").clicked() {
+        ribbon_stacked_col(ui, 96.0, |ui| {
+            let btn_sz = egui::vec2(96.0, 17.0);
+            if ui
+                .add(egui::Button::new(RichText::new("A/C 支腿...").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
                 app.open_new_dialog(ActiveDialog::new_support_leg());
             }
-            if ui.small_button("支承式支座...").clicked() {
+            if ui
+                .add(egui::Button::new(RichText::new("支承式支座...").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
                 app.open_new_dialog(ActiveDialog::new_bracket_support());
             }
-            if ui.small_button("保温支承圈...").clicked() {
+            if ui
+                .add(egui::Button::new(RichText::new("保温支承圈...").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
                 app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
             }
         });
@@ -832,9 +857,11 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::TowerInternal, "塔盘/填料", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_tower_internal(di));
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.menu_button("手孔与仪表 ▾", |ui| {
+        ribbon_stacked_col(ui, 98.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+            ui.add_space(3.0);
+            ui.menu_button(RichText::new("手孔与仪表 >").size(11.0), |ui| {
                 if ui.button("快开手孔 (HG/T 21528)...").clicked() {
                     app.open_new_dialog(ActiveDialog::new_handhole(di));
                     ui.close();
@@ -848,7 +875,7 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
                     ui.close();
                 }
             });
-            ui.menu_button("内件与夹套 ▾", |ui| {
+            ui.menu_button(RichText::new("内件与夹套 >").size(11.0), |ui| {
                 if ui.button("入口防冲板 / 破涡器...").clicked() {
                     app.open_new_dialog(ActiveDialog::new_internal_baffle());
                     ui.close();
@@ -868,9 +895,11 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::LiftingLug, "吊耳/轴耳", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_lifting_lug());
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.menu_button("安全泄放/排净 ▾", |ui| {
+        ribbon_stacked_col(ui, 108.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+            ui.add_space(3.0);
+            ui.menu_button(RichText::new("安全泄放/排净 >").size(11.0), |ui| {
                 if ui.button("安全阀 / 爆破片...").clicked() {
                     app.open_new_dialog(ActiveDialog::new_safety_relief(di));
                     ui.close();
@@ -884,11 +913,32 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
                     ui.close();
                 }
             });
-            if ui.small_button("牺牲阳极块...").clicked() {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("牺牲阳极块...").size(11.0))
+                        .min_size(egui::vec2(108.0, 22.0)),
+                )
+                .clicked()
+            {
                 app.open_new_dialog(ActiveDialog::new_cathodic_anode());
             }
         });
     });
+}
+
+/// Ribbon 组内紧凑纵向小按钮列：锁定最小宽度与单行不折行，防止在 `ribbon_group` 的 0 宽初始行中被挤成竖排单字
+fn ribbon_stacked_col(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 56.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_min_width(width);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
+            add_contents(ui);
+        },
+    );
 }
 
 fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
@@ -991,7 +1041,7 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "料仓仓壁", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "料仓仓壁".to_string(),
                 material: "Q345R".to_string(),
                 kind: pv_model::MainComponentKind::Cylinder {
@@ -1004,7 +1054,7 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cone, "锥斗卸料", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "卸料锥斗".to_string(),
                 material: "Q345R".to_string(),
                 kind: pv_model::MainComponentKind::Cone {
@@ -1018,7 +1068,7 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Skirt, "支承裙座", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "料仓裙座".to_string(),
                 material: "Q235B".to_string(),
                 kind: pv_model::MainComponentKind::Skirt {
@@ -1032,6 +1082,7 @@ fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
                     anchor_bolt_count: 20,
                     anchor_bolt_size: "M36".to_string(),
                     anchor_bolt_circle_mm: di + 280.0,
+                    chair_spec: Default::default(),
                 },
                 visual: pv_model::PartVisual::rgb(122, 140, 162),
             });
@@ -1056,7 +1107,7 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::TankBottom, "罐底板", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "罐底板".to_string(),
                 material: "Q235B".to_string(),
                 kind: pv_model::MainComponentKind::TankBottom {
@@ -1070,7 +1121,7 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "罐壁圈板", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "罐壁圈板".to_string(),
                 material: "Q235B".to_string(),
                 kind: pv_model::MainComponentKind::Cylinder {
@@ -1083,7 +1134,7 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::TankRoof, "自支撑拱顶", false, None).clicked() {
             app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
                 name: "自支撑拱顶".to_string(),
                 material: "Q235B".to_string(),
                 kind: pv_model::MainComponentKind::TankRoof {

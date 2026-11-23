@@ -11,7 +11,8 @@ use crate::error::StorageError;
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, JacketKind, LegType, LiftingLugKind, LiningSpec,
     MainComponent, MainComponentKind, MfgStatus, NodeId, NozzleFlangeSpec, Orientation, PartVisual,
-    ProjectMeta, PvDocument, TankRoofKind, TubeBundleKind, TubeLayoutPattern, WorkMode,
+    ProjectMeta, PvDocument, SphericalHeadKind, TankRoofKind, TubeBundleKind, TubeLayoutPattern,
+    WorkMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -452,12 +453,22 @@ fn convert_ghpv_to_pvdoc(
             meta.weld_joint_efficiency = v;
         }
         for (k, v) in contrast {
+            if k == "PV_LINING_JSON" {
+                continue;
+            }
             let trimmed = v.trim();
             if !trimmed.is_empty() {
                 meta.extra_params.insert(k.clone(), trimmed.to_string());
             }
         }
     }
+
+    let lining = root_node
+        .contrast
+        .as_ref()
+        .and_then(|c| c.get("PV_LINING_JSON"))
+        .and_then(|s| serde_json::from_str::<LiningSpec>(s).ok())
+        .unwrap_or_default();
 
     let mut assemblies = Vec::new();
 
@@ -533,7 +544,7 @@ fn convert_ghpv_to_pvdoc(
         dirty: false,
         work_mode: WorkMode::Design,
         meta,
-        lining: LiningSpec::default(),
+        lining,
         assemblies,
         notes: Vec::new(),
         checkpoints: Vec::new(),
@@ -595,7 +606,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
 
     // 核心参数映射根据 partType 区分
     let kind = match part_type {
-        // 1070 / 1060: 筒体 / 液包筒体 (Cylinder)
+        // 1070 / 1060: 筒体 / 液包筒体 (Cylinder) 或膨胀节 (ExpansionJoint)
         1070 | 1060 => {
             let inner_diameter_mm = extract_f64_any(
                 &props,
@@ -621,10 +632,34 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             )
             .unwrap_or(1000.0);
 
-            MainComponentKind::Cylinder {
-                inner_diameter_mm,
-                thickness_mm,
-                length_mm,
+            let pv_kind = extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]);
+            if pv_kind.as_deref() == Some("ExpansionJoint") {
+                let wave_count = extract_f64_any(&props, contrast, &["wave_count"], &["波数"])
+                    .map_or(3u32, |v| (v.round() as u32).clamp(1, 20));
+                let wave_height_mm = extract_f64_any(&props, contrast, &["wave_height_mm"], &["波高"])
+                    .unwrap_or(40.0);
+                let wave_pitch_mm = extract_f64_any(&props, contrast, &["wave_pitch_mm"], &["波距"])
+                    .unwrap_or(60.0);
+                let ply_count = extract_f64_any(&props, contrast, &["ply_count"], &["层数"])
+                    .map_or(1u32, |v| (v.round() as u32).clamp(1, 8));
+                let standard = extract_str_any(&props, contrast, &["stand", "standard"], &["执行标准"])
+                    .unwrap_or_else(|| "GB/T 16749-2018".to_string());
+                MainComponentKind::ExpansionJoint {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    length_mm,
+                    wave_count,
+                    wave_height_mm,
+                    wave_pitch_mm,
+                    ply_count,
+                    standard,
+                }
+            } else {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    length_mm,
+                }
             }
         }
         // 1170: 储罐罐底 (TankBottom)
@@ -792,6 +827,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 anchor_bolt_count,
                 anchor_bolt_size,
                 anchor_bolt_circle_mm,
+                chair_spec: Default::default(),
             }
         }
         // 1130: 平盖 (FlatCover)
@@ -964,7 +1000,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 hole_count: 680,
             }
         }
-        // 1020 / 1030: 封头 (EllipticalHead)
+        // 1020 / 1030: 封头 (EllipticalHead / SphericalDishedHead) 或球壳 (SphereShell)
         1020 | 1030 => {
             let inner_diameter_mm = extract_f64_any(
                 &props,
@@ -977,67 +1013,101 @@ fn convert_component_node<F: FnMut() -> NodeId>(
             let thickness_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["head_nominal_thk", "head_min_thk", "headthkBFforming", "g_shellthickness", "thk"],
-                &["椭圆名义厚度", "名义厚度", "最小成型厚度", "投料厚度", "封头厚度", "厚度", "筒体厚度(mm)"],
+                &["head_nominal_thk", "thk", "g_shellthickness", "head_min_thk", "headthkBFforming"],
+                &["椭圆名义厚度", "名义厚度", "封头厚度", "厚度", "筒体厚度(mm)", "最小成型厚度", "投料厚度"],
             )
             .unwrap_or(16.0);
 
-            let blank_thickness_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["headthkBFforming"],
-                &["投料厚度"],
-            )
-            .unwrap_or(thickness_mm + 2.0);
-
-            let min_formed_thickness_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["head_min_thk"],
-                &["最小成型厚度"],
-            )
-            .unwrap_or(thickness_mm * 0.85);
-
-            let straight_flange_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["ellipskirtlen", "straight_h", "skirt_len"],
-                &["直边高度", "直边长", "直边高"],
-            )
-            .unwrap_or(if inner_diameter_mm <= 2000.0 { 25.0 } else { 40.0 });
-
-            let standard = extract_str_any(
-                &props,
-                contrast,
-                &["ellipstandard", "stand", "standard"],
-                &["封头标准", "执行标准"],
-            )
-            .unwrap_or_else(|| "GB/T 25198-2023".to_string());
-
-            // 核心：封头朝向（flipped）判别
-            // - CentreOfMass < -0.001：质心在焊缝线负方向，必为下封头/左封头（flipped = true）
-            // - CentreOfMass > 0.001：质心在焊缝线正方向，必为上封头/右封头（flipped = false）
-            // - 若无质心参数，根据装配链位置：前半段（idx == 0 或在筒体前）为下/左封头（flipped = true），后半段为上/右封头（flipped = false）
-            let cg = extract_f64_any(
-                &props,
-                contrast,
-                &["CentreOfMass", "ha_CentreOfMass", "ka_GravityCenter"],
-                &["质心(距焊缝线)", "质心(距起始点)", "质心"],
-            );
-            let flipped = if let Some(c) = cg {
-                c < -0.001
+            let pv_kind = extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]);
+            if pv_kind.as_deref() == Some("SphereShell") {
+                let petal_bands = extract_f64_any(&props, contrast, &["petal_bands"], &["瓜瓣带数"])
+                    .map_or(3u32, |v| (v.round() as u32).clamp(2, 12));
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    petal_bands,
+                }
             } else {
-                idx == 0 || idx < total / 2
-            };
+                let straight_flange_mm = extract_f64_any(
+                    &props,
+                    contrast,
+                    &["ellipskirtlen", "straight_h", "skirt_len"],
+                    &["直边高度", "直边长", "直边高"],
+                )
+                .unwrap_or(if inner_diameter_mm <= 2000.0 { 25.0 } else { 40.0 });
 
-            MainComponentKind::EllipticalHead {
-                inner_diameter_mm,
-                thickness_mm,
-                blank_thickness_mm,
-                min_formed_thickness_mm,
-                straight_flange_mm,
-                flipped,
-                standard,
+                let standard = extract_str_any(
+                    &props,
+                    contrast,
+                    &["ellipstandard", "stand", "standard"],
+                    &["封头标准", "执行标准"],
+                )
+                .unwrap_or_else(|| "GB/T 25198-2023".to_string());
+
+                // 核心：封头朝向（flipped）判别：优先显式 head_flipped，次选质心，最后按装配链位置
+                let explicit_flipped = extract_str_any(&props, contrast, &["head_flipped"], &["封头反向"])
+                    .map(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                let cg = extract_f64_any(
+                    &props,
+                    contrast,
+                    &["CentreOfMass", "ha_CentreOfMass", "ka_GravityCenter"],
+                    &["质心(距焊缝线)", "质心(距起始点)", "质心"],
+                );
+                let flipped = if let Some(f) = explicit_flipped {
+                    f
+                } else if let Some(c) = cg {
+                    c < -0.001
+                } else {
+                    idx == 0 || idx < total / 2
+                };
+
+                if pv_kind.as_deref() == Some("SphericalDishedHead") {
+                    let head_kind = match extract_str_any(&props, contrast, &["head_kind"], &["封头型式"]).as_deref() {
+                        Some("Hemispherical") => SphericalHeadKind::Hemispherical,
+                        Some("SphericalCap") => SphericalHeadKind::SphericalCap,
+                        _ => SphericalHeadKind::Torispherical,
+                    };
+                    let crown_radius_mm = extract_f64_any(&props, contrast, &["crown_radius_mm"], &["球面半径"])
+                        .unwrap_or(inner_diameter_mm * 0.9);
+                    let knuckle_radius_mm = extract_f64_any(&props, contrast, &["knuckle_radius_mm"], &["过渡半径"])
+                        .unwrap_or(inner_diameter_mm * 0.1);
+                    MainComponentKind::SphericalDishedHead {
+                        head_kind,
+                        inner_diameter_mm,
+                        thickness_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        straight_flange_mm,
+                        flipped,
+                        standard,
+                    }
+                } else {
+                    let blank_thickness_mm = extract_f64_any(
+                        &props,
+                        contrast,
+                        &["headthkBFforming"],
+                        &["投料厚度"],
+                    )
+                    .unwrap_or(thickness_mm + 2.0);
+
+                    let min_formed_thickness_mm = extract_f64_any(
+                        &props,
+                        contrast,
+                        &["head_min_thk"],
+                        &["最小成型厚度"],
+                    )
+                    .unwrap_or(thickness_mm * 0.85);
+
+                    MainComponentKind::EllipticalHead {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        blank_thickness_mm,
+                        min_formed_thickness_mm,
+                        straight_flange_mm,
+                        flipped,
+                        standard,
+                    }
+                }
             }
         }
         _ => MainComponentKind::Cylinder {
@@ -1234,8 +1304,8 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let direct_axial = extract_f64_any(
                 &props,
                 contrast,
-                &["att_gbfl_startl", "att_gbfl_Lu", "startl", "axial_loc", "axial_offset"],
-                &["安装位置", "轴向定位", "起始距", "筒节基准距"],
+                &["att_gbfl_startl", "att_gbfl_Lu", "L2", "startl", "axial_loc", "axial_offset"],
+                &["安装位置", "轴向定位", "轴向定位L2", "起始距", "筒节基准距"],
             );
 
             let loc_axial = node.ax3_loc.map(|pt| {
@@ -1268,7 +1338,8 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let has_repad = node.children.as_deref().unwrap_or_default().iter().any(|c| {
                 c.name.as_deref().is_some_and(|n| n.contains("补强圈") || n.contains("repad"))
             }) || props.contains_key("repad")
-                || contrast.and_then(|c| c.get("att_gbfl_reintp")).is_some_and(|v| v == "1")
+                || extract_str_any(&props, contrast, &["att_gbfl_reintp"], &["带补强圈"])
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 || contrast.and_then(|c| c.get("att_gbfl_padod")).is_some_and(|v| !v.trim().is_empty());
 
             // 管法兰标准 / 型式 / 密封面 / Class 等级：缺失时回落模型默认值，
@@ -1382,15 +1453,32 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             )
             .unwrap_or(120.0);
 
-            let center_height_mm = parent_radius
-                .map(|r| r + 200.0)
-                .unwrap_or(1100.0);
+            let center_height_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["center_h", "center_height_mm"],
+                &["鞍座中心高", "中心高"],
+            )
+            .or_else(|| parent_radius.map(|r| r + 200.0))
+            .unwrap_or(1100.0);
+
+            let mut spec = pv_model::SaddleDetailSpec::default();
+            if let Some(st) = extract_str_any(&props, contrast, &["saddle_type"], &["鞍座型式"]) {
+                let parts: Vec<&str> = st.split('-').collect();
+                if let Some(first) = parts.first() && !first.trim().is_empty() {
+                    spec.saddle_type = first.trim().to_string();
+                }
+                if let Some(second) = parts.get(1) {
+                    spec.is_sliding = second.trim().eq_ignore_ascii_case("S");
+                }
+            }
 
             AttachmentKind::Saddle {
                 axial_offset_mm,
                 center_height_mm,
                 wrap_angle_deg,
                 width_mm,
+                spec,
             }
         }
         // 3140: 换热管束/管排 (TubeBundle)
@@ -1410,15 +1498,24 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let length_mm = tube_props
                 .and_then(|p| extract_f64_any(p, tube_contrast, &["h_TubeLength", "length", "tube_len"], &["直管长度", "管长"]))
                 .unwrap_or(4877.0);
+            let pitch_mm = tube_props
+                .and_then(|p| extract_f64_any(p, tube_contrast, &["pitch", "tube_pitch"], &["管心距"]))
+                .unwrap_or(25.0);
+            let baffle_count = tube_props
+                .and_then(|p| extract_f64_any(p, tube_contrast, &["baffle_count"], &["折流板数"]))
+                .map_or(10u32, |v| (v.round() as u32).clamp(0, 200));
+            let outer_limit_dia_mm = tube_props
+                .and_then(|p| extract_f64_any(p, tube_contrast, &["outer_limit_dia_mm"], &["布管限定圆"]))
+                .unwrap_or(1000.0);
 
             AttachmentKind::TubeBundle {
                 bundle_kind: TubeBundleKind::FixedTubesheet,
                 layout_pattern: TubeLayoutPattern::Triangular30,
                 tube_od_mm,
-                pitch_mm: 25.0,
+                pitch_mm,
                 length_mm,
-                outer_limit_dia_mm: 1000.0,
-                baffle_count: 10,
+                outer_limit_dia_mm,
+                baffle_count,
                 baffle_cut_ratio: 0.25,
                 tie_rod_count: 12,
                 tie_rod_dia_mm: 12.0,
@@ -1444,6 +1541,12 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             } else {
                 LegType::TypeA
             };
+            let count = extract_f64_any(&props, contrast, &["leg_count", "count"], &["支腿数量"])
+                .map_or(4u32, |v| (v.round() as u32).clamp(2, 24));
+            let section_size_mm = extract_f64_any(&props, contrast, &["section_size"], &["型材规格"])
+                .unwrap_or(114.0);
+            let axial_offset_mm = extract_f64_any(&props, contrast, &["axial_offset"], &["轴向位置"])
+                .unwrap_or(200.0);
             let start_angle_deg = extract_f64_any(
                 &props,
                 contrast,
@@ -1451,14 +1554,16 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["起始角度", "角度"],
             )
             .unwrap_or(45.0);
+            let has_repad = extract_str_any(&props, contrast, &["has_repad"], &["带垫板"])
+                .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
             AttachmentKind::SupportLeg {
                 leg_type,
-                count: 4,
+                count,
                 leg_height_mm,
-                section_size_mm: 114.0,
-                axial_offset_mm: 200.0,
+                section_size_mm,
+                axial_offset_mm,
                 start_angle_deg,
-                has_repad: true,
+                has_repad,
             }
         }
         // 3020: 耳座 (SupportLug)
@@ -1522,6 +1627,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 axial_offset_mm: 500.0,
                 height_mm: h,
                 thickness_mm: t,
+                section: Default::default(),
             }
         }
         // 3160: 支承式支座 (BracketSupport)
@@ -1827,6 +1933,9 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
     contrast.insert("FLUIDnameA".to_string(), doc.meta.medium.clone());
     contrast.insert("JOINTEFFA".to_string(), format!("{}", doc.meta.weld_joint_efficiency));
     contrast.insert("calculateUnits".to_string(), "SI-MPa".to_string());
+    if let Ok(lining_json) = serde_json::to_string(&doc.lining) {
+        contrast.insert("PV_LINING_JSON".to_string(), lining_json);
+    }
 
     let mut ap_nodes = Vec::with_capacity(doc.assemblies.len());
     for (ap_idx, ap) in doc.assemblies.iter().enumerate() {
@@ -1994,26 +2103,44 @@ fn build_ghpv_main_subnode(
         MainComponentKind::EllipticalHead {
             inner_diameter_mm,
             thickness_mm,
+            blank_thickness_mm,
+            min_formed_thickness_mm,
             straight_flange_mm,
+            flipped,
             standard,
-            ..
         } => {
             props.insert("inner_dia".to_string(), ghpv_prop("封头直径", format!("{inner_diameter_mm}")));
             props.insert("thk".to_string(), ghpv_prop("封头厚度", format!("{thickness_mm}")));
+            props.insert("headthkBFforming".to_string(), ghpv_prop("投料厚度", format!("{blank_thickness_mm}")));
+            props.insert("head_min_thk".to_string(), ghpv_prop("最小成型厚度", format!("{min_formed_thickness_mm}")));
             props.insert("straight_h".to_string(), ghpv_prop("直边高度", format!("{straight_flange_mm}")));
+            props.insert("head_flipped".to_string(), ghpv_prop("封头反向", if *flipped { "1" } else { "0" }));
             props.insert("stand".to_string(), ghpv_prop("执行标准", standard.clone()));
             1020
         }
         MainComponentKind::SphericalDishedHead {
+            head_kind,
             inner_diameter_mm,
             thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
             straight_flange_mm,
+            flipped,
             standard,
-            ..
         } => {
+            let hk = match head_kind {
+                SphericalHeadKind::Hemispherical => "Hemispherical",
+                SphericalHeadKind::Torispherical => "Torispherical",
+                SphericalHeadKind::SphericalCap => "SphericalCap",
+            };
+            props.insert("pv_kind".to_string(), ghpv_prop("构件类型", "SphericalDishedHead"));
+            props.insert("head_kind".to_string(), ghpv_prop("封头型式", hk));
             props.insert("inner_dia".to_string(), ghpv_prop("封头直径", format!("{inner_diameter_mm}")));
             props.insert("thk".to_string(), ghpv_prop("封头厚度", format!("{thickness_mm}")));
+            props.insert("crown_radius_mm".to_string(), ghpv_prop("球面半径", format!("{crown_radius_mm}")));
+            props.insert("knuckle_radius_mm".to_string(), ghpv_prop("过渡半径", format!("{knuckle_radius_mm}")));
             props.insert("straight_h".to_string(), ghpv_prop("直边高度", format!("{straight_flange_mm}")));
+            props.insert("head_flipped".to_string(), ghpv_prop("封头反向", if *flipped { "1" } else { "0" }));
             props.insert("stand".to_string(), ghpv_prop("执行标准", standard.clone()));
             1030
         }
@@ -2088,6 +2215,7 @@ fn build_ghpv_main_subnode(
             anchor_bolt_count,
             anchor_bolt_size,
             anchor_bolt_circle_mm,
+            chair_spec: _,
         } => {
             props.insert("g_ID".to_string(), ghpv_prop("裙座内径ID", format!("{bottom_diameter_mm}")));
             props.insert("h_topID".to_string(), ghpv_prop("上部内径TD", format!("{top_diameter_mm}")));
@@ -2124,22 +2252,33 @@ fn build_ghpv_main_subnode(
         MainComponentKind::SphereShell {
             inner_diameter_mm,
             thickness_mm,
-            ..
+            petal_bands,
         } => {
+            props.insert("pv_kind".to_string(), ghpv_prop("构件类型", "SphereShell"));
             props.insert("f_shelldiameter".to_string(), ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")));
             props.insert("g_shellthickness".to_string(), ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")));
-            props.insert("h_shelllength".to_string(), ghpv_prop("筒体长度(mm)", format!("{inner_diameter_mm}")));
+            props.insert("petal_bands".to_string(), ghpv_prop("瓜瓣带数", format!("{petal_bands}")));
             1030
         }
         MainComponentKind::ExpansionJoint {
             inner_diameter_mm,
             thickness_mm,
             length_mm,
-            ..
+            wave_count,
+            wave_height_mm,
+            wave_pitch_mm,
+            ply_count,
+            standard,
         } => {
+            props.insert("pv_kind".to_string(), ghpv_prop("构件类型", "ExpansionJoint"));
             props.insert("f_shelldiameter".to_string(), ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")));
             props.insert("g_shellthickness".to_string(), ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")));
             props.insert("h_shelllength".to_string(), ghpv_prop("筒体长度(mm)", format!("{length_mm}")));
+            props.insert("wave_count".to_string(), ghpv_prop("波数", format!("{wave_count}")));
+            props.insert("wave_height_mm".to_string(), ghpv_prop("波高", format!("{wave_height_mm}")));
+            props.insert("wave_pitch_mm".to_string(), ghpv_prop("波距", format!("{wave_pitch_mm}")));
+            props.insert("ply_count".to_string(), ghpv_prop("层数", format!("{ply_count}")));
+            props.insert("stand".to_string(), ghpv_prop("执行标准", standard.clone()));
             1070
         }
     };
@@ -2189,10 +2328,10 @@ fn build_ghpv_attachment_node(
             wall_thickness_mm,
             axial_offset_mm,
             angle_deg,
+            has_repad,
             pn_mpa,
             is_manhole,
             flange_spec,
-            ..
         } => {
             let net_l1 = parent_radius_mm
                 .map_or(*projection_mm, |r| (*projection_mm - r).max(100.0));
@@ -2208,8 +2347,10 @@ fn build_ghpv_attachment_node(
                 "center_projection_mm".to_string(),
                 ghpv_prop("中心外伸高度", format!("{projection_mm}")),
             );
+            props.insert("att_gbfl_startl".to_string(), ghpv_prop("轴向定位", format!("{axial_offset_mm}")));
             props.insert("L2".to_string(), ghpv_prop("轴向定位L2", format!("{axial_offset_mm}")));
             props.insert("thk".to_string(), ghpv_prop("接管壁厚", format!("{wall_thickness_mm}")));
+            props.insert("att_gbfl_reintp".to_string(), ghpv_prop("带补强圈", if *has_repad { "1" } else { "0" }));
             props.insert("is_manholes".to_string(), ghpv_prop("是否人孔", if *is_manhole { "1" } else { "0" }));
             props.insert(
                 "att_gbfl_std".to_string(),
@@ -2254,17 +2395,20 @@ fn build_ghpv_attachment_node(
             center_height_mm,
             wrap_angle_deg,
             width_mm,
+            spec,
         } => {
             props.insert("j_BaseplateWidth".to_string(), ghpv_prop("底板宽度", format!("{width_mm}")));
             props.insert("p_SaddleLoc".to_string(), ghpv_prop("鞍座定位尺寸", format!("{axial_offset_mm}")));
             props.insert("center_h".to_string(), ghpv_prop("鞍座中心高", format!("{center_height_mm}")));
             props.insert("wrap_angle".to_string(), ghpv_prop("包角", format!("{wrap_angle_deg}")));
+            props.insert("saddle_type".to_string(), ghpv_prop("鞍座型式", format!("{}-{}", spec.saddle_type, if spec.is_sliding { "S" } else { "F" })));
             3050
         }
         AttachmentKind::TubeBundle {
             tube_od_mm,
             pitch_mm,
             length_mm,
+            outer_limit_dia_mm,
             baffle_count,
             ..
         } => {
@@ -2273,6 +2417,7 @@ fn build_ghpv_attachment_node(
             tube_props.insert("h_TubeLength".to_string(), ghpv_prop("直管长度", format!("{length_mm}")));
             tube_props.insert("pitch".to_string(), ghpv_prop("管心距", format!("{pitch_mm}")));
             tube_props.insert("baffle_count".to_string(), ghpv_prop("折流板数", format!("{baffle_count}")));
+            tube_props.insert("outer_limit_dia_mm".to_string(), ghpv_prop("布管限定圆", format!("{outer_limit_dia_mm}")));
             children = Some(vec![GhpvNode {
                 id: Some(format!("node-tube-{}", att.id)),
                 name: Some("换热管".to_string()),
@@ -2287,11 +2432,17 @@ fn build_ghpv_attachment_node(
             leg_height_mm,
             count,
             section_size_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            has_repad,
             ..
         } => {
             props.insert("l_leg_H0".to_string(), ghpv_prop("支腿高度", format!("{leg_height_mm}")));
             props.insert("leg_count".to_string(), ghpv_prop("支腿数量", format!("{count}")));
             props.insert("section_size".to_string(), ghpv_prop("型材规格", format!("{section_size_mm}")));
+            props.insert("axial_offset".to_string(), ghpv_prop("轴向位置", format!("{axial_offset_mm}")));
+            props.insert("ga_StartAngle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
+            props.insert("has_repad".to_string(), ghpv_prop("带垫板", if *has_repad { "1" } else { "0" }));
             3010
         }
         AttachmentKind::SupportLug {
@@ -2325,9 +2476,16 @@ fn build_ghpv_attachment_node(
             height_mm,
             thickness_mm,
             axial_offset_mm,
+            section,
         } => {
-            props.insert("g_size".to_string(), ghpv_prop("规格", format!("-{height_mm:.0}x{thickness_mm:.0}")));
+            let sz = if section.section_model.trim().is_empty() {
+                format!("-{height_mm:.0}x{thickness_mm:.0}")
+            } else {
+                section.section_model.clone()
+            };
+            props.insert("g_size".to_string(), ghpv_prop("规格", sz));
             props.insert("axial_offset".to_string(), ghpv_prop("轴向位置", format!("{axial_offset_mm}")));
+            props.insert("on_inside".to_string(), ghpv_prop("安装位置", if section.on_inside { "筒体内侧" } else { "筒体外侧" }));
             3070
         }
         AttachmentKind::BracketSupport {

@@ -30,10 +30,11 @@ pub use flange::{
 };
 pub use forging::types::ForgingNeckSpec;
 pub use handbook_tables::{
-    GASKET_MY_TABLE, GasketMyRecord, HX_TOLERANCE_TABLE, HxToleranceRecord, MEDIUM_HAZARD_TABLE,
-    MediumHazardRecord, NELSON_CURVE_TABLE, NelsonCurveRecord, RAL_PAINT_TABLE, RalPaintRecord,
-    WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE, WeldConsumableRecord, WrenchClearanceRecord,
-    find_wrench_clearance, recommend_nelson_steel,
+    DESIGN_QA_TABLE, DesignQaRecord, GASKET_MY_TABLE, GasketMyRecord, HX_TOLERANCE_TABLE,
+    HxToleranceRecord, MEDIUM_HAZARD_TABLE, MediumHazardRecord, NELSON_CURVE_TABLE,
+    NelsonCurveRecord, RAL_PAINT_TABLE, RalPaintRecord, WELD_CONSUMABLE_TABLE,
+    WRENCH_CLEARANCE_TABLE, WeldConsumableRecord, WrenchClearanceRecord, find_wrench_clearance,
+    recommend_nelson_steel,
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};

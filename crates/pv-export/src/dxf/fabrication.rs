@@ -486,6 +486,7 @@ pub fn build_fabrication_sheet(
             base_y,
             plate_w,
             stagger,
+            notes_seam_plan.angles_deg.get(idx).copied(),
             text_h,
             &mut a_seq,
             &mut b_seq,
@@ -1162,6 +1163,7 @@ fn draw_shell_unfold_course(
     y0: f64,
     plate_width_mm: f64,
     stagger_mm: f64,
+    preferred_base_angle_deg: Option<f64>,
     text_h: f64,
     a_seq: &mut usize,
     b_seq: &mut usize,
@@ -1176,10 +1178,10 @@ fn draw_shell_unfold_course(
     sheet.add_line("PV_WELD", x0, y0, x0, y0 + h);
     sheet.add_line("PV_WELD", x0 + w, y0, x0 + w, y0 + h);
 
-    // 0° / 90° / 180° / 270° / 360° 展开基准方位线
+    // 底部 0° / 90° / 180° / 270° / 360° 展开基准方位线（PV_CENTER 在预览与 DXF 中为红色点划线）
     for (deg, lbl) in [(0.0, "0°"), (90.0, "90°"), (180.0, "180°"), (270.0, "270°"), (360.0, "360°")] {
         let gx = x0 + w * (deg / 360.0);
-        sheet.add_line("PV_CENTER", gx, y0 - text_h * 1.4, gx, y0 + h + text_h * 0.8);
+        sheet.add_line("PV_CENTER", gx, y0 - text_h * 1.4, gx, y0 + h + text_h * 1.4);
         sheet.add_text(
             "PV_TEXT",
             gx,
@@ -1190,6 +1192,33 @@ fn draw_shell_unfold_course(
             lbl,
         );
     }
+
+    // 顶部方位标尺（与底部 0°→90°→180°→270°→360° 坐标方向严格一致）与 180° 红中线强调标注
+    let ruler_y = y0 + h + text_h * 1.5;
+    sheet.add_line("PV_DIM", x0, ruler_y, x0 + w, ruler_y);
+    for (frac, top_lbl) in [
+        (0.0_f64, "0°"),
+        (0.25, "90°"),
+        (0.50, "180°"),
+        (0.75, "270°"),
+        (1.00, "360°"),
+    ] {
+        let rx = x0 + w * frac;
+        let tick_layer = if (frac - 0.5).abs() < 1e-6 { "PV_CENTER" } else { "PV_DIM" };
+        sheet.add_line(tick_layer, rx, ruler_y - text_h * 0.35, rx, ruler_y + text_h * 0.45);
+        sheet.add_text(
+            tick_layer,
+            rx,
+            ruler_y + text_h * 0.65,
+            text_h * 0.72,
+            0.0,
+            TextAlign::Center,
+            top_lbl,
+        );
+    }
+    // 180° 贯穿筒节中心红点划线额外伸出标记
+    let mid_x = x0 + w * 0.5;
+    sheet.add_line("PV_CENTER", mid_x, y0 - text_h * 1.8, mid_x, ruler_y + text_h * 0.5);
 
     // 按钢板幅宽自动分带（B 类环缝自动避让开孔 + 错开 A 类纵缝自动避让开孔）
     let ring_zs = compute_safe_ring_seam_zs(&course.openings, h, plate_width_mm);
@@ -1211,17 +1240,37 @@ fn draw_shell_unfold_course(
         );
     }
 
-    // 在各板带上布置满足错缝 >= stagger_mm 且自动避让开孔的 A 类纵缝并顺序编号
+    // 在各板带上布置满足 GB/T 150.4 跨筒节及带间错缝 >= stagger_mm 且自动避让开孔的 A 类纵缝并顺序编号
+    let base_offset = preferred_base_angle_deg
+        .map(|deg| (deg.rem_euclid(360.0) / 360.0) * w)
+        .unwrap_or(w * 0.5)
+        .clamp(250.0_f64.min(w * 0.5), (w - 250.0).max(w * 0.5));
     if bands == 1 {
         *a_seq += 1;
+        let (seam_offset, has_conflict) = choose_safe_long_seam_x(
+            &course.openings,
+            0.0,
+            h,
+            w,
+            base_offset,
+            None,
+            stagger_mm,
+        );
+        let sx = x0 + seam_offset;
+        sheet.add_line("PV_WELD", sx, y0, sx, y0 + h);
+        let lbl = if has_conflict {
+            format!("A{a_seq}纵缝(近孔100%RT)")
+        } else {
+            format!("A{a_seq}纵缝")
+        };
         sheet.add_text(
             "PV_WELD",
-            x0 + text_h * 0.4,
+            sx + text_h * 0.4,
             y0 + h * 0.5,
             text_h * 0.64,
             0.0,
             TextAlign::Left,
-            format!("A{a_seq}纵缝"),
+            lbl,
         );
     } else {
         let mut band_edges = Vec::with_capacity(bands + 1);
@@ -1234,9 +1283,10 @@ fn draw_shell_unfold_course(
             let z_lo = band_edges[b];
             let z_hi = band_edges[b + 1];
             let preferred = if b % 2 == 0 {
-                w * 0.5
+                base_offset
             } else {
-                (w * 0.5 + stagger_mm.max(400.0)).min(w - 250.0)
+                let shifted = (base_offset + stagger_mm.max(400.0)).rem_euclid(w);
+                shifted.clamp(250.0_f64.min(w * 0.5), (w - 250.0).max(w * 0.5))
             };
             let (seam_offset, has_conflict) = choose_safe_long_seam_x(
                 &course.openings,

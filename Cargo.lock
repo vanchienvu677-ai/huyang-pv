@@ -2068,11 +2068,9 @@ dependencies = [
 name = "pv-model"
 version = "2.1.0"
 dependencies = [
- "pv-geom",
  "schemars",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2103,7 +2101,6 @@ dependencies = [
 name = "pv-storage"
 version = "2.1.0"
 dependencies = [
- "pv-geom",
  "pv-model",
  "schemars",
  "serde",

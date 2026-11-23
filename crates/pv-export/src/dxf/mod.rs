@@ -188,8 +188,7 @@ pub fn export_dxf_to_file(
         std::fs::create_dir_all(parent)
             .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
     }
-    std::fs::write(path_ref, content.as_bytes())
-        .map_err(|e| ExportError::Io(format!("写入 DXF 文件失败: {e}")))?;
+    atomic_write_bytes(path_ref, content.as_bytes(), "写入 DXF 文件失败")?;
     report.output_path = Some(path_ref.display().to_string());
     Ok(report)
 }
@@ -233,18 +232,16 @@ pub fn export_fabrication_dxf_to_file(
         std::fs::create_dir_all(parent)
             .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
     }
-    std::fs::write(path_ref, content.as_bytes())
-        .map_err(|e| ExportError::Io(format!("写入制造图 DXF 文件失败: {e}")))?;
+    atomic_write_bytes(path_ref, content.as_bytes(), "写入制造图 DXF 文件失败")?;
     report.output_path = Some(path_ref.display().to_string());
     Ok(report)
 }
 
-/// 内存导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9，支持先隔离/隐藏构件后导出）
-pub fn export_visible_projection_dxf_to_string(
+/// 构建「当前可见构件」的正交投影轮廓 2D `DrawingSheet`（供桌面端实时预览弹窗与 DXF 导出共用真源）
+pub fn build_visible_projection_sheet(
     doc: &PvDocument,
     scene: &EvaluatedScene,
-    encoding: DxfTextEncoding,
-) -> Result<(String, ExportReport), ExportError> {
+) -> Result<sheet::DrawingSheet, ExportError> {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut min_z = f64::INFINITY;
@@ -304,6 +301,16 @@ pub fn export_visible_projection_dxf_to_string(
         ),
     );
 
+    Ok(sheet)
+}
+
+/// 内存导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9，支持先隔离/隐藏构件后导出）
+pub fn export_visible_projection_dxf_to_string(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+) -> Result<(String, ExportReport), ExportError> {
+    let sheet = build_visible_projection_sheet(doc, scene)?;
     let entity_count = sheet.entities.len();
     let (content, warnings) = write_r12_dxf(&sheet, encoding);
     let report = ExportReport {
@@ -335,10 +342,25 @@ pub fn export_visible_projection_dxf_to_file(
         std::fs::create_dir_all(parent)
             .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
     }
-    std::fs::write(path_ref, content.as_bytes())
-        .map_err(|e| ExportError::Io(format!("写入可见投影轮廓 DXF 文件失败: {e}")))?;
+    atomic_write_bytes(path_ref, content.as_bytes(), "写入可见投影轮廓 DXF 文件失败")?;
     report.output_path = Some(path_ref.display().to_string());
     Ok(report)
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8], err_prefix: &str) -> Result<(), ExportError> {
+    let tmp_name = format!(
+        "{}.tmp",
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("drawing.dxf")
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    std::fs::write(&tmp_path, bytes)
+        .map_err(|e| ExportError::Io(format!("{err_prefix}: {e}")))?;
+    std::fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        ExportError::Io(format!("{err_prefix}: {e}"))
+    })
 }
 
 #[cfg(test)]

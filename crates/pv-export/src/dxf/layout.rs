@@ -63,13 +63,20 @@ pub fn build_engineering_sheet(
     let noz_top_y = tech_bot_y - 6.0 * scale;
     let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, noz_top_y, tb_w, scale, text_h, lang);
 
-    // 5. 零部件明细表（BOM 表，紧贴标题栏正上方由下向上生长；支持主体/管口明细表分离或自动续表）
-    let bom_avail_h = (noz_bot_y - 6.0 * scale - (tb_y + tb_h)).max(32.0 * scale);
+    // 5. 零部件明细表（BOM 表，避让标题栏上方 SEC-28 存证校验行后由下向上生长；支持主体/管口明细表分离或自动续表）
+    let signer_for_layout = options.sei_gate.as_ref().map_or_else(
+        crate::sei_gate::SeiComplianceGate::unsigned,
+        Clone::clone,
+    );
+    let trace_h_reserve =
+        (signer_for_layout.traceability_lines(lang).len() as f64 + 1.0) * (text_h * 0.62);
+    let bom_base_y = tb_y + tb_h + trace_h_reserve;
+    let bom_avail_h = (noz_bot_y - 6.0 * scale - bom_base_y).max(32.0 * scale);
     let (bom_top_y, used_bom_continuation) = draw_bom_table(
         &mut sheet,
         bom,
         tb_x,
-        tb_y + tb_h,
+        bom_base_y,
         tb_w,
         scale,
         text_h,
@@ -690,17 +697,20 @@ fn draw_design_data_table(
     ));
     rows.push((lang.pick("介质", "Medium"), doc.meta.medium.clone()));
     if doc.meta.design_pressure_a_mpa <= 0.0 {
-        rows.push(("容器类别".to_string(), "常压非监检容器".to_string()));
+        rows.push((
+            lang.pick("容器类别", "Vessel Category"),
+            lang.pick("常压非监检容器", "Atmospheric Vessel"),
+        ));
     } else {
         rows.push((
-            "TSG 21-2016 类别".to_string(),
+            lang.pick("TSG 21-2016 类别", "TSG 21-2016 Category"),
             tech.map(|t| t.tsg21_category.clone())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
         ));
     }
     rows.push((
-        "焊接接头系数 / 腐蚀裕量".to_string(),
+        lang.pick("焊接接头系数 / 腐蚀裕量", "Joint Eff. / Corr. Allow."),
         format!("{:.2} / {:.1}mm", doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm),
     ));
     let mut shell_mats: Vec<String> = Vec::new();
@@ -713,16 +723,16 @@ fn draw_design_data_table(
     }
     if !shell_mats.is_empty() {
         rows.push((
-            "主要受压元件材质".to_string(),
+            lang.pick("主要受压元件材质", "Main Shell Materials"),
             shell_mats.into_iter().take(3).collect::<Vec<_>>().join(" / "),
         ));
     }
     rows.push((
-        "全容积 (m³)".to_string(),
+        lang.pick("全容积 (m³)", "Total Volume (m³)"),
         format!("{:.2}", scene.summary.total_internal_vol_m3),
     ));
     rows.push((
-        "净重/操作/充水 (kg)".to_string(),
+        lang.pick("净重/操作/充水 (kg)", "Empty/Oper./Full Wt (kg)"),
         format!(
             "{:.0} / {:.0} / {:.0}",
             scene.summary.dry_weight_kg,
@@ -747,13 +757,16 @@ fn draw_design_data_table(
                 "A/B:20%RT-II; C/D:100%MT-I".to_string()
             }
         });
-    rows.push(("无损检测 (NDT)".to_string(), ndt_desc));
+    rows.push((lang.pick("无损检测 (NDT)", "NDT Requirement"), ndt_desc));
     if doc.meta.design_pressure_a_mpa <= 0.0 {
-        rows.push(("试验要求".to_string(), "盛水试验（常压容器）".to_string()));
+        rows.push((
+            lang.pick("试验要求", "Test Requirement"),
+            lang.pick("盛水试验（常压容器）", "Water Fill Leak Test (ATM)"),
+        ));
     } else if let Some(t) = tech
         && !t.pressure_test_desc.is_empty()
     {
-        rows.push(("耐压试验".to_string(), t.pressure_test_desc.clone()));
+        rows.push((lang.pick("耐压试验", "Pressure Test"), t.pressure_test_desc.clone()));
     }
     // ---- 对标 VCAD 18 项 / 高惠 .ghpv contrast 表补齐的缺失项 ----
     // 这些字段高惠 .ghpv 的 contrast 表中全部具备（已核实真实文件 223 键），
@@ -903,12 +916,31 @@ fn draw_nozzle_table(
                         } else {
                             ("常压".to_string(), "无焊法兰".to_string(), "-".to_string())
                         };
-                        let mut purpose = if *is_manhole { "人孔".to_string() } else { "工艺接管".to_string() };
+                        let mut purpose = if !flange_spec.service_purpose.trim().is_empty() {
+                            flange_spec.service_purpose.trim().to_string()
+                        } else if *is_manhole {
+                            "人孔".to_string()
+                        } else {
+                            "工艺接管".to_string()
+                        };
                         if flange_spec.has_blind_flange {
                             purpose.push_str("+BL");
                         }
                         if flange_spec.has_elbow {
-                            purpose.push_str("+弯头");
+                            if flange_spec.elbow_radius_kind.eq_ignore_ascii_case("SR") {
+                                purpose.push_str("+90°SR弯头");
+                            } else {
+                                purpose.push_str("+90°LR弯头");
+                            }
+                        }
+                        if flange_spec.reinforce_type.trim() == "整体锻管" {
+                            purpose.push_str("(锻管)");
+                        }
+                        if (flange_spec.tilt_angle_deg - 90.0).abs() > 0.5 {
+                            purpose.push_str(&format!("(α={:.0}°)", flange_spec.tilt_angle_deg));
+                        }
+                        if *is_manhole && !flange_spec.manhole_open_dir.trim().is_empty() {
+                            purpose.push_str(&format!("({})", flange_spec.manhole_open_dir.trim()));
                         }
                         if flange_spec.internal_projection_mm > 1.0 {
                             purpose.push_str(&format!("(内伸{:.0})", flange_spec.internal_projection_mm));
@@ -937,10 +969,10 @@ fn draw_nozzle_table(
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "常压".to_string() },
+                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { lang.pick("常压", "ATM") },
                             conn_std: "HG/T21528".to_string(),
                             face: "RF".to_string(),
-                            purpose: "手孔".to_string(),
+                            purpose: lang.pick("手孔", "Handhole"),
                             proj_mm: *projection_mm,
                             angle_deg: *angle_deg,
                         });
@@ -1088,7 +1120,7 @@ fn draw_nozzle_table(
         let ry = col_hdr_top - row_h * ((i + 2) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
         let short_tag: String = n.tag.chars().take(8).collect();
-        let short_use: String = n.purpose.chars().take(6).collect();
+        let short_use: String = n.purpose.chars().take(10).collect();
         let vals = [
             short_tag,
             format!("{:.0}", n.dn_mm),

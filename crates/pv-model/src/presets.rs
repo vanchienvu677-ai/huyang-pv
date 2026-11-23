@@ -242,6 +242,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
+                                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(138, 184, 52),
                 mfg: MfgStatus {
@@ -526,6 +527,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
+                                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(46, 178, 92),
                 mfg: MfgStatus {
@@ -876,6 +878,7 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
                         axial_offset_mm: 1650.0,
                         height_mm: 95.0,
                         thickness_mm: 14.0,
+                                            section: Default::default(),
                     },
                     visual: PartVisual::rgb(232, 168, 48),
                     mfg: MfgStatus::default(),
@@ -1297,6 +1300,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
                     center_height_mm: 920.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 240.0,
+                                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(138, 184, 52),
                 mfg: MfgStatus::default(),
@@ -1311,6 +1315,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
                     center_height_mm: 920.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 240.0,
+                                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(46, 178, 92),
                 mfg: MfgStatus::default(),
@@ -1638,6 +1643,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
             anchor_bolt_count: 24,
             anchor_bolt_size: "M36".to_string(),
             anchor_bolt_circle_mm: 5360.0,
+                    chair_spec: Default::default(),
         },
         visual: PartVisual::rgb(122, 140, 162),
         mfg: MfgStatus::default(),
@@ -1707,6 +1713,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
                     axial_offset_mm: 4500.0,
                     height_mm: 120.0,
                     thickness_mm: 12.0,
+                                    section: Default::default(),
                 },
                 visual: PartVisual::rgb(232, 168, 52),
                 mfg: MfgStatus::default(),
@@ -1872,6 +1879,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
             anchor_bolt_count: 16,
             anchor_bolt_size: "M36".to_string(),
             anchor_bolt_circle_mm: 1900.0,
+                    chair_spec: Default::default(),
         },
         visual: PartVisual::rgb(112, 134, 158),
         mfg: MfgStatus::default(),
@@ -2275,6 +2283,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
                         center_height_mm: 920.0,
                         wrap_angle_deg: 120.0,
                         width_mm: 240.0,
+                                            spec: Default::default(),
                     },
                     visual: PartVisual::rgb(138, 184, 52),
                     mfg: MfgStatus::default(),
@@ -2289,6 +2298,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
                         center_height_mm: 920.0,
                         wrap_angle_deg: 120.0,
                         width_mm: 240.0,
+                                            spec: Default::default(),
                     },
                     visual: PartVisual::rgb(138, 184, 52),
                     mfg: MfgStatus::default(),
@@ -2461,6 +2471,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 anchor_bolt_count: 24,
                 anchor_bolt_size: "M48".to_string(),
                 anchor_bolt_circle_mm: 2684.0,
+                            chair_spec: Default::default(),
             },
             visual: PartVisual::rgb(112, 134, 158),
             mfg: MfgStatus::default(),
@@ -2976,8 +2987,380 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         axial_offset_mm: 1960.0,
                         height_mm: 120.0,
                         thickness_mm: 12.0,
+                                            section: Default::default(),
                     },
                     visual: PartVisual::rgb(232, 168, 48),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        },
+    ];
+
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+        main_chain: chain,
+    });
+    doc
+}
+
+/// 1:1 依据新疆湖阳工业设备有限公司图纸《20250918 压送桶》建模：`压送桶 VN=10m³`
+///
+/// 规格：立式不锈钢压力容器，DN2000×10，筒体高 H=2455mm，上下标准椭圆封头 EHA2000×10 (h=25)，
+/// 全机主体材料 S30408，设计压力 1.2 MPa / 工作压力 1.0 MPa，设计温度 60℃，净重 2859 kg / 充水重 12859 kg；
+/// 含 4 台 B4 支承式支座 (h=612)、2 只 TPB-2-3.5-10 顶吊耳、A/B/C/D/E 管口、F1/F2 视镜、DN500 人孔 M 与内部中心立管分配罩。
+#[must_use]
+pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
+    use crate::{
+        InternalBaffleKind, MaterialPreset, NozzleFlangeSpec, SightGlassKind,
+    };
+
+    let mut extra = std::collections::BTreeMap::new();
+    extra.insert("公称容积".to_string(), "VN=10m³".to_string());
+    extra.insert("工作压力(MPa)".to_string(), "1.0".to_string());
+    extra.insert("工作温度(℃)".to_string(), "16~25".to_string());
+    extra.insert("最低设计金属温度(℃)".to_string(), "-12.1".to_string());
+    extra.insert("水压试验压力(立置/卧置)".to_string(), "1.53 MPa / 1.50 MPa".to_string());
+    extra.insert("无损检测".to_string(), "A/B类 20% RT-III，C/D/E类 100% PT-I".to_string());
+    extra.insert("表面处理".to_string(), "不锈钢酸洗钝化；碳钢除锈涂底漆面漆各两遍".to_string());
+    extra.insert("图纸净重/充水重(kg)".to_string(), "2859 / 12859".to_string());
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "压送桶_VN10m3.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "YDT-10".to_string(),
+            equipment_name: "压送桶 VN=10m³".to_string(),
+            client: String::new(),
+            company_name: "新疆湖阳工业设备有限公司".to_string(),
+            design_code: "GB/T 150-2024 《压力容器》 / NB/T 47003.1-2022".to_string(),
+            design_life_years: 10,
+            equipment_type: "立式压力容器 (第II类)".to_string(),
+            design_pressure_a_mpa: 1.2,
+            design_pressure_b_mpa: 0.0,
+            design_temp_a_c: 60.0,
+            design_temp_b_c: 20.0,
+            corr_allow_a_mm: 0.0,
+            corr_allow_b_mm: 0.0,
+            fluid_density_kg_m3: 1000.0,
+            medium: "胶 (第二组)".to_string(),
+            weld_joint_efficiency: 0.85,
+            material_preset: MaterialPreset::stainless_s30408(),
+            extra_params: extra,
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: vec![
+            ReviewNote {
+                id: 1,
+                target_node: None,
+                author: "图面核对".to_string(),
+                content: "依据 20250918 压送桶.pdf 1:1 建模：DN2000×10, H=2455, EHA2000×10(h=25), B4支座×4(h=612), E口DN250 135°弯管外伸1450mm。".to_string(),
+                resolved: true,
+            },
+        ],
+        checkpoints: Vec::new(),
+        next_node_id: 200,
+    };
+
+    let ap_id = doc.alloc_id();
+    let pl_flange = NozzleFlangeSpec {
+        standard: "HG/T 20592-2009".to_string(),
+        flange_type: "PL".to_string(),
+        facing: "RF".to_string(),
+        flange_material: "S30408".to_string(),
+        ..Default::default()
+    };
+    let mh_flange = NozzleFlangeSpec {
+        standard: "HG/T 21520-2014".to_string(),
+        flange_type: "SO".to_string(),
+        facing: "RF".to_string(),
+        flange_material: "S30408".to_string(),
+        ..Default::default()
+    };
+
+    // 1. 件2：下封头 EHA2000×10 (h=25) + 件1 支承式支座 B4×4 + E 口 DN250 135° 底出料弯管
+    let head_bot_id = doc.alloc_id();
+    let sup_id = doc.alloc_id();
+    let noz_e_id = doc.alloc_id();
+
+    // 2. 件3：筒体 DN2000×10 H=2455 + B/C/D 管口 + M 人孔 + 内部中心立管与顶部防冲分配罩
+    let shell_id = doc.alloc_id();
+    let noz_b_id = doc.alloc_id();
+    let noz_c_id = doc.alloc_id();
+    let noz_d_id = doc.alloc_id();
+    let noz_m_id = doc.alloc_id();
+    let int_pipe_id = doc.alloc_id();
+    let int_cap_id = doc.alloc_id();
+
+    // 3. 件2：上封头 EHA2000×10 (h=25) + A 口 DN50 + F1/F2 视镜 DN125 + 件4 顶板式吊耳×2
+    let head_top_id = doc.alloc_id();
+    let noz_a_id = doc.alloc_id();
+    let sg_f1_id = doc.alloc_id();
+    let sg_f2_id = doc.alloc_id();
+    let lug_id = doc.alloc_id();
+
+    let chain = vec![
+        MainComponent {
+            id: head_bot_id,
+            name: "下封头(件2)".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: MainComponentKind::EllipticalHead {
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 10.0,
+                blank_thickness_mm: 10.0,
+                min_formed_thickness_mm: 8.5,
+                straight_flange_mm: 25.0,
+                flipped: true,
+                standard: "GB/T 25198-2023".to_string(),
+            },
+            visual: PartVisual::rgb(198, 206, 214),
+            mfg: MfgStatus::default(),
+            attachments: vec![
+                Attachment {
+                    id: sup_id,
+                    name: "支承式支座B4×4(件1)".to_string(),
+                    material: "Q235B/S30408".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::BracketSupport {
+                        count: 4,
+                        support_height_mm: 612.0,
+                        base_width_mm: 260.0,
+                        axial_offset_mm: 289.0,
+                        start_angle_deg: 0.0,
+                        has_repad: true,
+                    },
+                    visual: PartVisual::rgb(132, 146, 164),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: noz_e_id,
+                    name: "E".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::DrainAndVentSet {
+                        dn_mm: 250.0,
+                        projection_mm: 1450.0,
+                        axial_offset_mm: 314.0,
+                        angle_deg: 135.0,
+                        pn_mpa: 1.6,
+                        has_siphon_or_elbow: true,
+                    },
+                    visual: PartVisual::rgb(182, 194, 208),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        },
+        MainComponent {
+            id: shell_id,
+            name: "筒体(件3)".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 10.0,
+                length_mm: 2455.0,
+            },
+            visual: PartVisual::rgb(188, 198, 208),
+            mfg: MfgStatus::default(),
+            attachments: vec![
+                Attachment {
+                    id: noz_b_id,
+                    name: "B".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::Nozzle {
+                        dn_mm: 50.0,
+                        projection_mm: 1160.0,
+                        wall_thickness_mm: 5.0,
+                        axial_offset_mm: 2305.0,
+                        angle_deg: 0.0,
+                        has_repad: false,
+                        pn_mpa: 1.6,
+                        is_manhole: false,
+                        flange_spec: pl_flange.clone(),
+                    },
+                    visual: PartVisual::rgb(174, 190, 206),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: noz_c_id,
+                    name: "C".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::Nozzle {
+                        dn_mm: 200.0,
+                        projection_mm: 1210.0,
+                        wall_thickness_mm: 8.0,
+                        axial_offset_mm: 187.0,
+                        angle_deg: 270.0,
+                        has_repad: false,
+                        pn_mpa: 1.6,
+                        is_manhole: false,
+                        flange_spec: pl_flange.clone(),
+                    },
+                    visual: PartVisual::rgb(174, 190, 206),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: noz_d_id,
+                    name: "D".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::Nozzle {
+                        dn_mm: 150.0,
+                        projection_mm: 1160.0,
+                        wall_thickness_mm: 8.0,
+                        axial_offset_mm: 187.0,
+                        angle_deg: 90.0,
+                        has_repad: false,
+                        pn_mpa: 1.6,
+                        is_manhole: false,
+                        flange_spec: pl_flange.clone(),
+                    },
+                    visual: PartVisual::rgb(174, 190, 206),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: noz_m_id,
+                    name: "M".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::Nozzle {
+                        dn_mm: 500.0,
+                        projection_mm: 1310.0,
+                        wall_thickness_mm: 10.0,
+                        axial_offset_mm: 501.0,
+                        angle_deg: 180.0,
+                        has_repad: false,
+                        pn_mpa: 1.0,
+                        is_manhole: true,
+                        flange_spec: mh_flange,
+                    },
+                    visual: PartVisual::rgb(164, 182, 200),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: int_pipe_id,
+                    name: "中心立管与顶分配罩(Φ325×8 L=1593 + Φ480×8)".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::InternalBaffleOrPipe {
+                        baffle_kind: InternalBaffleKind::CenterStandpipe,
+                        axial_offset_mm: 187.0,
+                        angle_deg: 0.0,
+                        size_mm: 1593.0,
+                        thickness_mm: 8.0,
+                    },
+                    visual: PartVisual::rgb(138, 176, 196),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: int_cap_id,
+                    name: "螺旋导流曲线叶片×3(R655~R975 P=1593)".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::InternalBaffleOrPipe {
+                        baffle_kind: InternalBaffleKind::HelicalGuideVane,
+                        axial_offset_mm: 833.0,
+                        angle_deg: 0.0,
+                        size_mm: 1593.0,
+                        thickness_mm: 8.0,
+                    },
+                    visual: PartVisual::rgb(106, 168, 206),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        },
+        MainComponent {
+            id: head_top_id,
+            name: "上封头(件2)".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: MainComponentKind::EllipticalHead {
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 10.0,
+                blank_thickness_mm: 10.0,
+                min_formed_thickness_mm: 8.5,
+                straight_flange_mm: 25.0,
+                flipped: false,
+                standard: "GB/T 25198-2023".to_string(),
+            },
+            visual: PartVisual::rgb(198, 206, 214),
+            mfg: MfgStatus::default(),
+            attachments: vec![
+                Attachment {
+                    id: noz_a_id,
+                    name: "A".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::Nozzle {
+                        dn_mm: 50.0,
+                        projection_mm: 685.0,
+                        wall_thickness_mm: 5.0,
+                        axial_offset_mm: 25.0,
+                        angle_deg: 0.0,
+                        has_repad: false,
+                        pn_mpa: 1.6,
+                        is_manhole: false,
+                        flange_spec: pl_flange,
+                    },
+                    visual: PartVisual::rgb(174, 190, 206),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: sg_f1_id,
+                    name: "F1".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::SightGlass {
+                        glass_kind: SightGlassKind::Circular,
+                        dn_mm: 125.0,
+                        slot_length_mm: 0.0,
+                        projection_mm: 1050.0,
+                        axial_offset_mm: 260.0,
+                        angle_deg: 270.0,
+                        pn_mpa: 1.6,
+                    },
+                    visual: PartVisual::rgb(118, 178, 218),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: sg_f2_id,
+                    name: "F2".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::SightGlass {
+                        glass_kind: SightGlassKind::Circular,
+                        dn_mm: 125.0,
+                        slot_length_mm: 0.0,
+                        projection_mm: 1050.0,
+                        axial_offset_mm: 260.0,
+                        angle_deg: 90.0,
+                        pn_mpa: 1.6,
+                    },
+                    visual: PartVisual::rgb(118, 178, 218),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: lug_id,
+                    name: "吊耳TPB-2-3.5-10×2(件4)".to_string(),
+                    material: "Q235B/S30408".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::LiftingLug {
+                        lug_kind: LiftingLugKind::TopPlate,
+                        count: 2,
+                        rated_load_ton: 3.5,
+                        axial_offset_mm: 420.0,
+                        start_angle_deg: 90.0,
+                        projection_mm: 160.0,
+                    },
+                    visual: PartVisual::rgb(228, 178, 56),
                     mfg: MfgStatus::default(),
                 },
             ],

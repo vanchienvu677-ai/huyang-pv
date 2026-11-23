@@ -399,7 +399,7 @@ pub const WELD_CONSUMABLE_TABLE: &[WeldConsumableRecord] = &[
         gtaw_wire: "ER50-6 / H08Mn2SiA",
         saw_wire_flux: "H10Mn2 + SJ101",
         preheat_temp_c: "厚≥26mm 预热 100~150℃",
-        pwht_note: "低合金钢壁厚 >32mm 或盛装液氨/湿H2S 须做 PWHT 600~640℃",
+        pwht_note: "低合金钢壁厚 >30mm（预热≥100℃时 >34mm）或盛装液氨/湿H2S 须做 PWHT 600~640℃",
     },
     WeldConsumableRecord {
         base_metal_pair: "16MnDR (-40℃ 低温容器)",
@@ -477,6 +477,198 @@ pub const RAL_PAINT_TABLE: &[RalPaintRecord] = &[
     RalPaintRecord { ral_code: "RAL 9005", zh_name: "墨黑色 (Jet Black)", rgb: [14, 14, 16], typical_vessel_usage: "设备位号喷字、介质流向箭头及高温重油管线" },
 ];
 
+/// 过程设备工程设计常见问答与避坑速查条目（结合一线工程实践与现行国标/行标）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesignQaRecord {
+    /// 序号编码（如 `Q01`）
+    pub code: &'static str,
+    /// 专业分类（壳体与封头 / 开孔与人手孔 / 支座与梯台 / 法兰与换热器 / 检验与法规）
+    pub category: &'static str,
+    /// 工程设计常见问题
+    pub question: &'static str,
+    /// 标准依据（含年号）
+    pub standard_basis: &'static str,
+    /// 核心设计结论与避坑要点
+    pub answer: &'static str,
+}
+
+/// 过程设备设计高频工程问答与审图避坑速查库
+pub const DESIGN_QA_TABLE: &[DesignQaRecord] = &[
+    // 一、壳体与封头
+    DesignQaRecord {
+        code: "Q01",
+        category: "壳体与封头",
+        question: "标准椭圆封头（EHA/EHB）为什么必须同时标注投料厚度与最小成形厚度？",
+        standard_basis: "GB/T 25198-2023 / GB/T 150.4-2024",
+        answer: "封头冲压或旋压成形时过渡区减薄，制造图与技术特性表须明确最小成形厚度 δmin（不得小于名义厚度减去钢板负偏差 C1 与成形减薄量，通常按 δmin ≥ δn - C1 - 成形裕量或计算厚度+腐蚀裕量校核），并写明规格如 EHA2200×48(42.42)。",
+    },
+    DesignQaRecord {
+        code: "Q02",
+        category: "壳体与封头",
+        question: "标准椭圆封头直边高度 h 如何选取？",
+        standard_basis: "GB/T 25198-2023",
+        answer: "DN ≤ 2000 且 δn ≤ 10mm 常取 h = 25mm；DN > 2000 或 δn > 10mm 常取 h = 40mm；厚壁或需要容纳封头侧近环缝开孔/保温支承时可按制造厂模具取 h = 50mm。",
+    },
+    DesignQaRecord {
+        code: "Q03",
+        category: "壳体与封头",
+        question: "不锈钢复合板（如 Q345R+S30408）的复层厚度能否计入承压计算厚度？",
+        standard_basis: "GB/T 150.3-2024 / NB/T 47002.1-2019",
+        answer: "常规设计仅以基层名义厚度减去基层负偏差与腐蚀裕量参与强度计算，复层（通常 2~4mm）仅作耐蚀层不计入强度；BOM 须在备注列单独标出复层重量（如 S.S=xx.xxx kg）以便核价与采购，且基层/复层密度分别取 7.85 与 7.93 g/cm³。",
+    },
+    DesignQaRecord {
+        code: "Q04",
+        category: "壳体与封头",
+        question: "相邻筒节 A 类纵焊缝错开距离有什么强制要求？",
+        standard_basis: "GB/T 150.4-2024",
+        answer: "相邻筒节的 A 类纵焊缝以及封头拼缝与相邻筒节 A 类纵焊缝之间的外圆弧长错开距离应大于筒体厚度的 3 倍（3δ），且不得小于 100mm；排板下料图应显式校核跨筒节最小错缝值并避开接管开孔。",
+    },
+    DesignQaRecord {
+        code: "Q05",
+        category: "壳体与封头",
+        question: "无折边锥壳半顶角 α 超过多少度时需改用折边锥壳或加强段？",
+        standard_basis: "GB/T 150.3-2024",
+        answer: "内压无折边锥壳半顶角 α > 30° 时须按规范校核大端/小端过渡区局部应力并增设加强段或改用带折边锥壳；α > 45° 时不宜采用常规简化公式，应按折边过渡或应力分析设计。",
+    },
+    DesignQaRecord {
+        code: "Q06",
+        category: "壳体与封头",
+        question: "外压/真空容器什么时候优先设置外加强圈而不是一味加厚筒体？",
+        standard_basis: "GB/T 150.3-2024",
+        answer: "长径比 L/Do 较大、薄壁大直径全真空（-0.1 MPa）容器失稳控制壁厚，增设外加强圈可显著缩短计算长度 L，大幅降低主体钢材重量；加强圈需满足最小惯性矩 Is 要求且与筒体焊缝避开主焊缝与管口。",
+    },
+    // 二、开孔与人手孔
+    DesignQaRecord {
+        code: "Q07",
+        category: "开孔与人手孔",
+        question: "人孔开孔方向与铰链/回转盖开启朝向设计时有哪些避坑要点？",
+        standard_basis: "HG/T 21514~21535-2014 / HG/T 20583-2020",
+        answer: "人孔方位应避开相邻平台主立柱、梯子护笼、仪表桥架及工艺主管廊；水平回转盖（如 HG/T 21518）应向操作平台空旷侧开启并校核 180° 旋转扫掠半径，避免与护栏或相邻法兰干涉；立式设备顶人孔需核查吊臂/转臂旋转空间与检修通道净高。",
+    },
+    DesignQaRecord {
+        code: "Q08",
+        category: "开孔与人手孔",
+        question: "什么情况下开孔可以免除另行补强？补强圈上为什么必须开 M10×1 孔？",
+        standard_basis: "GB/T 150.3-2024 / JB/T 4736-2002",
+        answer: "当满足设计压力 ≤ 2.5 MPa、相邻开孔中心距不小于两孔径之和的 2 倍且接管公称直径 ≤ 89mm（具体按壁厚查表）时可免补强；采用补强圈时，必须在非主受力方位钻至少 1 个 M10×1 检漏信号孔，用于 0.4~0.5 MPa 压缩空气检漏并防止焊后封闭空腔鼓包。",
+    },
+    DesignQaRecord {
+        code: "Q09",
+        category: "开孔与人手孔",
+        question: "接管开孔能否落在壳体 A/B 类主焊缝上？若无法避开如何处理？",
+        standard_basis: "GB/T 150.4-2024",
+        answer: "接管开孔应优先避开 A、B 类焊缝及其热影响区（一般要求开孔边缘或补强圈边缘距焊缝 ≥ 50mm）；当结构受限无法避开时，被开孔覆盖及周围规定范围内的焊缝须实施 100% 射线（RT）或超声（UT）检测合格。",
+    },
+    DesignQaRecord {
+        code: "Q10",
+        category: "开孔与人手孔",
+        question: "接管最小外伸高度 H 如何确定？保温设备容易忽略什么？",
+        standard_basis: "HG/T 20583-2020",
+        answer: "接管外伸高度（壳体外壁至法兰密封面）必须同时满足：保温层厚度 + 螺栓拆卸净空间（至少螺栓露出长度加螺母厚）+ 补强圈/焊脚高度，通常裸罐不小于 150mm，保温罐（δ=80~100mm）DN100 以上常取 200~250mm。",
+    },
+    DesignQaRecord {
+        code: "Q11",
+        category: "开孔与人手孔",
+        question: "容器管法兰与设备法兰螺栓孔为什么要求「跨中均布」？",
+        standard_basis: "HG/T 20592-2009 / NB/T 47020-2012",
+        answer: "所有法兰螺栓孔均应跨设备主轴线（0°/90°/180°/270°）对称均布，不得有螺栓孔落在主坐标轴线上，以保证管道专业对接安装一致、扳手操作空间对称且避免底排液/液位计接口被螺栓挡死。",
+    },
+    // 三、支座与梯台
+    DesignQaRecord {
+        code: "Q12",
+        category: "支座与梯台",
+        question: "卧式容器双鞍座的固定端、滑动端和外伸端长度 A 怎么定？",
+        standard_basis: "NB/T 47065.1-2018",
+        answer: "双鞍座必须一端设为固定端（圆孔）、一端设为滑动端（腰圆孔），固定端优先靠近重型工艺管道接口侧以减少管道热位移推力；外伸长度 A 宜取 A ≤ 0.2L（且尽量不超过 0.5Ro）以利用封头刚度加强圆筒截面，鞍座包角优先取 120°（薄壁大直径取 150°）。",
+    },
+    DesignQaRecord {
+        code: "Q13",
+        category: "支座与梯台",
+        question: "立式容器在运输阶段增设的「运输鞍座」在图纸和 BOM 中应如何处理？",
+        standard_basis: "HG/T 20583-2020 / 企业制造惯例",
+        answer: "大型立式塔器卧置发运时配置的运输鞍座属于临时工装，应在图面与 BOM 备注栏明确标注「运输鞍座(临时)」，不计入设备操作净重与基础载荷，发运到场吊装前拆除。",
+    },
+    DesignQaRecord {
+        code: "Q14",
+        category: "支座与梯台",
+        question: "圆形塔器平台（HG/T 21543）托架方位角与槽钢开口方向如何排布？",
+        standard_basis: "HG/T 21543-2009",
+        answer: "先按塔体半径与保温层厚度确定标准内半径 R1 与平台宽度 W，再按相邻托架最大允许间距（约 1500~1600mm）反推推荐夹角（通常 30°~45°）及直梯与相邻托架夹角（约 15°~22°）；槽钢梁开口方向按「顺/逆」错向布置，确保安全门向平台内侧开启。",
+    },
+    DesignQaRecord {
+        code: "Q15",
+        category: "支座与梯台",
+        question: "塔器裙座地脚螺栓孔方位图与裙座排气管/检查孔怎么配合？",
+        standard_basis: "NB/T 47041-2014",
+        answer: "裙座地脚螺栓须跨 0°/90°/180°/270° 主轴均布，基础环厚度与筋板高度按风载/地震倾覆力矩校核；裙座上部应设排气管防可燃气体积聚，下部设检查孔与引出管穿孔套管，且所有开孔须避开地脚螺栓座筋板。",
+    },
+    DesignQaRecord {
+        code: "Q16",
+        category: "支座与梯台",
+        question: "高塔 20 层以上梯子平台批量定制时，梯段组合与平台标高如何衔接？",
+        standard_basis: "HG/T 21543-2009 / GB 4053.1-2009",
+        answer: "单段钢直梯攀登高度超过 6m（或按石化规范 5~6m）须设中间休息平台，护笼自距基准面 2.2~2.5m 起设；立梯上端扶手应高出平台面 1050~1200mm，相邻梯段宜左右交替布置并按标准梯段（T1/T2/T3 系列）组合以减少非标下料。",
+    },
+    // 四、法兰与换热器
+    DesignQaRecord {
+        code: "Q17",
+        category: "法兰与换热器",
+        question: "为什么设计压力 1.6 MPa、温度 300℃ 时不能直接选用 PN16 碳钢法兰？",
+        standard_basis: "HG/T 20592-2009",
+        answer: "管法兰公称压力 PN 指常温（20℃）基准压力，温度升高后材料许用应力下降，PN16 碳钢（3E0 组）在 300℃ 时 MAWP 已降至约 1.11 MPa < 1.6 MPa，必须升档至 PN25 或更换高等级锻件。",
+    },
+    DesignQaRecord {
+        code: "Q18",
+        category: "法兰与换热器",
+        question: "HG/T 20615 美标系列法兰配套垫片和螺柱/螺母应采用什么标准号？",
+        standard_basis: "HG/T 20615 / 20633 / 20634-2009",
+        answer: "Class 系列（美洲体系）管法兰按 HG/T 20615-2009 选用，配套缠绕垫/金属垫按 HG/T 20631~20633-2009，配套专用全螺纹螺柱与螺母按 HG/T 20634-2009；严禁将欧标 PN 系列与美标 Class 系列螺栓/垫片混配。",
+    },
+    DesignQaRecord {
+        code: "Q19",
+        category: "法兰与换热器",
+        question: "固定管板与浮头式换热器折流板外径和管孔间隙怎么控？",
+        standard_basis: "GB/T 151-2014",
+        answer: "折流板外径与壳体内径之间需留装配间隙（按 DN 分档约 2.5~6.5mm），管孔比换热管外径大 0.4~0.8mm（I 级管束更严）；抽芯式浮头/U 形管换热器须保证管束外切圆小于壳体最小内径及滑道净空。",
+    },
+    DesignQaRecord {
+        code: "Q20",
+        category: "法兰与换热器",
+        question: "缠绕垫片（m=3.0, y=69 MPa）与非金属软垫（PTFE/石棉）选型区别是什么？",
+        standard_basis: "GB/T 150.3-2024 / HG/T 20610-2009",
+        answer: "非金属软垫压紧比压 y 低、适用于低压常温或钢衬四氟等低载荷密封面；金属缠绕垫需较高预紧力（y=69 MPa），适用于中高压、温度波动工况，且突面 RF 法兰宜带内外加强环防失稳压溃。",
+    },
+    // 五、检验与法规
+    DesignQaRecord {
+        code: "Q21",
+        category: "检验与法规",
+        question: "TSG 21-2016 压力容器划类（第 I/II/III 类）的核心判定维度是什么？",
+        standard_basis: "TSG 21-2016 附件 A",
+        answer: "先按介质毒性与易燃易爆性划分为第一组（极度/高度危害或易爆）与第二组（其他），再在对应 P-V 分类图中按设计压力 P（MPa）与几何容积 V（m³）落点确定 I/II/III 类，从而决定制造许可级别与法定监检要求。",
+    },
+    DesignQaRecord {
+        code: "Q22",
+        category: "检验与法规",
+        question: "液压试验压力如何计算？立式塔器卧置水压试验时要不要叠加液柱静压力？",
+        standard_basis: "GB/T 150.1-2024 / TSG 21-2016",
+        answer: "内压容器液压试验压力 pT = 1.25·p·([σ]/[σ]^t)，且须校核试验工况下壳体薄膜应力 ≤ 0.9·Rel·φ；立式容器卧置试压时，除按公式计算外还须计入立置操作时的最大液柱静压力差值。",
+    },
+    DesignQaRecord {
+        code: "Q23",
+        category: "检验与法规",
+        question: "碳钢（Q345R）压力容器厚度达到多少需要做焊后热处理（PWHT）？",
+        standard_basis: "GB/T 150.4-2024",
+        answer: "碳素钢（Q245R）焊接厚度 > 32mm（预热 100℃ 以上时 > 38mm）、低合金钢 Q345R 焊接厚度 > 30mm（预热 100℃ 以上时 > 34mm），或盛装极度/高度危害介质及有应力腐蚀倾向工况，须进行焊后消除应力热处理。",
+    },
+    DesignQaRecord {
+        code: "Q24",
+        category: "检验与法规",
+        question: "钢衬四氟（PTFE）/ 钢衬胶容器与常规碳钢容器在检验上有什么特殊门禁？",
+        standard_basis: "HG/T 20678-2000 / HG/T 21501",
+        answer: "衬里前基体焊缝须打磨平齐、内转角倒圆（R ≥ 5~10mm）且水压试验合格；衬里完成后严禁在壳体上再施焊，须逐面执行高电压电火花致密性检测（无击穿针孔）并核查法兰翻边厚度对应的加长螺栓长度。",
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,6 +682,7 @@ mod tests {
         assert!(MEDIUM_HAZARD_TABLE.len() >= 10);
         assert!(WELD_CONSUMABLE_TABLE.len() >= 8);
         assert!(RAL_PAINT_TABLE.len() >= 8);
+        assert!(DESIGN_QA_TABLE.len() >= 20);
 
         let w24 = find_wrench_clearance("m24");
         assert!(w24.is_some());

@@ -17,6 +17,8 @@ impl ActiveDialog {
             thinning_pct: 15.0,
             flipped: false,
             standard: "GB/T 25198-2023".to_string(),
+            clad: CladSpec::default(),
+            design_cond: ComponentDesignCondition::default(),
         }
     }
 
@@ -31,6 +33,8 @@ impl ActiveDialog {
             di_mm,
             thickness_mm: 14.0,
             length_mm: 2000.0,
+            clad: CladSpec::default(),
+            design_cond: ComponentDesignCondition::default(),
         }
     }
 
@@ -49,6 +53,24 @@ impl ActiveDialog {
             di_mm,
             thickness_mm: 14.0,
             length_mm: 1200.0,
+            clad: CladSpec::default(),
+            design_cond: ComponentDesignCondition::default(),
+        }
+    }
+
+    /// 从当前文档回填构件复层与单构件设计条件（编辑态读持久值，新建态继承项目总工况）
+    pub fn hydrate_from_doc(&mut self, doc: &pv_model::PvDocument) {
+        match self {
+            Self::EllipticalHead { edit_id, clad, design_cond, .. }
+            | Self::Cylinder { edit_id, clad, design_cond, .. } => {
+                if let Some(id) = *edit_id {
+                    *clad = doc.get_clad(id);
+                    *design_cond = doc.get_design_cond(id);
+                } else {
+                    *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -420,6 +442,12 @@ impl ActiveDialog {
             eccentricity_mm: 0.0,
             has_blind_flange: false,
             has_elbow: false,
+            service_purpose: String::new(),
+            reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
+            tilt_angle_deg: 90.0,
+            elbow_radius_kind: "LR".to_string(),
+            elbow_orient_deg: 0.0,
+            manhole_open_dir: "垂直左开".to_string(),
         }
     }
 
@@ -452,6 +480,12 @@ impl ActiveDialog {
             eccentricity_mm: 0.0,
             has_blind_flange: false,
             has_elbow: false,
+            service_purpose: String::new(),
+            reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
+            tilt_angle_deg: 90.0,
+            elbow_radius_kind: "LR".to_string(),
+            elbow_orient_deg: 0.0,
+            manhole_open_dir: "垂直左开".to_string(),
         }
     }
 
@@ -472,6 +506,7 @@ impl ActiveDialog {
             anchor_bolt_count: 16,
             anchor_bolt_size: "M36".to_string(),
             anchor_bolt_circle_mm: di_mm + 240.0,
+            chair_spec: SkirtChairSpec::default(),
         }
     }
 
@@ -528,6 +563,7 @@ impl ActiveDialog {
             axial_offset_mm: 800.0,
             height_mm: 95.0,
             thickness_mm: 14.0,
+            section: StiffeningRingSection::default(),
         }
     }
 
@@ -582,6 +618,7 @@ impl ActiveDialog {
             center_height_mm: di_mm * 0.68 + 200.0,
             wrap_angle_deg: 120.0,
             width_mm: 240.0,
+            spec: SaddleDetailSpec::default(),
         }
     }
 
@@ -778,12 +815,19 @@ impl ActiveDialog {
                 eccentricity_mm: flange_spec.eccentricity_mm,
                 has_blind_flange: flange_spec.has_blind_flange,
                 has_elbow: flange_spec.has_elbow,
+                service_purpose: flange_spec.service_purpose.clone(),
+                reinforce_type: flange_spec.reinforce_type.clone(),
+                tilt_angle_deg: flange_spec.tilt_angle_deg,
+                elbow_radius_kind: flange_spec.elbow_radius_kind.clone(),
+                elbow_orient_deg: flange_spec.elbow_orient_deg,
+                manhole_open_dir: flange_spec.manhole_open_dir.clone(),
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,
                 center_height_mm,
                 wrap_angle_deg,
                 width_mm,
+                spec,
             } => Some(Self::Saddle {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -792,6 +836,7 @@ impl ActiveDialog {
                 center_height_mm: *center_height_mm,
                 wrap_angle_deg: *wrap_angle_deg,
                 width_mm: *width_mm,
+                spec: spec.clone(),
             }),
             AttachmentKind::SupportLeg {
                 leg_type,
@@ -1093,6 +1138,7 @@ impl ActiveDialog {
                 axial_offset_mm,
                 height_mm,
                 thickness_mm,
+                section,
             } => Some(Self::StiffeningRing {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -1100,6 +1146,7 @@ impl ActiveDialog {
                 axial_offset_mm: *axial_offset_mm,
                 height_mm: *height_mm,
                 thickness_mm: *thickness_mm,
+                section: section.clone(),
             }),
             AttachmentKind::Platform {
                 elevation_mm,
@@ -1160,26 +1207,38 @@ impl ActiveDialog {
                 di_mm: *inner_diameter_mm,
                 thickness_mm: *thickness_mm,
                 length_mm: *length_mm,
+                clad: CladSpec::default(),
+                design_cond: ComponentDesignCondition::default(),
             },
             MainComponentKind::EllipticalHead {
                 inner_diameter_mm,
                 thickness_mm,
                 blank_thickness_mm,
+                min_formed_thickness_mm,
                 straight_flange_mm,
                 flipped,
                 standard,
-                ..
-            } => Self::EllipticalHead {
-                edit_id: Some(mc.id),
-                name: mc.name.clone(),
-                material: mc.material.clone(),
-                di_mm: *inner_diameter_mm,
-                straight_flange_mm: *straight_flange_mm,
-                thickness_mm: *thickness_mm,
-                blank_thickness_mm: *blank_thickness_mm,
-                thinning_pct: 15.0,
-                flipped: *flipped,
-                standard: standard.clone(),
+            } => {
+                let thinning_pct = if *blank_thickness_mm > 0.0 && *min_formed_thickness_mm > 0.0 {
+                    ((1.0 - *min_formed_thickness_mm / *blank_thickness_mm) * 100.0)
+                        .clamp(5.0, 25.0)
+                } else {
+                    15.0
+                };
+                Self::EllipticalHead {
+                    edit_id: Some(mc.id),
+                    name: mc.name.clone(),
+                    material: mc.material.clone(),
+                    di_mm: *inner_diameter_mm,
+                    straight_flange_mm: *straight_flange_mm,
+                    thickness_mm: *thickness_mm,
+                    blank_thickness_mm: *blank_thickness_mm,
+                    thinning_pct,
+                    flipped: *flipped,
+                    standard: standard.clone(),
+                    clad: CladSpec::default(),
+                    design_cond: ComponentDesignCondition::default(),
+                }
             },
             MainComponentKind::Cone {
                 d1_mm,
@@ -1287,6 +1346,7 @@ impl ActiveDialog {
                 anchor_bolt_count,
                 anchor_bolt_size,
                 anchor_bolt_circle_mm,
+                chair_spec,
             } => Self::Skirt {
                 edit_id: Some(mc.id),
                 name: mc.name.clone(),
@@ -1301,6 +1361,7 @@ impl ActiveDialog {
                 anchor_bolt_count: *anchor_bolt_count,
                 anchor_bolt_size: anchor_bolt_size.clone(),
                 anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
+                chair_spec: chair_spec.clone(),
             },
             MainComponentKind::Gasket {
                 inner_diameter_mm,

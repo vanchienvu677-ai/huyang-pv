@@ -380,38 +380,68 @@ impl WeldExtractor {
                         .as_ref()
                         .is_none_or(|c| c.group != MaterialGroup::NonWeldable);
 
-                    if next_weldable {
-                        let is_c_class = matches!(
-                            mc.kind,
-                            MainComponentKind::EquipmentFlange { .. }
-                                | MainComponentKind::Tubesheet { .. }
-                                | MainComponentKind::FlatCover { .. }
-                        ) || matches!(
-                            next.kind,
-                            MainComponentKind::EquipmentFlange { .. }
-                                | MainComponentKind::Tubesheet { .. }
-                                | MainComponentKind::FlatCover { .. }
-                        );
+                    // 两个法兰或法兰与平盖之间为螺栓紧固界面（非焊接接头）
+                    let is_bolted_interface = matches!(
+                        mc.kind,
+                        MainComponentKind::EquipmentFlange { .. }
+                            | MainComponentKind::FlatCover { .. }
+                    ) && matches!(
+                        next.kind,
+                        MainComponentKind::EquipmentFlange { .. }
+                            | MainComponentKind::FlatCover { .. }
+                    );
+
+                    if next_weldable && !is_bolted_interface {
                         let dia = mc.kind.end_diameter_mm().min(next.kind.end_diameter_mm());
                         let thk = main_wall_thickness_mm(&mc.kind)
                             .min(main_wall_thickness_mm(&next.kind))
                             .max(6.0);
                         let circ = PI * (dia + thk);
                         if circ > 1.0 {
-                            let wclass = if is_c_class {
-                                WeldClass::ClassC
+                            if pv_model::is_skirt_nested_bottom_head(Some(mc), next)
+                                || pv_model::is_skirt_nested_bottom_head(Some(next), mc)
+                            {
+                                seams.push(WeldSeamRecord {
+                                    id: format!("W-{seq:03}"),
+                                    name: format!("{}-{} 裙座搭接E类角焊缝", mc.name, next.name),
+                                    weld_class: WeldClass::ClassE,
+                                    material: mat_cls.normalized_grade.clone(),
+                                    material_group: mat_cls.group.clone(),
+                                    thickness_mm: thk,
+                                    length_mm: circ,
+                                    groove_type: GrooveType::FilletDouble,
+                                    primary_process: WeldProcess::Smaw,
+                                    uses_gtaw_root: false,
+                                    requires_back_purge: false,
+                                });
+                                seq += 1;
                             } else {
-                                WeldClass::ClassB
-                            };
-                            seams.push(make_butt_seam(
-                                &mut seq,
-                                format!("{}-{} 环缝", mc.name, next.name),
-                                wclass,
-                                &mat_cls.normalized_grade,
-                                mat_cls.group.clone(),
-                                thk,
-                                circ,
-                            ));
+                                let is_c_class = matches!(
+                                    mc.kind,
+                                    MainComponentKind::EquipmentFlange { .. }
+                                        | MainComponentKind::Tubesheet { .. }
+                                        | MainComponentKind::FlatCover { .. }
+                                ) || matches!(
+                                    next.kind,
+                                    MainComponentKind::EquipmentFlange { .. }
+                                        | MainComponentKind::Tubesheet { .. }
+                                        | MainComponentKind::FlatCover { .. }
+                                );
+                                let wclass = if is_c_class {
+                                    WeldClass::ClassC
+                                } else {
+                                    WeldClass::ClassB
+                                };
+                                seams.push(make_butt_seam(
+                                    &mut seq,
+                                    format!("{}-{} 环缝", mc.name, next.name),
+                                    wclass,
+                                    &mat_cls.normalized_grade,
+                                    mat_cls.group.clone(),
+                                    thk,
+                                    circ,
+                                ));
+                            }
                         }
                     }
                 }
@@ -1085,6 +1115,7 @@ mod tests {
                             anchor_bolt_size: "M48".to_string(),
                             anchor_bolt_circle_mm: 3540.0,
                             overlap_bottom_head: true,
+                            chair_spec: Default::default(),
                         },
                         visual: PartVisual::default(),
                         mfg: MfgStatus::default(),

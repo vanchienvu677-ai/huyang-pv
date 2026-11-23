@@ -18,9 +18,10 @@ use pv_engine::{
 };
 use pv_geom::formulas;
 use pv_model::{
-    Attachment, AttachmentKind, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
-    MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec, Orientation, PartVisual,
-    SafetyReliefKind, SightGlassKind, SphericalHeadKind, TowerInternalKind,
+    Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
+    LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
+    Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind,
+    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TowerInternalKind,
     spherical_head_dome_height_mm,
 };
 use pv_standards::{
@@ -43,7 +44,7 @@ pub use command_palette::show_command_palette;
 /// 当前激活弹窗类型
 #[derive(Debug, Clone)]
 pub enum ActiveDialog {
-    /// 1:1 复刻高惠官方手册第 9 页：椭圆封头三段式参数对话框
+    /// 1:1 复刻高惠官方手册第 9 页：椭圆封头三段式参数对话框（含复层与设计条件）
     EllipticalHead {
         edit_id: Option<NodeId>,
         name: String,
@@ -55,8 +56,10 @@ pub enum ActiveDialog {
         thinning_pct: f64,
         flipped: bool,
         standard: String,
+        clad: CladSpec,
+        design_cond: ComponentDesignCondition,
     },
-    /// 筒体三段式参数对话框（支持末尾顺接或指定主构件前插入）
+    /// 筒体三段式参数对话框（支持末尾顺接或指定主构件前插入，含复层与设计条件）
     Cylinder {
         edit_id: Option<NodeId>,
         insert_before: Option<(usize, usize)>,
@@ -65,6 +68,8 @@ pub enum ActiveDialog {
         di_mm: f64,
         thickness_mm: f64,
         length_mm: f64,
+        clad: CladSpec,
+        design_cond: ComponentDesignCondition,
     },
     /// 锥壳变径段对话框
     Cone {
@@ -332,8 +337,14 @@ pub enum ActiveDialog {
         eccentricity_mm: f64,
         has_blind_flange: bool,
         has_elbow: bool,
+        service_purpose: String,
+        reinforce_type: String,
+        tilt_angle_deg: f64,
+        elbow_radius_kind: String,
+        elbow_orient_deg: f64,
+        manhole_open_dir: String,
     },
-    /// 卧式鞍座对话框（支持新建挂载与二次编辑）
+    /// 卧式鞍座对话框（支持新建挂载与二次编辑，持久化 NB/T 47065.1 细部）
     Saddle {
         edit_id: Option<NodeId>,
         name: String,
@@ -342,6 +353,7 @@ pub enum ActiveDialog {
         center_height_mm: f64,
         wrap_angle_deg: f64,
         width_mm: f64,
+        spec: SaddleDetailSpec,
     },
     /// 多装配点精确定位与组合复制弹窗（汽包/液包/重叠式换热器）
     AssemblyPointEditor {
@@ -375,7 +387,7 @@ pub enum ActiveDialog {
     TriClip,
     /// 1:1 复刻高惠手册第 25 页：换热器 2D 交互式布管画布弹窗
     TubeLayout(Box<TubeLayoutDialogState>),
-    /// 塔器裙座参数对话框（NB/T 47041，支持圆筒/圆锥与搭接下封头）
+    /// 塔器裙座参数对话框（NB/T 47041，支持圆筒/圆锥、搭接下封头与螺栓座细部）
     Skirt {
         edit_id: Option<NodeId>,
         name: String,
@@ -390,6 +402,7 @@ pub enum ActiveDialog {
         anchor_bolt_count: u32,
         anchor_bolt_size: String,
         anchor_bolt_circle_mm: f64,
+        chair_spec: SkirtChairSpec,
     },
     /// 法兰垫片参数对话框（对齐高惠 4.3e 径向扩大）
     Gasket {
@@ -430,7 +443,7 @@ pub enum ActiveDialog {
         start_angle_deg: f64,
         slotted_hole: bool,
     },
-    /// 外压加强圈参数对话框（GB/T 150.3）
+    /// 外/内压加强圈参数对话框（GB/T 150.3，持久化型钢截面与内外侧配置）
     StiffeningRing {
         edit_id: Option<NodeId>,
         name: String,
@@ -438,6 +451,7 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         height_mm: f64,
         thickness_mm: f64,
+        section: StiffeningRingSection,
     },
     /// 塔器/卧式操作平台参数对话框（HG/T 21543）
     Platform {
@@ -782,6 +796,12 @@ pub(super) fn flange_spec_from_dialog(
     eccentricity_mm: f64,
     has_blind_flange: bool,
     has_elbow: bool,
+    service_purpose: &str,
+    reinforce_type: &str,
+    tilt_angle_deg: f64,
+    elbow_radius_kind: &str,
+    elbow_orient_deg: f64,
+    manhole_open_dir: &str,
 ) -> NozzleFlangeSpec {
     let is_class = !matches!(std, FlangeStandard::Hgt20592_2009);
     NozzleFlangeSpec {
@@ -799,5 +819,36 @@ pub(super) fn flange_spec_from_dialog(
         eccentricity_mm,
         has_blind_flange,
         has_elbow,
+        service_purpose: service_purpose.trim().to_string(),
+        reinforce_type: reinforce_type.trim().to_string(),
+        tilt_angle_deg,
+        elbow_radius_kind: if elbow_radius_kind.trim().is_empty() {
+            "LR".to_string()
+        } else {
+            elbow_radius_kind.trim().to_string()
+        },
+        elbow_orient_deg,
+        manhole_open_dir: manhole_open_dir.trim().to_string(),
     }
+}
+
+/// 解析当前选中节点所属的装配点索引（多装配点设备添加主构件时挂载到正确装配点，默认 0）
+pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
+    let Some(tab) = app.engine.current() else {
+        return 0;
+    };
+    let Some(sel) = tab.selected_node else {
+        return 0;
+    };
+    for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
+        if ap.id == sel
+            || ap
+                .main_chain
+                .iter()
+                .any(|mc| mc.id == sel || mc.attachments.iter().any(|a| a.id == sel))
+        {
+            return ap_idx;
+        }
+    }
+    0
 }

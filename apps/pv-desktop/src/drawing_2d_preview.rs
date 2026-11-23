@@ -11,12 +11,24 @@ use pv_engine::{
 use pv_ui_kit::theme;
 use std::sync::Arc;
 
+/// 2D 预览弹窗三模式切换（总装施工图 / 环纵焊缝展开图 / 3D 可见构件消隐投影轮廓）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewMode {
+    /// GB/T 14689 2D 工程总装施工图
+    #[default]
+    Engineering,
+    /// 3D 直出筒体环纵焊缝展开排板图
+    FabUnfold,
+    /// 3D 当前可见构件正交消隐轮廓投影
+    VisibleProjection,
+}
+
 /// 2D 图纸预览缓存键（仅文档版本或出图参数变更时重建图纸）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing2DPreviewCacheKey {
     pub active_tab: usize,
     pub scene_revision: u64,
-    pub preview_fab_unfold: bool,
+    pub mode: PreviewMode,
     pub opts: DxfExportOptions,
     pub fab_opts: FabricationDxfOptions,
 }
@@ -29,12 +41,12 @@ pub struct Drawing2DPreviewCache {
     pub seam_report: Option<ShellWeldSeamReport>,
 }
 
-/// 2D 工程施工图 / 环纵焊缝展开图实时矢量预览弹窗状态
+/// 2D 工程施工图 / 环纵焊缝展开图 / 可见轮廓投影实时矢量预览弹窗状态
 #[derive(Debug, Clone)]
 pub struct Drawing2DPreviewState {
     pub opts: DxfExportOptions,
     pub fab_opts: FabricationDxfOptions,
-    pub preview_fab_unfold: bool,
+    pub mode: PreviewMode,
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
@@ -46,10 +58,20 @@ impl Drawing2DPreviewState {
     /// 构造默认 2D 图纸实时预览状态
     #[must_use]
     pub fn new(preview_fab_unfold: bool) -> Self {
+        Self::new_with_mode(if preview_fab_unfold {
+            PreviewMode::FabUnfold
+        } else {
+            PreviewMode::Engineering
+        })
+    }
+
+    /// 按指定预览模式构造 2D 图纸实时预览状态
+    #[must_use]
+    pub fn new_with_mode(mode: PreviewMode) -> Self {
         Self {
             opts: DxfExportOptions::default(),
             fab_opts: FabricationDxfOptions::default(),
-            preview_fab_unfold,
+            mode,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
@@ -59,7 +81,7 @@ impl Drawing2DPreviewState {
     }
 }
 
-/// 渲染 2D 工程施工图 / 3D 直出环纵焊缝展开图实时预览窗口
+/// 渲染 2D 工程施工图 / 3D 直出环纵焊缝展开图 / 可见轮廓投影实时预览窗口
 pub fn show_drawing_2d_preview_window(
     app: &PvStudioApp,
     ctx: &Context,
@@ -71,7 +93,7 @@ pub fn show_drawing_2d_preview_window(
     let Drawing2DPreviewState {
         opts,
         fab_opts,
-        preview_fab_unfold,
+        mode,
         zoom,
         pan,
         dark_cad_bg,
@@ -79,49 +101,60 @@ pub fn show_drawing_2d_preview_window(
         cache,
     } = state;
 
-    egui::Window::new("2D 工程施工图 & 3D 直出筒体环纵焊缝展开图实时预览")
+    egui::Window::new("2D 工程施工图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览")
         .open(keep_open)
         .resizable(true)
         .default_size(default_size)
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(preview_fab_unfold, false, "总装施工图");
-                ui.selectable_value(preview_fab_unfold, true, "筒体环纵焊缝展开图");
+                ui.selectable_value(mode, PreviewMode::Engineering, "总装施工图");
+                ui.selectable_value(mode, PreviewMode::FabUnfold, "筒体环纵焊缝展开图");
+                ui.selectable_value(mode, PreviewMode::VisibleProjection, "3D当前可见轮廓");
                 ui.separator();
-                if *preview_fab_unfold {
-                    ui.label("钢板幅宽(mm):");
-                    ui.add(
-                        egui::DragValue::new(&mut fab_opts.plate_width_mm)
-                            .range(1000.0..=4000.0)
-                            .speed(50.0),
-                    );
-                    ui.label("最小错缝(mm):");
-                    ui.add(
-                        egui::DragValue::new(&mut fab_opts.min_long_seam_stagger_mm)
-                            .range(100.0..=1200.0)
-                            .speed(20.0),
-                    );
-                } else {
-                    ui.label("图幅:");
-                    ui.selectable_value(&mut opts.paper_size, None, "自动");
-                    ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
-                    ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
-                    ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
-                    ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
-                    ui.separator();
-                    ui.label("比例:");
-                    ui.selectable_value(&mut opts.forced_scale, None, "自动");
-                    for s in [10.0, 20.0, 25.0, 50.0] {
-                        ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                match *mode {
+                    PreviewMode::FabUnfold => {
+                        ui.label("钢板幅宽(mm):");
+                        ui.add(
+                            egui::DragValue::new(&mut fab_opts.plate_width_mm)
+                                .range(1000.0..=4000.0)
+                                .speed(50.0),
+                        );
+                        ui.label("最小错缝(mm):");
+                        ui.add(
+                            egui::DragValue::new(&mut fab_opts.min_long_seam_stagger_mm)
+                                .range(100.0..=1200.0)
+                                .speed(20.0),
+                        );
                     }
-                    ui.separator();
-                    for lang in DrawingLanguage::ALL {
-                        ui.selectable_value(&mut opts.language, lang, lang.label());
+                    PreviewMode::Engineering => {
+                        ui.label("图幅:");
+                        ui.selectable_value(&mut opts.paper_size, None, "自动");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
+                        ui.separator();
+                        ui.label("比例:");
+                        ui.selectable_value(&mut opts.forced_scale, None, "自动");
+                        for s in [10.0, 20.0, 25.0, 50.0] {
+                            ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                        }
+                        ui.separator();
+                        for lang in DrawingLanguage::ALL {
+                            ui.selectable_value(&mut opts.language, lang, lang.label());
+                        }
+                        ui.separator();
+                        ui.checkbox(&mut opts.separate_nozzle_bom, "主体/管口分表");
+                        ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
+                        ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                     }
-                    ui.separator();
-                    ui.checkbox(&mut opts.separate_nozzle_bom, "主体/管口分表");
-                    ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
-                    ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
+                    PreviewMode::VisibleProjection => {
+                        ui.label(
+                            RichText::new("实时投影当前 3D 视口中所有可见构件（可在左侧树或视口隔离/隐藏构件后刷新）")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    }
                 }
                 ui.checkbox(dark_cad_bg, "CAD黑底");
                 ui.separator();
@@ -140,10 +173,10 @@ pub fn show_drawing_2d_preview_window(
                     *zoom = (*zoom * 1.25).clamp(0.25, 18.0);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn_txt = if *preview_fab_unfold {
-                        "导出环纵焊缝展开图 DXF"
-                    } else {
-                        "导出当前 DXF"
+                    let btn_txt = match *mode {
+                        PreviewMode::FabUnfold => "导出环纵焊缝展开图 DXF",
+                        PreviewMode::VisibleProjection => "导出当前可见轮廓 DXF",
+                        PreviewMode::Engineering => "导出当前 DXF",
                     };
                     if ui
                         .add(
@@ -157,16 +190,25 @@ pub fn show_drawing_2d_preview_window(
                             .current()
                             .map(|t| t.doc.meta.equipment_tag.clone())
                             .unwrap_or_else(|| "vessel".to_string());
-                        if *preview_fab_unfold {
-                            cmds.push(EngineCommand::ExportFabricationDxf {
-                                path: format!("output/{tag}_环纵焊缝展开图.dxf"),
-                                options: fab_opts.clone(),
-                            });
-                        } else {
-                            cmds.push(EngineCommand::ExportDxf {
-                                path: format!("output/{tag}.dxf"),
-                                options: opts.clone(),
-                            });
+                        match *mode {
+                            PreviewMode::FabUnfold => {
+                                cmds.push(EngineCommand::ExportFabricationDxf {
+                                    path: format!("output/{tag}_环纵焊缝展开图.dxf"),
+                                    options: fab_opts.clone(),
+                                });
+                            }
+                            PreviewMode::VisibleProjection => {
+                                cmds.push(EngineCommand::ExportVisibleProjectionDxf {
+                                    path: format!("output/{tag}_可见轮廓.dxf"),
+                                    encoding: opts.encoding,
+                                });
+                            }
+                            PreviewMode::Engineering => {
+                                cmds.push(EngineCommand::ExportDxf {
+                                    path: format!("output/{tag}.dxf"),
+                                    options: opts.clone(),
+                                });
+                            }
                         }
                     }
                 });
@@ -177,19 +219,19 @@ pub fn show_drawing_2d_preview_window(
                 let desired_key = Drawing2DPreviewCacheKey {
                     active_tab: app.engine.active_tab,
                     scene_revision: tab.scene.revision,
-                    preview_fab_unfold: *preview_fab_unfold,
+                    mode: *mode,
                     opts: opts.clone(),
                     fab_opts: fab_opts.clone(),
                 };
                 let need_rebuild = cache.as_ref().is_none_or(|c| c.key != desired_key);
                 if need_rebuild {
-                    let sheet = if *preview_fab_unfold {
-                        tab.build_fabrication_dxf_preview_sheet(fab_opts)
-                    } else {
-                        tab.build_dxf_preview_sheet(opts)
+                    let sheet = match *mode {
+                        PreviewMode::FabUnfold => tab.build_fabrication_dxf_preview_sheet(fab_opts),
+                        PreviewMode::VisibleProjection => tab.build_visible_projection_preview_sheet(),
+                        PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts),
                     }
                     .map(Arc::new);
-                    let seam_report = if *preview_fab_unfold {
+                    let seam_report = if *mode == PreviewMode::FabUnfold {
                         Some(tab.analyze_shell_weld_seams(fab_opts))
                     } else {
                         None
@@ -204,22 +246,31 @@ pub fn show_drawing_2d_preview_window(
                 *cache = None;
             }
 
-            if *preview_fab_unfold
+            if *mode == PreviewMode::FabUnfold
                 && let Some(seam_rep) = cache.as_ref().and_then(|c| c.seam_report.as_ref())
             {
-                let warn_col = if seam_rep.near_opening_count > 0 {
+                let warn_col = if seam_rep.near_opening_count > 0 || !seam_rep.cross_course_stagger_ok {
                     Color32::from_rgb(196, 102, 16)
                 } else {
                     Color32::from_rgb(16, 132, 58)
                 };
+                let cross_note = match seam_rep.cross_course_min_stagger_mm {
+                    Some(v) => format!(
+                        " | 跨筒节最小错缝 {:.0} mm({})",
+                        v,
+                        if seam_rep.cross_course_stagger_ok { "合规" } else { "超限" }
+                    ),
+                    None => String::new(),
+                };
                 ui.label(
                     RichText::new(format!(
-                        "环纵焊缝汇总：筒节 {} 段 / 分带 {} 圈 | A类纵缝总长 {:.2} m | B类环缝总长 {:.2} m | 错缝门禁 ≥ {:.0} mm | 邻孔100%RT预警 {} 处",
+                        "环纵焊缝汇总：筒节 {} 段 / 分带 {} 圈 | A类纵缝总长 {:.2} m | B类环缝总长 {:.2} m | 错缝门禁 ≥ {:.0} mm{} | 邻孔100%RT预警 {} 处",
                         seam_rep.course_count,
                         seam_rep.band_count,
                         seam_rep.total_a_length_m,
                         seam_rep.total_b_length_m,
                         seam_rep.min_required_stagger_mm,
+                        cross_note,
                         seam_rep.near_opening_count,
                     ))
                     .size(11.5)
@@ -476,6 +527,7 @@ fn render_2d_drawing_canvas(
                 "PV_HATCH" => Color32::from_rgb(132, 146, 162),
                 "PV_LINING" => Color32::from_rgb(236, 128, 216),
                 "PV_WELD" => Color32::from_rgb(245, 166, 66),
+                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(150, 160, 175, 72),
                 _ => Color32::from_rgb(200, 210, 220),
             }
         } else {
@@ -491,6 +543,7 @@ fn render_2d_drawing_canvas(
                 "PV_HATCH" => Color32::from_rgb(122, 134, 148),
                 "PV_LINING" => Color32::from_rgb(168, 36, 148),
                 "PV_WELD" => Color32::from_rgb(198, 108, 16),
+                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(140, 150, 165, 88),
                 _ => Color32::from_rgb(60, 72, 86),
             }
         }

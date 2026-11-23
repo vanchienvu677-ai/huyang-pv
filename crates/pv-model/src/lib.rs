@@ -3,7 +3,14 @@
 //! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
 //! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
+pub mod enterprise_db;
 pub mod presets;
+
+pub use enterprise_db::{
+    ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,
+    PVEDB_FORMAT_MAGIC, PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableComponentItem,
+    ReusableComponentPayload, WeldingPqrRecord,
+};
 
 /// PVStudio 统一版本号（继承自根目录 Cargo.toml）
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -60,7 +67,7 @@ impl Orientation {
 }
 
 /// 构件外观（1:1 对齐 GHPV 属性栏的 RGBA 0..255 + 显隐）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct PartVisual {
     /// 红通道 (0..255)
     pub r: u8,
@@ -72,6 +79,52 @@ pub struct PartVisual {
     pub alpha: u8,
     /// 是否显示
     pub visible: bool,
+}
+
+#[derive(Deserialize)]
+struct PartVisualHelper {
+    #[serde(default)]
+    r: Option<u8>,
+    #[serde(default)]
+    g: Option<u8>,
+    #[serde(default)]
+    b: Option<u8>,
+    #[serde(default)]
+    alpha: Option<u8>,
+    #[serde(default = "default_visual_visible")]
+    visible: bool,
+    #[serde(default)]
+    color_rgba: Option<[u8; 4]>,
+}
+
+const fn default_visual_visible() -> bool {
+    true
+}
+
+impl<'de> Deserialize<'de> for PartVisual {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let helper = PartVisualHelper::deserialize(deserializer)?;
+        if let Some([r, g, b, a]) = helper.color_rgba {
+            Ok(Self {
+                r,
+                g,
+                b,
+                alpha: a,
+                visible: helper.visible,
+            })
+        } else {
+            Ok(Self {
+                r: helper.r.unwrap_or(96),
+                g: helper.g.unwrap_or(165),
+                b: helper.b.unwrap_or(220),
+                alpha: helper.alpha.unwrap_or(255),
+                visible: helper.visible,
+            })
+        }
+    }
 }
 
 impl PartVisual {
@@ -122,6 +175,7 @@ impl Default for PartVisual {
 pub enum MfgStage {
     /// 未开工
     #[default]
+    #[serde(alias = "Pending")]
     NotStarted,
     /// 已下料
     Blanked,
@@ -258,6 +312,7 @@ impl LiningKind {
 
 /// 湖阳特种防腐内衬配方配置
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct LiningSpec {
     /// 内衬类型
     pub kind: LiningKind,
@@ -568,6 +623,9 @@ pub enum MainComponentKind {
         /// 地脚螺栓孔中心圆直径 BCD（mm）
         #[serde(default)]
         anchor_bolt_circle_mm: f64,
+        /// 螺栓座结构细部（NB/T 47041 / VCAD qzlsz.dat，持久化至 .pvdoc）
+        #[serde(default)]
+        chair_spec: SkirtChairSpec,
     },
     /// 立式常压储罐底板（GB 50341 中幅板 + 边缘弓形板）
     TankBottom {
@@ -1083,6 +1141,723 @@ fn default_flange_facing() -> String {
     "RF".to_string()
 }
 
+fn default_skirt_chair_type() -> String {
+    "圈座".to_string()
+}
+
+const fn default_skirt_rib_thk_mm() -> f64 {
+    16.0
+}
+
+const fn default_skirt_rib_height_mm() -> f64 {
+    300.0
+}
+
+const fn default_skirt_cap_thk_mm() -> f64 {
+    24.0
+}
+
+const fn default_skirt_pad_thk_mm() -> f64 {
+    20.0
+}
+
+/// 塔器裙座螺栓座细部规格（NB/T 47041-2014 / VCAD `skirt/qzlsz.dat`）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SkirtChairSpec {
+    /// 螺栓座型式（"圈座" / "单环板" / "加筋座"）
+    #[serde(default = "default_skirt_chair_type")]
+    pub chair_type: String,
+    /// 筋板厚度 δg（mm）
+    #[serde(default = "default_skirt_rib_thk_mm")]
+    pub rib_thickness_mm: f64,
+    /// 筋板/螺栓座高度 A（mm）
+    #[serde(default = "default_skirt_rib_height_mm")]
+    pub rib_height_mm: f64,
+    /// 盖板厚度 δc（mm）
+    #[serde(default = "default_skirt_cap_thk_mm")]
+    pub cap_thickness_mm: f64,
+    /// 垫板厚度 δz（mm）
+    #[serde(default = "default_skirt_pad_thk_mm")]
+    pub pad_thickness_mm: f64,
+    /// 盖板是否与基础环同宽
+    #[serde(default = "default_true")]
+    pub same_cap_width: bool,
+    /// 顶部是否开设高温隔热槽（T > 300℃ 塔器推荐）
+    #[serde(default)]
+    pub has_thermal_slot: bool,
+}
+
+impl Default for SkirtChairSpec {
+    fn default() -> Self {
+        Self {
+            chair_type: default_skirt_chair_type(),
+            rib_thickness_mm: default_skirt_rib_thk_mm(),
+            rib_height_mm: default_skirt_rib_height_mm(),
+            cap_thickness_mm: default_skirt_cap_thk_mm(),
+            pad_thickness_mm: default_skirt_pad_thk_mm(),
+            same_cap_width: true,
+            has_thermal_slot: false,
+        }
+    }
+}
+
+fn default_saddle_type() -> String {
+    "BI".to_string()
+}
+
+fn default_saddle_repad_material() -> String {
+    "Q345R".to_string()
+}
+
+/// 卧式鞍座标准细部规格（NB/T 47065.1-2018，持久化并驱动 BOM/GHPV/二次编辑）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SaddleDetailSpec {
+    /// 鞍座系列代号（"A" / "BI" / "BII"）
+    #[serde(default = "default_saddle_type")]
+    pub saddle_type: String,
+    /// 是否为滑动端 S（false=固定端 F，true=滑动端 S 带长圆孔）
+    #[serde(default)]
+    pub is_sliding: bool,
+    /// 腹板偏置方向（true=居左，false=居右）
+    #[serde(default = "default_true")]
+    pub web_on_left: bool,
+    /// 垫板材质（通常与壳体相同，如 Q345R）
+    #[serde(default = "default_saddle_repad_material")]
+    pub repad_material: String,
+    /// 是否为立式塔器卧放时的临时运输鞍座
+    #[serde(default)]
+    pub is_transport_saddle: bool,
+}
+
+impl Default for SaddleDetailSpec {
+    fn default() -> Self {
+        Self {
+            saddle_type: default_saddle_type(),
+            is_sliding: false,
+            web_on_left: true,
+            repad_material: default_saddle_repad_material(),
+            is_transport_saddle: false,
+        }
+    }
+}
+
+fn default_clad_process_kind() -> String {
+    "复合板".to_string()
+}
+
+fn default_clad_material() -> String {
+    "S30408".to_string()
+}
+
+const fn default_clad_density() -> f64 {
+    7930.0
+}
+
+fn default_clad_standard() -> String {
+    "GB/T 713.7".to_string()
+}
+
+fn default_clad_supply_state() -> String {
+    "固溶热处理".to_string()
+}
+
+/// 承压壳体/封头复合板与堆焊复(覆)层规格（对齐高惠 PV 复层设置、3D 双色内复层、属性栏与 BOM `S.S=` 覆层计重）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CladSpec {
+    /// 是否启用复合板或堆焊复层
+    #[serde(default)]
+    pub enabled: bool,
+    /// 处理方式（"复合板" / "堆焊"）
+    #[serde(default = "default_clad_process_kind")]
+    pub process_kind: String,
+    /// 复(覆)层厚度 δc（mm）
+    #[serde(default)]
+    pub clad_thickness_mm: f64,
+    /// 复(覆)层材料牌号（如 "S30408" / "S31603" / "N08825"）
+    #[serde(default = "default_clad_material")]
+    pub clad_material: String,
+    /// 复(覆)层材料密度（kg/m³，默认 7930）
+    #[serde(default = "default_clad_density")]
+    pub clad_density_kg_m3: f64,
+    /// 复(覆)层材料规范（如 "GB/T 713.7"）
+    #[serde(default = "default_clad_standard")]
+    pub clad_standard: String,
+    /// 复(覆)层供货状态（如 "固溶热处理"）
+    #[serde(default = "default_clad_supply_state")]
+    pub clad_supply_state: String,
+}
+
+impl Default for CladSpec {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            process_kind: default_clad_process_kind(),
+            clad_thickness_mm: 3.0,
+            clad_material: default_clad_material(),
+            clad_density_kg_m3: default_clad_density(),
+            clad_standard: default_clad_standard(),
+            clad_supply_state: default_clad_supply_state(),
+        }
+    }
+}
+
+impl CladSpec {
+    /// 复层是否有效启用
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.enabled && self.clad_thickness_mm > 0.05 && !self.clad_material.trim().is_empty()
+    }
+
+    /// 组合牌号（高惠属性栏风格：`S30408+Q345R`）
+    #[must_use]
+    pub fn combined_material(&self, base_material: &str) -> String {
+        if self.is_active() {
+            format!("{}+{base_material}", self.clad_material.trim())
+        } else {
+            base_material.to_string()
+        }
+    }
+
+    /// 组合密度标签（高惠属性栏风格：`7.93+7.85`）
+    #[must_use]
+    pub fn combined_density_label(&self, base_rho_kg_m3: f64) -> String {
+        if self.is_active() {
+            format!("{:.2}+{:.2}", self.clad_density_kg_m3 / 1000.0, base_rho_kg_m3 / 1000.0)
+        } else {
+            format!("{:.2}", base_rho_kg_m3 / 1000.0)
+        }
+    }
+
+    /// 依据内表面积（m²）计算复(覆)层金属净重（kg）
+    #[must_use]
+    pub fn clad_weight_kg(&self, inner_area_m2: f64) -> f64 {
+        if !self.is_active() || inner_area_m2 <= 0.0 {
+            return 0.0;
+        }
+        inner_area_m2 * (self.clad_thickness_mm / 1000.0) * self.clad_density_kg_m3.max(7000.0)
+    }
+
+    /// 高惠风格椭圆封头复合规格描述：`EHA2200×[3+48(42.42)],h=40`
+    #[must_use]
+    pub fn head_spec_description(
+        &self,
+        di_mm: f64,
+        base_thk_mm: f64,
+        min_formed_mm: f64,
+        sf_mm: f64,
+    ) -> String {
+        if self.is_active() {
+            format!(
+                "EHA{di_mm:.0}×[{:.0}+{base_thk_mm:.0}({min_formed_mm:.2})],h={sf_mm:.0}",
+                self.clad_thickness_mm
+            )
+        } else {
+            format!("EHA{di_mm:.0}×{base_thk_mm:.0}({min_formed_mm:.2}),h={sf_mm:.0}")
+        }
+    }
+}
+
+fn default_mat_category() -> String {
+    "板材".to_string()
+}
+
+fn default_mat_std() -> String {
+    "GB/T 713.2".to_string()
+}
+
+fn default_supply_state() -> String {
+    "正火".to_string()
+}
+
+const fn default_mill_tol() -> f64 {
+    0.3
+}
+
+const fn default_weld_phi_one() -> f64 {
+    1.0
+}
+
+/// 单构件设计条件（对齐高惠 PV 筒体/封头「设计条件」页签，支持覆盖项目总工况）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ComponentDesignCondition {
+    /// 是否启用构件级自定义工况（false 时默认继承 ProjectMeta）
+    #[serde(default)]
+    pub override_enabled: bool,
+    /// 材料种类（"板材" / "钢管" / "锻件"）
+    #[serde(default = "default_mat_category")]
+    pub material_category: String,
+    /// 材料执行规范（如 "GB/T 713.2" / "GB/T 713.7"）
+    #[serde(default = "default_mat_std")]
+    pub material_standard: String,
+    /// 供货状态（如 "正火" / "正火加回火" / "固溶热处理"）
+    #[serde(default = "default_supply_state")]
+    pub supply_state: String,
+    /// 液柱静压力（MPa）
+    #[serde(default)]
+    pub liquid_head_mpa: f64,
+    /// 钢板负偏差 C1（mm）
+    #[serde(default = "default_mill_tol")]
+    pub mill_tolerance_mm: f64,
+    /// 纵缝焊缝系数 φ
+    #[serde(default = "default_weld_phi_one")]
+    pub long_weld_phi: f64,
+    /// 环缝焊缝系数 φ
+    #[serde(default = "default_weld_phi_one")]
+    pub circ_weld_phi: f64,
+    /// 设计内压（MPa）
+    #[serde(default)]
+    pub design_internal_p_mpa: f64,
+    /// 设计外压（MPa）
+    #[serde(default)]
+    pub design_external_p_mpa: f64,
+    /// 内压设计温度（℃）
+    #[serde(default)]
+    pub design_internal_t_c: f64,
+    /// 外压设计温度（℃）
+    #[serde(default)]
+    pub design_external_t_c: f64,
+    /// 内部腐蚀裕量 C2（mm）
+    #[serde(default)]
+    pub inner_corr_mm: f64,
+    /// 外部腐蚀裕量（mm）
+    #[serde(default)]
+    pub outer_corr_mm: f64,
+}
+
+impl Default for ComponentDesignCondition {
+    fn default() -> Self {
+        Self {
+            override_enabled: false,
+            material_category: default_mat_category(),
+            material_standard: default_mat_std(),
+            supply_state: default_supply_state(),
+            liquid_head_mpa: 0.0,
+            mill_tolerance_mm: default_mill_tol(),
+            long_weld_phi: default_weld_phi_one(),
+            circ_weld_phi: default_weld_phi_one(),
+            design_internal_p_mpa: 0.6,
+            design_external_p_mpa: 0.0,
+            design_internal_t_c: 100.0,
+            design_external_t_c: 20.0,
+            inner_corr_mm: 2.0,
+            outer_corr_mm: 0.0,
+        }
+    }
+}
+
+impl ComponentDesignCondition {
+    /// 用项目总工况初始化未覆写的默认构件设计条件
+    #[must_use]
+    pub fn from_project_meta(meta: &ProjectMeta) -> Self {
+        Self {
+            override_enabled: false,
+            long_weld_phi: meta.weld_joint_efficiency.clamp(0.6, 1.0),
+            circ_weld_phi: meta.weld_joint_efficiency.clamp(0.6, 1.0),
+            design_internal_p_mpa: meta.design_pressure_a_mpa,
+            design_internal_t_c: meta.design_temp_a_c,
+            inner_corr_mm: meta.corr_allow_a_mm,
+            ..Self::default()
+        }
+    }
+}
+
+fn default_platform_kind() -> String {
+    "部分平台-左侧进".to_string()
+}
+
+fn default_deck_type() -> String {
+    "6mm花纹钢板".to_string()
+}
+
+fn default_pad_mat() -> String {
+    "Q345R".to_string()
+}
+
+fn default_beam_mat() -> String {
+    "Q235B".to_string()
+}
+
+/// HG/T 21543 圆形塔平台细部配置（托架方位角、槽钢开口方向、绝热层与预焊件比例）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlatformDetailSpec {
+    /// 平台种类（"部分平台-左侧进" / "部分平台-右侧进" / "整圈平台" / "双侧进"）
+    #[serde(default = "default_platform_kind")]
+    pub platform_kind: String,
+    /// 绝热层厚度（mm）
+    #[serde(default)]
+    pub insulation_thickness_mm: f64,
+    /// 隔热块厚度（mm）
+    #[serde(default)]
+    pub thermal_block_mm: f64,
+    /// 铺板类型（"6mm花纹钢板" / "钢格栅板(G325/30/100)"）
+    #[serde(default = "default_deck_type")]
+    pub deck_type: String,
+    /// 平台活载荷（kN/m²，常用 2.0 / 4.0）
+    #[serde(default = "default_plat_load")]
+    pub load_kn_m2: f64,
+    /// 布置图标注比例（如 20 / 50）
+    #[serde(default = "default_plat_scale")]
+    pub layout_scale: u32,
+    /// 预焊件标注比例（如 20 / 25）
+    #[serde(default = "default_plat_scale")]
+    pub preweld_scale: u32,
+    /// 垫板材料（如 Q345R）
+    #[serde(default = "default_pad_mat")]
+    pub pad_material: String,
+    /// 梁材料（如 Q235B）
+    #[serde(default = "default_beam_mat")]
+    pub beam_material: String,
+    /// 相邻托架方位线间夹角（度，常用 30 / 36）
+    #[serde(default = "default_bracket_step")]
+    pub bracket_step_deg: f64,
+    /// 直梯与相邻托架方位线间夹角（度，常用 15 / 18）
+    #[serde(default = "default_ladder_bracket_step")]
+    pub ladder_bracket_deg: f64,
+    /// 托架角度序列（`*` 分隔，如 `63*98*132*167*201*236*270`）
+    #[serde(default)]
+    pub bracket_angles: String,
+    /// 槽钢开口方向序列（`*` 分隔，如 `顺*逆*逆*逆*逆*逆*逆`）
+    #[serde(default)]
+    pub channel_open_dirs: String,
+}
+
+const fn default_plat_load() -> f64 {
+    2.0
+}
+
+const fn default_plat_scale() -> u32 {
+    20
+}
+
+const fn default_bracket_step() -> f64 {
+    36.0
+}
+
+const fn default_ladder_bracket_step() -> f64 {
+    18.0
+}
+
+impl Default for PlatformDetailSpec {
+    fn default() -> Self {
+        Self {
+            platform_kind: default_platform_kind(),
+            insulation_thickness_mm: 100.0,
+            thermal_block_mm: 0.0,
+            deck_type: default_deck_type(),
+            load_kn_m2: default_plat_load(),
+            layout_scale: default_plat_scale(),
+            preweld_scale: default_plat_scale(),
+            pad_material: default_pad_mat(),
+            beam_material: default_beam_mat(),
+            bracket_step_deg: default_bracket_step(),
+            ladder_bracket_deg: default_ladder_bracket_step(),
+            bracket_angles: String::new(),
+            channel_open_dirs: String::new(),
+        }
+    }
+}
+
+impl PlatformDetailSpec {
+    /// 按 HG/T 21543-2009/2018 推荐相邻托架角度、槽钢开口方向与最大弦距（mm）
+    #[must_use]
+    pub fn recommend_brackets(
+        &self,
+        shell_outer_r_mm: f64,
+        width_mm: f64,
+        start_deg: f64,
+        sweep_deg: f64,
+    ) -> (String, String, f64) {
+        let r_inner = shell_outer_r_mm + self.insulation_thickness_mm + 150.0;
+        let r_outer = r_inner + width_mm.max(600.0);
+        let step = self.bracket_step_deg.clamp(12.0, 60.0);
+        let lead = self.ladder_bracket_deg.clamp(8.0, step);
+        let span = sweep_deg.clamp(30.0, 360.0);
+        let first = start_deg + lead;
+        let end = start_deg + span;
+        let usable = (end - first).max(0.0);
+        let count = ((usable / step).ceil() as usize).clamp(1, 24);
+        let actual_step = if count > 0 { usable / (count as f64) } else { step };
+        let mut angles = Vec::with_capacity(count + 1);
+        let mut dirs = Vec::with_capacity(count + 1);
+        let is_right_in = self.platform_kind.contains("右侧进");
+        for i in 0..=count {
+            let a = (first + (i as f64) * actual_step).rem_euclid(360.0);
+            angles.push(format!("{a:.0}"));
+            let d = if is_right_in {
+                if i == 0 { "逆" } else { "顺" }
+            } else if i == 0 {
+                "顺"
+            } else {
+                "逆"
+            };
+            dirs.push(d);
+        }
+        let max_chord_mm = 2.0 * r_outer * (actual_step.to_radians() * 0.5).sin();
+        (angles.join("*"), dirs.join("*"), max_chord_mm)
+    }
+}
+
+/// 企业基础数据与图纸/BOM 表头模板（全局持久化至本地 `enterprise_profile.json` 并可一键写入文档）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EnterpriseProfile {
+    /// 公司名称（对应 BOM `$公司名称` 与图纸标题栏）
+    #[serde(default)]
+    pub company_name: String,
+    /// 设计单位 / 制造资质编号（如 D1/D2 压力容器制造许可证号）
+    #[serde(default)]
+    pub design_unit: String,
+    /// 特种设备制造/设计许可证号
+    #[serde(default)]
+    pub license_no: String,
+    /// 项目名称（对应 BOM `$项目名称`）
+    #[serde(default)]
+    pub project_name: String,
+    /// 装置或单元名称（对应 BOM `$装置或单元名称`）
+    #[serde(default)]
+    pub unit_name: String,
+    /// 合同号（对应 BOM `$合同号`）
+    #[serde(default)]
+    pub contract_no: String,
+    /// 图纸编号前缀/模板（对应 BOM `$图纸编号`）
+    #[serde(default)]
+    pub drawing_no: String,
+    /// 默认图纸版本（如 `A` / `0`）
+    #[serde(default)]
+    pub revision: String,
+    /// 默认编制人
+    #[serde(default)]
+    pub prepared_by: String,
+    /// 默认校核人
+    #[serde(default)]
+    pub checked_by: String,
+    /// 默认审核人
+    #[serde(default)]
+    pub reviewed_by: String,
+    /// 默认审定人
+    #[serde(default)]
+    pub approved_by: String,
+    /// 企业默认执行规范
+    #[serde(default)]
+    pub default_design_code: String,
+    /// 企业默认腐蚀裕量（mm）
+    #[serde(default = "default_ent_corr")]
+    pub default_corrosion_mm: f64,
+    /// 企业默认焊缝系数
+    #[serde(default = "default_ent_phi")]
+    pub default_weld_phi: f64,
+}
+
+const fn default_ent_corr() -> f64 {
+    2.0
+}
+
+const fn default_ent_phi() -> f64 {
+    0.85
+}
+
+impl Default for EnterpriseProfile {
+    fn default() -> Self {
+        Self {
+            company_name: "新疆湖阳工业设备有限公司".to_string(),
+            design_unit: "新疆湖阳工业设备有限公司压力容器技术部".to_string(),
+            license_no: "TS2265000-2028 (D类压力容器)".to_string(),
+            project_name: String::new(),
+            unit_name: String::new(),
+            contract_no: String::new(),
+            drawing_no: String::new(),
+            revision: "A".to_string(),
+            prepared_by: String::new(),
+            checked_by: String::new(),
+            reviewed_by: String::new(),
+            approved_by: String::new(),
+            default_design_code: "GB/T 150.1~150.4-2024 《压力容器》".to_string(),
+            default_corrosion_mm: 2.0,
+            default_weld_phi: 0.85,
+        }
+    }
+}
+
+fn default_stiffening_profile_kind() -> String {
+    "扁钢".to_string()
+}
+
+/// 外/内压加强圈型钢截面规格（GB/T 150.3-2024 / VCAD xg/*.dat，单一真源驱动 3D / 强度 / 投影 / 弹窗）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StiffeningRingSection {
+    /// 型钢类型（"扁钢" / "等边角钢" / "槽钢" / "工字钢" / "T型钢"）
+    #[serde(default = "default_stiffening_profile_kind")]
+    pub profile_kind: String,
+    /// 型钢标准规格型号（如 "∠100×10" / "[12.6" / "I16" / "-120×14"）
+    #[serde(default)]
+    pub section_model: String,
+    /// 翼缘宽度 b（mm，扁钢为 0）
+    #[serde(default)]
+    pub flange_width_mm: f64,
+    /// 翼缘厚度 t（mm，扁钢为 0）
+    #[serde(default)]
+    pub flange_thickness_mm: f64,
+    /// 国标理论线重（kg/m，0 时按截面面积实时计算）
+    #[serde(default)]
+    pub kg_per_m: f64,
+    /// 是否安装在筒体内侧（false=外加强圈，true=内加强圈）
+    #[serde(default)]
+    pub on_inside: bool,
+}
+
+impl Default for StiffeningRingSection {
+    fn default() -> Self {
+        Self {
+            profile_kind: default_stiffening_profile_kind(),
+            section_model: String::new(),
+            flange_width_mm: 0.0,
+            flange_thickness_mm: 0.0,
+            kg_per_m: 0.0,
+            on_inside: false,
+        }
+    }
+}
+
+impl StiffeningRingSection {
+    /// 计算加强圈型钢截面积 A（mm²）
+    #[must_use]
+    pub fn area_mm2(&self, height_mm: f64, thickness_mm: f64) -> f64 {
+        let h = height_mm.max(10.0);
+        let t = thickness_mm.max(3.0);
+        match self.profile_kind.as_str() {
+            "等边角钢" => {
+                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                h * t + (b - t).max(0.0) * tf
+            }
+            "槽钢" | "工字钢" => {
+                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.48).max(40.0) };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.3).min(24.0) };
+                (h - 2.0 * tf).max(10.0) * t + 2.0 * bf * tf
+            }
+            "T型钢" => {
+                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                (h - tf).max(10.0) * t + bf * tf
+            }
+            _ => h * t,
+        }
+    }
+
+    /// 计算截面形心距筒壁贴合面距离 C（mm）
+    #[must_use]
+    pub fn centroid_mm(&self, height_mm: f64, thickness_mm: f64) -> f64 {
+        let h = height_mm.max(10.0);
+        let t = thickness_mm.max(3.0);
+        match self.profile_kind.as_str() {
+            "等边角钢" => {
+                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                let a1 = h * t;
+                let a2 = (b - t).max(0.0) * tf;
+                let a = a1 + a2;
+                if a > 0.0 { (a1 * (h * 0.5) + a2 * (tf * 0.5)) / a } else { h * 0.3 }
+            }
+            "T型钢" => {
+                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                let wh = (h - tf).max(10.0);
+                let a1 = wh * t;
+                let a2 = bf * tf;
+                let a = a1 + a2;
+                if a > 0.0 { (a1 * (wh * 0.5) + a2 * (wh + tf * 0.5)) / a } else { h * 0.65 }
+            }
+            _ => h * 0.5,
+        }
+    }
+
+    /// 计算加强圈自身截面惯性矩 I（mm⁴）
+    #[must_use]
+    pub fn moment_of_inertia_mm4(&self, height_mm: f64, thickness_mm: f64) -> f64 {
+        let h = height_mm.max(10.0);
+        let t = thickness_mm.max(3.0);
+        let c = self.centroid_mm(h, t);
+        match self.profile_kind.as_str() {
+            "等边角钢" => {
+                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                let a1 = h * t;
+                let a2 = (b - t).max(0.0) * tf;
+                let i1 = t * h.powi(3) / 12.0 + a1 * (h * 0.5 - c).powi(2);
+                let i2 = (b - t).max(0.0) * tf.powi(3) / 12.0 + a2 * (tf * 0.5 - c).powi(2);
+                i1 + i2
+            }
+            "槽钢" | "工字钢" => {
+                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.48).max(40.0) };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.3).min(24.0) };
+                let wh = (h - 2.0 * tf).max(10.0);
+                let i_web = t * wh.powi(3) / 12.0;
+                let i_flange = 2.0 * (bf * tf.powi(3) / 12.0 + bf * tf * (0.5 * h - 0.5 * tf).powi(2));
+                i_web + i_flange
+            }
+            "T型钢" => {
+                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
+                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                let wh = (h - tf).max(10.0);
+                let a1 = wh * t;
+                let a2 = bf * tf;
+                let i1 = t * wh.powi(3) / 12.0 + a1 * (wh * 0.5 - c).powi(2);
+                let i2 = bf * tf.powi(3) / 12.0 + a2 * (wh + tf * 0.5 - c).powi(2);
+                i1 + i2
+            }
+            _ => t * h.powi(3) / 12.0,
+        }
+    }
+
+    /// 单圈理论净重（kg，优先采用国标型钢 kg/m 线重，否则由截面积与密度计算）
+    #[must_use]
+    pub fn ring_weight_kg(
+        &self,
+        parent_di_mm: f64,
+        height_mm: f64,
+        thickness_mm: f64,
+        rho_kg_m3: f64,
+    ) -> f64 {
+        let c = self.centroid_mm(height_mm, thickness_mm);
+        let mean_d_mm = if self.on_inside {
+            (parent_di_mm - 2.0 * c).max(100.0)
+        } else {
+            parent_di_mm + 2.0 * c
+        };
+        let circumference_m = std::f64::consts::PI * (mean_d_mm / 1000.0);
+        if self.kg_per_m > 0.0 {
+            circumference_m * self.kg_per_m * (rho_kg_m3 / 7850.0)
+        } else {
+            let area_m2 = self.area_mm2(height_mm, thickness_mm) / 1_000_000.0;
+            circumference_m * area_m2 * rho_kg_m3
+        }
+    }
+}
+
+const fn default_tilt_angle_deg() -> f64 {
+    90.0
+}
+
+fn default_elbow_radius_kind() -> String {
+    "LR".to_string()
+}
+
+/// 配对 90° 弯头弯曲半径 R（mm）——几何内核与 BOM 报价共用的单一真源。
+///
+/// GB/T 12459-2017：长半径 LR=1.5D、短半径 SR=1.0D；为约束极端几何，
+/// 半径统一 clamp 到 `[60, 450] mm`。内核建弯管弧段与 BOM 计算弧长必须使用
+/// 同一个值，否则会出现几何重量与报价扣减不一致（双计/漏计）。
+#[must_use]
+pub const fn elbow_bend_radius_mm(dn_mm: f64, radius_kind: &str) -> f64 {
+    // const fn 中不能用 eq_ignore_ascii_case，逐字节比较 "SR"/"sr"
+    let is_sr = radius_kind.len() == 2
+        && matches!(
+            (radius_kind.as_bytes()[0], radius_kind.as_bytes()[1]),
+            (b'S' | b's', b'R' | b'r')
+        );
+    let factor = if is_sr { 1.0 } else { 1.5 };
+    (dn_mm * factor).clamp(60.0, 450.0)
+}
+
 /// 工艺接管配对管法兰选型与复合附件规格（HG/T 20592 / 20615 / 20623，持久化至 .pvdoc 并驱动 3D / 2D 管口表与 BOM）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NozzleFlangeSpec {
@@ -1116,6 +1891,24 @@ pub struct NozzleFlangeSpec {
     /// 是否配对 90° 弯头（GB/T 12459-2017）
     #[serde(default)]
     pub has_elbow: bool,
+    /// 管口工艺用途（如 "物料入口" / "气相出口" / "人孔"，驱动管口表用途列）
+    #[serde(default)]
+    pub service_purpose: String,
+    /// 补强型式（"" / "补强圈" / "整体锻管"）
+    #[serde(default)]
+    pub reinforce_type: String,
+    /// 接管与壳体中心线夹角 α（度，默认 90° 正交）
+    #[serde(default = "default_tilt_angle_deg")]
+    pub tilt_angle_deg: f64,
+    /// 90° 弯头曲率半径型式（"LR"=1.5D 长半径 / "SR"=1.0D 短半径）
+    #[serde(default = "default_elbow_radius_kind")]
+    pub elbow_radius_kind: String,
+    /// 90° 弯头出口转向方位角 U（度）
+    #[serde(default)]
+    pub elbow_orient_deg: f64,
+    /// 人孔回转盖开盖方向（"垂直左开" / "垂直右开" / "水平转臂"）
+    #[serde(default)]
+    pub manhole_open_dir: String,
 }
 
 impl Default for NozzleFlangeSpec {
@@ -1131,6 +1924,12 @@ impl Default for NozzleFlangeSpec {
             eccentricity_mm: 0.0,
             has_blind_flange: false,
             has_elbow: false,
+            service_purpose: String::new(),
+            reinforce_type: String::new(),
+            tilt_angle_deg: default_tilt_angle_deg(),
+            elbow_radius_kind: default_elbow_radius_kind(),
+            elbow_orient_deg: 0.0,
+            manhole_open_dir: String::new(),
         }
     }
 }
@@ -1239,6 +2038,9 @@ pub enum AttachmentKind {
         wrap_angle_deg: f64,
         /// 鞍座宽度（mm）
         width_mm: f64,
+        /// NB/T 47065.1 鞍座系列、固定/滑动端与垫板材料细部
+        #[serde(default)]
+        spec: SaddleDetailSpec,
     },
     /// 立式耳座（成组均布）
     SupportLug {
@@ -1313,6 +2115,9 @@ pub enum AttachmentKind {
         height_mm: f64,
         /// 圈厚（mm）
         thickness_mm: f64,
+        /// 型钢截面、规格型号与内外侧安装配置
+        #[serde(default)]
+        section: StiffeningRingSection,
     },
     /// 塔器/卧式操作平台（HG/T 21543，含格栅走道、1050mm 护栏与支耳托架）
     Platform {
@@ -1749,6 +2554,10 @@ pub enum InternalBaffleKind {
     VortexBreaker,
     /// 内部多孔液体分布管
     DistributorPipe,
+    /// 内部竖直中心立管与顶部分配罩（如 Φ325×8 L=1593 + Φ480×8 顶罩）
+    CenterStandpipe,
+    /// 内部螺旋导流曲线叶片（3 瓣 120° 均布空间螺旋面导流板）
+    HelicalGuideVane,
 }
 
 impl InternalBaffleKind {
@@ -1759,14 +2568,18 @@ impl InternalBaffleKind {
             Self::ImpingementPlate => "入口防冲板",
             Self::VortexBreaker => "出口破涡器",
             Self::DistributorPipe => "液体分布管",
+            Self::CenterStandpipe => "中心立管与顶罩",
+            Self::HelicalGuideVane => "螺旋导流曲线叶片",
         }
     }
 
     /// 全部选项
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::ImpingementPlate,
         Self::VortexBreaker,
         Self::DistributorPipe,
+        Self::CenterStandpipe,
+        Self::HelicalGuideVane,
     ];
 }
 
@@ -1981,8 +2794,14 @@ impl AttachmentKind {
             Self::Saddle {
                 center_height_mm,
                 wrap_angle_deg,
+                spec,
                 ..
-            } => format!("NB/T 47065.1-2018 H={center_height_mm:.0} {wrap_angle_deg:.0}°"),
+            } => {
+                let st = if spec.saddle_type.trim().is_empty() { "BI" } else { spec.saddle_type.trim() };
+                let end = if spec.is_sliding { "S" } else { "F" };
+                let tr = if spec.is_transport_saddle { " [运输鞍座]" } else { "" };
+                format!("NB/T 47065.1-2018 {st}-{end} H={center_height_mm:.0} {wrap_angle_deg:.0}°{tr}")
+            }
             Self::SupportLug {
                 count,
                 slotted_hole,
@@ -2013,8 +2832,17 @@ impl AttachmentKind {
             Self::StiffeningRing {
                 height_mm,
                 thickness_mm,
+                section,
                 ..
-            } => format!("加强圈 {height_mm:.0}×{thickness_mm:.0}"),
+            } => {
+                let model = if section.section_model.trim().is_empty() {
+                    format!("-{height_mm:.0}×{thickness_mm:.0}")
+                } else {
+                    section.section_model.trim().to_string()
+                };
+                let side = if section.on_inside { "内" } else { "外" };
+                format!("加强圈 {model} ({side})")
+            }
             Self::Platform {
                 elevation_mm,
                 sweep_angle_deg,
@@ -2490,12 +3318,13 @@ impl PvDocument {
         false
     }
 
-    /// 删除指定构件节点（主构件或附属件）
+    /// 删除指定构件节点（主构件或附属件，同时清理关联复层/设计条件/平台细部元数据）
     pub fn delete_node(&mut self, id: NodeId) -> bool {
         for ap in &mut self.assemblies {
             let before = ap.main_chain.len();
             ap.main_chain.retain(|m| m.id != id);
             if ap.main_chain.len() != before {
+                self.clear_node_extra_specs(id);
                 self.dirty = true;
                 return true;
             }
@@ -2503,12 +3332,109 @@ impl PvDocument {
                 let abefore = mc.attachments.len();
                 mc.attachments.retain(|a| a.id != id);
                 if mc.attachments.len() != abefore {
+                    self.clear_node_extra_specs(id);
                     self.dirty = true;
                     return true;
                 }
             }
         }
         false
+    }
+
+    fn clear_node_extra_specs(&mut self, id: NodeId) {
+        self.meta.extra_params.remove(&format!("__clad.{id}"));
+        self.meta.extra_params.remove(&format!("__dcond.{id}"));
+        self.meta.extra_params.remove(&format!("__plat.{id}"));
+    }
+
+    /// 读取构件复合板/堆焊复层规格（未设置时返回默认禁用）
+    #[must_use]
+    pub fn get_clad(&self, node_id: NodeId) -> CladSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__clad.{node_id}"))
+            .and_then(|s| serde_json::from_str::<CladSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入构件复合板/堆焊复层规格
+    pub fn set_clad(&mut self, node_id: NodeId, spec: &CladSpec) {
+        let key = format!("__clad.{node_id}");
+        if !spec.enabled {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取构件级设计条件（未设置时自动继承项目总工况）
+    #[must_use]
+    pub fn get_design_cond(&self, node_id: NodeId) -> ComponentDesignCondition {
+        self.meta
+            .extra_params
+            .get(&format!("__dcond.{node_id}"))
+            .and_then(|s| serde_json::from_str::<ComponentDesignCondition>(s).ok())
+            .unwrap_or_else(|| ComponentDesignCondition::from_project_meta(&self.meta))
+    }
+
+    /// 写入构件级设计条件
+    pub fn set_design_cond(&mut self, node_id: NodeId, cond: &ComponentDesignCondition) {
+        let key = format!("__dcond.{node_id}");
+        if !cond.override_enabled {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(cond) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取 HG/T 21543 平台托架与绝热细部规格
+    #[must_use]
+    pub fn get_platform_spec(&self, node_id: NodeId) -> PlatformDetailSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__plat.{node_id}"))
+            .and_then(|s| serde_json::from_str::<PlatformDetailSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入 HG/T 21543 平台托架与绝热细部规格
+    pub fn set_platform_spec(&mut self, node_id: NodeId, spec: &PlatformDetailSpec) {
+        let key = format!("__plat.{node_id}");
+        if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取当前文档的企业数据配置（优先取文档内保存值，缺失字段回退默认企业配置）
+    #[must_use]
+    pub fn enterprise_profile(&self) -> EnterpriseProfile {
+        let mut prof = self
+            .meta
+            .extra_params
+            .get("__enterprise")
+            .and_then(|s| serde_json::from_str::<EnterpriseProfile>(s).ok())
+            .unwrap_or_default();
+        if !self.meta.company_name.trim().is_empty() && prof.company_name.trim().is_empty() {
+            prof.company_name = self.meta.company_name.clone();
+        }
+        prof
+    }
+
+    /// 将企业数据配置写入当前文档并同步 `company_name` / `design_code`
+    pub fn set_enterprise_profile(&mut self, prof: &EnterpriseProfile) {
+        if let Ok(json) = serde_json::to_string(prof) {
+            self.meta.extra_params.insert("__enterprise".to_string(), json);
+        }
+        if !prof.company_name.trim().is_empty() {
+            self.meta.company_name = prof.company_name.trim().to_string();
+        }
+        if !prof.default_design_code.trim().is_empty() && self.meta.design_code.trim().is_empty() {
+            self.meta.design_code = prof.default_design_code.trim().to_string();
+        }
+        self.dirty = true;
     }
 
     /// 规划主构件改径后的全链联动更新（返回需同步更新的其他同径主构件与附属件列表）
@@ -2588,6 +3514,50 @@ pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backward_compatible_deserialization_handles_color_rgba_and_pending_stage() {
+        let json_part = r#"{"color_rgba": [198, 206, 214, 255], "visible": true}"#;
+        let vis: Result<PartVisual, _> = serde_json::from_str(json_part);
+        assert!(vis.is_ok());
+        if let Ok(v) = vis {
+            assert_eq!(v.r, 198);
+            assert_eq!(v.g, 206);
+            assert_eq!(v.b, 214);
+            assert_eq!(v.alpha, 255);
+            assert!(v.visible);
+        }
+
+        let json_stage = r#""Pending""#;
+        let st: Result<MfgStage, _> = serde_json::from_str(json_stage);
+        assert!(st.is_ok());
+        if let Ok(s) = st {
+            assert_eq!(s, MfgStage::NotStarted);
+        }
+
+        let json_lining = r#"{"kind": "None", "thickness_mm": 0.0, "spark_test_kv": 0.0}"#;
+        let lining: Result<LiningSpec, _> = serde_json::from_str(json_lining);
+        assert!(lining.is_ok());
+        if let Ok(l) = lining {
+            assert!(!l.vent_hole);
+            assert!(!l.extend_bolts);
+        }
+    }
+
+    #[test]
+    fn elbow_bend_radius_clamps_consistently_for_lr_and_sr() {
+        // GB/T 12459 LR=1.5D / SR=1.0D，统一 clamp 到 [60, 450]
+        assert_eq!(elbow_bend_radius_mm(100.0, "LR"), 150.0);
+        assert_eq!(elbow_bend_radius_mm(100.0, "SR"), 100.0);
+        assert_eq!(elbow_bend_radius_mm(100.0, "sr"), 100.0);
+        // 小口径：下限 60
+        assert_eq!(elbow_bend_radius_mm(25.0, "SR"), 60.0);
+        assert_eq!(elbow_bend_radius_mm(32.0, "LR"), 60.0);
+        // 大口径：上限 450
+        assert_eq!(elbow_bend_radius_mm(400.0, "LR"), 450.0);
+        assert_eq!(elbow_bend_radius_mm(500.0, "LR"), 450.0);
+        assert_eq!(elbow_bend_radius_mm(500.0, "SR"), 450.0);
+    }
 
     #[test]
     fn diameter_cascade_links_heads_flanges_and_nozzles() {

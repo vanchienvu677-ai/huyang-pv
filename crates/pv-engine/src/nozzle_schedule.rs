@@ -62,6 +62,9 @@ pub struct NozzleScheduleRow {
     pub flange_facing: Option<String>,
     /// 材料牌号
     pub material: Option<String>,
+    /// 管口工艺用途（如 `物料入口` / `气相出口` / `人孔`）
+    #[serde(default)]
+    pub service_purpose: Option<String>,
 }
 
 /// SEC-21：反向驱动的执行结果。
@@ -156,6 +159,7 @@ pub fn extract_nozzle_schedule(doc: &PvDocument) -> Vec<NozzleScheduleRow> {
                         flange_type: Some(flange_spec.flange_type.clone()),
                         flange_facing: Some(flange_spec.facing.clone()),
                         material: Some(att.material.clone()),
+                        service_purpose: Some(flange_spec.service_purpose.clone()),
                     });
                 }
             }
@@ -257,7 +261,7 @@ pub fn apply_nozzle_schedule(
 ) -> ApplyOutcome {
     let mut outcome = ApplyOutcome::default();
 
-    // ---- 阶段 1：全量预校验（任一失败即整体放弃，保证原子性） ----
+    // ---- 阶段 1：全量预校验（任一失败或存在未匹配位号即整体放弃，保证严格原子性） ----
     for row in rows {
         let tag = row.tag.as_deref().unwrap_or("").trim();
         if tag.is_empty() {
@@ -268,10 +272,23 @@ pub fn apply_nozzle_schedule(
         }
         if let Err(reason) = validate_row(row, tag) {
             outcome.rejected.push((tag.to_string(), reason));
+            continue;
+        }
+        let exists = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .any(|att| {
+                att.name.trim().eq_ignore_ascii_case(tag)
+                    && matches!(att.kind, AttachmentKind::Nozzle { .. })
+            });
+        if !exists {
+            outcome.unmatched.push(tag.to_string());
         }
     }
-    if !outcome.rejected.is_empty() {
-        // 原子性：有拒绝即不触碰文档
+    if !outcome.rejected.is_empty() || !outcome.unmatched.is_empty() {
+        // 原子性：存在拒绝或未匹配位号即不触碰文档
         return outcome;
     }
 
@@ -348,6 +365,9 @@ pub fn apply_nozzle_schedule(
             }
             if let Some(f) = row.flange_facing.as_ref() {
                 flange_spec.facing = f.trim().to_string();
+            }
+            if let Some(p) = row.service_purpose.as_ref() {
+                flange_spec.service_purpose = p.trim().to_string();
             }
         }
         if let Some(m) = row.material.as_ref() {
@@ -665,13 +685,14 @@ mod tests {
             return Err(format!("原样回写不应产生变更，实际 {:?}", noop.updated));
         }
 
-        // ③ 改法兰标准应真正落到模型
+        // ③ 改法兰标准与工艺用途应真正落到模型
         let mut edited = rows.clone();
         for r in &mut edited {
             if r.tag.as_deref() == Some(tag.as_str()) {
                 r.flange_standard = Some("HG/T 20615-2009".to_string());
                 r.flange_type = Some("LWN".to_string());
                 r.flange_facing = Some("RJ".to_string());
+                r.service_purpose = Some("气相出口".to_string());
             }
         }
         let out = apply_nozzle_schedule(&mut doc, &edited);
@@ -693,8 +714,11 @@ mod tests {
         if row.flange_facing.as_deref() != Some("RJ") {
             return Err(format!("密封面未落模型：{:?}", row.flange_facing));
         }
+        if row.service_purpose.as_deref() != Some("气相出口") {
+            return Err(format!("管口用途未落模型：{:?}", row.service_purpose));
+        }
 
-        // ④ 只改密封面，标准与型式不得被清空（部分更新语义）
+        // ④ 只改密封面，标准/型式/用途不得被清空（部分更新语义）
         let partial = NozzleScheduleRow {
             tag: Some(tag.clone()),
             flange_facing: Some("FM".to_string()),
@@ -717,6 +741,9 @@ mod tests {
         }
         if row2.flange_type.as_deref() != Some("LWN") {
             return Err(format!("未指定的型式不得被清空：{:?}", row2.flange_type));
+        }
+        if row2.service_purpose.as_deref() != Some("气相出口") {
+            return Err(format!("未指定的用途不得被清空：{:?}", row2.service_purpose));
         }
         Ok(())
     }

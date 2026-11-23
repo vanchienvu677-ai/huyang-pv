@@ -62,7 +62,7 @@ pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
                 max_radial = max_radial.max(base_ring_od_mm * 0.5 + radial_shift);
             }
             for att in &mc.attachments {
-                match att.kind {
+                match &att.kind {
                     AttachmentKind::Nozzle { projection_mm, .. } => {
                         max_radial = max_radial.max(projection_mm + radial_shift);
                     }
@@ -70,6 +70,33 @@ pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
                         center_height_mm, ..
                     } => {
                         max_radial = max_radial.max(center_height_mm + radial_shift);
+                    }
+                    AttachmentKind::Platform { width_mm, .. } => {
+                        max_radial = max_radial.max(od * 0.5 + width_mm + radial_shift);
+                    }
+                    AttachmentKind::Ladder {
+                        width_mm,
+                        end_elevation_mm,
+                        ..
+                    } => {
+                        max_radial = max_radial.max(od * 0.5 + width_mm + 350.0 + radial_shift);
+                        max_axial = max_axial.max(*end_elevation_mm + axial_shift);
+                    }
+                    AttachmentKind::SupportLeg {
+                        leg_height_mm,
+                        section_size_mm,
+                        ..
+                    } => {
+                        max_radial = max_radial.max(od * 0.5 + section_size_mm * 1.2 + radial_shift);
+                        axial = axial.max(*leg_height_mm);
+                    }
+                    AttachmentKind::SphereColumns {
+                        column_od_mm,
+                        drop_height_mm,
+                        ..
+                    } => {
+                        max_radial = max_radial.max(od * 0.5 + column_od_mm * 0.5 + radial_shift);
+                        axial = axial.max(*drop_height_mm + od * 0.5);
                     }
                     _ => {}
                 }
@@ -621,10 +648,15 @@ fn project_assembly_front_view(
                     axial_offset_mm,
                     height_mm,
                     thickness_mm,
+                    section,
                 } => {
                     let zr = cursor + axial_offset_mm;
                     let ht = (thickness_mm * 0.5).max(5.0);
-                    let ro_ring = parent_r + height_mm;
+                    let ro_ring = if section.on_inside {
+                        (parent_r - height_mm).max(50.0)
+                    } else {
+                        parent_r + height_mm
+                    };
                     for side in [-1.0_f64, 1.0_f64] {
                         let r0 = side * parent_r;
                         let r1 = side * ro_ring;
@@ -720,7 +752,7 @@ fn project_assembly_front_view(
                     ..
                 } => {
                     let z_sg = cursor + axial_offset_mm;
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let half_span = if *slot_length_mm > 1.0 {
                         slot_length_mm * 0.5
                     } else {
@@ -895,7 +927,7 @@ fn project_assembly_front_view(
                     ..
                 } => {
                     let z_np = cursor + axial_offset_mm;
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let standoff = (insulation_thickness_mm + 45.0).clamp(45.0, 260.0);
                     let r0 = sign * parent_r;
                     let r1 = sign * (parent_r + standoff);
@@ -919,7 +951,7 @@ fn project_assembly_front_view(
                 } => {
                     let z0 = cursor + axial_offset_mm;
                     let z1 = z0 + center_distance_mm;
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 180.0);
                     // 上下引出管与主体测量筒
@@ -944,7 +976,7 @@ fn project_assembly_front_view(
                 } => {
                     let z_h = cursor + axial_offset_mm;
                     let r_pipe = dn_mm * 0.5 + 8.0;
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 120.0);
                     let (a0x, a0y) = to_xy(z_h - r_pipe, r0);
@@ -1016,7 +1048,7 @@ fn project_assembly_front_view(
                     ..
                 } => {
                     let z_b = cursor + axial_offset_mm;
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let r_in = sign * (parent_r - 90.0).max(20.0);
                     let hs = (size_mm * 0.5).min(parent_r * 0.8);
                     let (p0x, p0y) = to_xy(z_b - hs, r_in);
@@ -1062,7 +1094,7 @@ fn project_assembly_front_view(
                 } => {
                     let z_n = cursor + axial_offset_mm;
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let r0 = sign * parent_r;
                     let r1 = sign * projection_mm.max(parent_r + 140.0);
                     let (a0x, a0y) = to_xy(z_n - r_p, r0);
@@ -1086,7 +1118,7 @@ fn project_assembly_front_view(
                     ..
                 } => {
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
-                    let sign = azimuth_side_sign(*angle_deg);
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let is_bottom_head = matches!(
                         mc.kind,
                         MainComponentKind::EllipticalHead { flipped: true, .. }
@@ -1703,14 +1735,14 @@ enum NozzleFrontMode {
     Side(f64),
 }
 
-/// 根据立/卧姿态与方位角判定主视图投影模式
+/// 根据立/卧姿态与方位角判定主视图投影模式（立式与管口方位图 0°背/180°正 保持一致）
 fn nozzle_front_mode(is_vertical: bool, angle_deg: f64) -> NozzleFrontMode {
     let a = angle_deg.rem_euclid(360.0);
     if is_vertical {
         if a <= 10.0 || a >= 350.0 {
-            NozzleFrontMode::FrontFace
-        } else if (a - 180.0).abs() <= 10.0 {
             NozzleFrontMode::BackFace
+        } else if (a - 180.0).abs() <= 10.0 {
+            NozzleFrontMode::FrontFace
         } else if a > 180.0 {
             NozzleFrontMode::Side(-1.0)
         } else {
@@ -1772,10 +1804,13 @@ fn cone_local_outer_radius(
     }
 }
 
-/// 立式/卧式主视图左右投影方向：`[180°, 360°)` 投向左/下侧 (`-1.0`)，`[0°, 180°)` 投向右/上侧 (`+1.0`)
-fn azimuth_side_sign(angle_deg: f64) -> f64 {
-    let a = angle_deg.rem_euclid(360.0);
-    if a >= 180.0 { -1.0 } else { 1.0 }
+/// 与 `nozzle_front_mode` 统一的主视图左右/上下投影方向
+fn front_view_side_sign(is_vertical: bool, angle_deg: f64) -> f64 {
+    match nozzle_front_mode(is_vertical, angle_deg) {
+        NozzleFrontMode::Side(s) => s,
+        NozzleFrontMode::FrontFace => 1.0,
+        NozzleFrontMode::BackFace => -1.0,
+    }
 }
 
 /// 判断环形平台在主视图中是否跨越左半球 `(180°~360°)` 与右半球 `(0°~180°)`

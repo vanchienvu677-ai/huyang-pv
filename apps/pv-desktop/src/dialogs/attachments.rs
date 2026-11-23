@@ -25,54 +25,19 @@ struct LastNozzleRecall {
 
 static LAST_NOZZLE_RECALL: Mutex<Option<LastNozzleRecall>> = Mutex::new(None);
 
-/// 高惠管法兰/人孔 4 页签弹窗的瞬态 UI 状态
+/// 高惠管法兰/人孔 4 页签弹窗的瞬态 UI 状态（仅保留页签索引与 H1↔L1 临时换算值，其余业务字段已全部持久化至 pv-model::NozzleFlangeSpec）
 #[derive(Debug, Clone)]
 struct NozzleDialogUiState {
     /// 0=法兰和接管, 1=几何定位/弯头, 2=配对法兰盖, 3=人孔/手孔
     tab: usize,
-    service_purpose: String,
-    /// 0=无补强, 1=补强圈, 2=整体锻管
-    reinforce_mode: u8,
-    tilt_angle_deg: f64,
-    elbow_radius_kind: u8,
-    elbow_orient_deg: f64,
     manhole_h1_mm: f64,
-    manhole_open_dir: u8,
 }
 
 impl Default for NozzleDialogUiState {
     fn default() -> Self {
         Self {
             tab: 0,
-            service_purpose: String::new(),
-            reinforce_mode: 1,
-            tilt_angle_deg: 90.0,
-            elbow_radius_kind: 0,
-            elbow_orient_deg: 0.0,
             manhole_h1_mm: 250.0,
-            manhole_open_dir: 0,
-        }
-    }
-}
-
-/// 高惠卧式鞍座弹窗（NB/T 47065.1-2018）的瞬态 UI 状态
-#[derive(Debug, Clone)]
-struct SaddleDialogUiState {
-    /// 0=A型, 1=BI型, 2=BII型
-    saddle_series: u8,
-    /// false=固定端(F), true=滑动端(S)
-    is_sliding: bool,
-    web_on_left: bool,
-    repad_material: String,
-}
-
-impl Default for SaddleDialogUiState {
-    fn default() -> Self {
-        Self {
-            saddle_series: 1,
-            is_sliding: false,
-            web_on_left: true,
-            repad_material: "Q345R".to_string(),
         }
     }
 }
@@ -1081,7 +1046,7 @@ pub(super) fn try_show_attachment_dialog(
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let parent_r_out = pctx.as_ref().map(|p| p.parent_di_mm * 0.5).unwrap_or(0.0);
-            egui::Window::new("手孔 / 回转盖快开手孔 — HG/T 21528-2014 《钢制人孔和手孔》")
+            egui::Window::new("手孔 / 回转盖快开手孔 — HG/T 21527~21528-2005 《钢制人孔和手孔》")
                 .open(&mut keep_open)
                 .resizable(false)
                 .fixed_size([655.0, 395.0])
@@ -1142,7 +1107,7 @@ pub(super) fn try_show_attachment_dialog(
                             format!("外伸 H = {projection_mm:.0} mm"),
                             format!("方位: {angle_deg:.0}°"),
                         ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21528 手孔", &lines);
+                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21527~21528 手孔", &lines);
                     });
                     if let Some(hh) = find_manhole_handhole(true, dn_mm.round() as u32, *pn_mpa) {
                         Frame::new()
@@ -2295,6 +2260,12 @@ pub(super) fn try_show_attachment_dialog(
             eccentricity_mm,
             has_blind_flange,
             has_elbow,
+            service_purpose,
+            reinforce_type,
+            tilt_angle_deg,
+            elbow_radius_kind,
+            elbow_orient_deg,
+            manhole_open_dir,
         } => {
             #[allow(deprecated)]
             let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
@@ -2420,10 +2391,10 @@ pub(super) fn try_show_attachment_dialog(
                                             ui.horizontal(|ui| {
                                                 ui.add(egui::TextEdit::singleline(name).desired_width(115.0));
                                                 egui::ComboBox::from_id_salt("noz_purpose_cb")
-                                                    .selected_text(if noz_ui.service_purpose.is_empty() {
+                                                    .selected_text(if service_purpose.is_empty() {
                                                         "管口用途..."
                                                     } else {
-                                                        noz_ui.service_purpose.as_str()
+                                                        service_purpose.as_str()
                                                     })
                                                     .width(100.0)
                                                     .show_ui(ui, |ui| {
@@ -2439,8 +2410,8 @@ pub(super) fn try_show_attachment_dialog(
                                                             "人孔",
                                                             "安全阀口",
                                                         ] {
-                                                            if ui.selectable_label(noz_ui.service_purpose == p, p).clicked() {
-                                                                noz_ui.service_purpose = p.to_string();
+                                                            if ui.selectable_label(service_purpose == p, p).clicked() {
+                                                                *service_purpose = p.to_string();
                                                                 let base = name.split('(').next().unwrap_or(name).trim();
                                                                 *name = format!("{base}({p})");
                                                                 if p == "人孔" {
@@ -2599,8 +2570,8 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                                     ui.add_space(4.0);
                                     gh_group_box(ui, "开孔补强型式与分材（NB/T 11025-2022）", |ui| {
-                                        let mut cur_mode = if *has_repad {
-                                            if noz_ui.reinforce_mode == 2 { 2 } else { 1 }
+                                        let mut cur_mode: u8 = if *has_repad {
+                                            if reinforce_type == "整体锻管" { 2 } else { 1 }
                                         } else {
                                             0
                                         };
@@ -2608,15 +2579,15 @@ pub(super) fn try_show_attachment_dialog(
                                             ui.label("补强型式:");
                                             if ui.radio_value(&mut cur_mode, 0, "无补强").clicked() {
                                                 *has_repad = false;
-                                                noz_ui.reinforce_mode = 0;
+                                                reinforce_type.clear();
                                             }
                                             if ui.radio_value(&mut cur_mode, 1, "补强圈").clicked() {
                                                 *has_repad = true;
-                                                noz_ui.reinforce_mode = 1;
+                                                *reinforce_type = "补强圈".to_string();
                                             }
                                             if ui.radio_value(&mut cur_mode, 2, "整体锻管").clicked() {
                                                 *has_repad = true;
-                                                noz_ui.reinforce_mode = 2;
+                                                *reinforce_type = "整体锻管".to_string();
                                             }
                                             ui.label("材料:");
                                             material_picker_ui(ui, "noz_rp_mat", repad_material, shell_mat.as_deref(), 82.0);
@@ -2691,9 +2662,9 @@ pub(super) fn try_show_attachment_dialog(
                                             ui.end_row();
                                             ui.label("与中心线夹角 α:");
                                             ui.horizontal(|ui| {
-                                                ui.add(egui::DragValue::new(&mut noz_ui.tilt_angle_deg).range(30.0..=150.0).speed(1.0).suffix("°"));
+                                                ui.add(egui::DragValue::new(tilt_angle_deg).range(30.0..=150.0).speed(1.0).suffix("°"));
                                                 if ui.small_button("90°正交").clicked() {
-                                                    noz_ui.tilt_angle_deg = 90.0;
+                                                    *tilt_angle_deg = 90.0;
                                                 }
                                             });
                                             ui.end_row();
@@ -2704,7 +2675,8 @@ pub(super) fn try_show_attachment_dialog(
                                         ui.checkbox(has_elbow, "配置 90° 对焊弯头（穿裙座/转向引出）");
                                         if *has_elbow {
                                             let std_elbow = vcad_tables::find_gb_elbow(dn_mm.round() as u32);
-                                            let bend_r = if noz_ui.elbow_radius_kind == 0 {
+                                            let is_short = elbow_radius_kind.eq_ignore_ascii_case("SR");
+                                            let bend_r = if !is_short {
                                                 std_elbow
                                                     .map(|e| e.long_radius_a_mm)
                                                     .unwrap_or_else(|| (*dn_mm * 1.5).max(38.0))
@@ -2717,17 +2689,21 @@ pub(super) fn try_show_attachment_dialog(
                                             Grid::new("noz_tab1_elbow").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                                 ui.label("曲率半径型式:");
                                                 ui.horizontal(|ui| {
-                                                    ui.radio_value(&mut noz_ui.elbow_radius_kind, 0, "长半径 (1.5D)");
-                                                    ui.radio_value(&mut noz_ui.elbow_radius_kind, 1, "短半径 (1.0D)");
+                                                    if ui.radio(!is_short, "长半径 (1.5D)").clicked() {
+                                                        *elbow_radius_kind = "LR".to_string();
+                                                    }
+                                                    if ui.radio(is_short, "短半径 (1.0D)").clicked() {
+                                                        *elbow_radius_kind = "SR".to_string();
+                                                    }
                                                     ui.label(RichText::new(format!("R = A = {bend_r:.0} mm")).strong().color(theme::ACCENT_DARK));
                                                 });
                                                 ui.end_row();
                                                 ui.label("弯头转向方位 U:");
                                                 ui.horizontal(|ui| {
-                                                    ui.add(egui::DragValue::new(&mut noz_ui.elbow_orient_deg).range(0.0..=360.0).speed(15.0).suffix("°"));
+                                                    ui.add(egui::DragValue::new(elbow_orient_deg).range(0.0..=360.0).speed(15.0).suffix("°"));
                                                     for (lbl, u) in [("下0°", 0.0), ("右90°", 90.0), ("上180°", 180.0), ("左270°", 270.0)] {
                                                         if ui.small_button(lbl).clicked() {
-                                                            noz_ui.elbow_orient_deg = u;
+                                                            *elbow_orient_deg = u;
                                                         }
                                                     }
                                                 });
@@ -2849,9 +2825,11 @@ pub(super) fn try_show_attachment_dialog(
                                             ui.end_row();
                                             ui.label("回转盖开盖方向:");
                                             ui.horizontal(|ui| {
-                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 0, "垂直左开");
-                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 1, "垂直右开");
-                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 2, "水平转臂");
+                                                for dir in ["垂直左开", "垂直右开", "水平转臂"] {
+                                                    if ui.radio(manhole_open_dir == dir, dir).clicked() {
+                                                        *manhole_open_dir = dir.to_string();
+                                                    }
+                                                }
                                             });
                                             ui.end_row();
                                         });
@@ -2976,6 +2954,12 @@ pub(super) fn try_show_attachment_dialog(
                                 *eccentricity_mm,
                                 *has_blind_flange,
                                 *has_elbow,
+                                service_purpose,
+                                reinforce_type,
+                                *tilt_angle_deg,
+                                elbow_radius_kind,
+                                *elbow_orient_deg,
+                                manhole_open_dir,
                             ),
                         };
                         if let Some(id) = *edit_id {
@@ -3012,13 +2996,9 @@ pub(super) fn try_show_attachment_dialog(
             center_height_mm,
             wrap_angle_deg,
             width_mm,
+            spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            // egui 0.37 起 Id::new 已弃用（其实现即 Id::unique）；此处为 get_temp 的
-            // 全局数据键，按官方指引改用 Id::unique。
-            let sad_ui_id = egui::Id::unique("pv_saddle_gh_ui");
-            let mut sad_ui: SaddleDialogUiState =
-                ctx.data_mut(|d| d.get_temp::<SaddleDialogUiState>(sad_ui_id)).unwrap_or_default();
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
@@ -3036,15 +3016,17 @@ pub(super) fn try_show_attachment_dialog(
                         })
                         .unwrap_or(14.0);
                     let angle_u32 = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
-                    let series_code = match sad_ui.saddle_series {
-                        0 => "A",
-                        2 => "BII",
-                        _ => "BI",
+                    // 注意：必须取得所有权（to_string）而非持有 &str 借用——
+                    // 下方 UI 闭包内要写回 spec.saddle_type，若此处借用到闭包外会触发 E0502。
+                    let series_code: String = if spec.saddle_type.trim().is_empty() {
+                        "BI".to_string()
+                    } else {
+                        spec.saddle_type.trim().to_string()
                     };
                     let sad_a = StandardsCatalog::find_saddle("A", angle_u32, parent_di.round() as u32);
                     let sad_bi = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32);
                     let sad_bii = StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32);
-                    let std_sad = StandardsCatalog::find_saddle(series_code, angle_u32, parent_di.round() as u32)
+                    let std_sad = StandardsCatalog::find_saddle(&series_code, angle_u32, parent_di.round() as u32)
                         .or(sad_bi)
                         .or(sad_bii)
                         .or(sad_a);
@@ -3058,15 +3040,19 @@ pub(super) fn try_show_attachment_dialog(
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new("型式:").strong().size(11.0));
-                                ui.radio_value(&mut sad_ui.saddle_series, 0, "A型(轻型)");
-                                ui.radio_value(&mut sad_ui.saddle_series, 1, "BI型(重型)");
-                                ui.radio_value(&mut sad_ui.saddle_series, 2, "BII型(重型)");
+                                for (code, lbl) in [("A", "A型(轻型)"), ("BI", "BI型(重型)"), ("BII", "BII型(重型)")] {
+                                    if ui.radio(series_code == code, lbl).clicked() {
+                                        spec.saddle_type = code.to_string();
+                                    }
+                                }
                                 ui.separator();
-                                ui.radio_value(&mut sad_ui.is_sliding, false, "固定端 (F)");
-                                ui.radio_value(&mut sad_ui.is_sliding, true, "滑动端 (S)");
+                                ui.radio_value(&mut spec.is_sliding, false, "固定端 (F)");
+                                ui.radio_value(&mut spec.is_sliding, true, "滑动端 (S)");
                                 ui.separator();
-                                ui.radio_value(&mut sad_ui.web_on_left, true, "腹板居左");
-                                ui.radio_value(&mut sad_ui.web_on_left, false, "腹板居右");
+                                ui.radio_value(&mut spec.web_on_left, true, "腹板居左");
+                                ui.radio_value(&mut spec.web_on_left, false, "腹板居右");
+                                ui.separator();
+                                ui.checkbox(&mut spec.is_transport_saddle, "运输鞍座(临时)");
                                 if let Some(rec) = std_sad
                                     && ui
                                         .small_button("★ 推荐 (NB/T 47065.1)")
@@ -3075,7 +3061,7 @@ pub(super) fn try_show_attachment_dialog(
                                 {
                                     *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
                                     *width_mm = rec.base_plate_len_b1;
-                                    let end_code = if sad_ui.is_sliding { "S" } else { "F" };
+                                    let end_code = if spec.is_sliding { "S" } else { "F" };
                                     *name = format!("{} {}-{}", rec.saddle_type.as_str(), rec.dn_mm, end_code);
                                 }
                             });
@@ -3147,7 +3133,7 @@ pub(super) fn try_show_attachment_dialog(
                                     ui.horizontal(|ui| {
                                         material_picker_ui(ui, "sad_mat", material, shell_mat.as_deref(), 90.0);
                                         ui.label("垫板:");
-                                        material_picker_ui(ui, "sad_pad_mat", &mut sad_ui.repad_material, shell_mat.as_deref(), 90.0);
+                                        material_picker_ui(ui, "sad_pad_mat", &mut spec.repad_material, shell_mat.as_deref(), 90.0);
                                     });
                                     ui.end_row();
                                     ui.label("轴向位置 / 中心高 H:");
@@ -3199,7 +3185,7 @@ pub(super) fn try_show_attachment_dialog(
                                         gh_kv_chip(ui, "螺栓", &format!("{} (孔Φ{:.0})", sad.bolt_spec, sad.bolt_hole_dia), false);
                                         ui.separator();
                                         gh_kv_chip(ui, "孔距 L2", &format!("{:.0} mm", sad.bolt_spacing_b), false);
-                                        if sad_ui.is_sliding {
+                                        if spec.is_sliding {
                                             ui.separator();
                                             gh_kv_chip(ui, "长圆孔 L", &format!("{:.0} mm", sad.slot_length_l), true);
                                         }
@@ -3209,7 +3195,7 @@ pub(super) fn try_show_attachment_dialog(
                                         ui.separator();
                                         gh_kv_chip(ui, "单座重", &format!("{:.1} kg", sad.weight_kg), false);
                                         ui.separator();
-                                        gh_kv_chip(ui, "端型", if sad_ui.is_sliding { "S 滑动端" } else { "F 固定端" }, false);
+                                        gh_kv_chip(ui, "端型", if spec.is_sliding { "S 滑动端" } else { "F 固定端" }, false);
                                     });
                                 });
                             }
@@ -3231,6 +3217,7 @@ pub(super) fn try_show_attachment_dialog(
                             center_height_mm: *center_height_mm,
                             wrap_angle_deg: *wrap_angle_deg,
                             width_mm: *width_mm,
+                            spec: spec.clone(),
                         };
                         if let Some(id) = *edit_id {
                             submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -3250,13 +3237,12 @@ pub(super) fn try_show_attachment_dialog(
                         }
                         if act == DialogAction::ConfirmAndContinue {
                             *axial_offset_mm += 2000.0;
-                            sad_ui.is_sliding = !sad_ui.is_sliding;
+                            spec.is_sliding = !spec.is_sliding;
                         } else if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
                     }
                 });
-            ctx.data_mut(|d| d.insert_temp(sad_ui_id, sad_ui));
         }
         ActiveDialog::SupportLug {
             edit_id,
@@ -3293,6 +3279,7 @@ pub(super) fn try_show_attachment_dialog(
             axial_offset_mm,
             height_mm,
             thickness_mm,
+            section,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let (act, cmd) = show_stiffening_ring_dialog(
@@ -3306,6 +3293,7 @@ pub(super) fn try_show_attachment_dialog(
                 axial_offset_mm,
                 height_mm,
                 thickness_mm,
+                section,
                 &mut extra_cmds,
             );
             submit_cmd = cmd;
@@ -3325,6 +3313,9 @@ pub(super) fn try_show_attachment_dialog(
             is_horizontal_vessel,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            let init_spec = edit_id
+                .and_then(|id| app.engine.current().map(|t| t.doc.get_platform_spec(id)))
+                .unwrap_or_default();
             let (act, cmd) = show_platform_dialog(
                 ctx,
                 &mut keep_open,
@@ -3339,6 +3330,8 @@ pub(super) fn try_show_attachment_dialog(
                 width_mm,
                 guardrail_height_mm,
                 is_horizontal_vessel,
+                init_spec,
+                &mut extra_cmds,
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

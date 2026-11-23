@@ -214,6 +214,7 @@ impl StrengthReportEngine {
                     _ => 12.0,
                 };
                 let (s20, st, e_mpa, c1, mat_std) = lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
+                let prev_components_len = components.len();
                 match &mc.kind {
                     MainComponentKind::Cylinder {
                         inner_diameter_mm,
@@ -335,6 +336,7 @@ impl StrengthReportEngine {
                         ..
                     } => {
                         let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
+                        let q_factor = (0.5 + ri / inner_diameter_mm.max(1.0)).clamp(1.15, 2.0);
                         let (factor_m, formula_desc) = match head_kind {
                             SphericalHeadKind::Hemispherical => {
                                 (0.5, "半球形封头(HHA): δ = p·Ri / (2[σ]^tφ - 0.5p)".to_string())
@@ -344,14 +346,16 @@ impl StrengthReportEngine {
                                 let m = 0.25 * (3.0 + (ri / r).sqrt());
                                 (m, format!("碟形封头(THA): M={m:.3}, δ = p·Di·M / (2[σ]^tφ - 0.5p)"))
                             }
-                            SphericalHeadKind::SphericalCap => {
-                                (1.0, "球冠形封头(SDH): δ = p·Ri / (2[σ]^tφ - 0.5p)".to_string())
-                            }
+                            SphericalHeadKind::SphericalCap => (
+                                q_factor,
+                                format!("球冠形封头(SDH): Q={q_factor:.2}, δ = p·Ri·Q / (2[σ]^tφ - 0.5p)"),
+                            ),
                         };
                         let denom = (2.0 * st * phi - 0.5 * p).max(1.0);
                         let calc = match head_kind {
                             SphericalHeadKind::Torispherical => (p * inner_diameter_mm * factor_m) / denom,
-                            _ => (p * ri) / denom,
+                            SphericalHeadKind::SphericalCap => (p * ri * q_factor) / denom,
+                            SphericalHeadKind::Hemispherical => (p * ri) / denom,
                         };
                         let design = calc + c2;
                         let rec = StrengthEstimator::round_up_plate_thickness((design + c1).max(6.0));
@@ -360,7 +364,12 @@ impl StrengthReportEngine {
                             SphericalHeadKind::Torispherical => {
                                 (2.0 * st * phi * eff) / (inner_diameter_mm * factor_m + 0.5 * eff).max(1.0)
                             }
-                            _ => (2.0 * st * phi * eff) / (ri + 0.5 * eff).max(1.0),
+                            SphericalHeadKind::SphericalCap => {
+                                (2.0 * st * phi * eff) / (ri * q_factor + 0.5 * eff).max(1.0)
+                            }
+                            SphericalHeadKind::Hemispherical => {
+                                (2.0 * st * phi * eff) / (ri + 0.5 * eff).max(1.0)
+                            }
                         };
                         let passed = eff + 1e-6 >= calc;
 
@@ -461,7 +470,9 @@ impl StrengthReportEngine {
                 }
 
                 // 若该主构件为受压壳体，则对其挂载的所有工艺接管/人孔执行 GB/T 150.3-2024 第 6 章等面积法开孔补强校核
-                if let Some(shell_chk) = components.last().filter(|c| c.name == mc.name) {
+                let pushed_shell_idx = (components.len() > prev_components_len)
+                    .then(|| components.len().saturating_sub(1));
+                if let Some(shell_chk) = pushed_shell_idx.and_then(|i| components.get(i)) {
                     let shell_calc_t = shell_chk.calculated_thickness_mm;
                     let shell_eff_t = shell_chk.effective_thickness_mm;
                     let shell_sigma = shell_chk.allowable_stress_mpa;
@@ -784,16 +795,16 @@ impl StrengthReportEngine {
     #[must_use]
     pub fn to_csv(rep: &StrengthCalcReport) -> String {
         let mut csv = String::from(
-            "构件名称,类型,材料,材料标准,计算直径(mm),许用应力(MPa),焊缝系数,计算厚度(mm),设计厚度(mm),名义厚度(mm),有效厚度(mm),推荐名义厚度(mm),MAWP(MPa),结论,校核依据标准\n",
+            "\u{feff}构件名称,类型,材料,材料标准,计算直径(mm),许用应力(MPa),焊缝系数,计算厚度(mm),设计厚度(mm),名义厚度(mm),有效厚度(mm),推荐名义厚度(mm),MAWP(MPa),结论,校核依据标准\n",
         );
         for c in &rep.components {
             let _ = writeln!(
                 csv,
                 "{},{},{},{},{:.0},{:.1},{:.2},{:.2},{:.2},{:.1},{:.2},{:.0},{:.3},{},{}",
-                c.name,
-                c.component_type,
-                c.material,
-                c.material_standard,
+                csv_escape(&c.name),
+                csv_escape(&c.component_type),
+                csv_escape(&c.material),
+                csv_escape(&c.material_standard),
                 c.calc_diameter_mm,
                 c.allowable_stress_mpa,
                 c.joint_efficiency,
@@ -804,7 +815,7 @@ impl StrengthReportEngine {
                 c.recommended_nominal_mm,
                 c.mawp_mpa,
                 if c.passed { "合格" } else { "不合格" },
-                c.standard_basis,
+                csv_escape(&c.standard_basis),
             );
         }
         if !rep.nozzle_checks.is_empty() {
@@ -813,8 +824,8 @@ impl StrengthReportEngine {
                 let _ = writeln!(
                     csv,
                     "{},{},{:.0},{:.1},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{}",
-                    n.nozzle_tag,
-                    n.parent_name,
+                    csv_escape(&n.nozzle_tag),
+                    csv_escape(&n.parent_name),
                     n.dn_mm,
                     n.nozzle_wall_mm,
                     if n.has_repad { "有" } else { "无" },
@@ -825,7 +836,7 @@ impl StrengthReportEngine {
                     n.repad_area_ae_mm2,
                     n.available_area_mm2,
                     if n.passed { "合格" } else { "需补强" },
-                    n.standard_basis,
+                    csv_escape(&n.standard_basis),
                 );
             }
         }
@@ -833,9 +844,9 @@ impl StrengthReportEngine {
             csv.push_str("\n塔器风震校核依据,控制工况,风弯矩Mw(kN·m),地震弯矩Me(kN·m),控制弯矩Mmax(kN·m),裙座底压应力(MPa),裙座顶焊缝压应力(MPa),螺栓拉应力(MPa),基础承压(MPa),基础环实厚/最小厚(mm),结论\n");
             let _ = writeln!(
                 csv,
-                "{},\"{}\",{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.2},{:.0}/{:.1},{}",
-                tw.standard,
-                tw.governing_case,
+                "{},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.2},{:.0}/{:.1},{}",
+                csv_escape(&tw.standard),
+                csv_escape(&tw.governing_case),
                 tw.wind_base_moment_knm,
                 tw.seismic_base_moment_knm,
                 tw.governing_moment_knm,
@@ -1325,7 +1336,7 @@ fn evaluate_tower_wind_if_applicable(
         if !nested {
             total_height_mm += mc.kind.axial_advance_mm();
         }
-        let rho = mc.density_kg_m3.max(7850.0);
+        let rho = if mc.density_kg_m3 > 100.0 { mc.density_kg_m3 } else { 7850.0 };
         main_mass_kg += match &mc.kind {
             MainComponentKind::Cylinder {
                 inner_diameter_mm,
@@ -1417,7 +1428,7 @@ fn evaluate_tower_wind_if_applicable(
 
         let parent_d_mm = mc.kind.end_diameter_mm().max(shell_id_mm);
         for att in &mc.attachments {
-            let a_rho = att.density_kg_m3.max(7850.0);
+            let a_rho = if att.density_kg_m3 > 100.0 { att.density_kg_m3 } else { 7850.0 };
             attachment_mass_kg += match &att.kind {
                 AttachmentKind::Nozzle {
                     dn_mm,
@@ -1460,11 +1471,9 @@ fn evaluate_tower_wind_if_applicable(
                 AttachmentKind::StiffeningRing {
                     height_mm,
                     thickness_mm,
+                    section,
                     ..
-                } => {
-                    let d_m = (parent_d_mm + height_mm) / 1000.0;
-                    PI * d_m * (height_mm / 1000.0) * (thickness_mm / 1000.0) * a_rho
-                }
+                } => section.ring_weight_kg(parent_d_mm, *height_mm, *thickness_mm, a_rho),
                 AttachmentKind::InsulationSupportRing {
                     ring_count,
                     ring_width_mm,
@@ -1667,6 +1676,14 @@ fn evaluate_tower_wind_if_applicable(
         concrete_allowable_bearing_mpa: 10.0,
     };
     Some(TowerWindSeismicEngine::evaluate(&input))
+}
+
+fn csv_escape(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 fn html_escape(s: &str) -> String {

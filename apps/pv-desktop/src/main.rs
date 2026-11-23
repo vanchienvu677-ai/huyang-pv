@@ -5,6 +5,7 @@
 mod dialog_helpers;
 mod dialogs;
 mod drawing_2d_preview;
+mod enterprise_db_dialog;
 mod handbook_dialog;
 mod inspector_panel;
 mod plugins;
@@ -64,6 +65,8 @@ pub struct PvStudioApp {
     pub auto_backup_enabled: bool,
     /// 上次自动备份时间戳
     last_auto_backup: std::time::Instant,
+    /// 底部状态栏 DRC 门禁统计缓存 `(active_tab, scene_revision, err_count, total_count)`
+    drc_bar_cache: Option<(usize, u64, usize, usize)>,
 }
 
 impl PvStudioApp {
@@ -99,6 +102,7 @@ impl PvStudioApp {
             show_about_dialog: false,
             auto_backup_enabled: true,
             last_auto_backup: std::time::Instant::now(),
+            drc_bar_cache: None,
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -149,12 +153,21 @@ impl PvStudioApp {
             if let Ok(entries) = std::fs::read_dir("backups") {
                 let mut files: Vec<_> = entries
                     .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pvdoc"))
+                    .filter_map(|e| {
+                        let p = e.path();
+                        if p.extension().and_then(|s| s.to_str()) != Some("pvdoc") {
+                            return None;
+                        }
+                        let mtime = e
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        Some((mtime, p))
+                    })
                     .collect();
-                files.sort();
+                files.sort_by_key(|(mtime, _)| *mtime);
                 if files.len() > 10 {
-                    for old in &files[..files.len() - 10] {
+                    for (_, old) in &files[..files.len() - 10] {
                         let _ = std::fs::remove_file(old);
                     }
                 }
@@ -172,9 +185,12 @@ impl PvStudioApp {
             return;
         };
         if let Some(mc) = tab.doc.find_main(sel) {
-            self.active_dialog = Some(ActiveDialog::from_main_component(mc));
+            let mut dlg = ActiveDialog::from_main_component(mc);
+            dlg.hydrate_from_doc(&tab.doc);
+            self.active_dialog = Some(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
-            if let Some(dlg) = ActiveDialog::from_attachment(att) {
+            if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
+                dlg.hydrate_from_doc(&tab.doc);
                 self.active_dialog = Some(dlg);
             } else {
                 self.engine.status_message = "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
@@ -186,6 +202,7 @@ impl PvStudioApp {
     pub fn open_new_dialog(&mut self, mut dlg: ActiveDialog) {
         if let Some(tab) = self.engine.current() {
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
+            dlg.hydrate_from_doc(&tab.doc);
         }
         self.active_dialog = Some(dlg);
     }
@@ -197,6 +214,12 @@ impl PvStudioApp {
                 tab.doc.meta.material_preset.clone(),
             ));
         }
+    }
+
+    /// 打开企业数据库管理中心（自定义 `.pvedb`：企业档案、焊评库、持证库、自定义元件复用与合规审计）
+    pub fn open_enterprise_settings_dialog(&mut self) {
+        let state = enterprise_db_dialog::EnterpriseDbDialogState::load_for_app(self);
+        self.project_dialog = Some(ProjectDialog::EnterpriseDb(Box::new(state)));
     }
 
     /// 打开工程规范速查工具箱（GB/T 150.2 / SCH壁厚 / 法兰MAWP / 保温油漆与液位容积）
@@ -392,6 +415,15 @@ impl PvStudioApp {
     pub fn open_fab_unfold_preview_dialog(&mut self) {
         self.project_dialog = Some(ProjectDialog::Drawing2DPreview(Box::new(
             drawing_2d_preview::Drawing2DPreviewState::new(true),
+        )));
+    }
+
+    /// 打开 3D 当前可见构件正交消隐轮廓预览弹窗（支持缩放/平移与一键导出 DXF）
+    pub fn open_visible_projection_preview_dialog(&mut self) {
+        self.project_dialog = Some(ProjectDialog::Drawing2DPreview(Box::new(
+            drawing_2d_preview::Drawing2DPreviewState::new_with_mode(
+                drawing_2d_preview::PreviewMode::VisibleProjection,
+            ),
         )));
     }
 
@@ -866,6 +898,7 @@ impl PvStudioApp {
             }
             "project.edit_meta" => self.open_tech_spec_dialog(),
             "project.material_preset" => self.open_material_preset_dialog(),
+            "project.enterprise_profile" => self.open_enterprise_settings_dialog(),
             "calc.code_handbook" => self.open_code_handbook_dialog(),
             "quote.open_dialog" => self.open_quote14_dialog(),
             "bom.open_dialog" => self.open_bom_dialog(),
@@ -874,18 +907,7 @@ impl PvStudioApp {
             "export.config_dialog" => self.open_export_config_dialog(),
             "export.dxf_preview" => self.open_dxf_preview_dialog(),
             "export.fabrication_dxf" => self.open_fab_unfold_preview_dialog(),
-            "export.visible_projection_dxf" => {
-                let tag = self
-                    .engine
-                    .current()
-                    .map(|t| t.doc.meta.equipment_tag.clone())
-                    .unwrap_or_else(|| "vessel".to_string());
-                self.engine
-                    .dispatch(EngineCommand::ExportVisibleProjectionDxf {
-                        path: format!("output/{tag}_可见轮廓.dxf"),
-                        encoding: pv_engine::DxfTextEncoding::Utf8,
-                    });
-            }
+            "export.visible_projection_dxf" => self.open_visible_projection_preview_dialog(),
             "export.nozzle_data_csv" => {
                 let tag = self
                     .engine
@@ -995,14 +1017,23 @@ impl eframe::App for PvStudioApp {
                     .on_hover_text(&self.engine.status_message);
                     let mut trigger_quote = false;
                     let mut open_drc_inspector = false;
+                    let active_tab_idx = self.engine.active_tab;
                     if let Some(tab) = self.engine.current() {
                         let s = &tab.scene.summary;
-                        let drc_issues = tab.validate_engineering_gates();
-                        let drc_err = drc_issues
-                            .iter()
-                            .filter(|i| i.severity == pv_engine::IssueSeverity::Error)
-                            .count();
-                        let drc_cnt = drc_issues.len();
+                        let rev = tab.scene.revision;
+                        let (drc_err, drc_cnt) = match self.drc_bar_cache {
+                            Some((t, r, err, cnt)) if t == active_tab_idx && r == rev => (err, cnt),
+                            _ => {
+                                let drc_issues = tab.validate_engineering_gates();
+                                let err = drc_issues
+                                    .iter()
+                                    .filter(|i| i.severity == pv_engine::IssueSeverity::Error)
+                                    .count();
+                                let cnt = drc_issues.len();
+                                self.drc_bar_cache = Some((active_tab_idx, rev, err, cnt));
+                                (err, cnt)
+                            }
+                        };
                         let quote_label = if let Some(q) = &tab.quote_cache {
                             let total_cny = q.columns.col14_display_cents();
                             if q.missing_tbd_fields.is_empty() {

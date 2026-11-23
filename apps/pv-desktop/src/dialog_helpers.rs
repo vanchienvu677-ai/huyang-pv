@@ -408,18 +408,11 @@ pub fn suggest_next_nozzle_tag(app: &PvStudioApp, is_manhole: bool) -> String {
     format!("{prefix}{}", max_n + 1)
 }
 
-/// 高惠裙座 5 页签弹窗的瞬态 UI 状态（页签、螺栓座细部、裙座开孔成组挂载）
+/// 高惠裙座 5 页签弹窗的瞬态 UI 状态（仅保留页签索引与一次性成组开孔挂载选项，螺栓座细部已持久化至 pv-model::SkirtChairSpec）
 #[derive(Debug, Clone)]
 struct SkirtDialogUiState {
     /// 0=裙座, 1=螺栓座, 2=检查孔, 3=引出管, 4=排气孔
     tab: usize,
-    /// 0=圈座(带盖板), 1=单环板, 2=加筋螺栓座
-    chair_type: u8,
-    same_cap_width: bool,
-    has_thermal_slot: bool,
-    rib_thk_mm: f64,
-    rib_height_mm: f64,
-    cap_thk_mm: f64,
     // 检查孔批量配置
     add_inspect_hole: bool,
     inspect_dn_mm: f64,
@@ -442,12 +435,6 @@ impl Default for SkirtDialogUiState {
     fn default() -> Self {
         Self {
             tab: 0,
-            chair_type: 0,
-            same_cap_width: true,
-            has_thermal_slot: false,
-            rib_thk_mm: 16.0,
-            rib_height_mm: 300.0,
-            cap_thk_mm: 24.0,
             add_inspect_hole: false,
             inspect_dn_mm: 500.0,
             inspect_el_mm: 1200.0,
@@ -470,6 +457,7 @@ impl Default for SkirtDialogUiState {
 pub fn show_skirt_dialog(
     ctx: &egui::Context,
     keep_open: &mut bool,
+    assembly_index: usize,
     shell_mat: Option<&str>,
     edit_id: Option<NodeId>,
     name: &mut String,
@@ -484,6 +472,7 @@ pub fn show_skirt_dialog(
     anchor_bolt_count: &mut u32,
     anchor_bolt_size: &mut String,
     anchor_bolt_circle_mm: &mut f64,
+    chair_spec: &mut pv_model::SkirtChairSpec,
     extra_cmds: &mut Vec<EngineCommand>,
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
@@ -504,17 +493,18 @@ pub fn show_skirt_dialog(
             );
 
             let is_conical = (*bottom_diameter_mm - *top_diameter_mm).abs() > 1.0;
+            let skirt_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let mean_d = 0.5 * (*top_diameter_mm + *bottom_diameter_mm);
             let slant = (*height_mm).hypot(0.5 * (*bottom_diameter_mm - *top_diameter_mm));
             let shell_mass = std::f64::consts::PI
                 * (mean_d / 1000.0)
                 * (slant / 1000.0)
                 * (*thickness_mm / 1000.0)
-                * 7850.0;
+                * skirt_rho;
             let ring_id = (*bottom_diameter_mm - 200.0).max(200.0);
             let ring_area = std::f64::consts::FRAC_PI_4
                 * ((*base_ring_od_mm / 1000.0).powi(2) - (ring_id / 1000.0).powi(2)).max(0.0);
-            let ring_mass = ring_area * (*base_ring_thickness_mm / 1000.0) * 7850.0;
+            let ring_mass = ring_area * (*base_ring_thickness_mm / 1000.0) * skirt_rho;
             let bolt_dia_num: f64 = anchor_bolt_size
                 .trim()
                 .trim_start_matches(['M', 'm'])
@@ -527,17 +517,17 @@ pub fn show_skirt_dialog(
             let ring_radial_w = ((*base_ring_od_mm - ring_id) * 0.5).max(0.0);
             let cantilever_a = ((*base_ring_od_mm - *bottom_diameter_mm) * 0.5).max(0.0);
             let rec_base_t = (cantilever_a * 0.16).clamp(20.0, 56.0).ceil();
-            let chair_mass = if ui_st.chair_type == 0 {
-                let cap_w = if ui_st.same_cap_width { ring_radial_w } else { (ring_radial_w * 0.75).max(120.0) };
+            let chair_mass = if chair_spec.chair_type == "单环板" {
+                0.0
+            } else if chair_spec.chair_type == "加筋座" {
+                let rib_n = (*anchor_bolt_count).max(8) * 2;
+                f64::from(rib_n) * (cantilever_a / 1000.0) * (chair_spec.rib_height_mm / 1000.0) * (chair_spec.rib_thickness_mm / 1000.0) * skirt_rho
+            } else {
+                let cap_w = if chair_spec.same_cap_width { ring_radial_w } else { (ring_radial_w * 0.75).max(120.0) };
                 let cap_a = std::f64::consts::PI * ((*bottom_diameter_mm + cap_w) / 1000.0) * (cap_w / 1000.0);
                 let rib_n = (*anchor_bolt_count).max(8) * 2;
-                let rib_m = f64::from(rib_n) * (cantilever_a / 1000.0) * (ui_st.rib_height_mm / 1000.0) * (ui_st.rib_thk_mm / 1000.0) * 7850.0;
-                cap_a * (ui_st.cap_thk_mm / 1000.0) * 7850.0 + rib_m
-            } else if ui_st.chair_type == 2 {
-                let rib_n = (*anchor_bolt_count).max(8) * 2;
-                f64::from(rib_n) * (cantilever_a / 1000.0) * (ui_st.rib_height_mm / 1000.0) * (ui_st.rib_thk_mm / 1000.0) * 7850.0
-            } else {
-                0.0
+                let rib_m = f64::from(rib_n) * (cantilever_a / 1000.0) * (chair_spec.rib_height_mm / 1000.0) * (chair_spec.rib_thickness_mm / 1000.0) * skirt_rho;
+                cap_a * (chair_spec.cap_thickness_mm / 1000.0) * skirt_rho + rib_m
             };
             let total_mass = shell_mass + ring_mass + chair_mass;
 
@@ -589,7 +579,7 @@ pub fn show_skirt_dialog(
                                         ui.checkbox(overlap_bottom_head, "套入搭接焊（切线位于裙座顶）");
                                         ui.end_row();
                                         ui.label("高温隔热槽:");
-                                        ui.checkbox(&mut ui_st.has_thermal_slot, "顶部开隔热槽（T > 300℃ 塔器推荐）");
+                                        ui.checkbox(&mut chair_spec.has_thermal_slot, "顶部开隔热槽（T > 300℃ 塔器推荐）");
                                         ui.end_row();
                                     });
                             });
@@ -624,9 +614,11 @@ pub fn show_skirt_dialog(
                             let vcad_chair = crate::dialogs::vcad_tables::find_skirt_bolt_chair(anchor_bolt_size);
                             gh_group_box(ui, "螺栓座型式与 VCAD (NB/T 47041) 查表选型", |ui| {
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.radio_value(&mut ui_st.chair_type, 0, "圈座(双环)");
-                                    ui.radio_value(&mut ui_st.chair_type, 1, "单环板");
-                                    ui.radio_value(&mut ui_st.chair_type, 2, "加筋座");
+                                    for (code, lbl) in [("圈座", "圈座(双环)"), ("单环板", "单环板"), ("加筋座", "加筋座")] {
+                                        if ui.radio(chair_spec.chair_type == code, lbl).clicked() {
+                                            chair_spec.chair_type = code.to_string();
+                                        }
+                                    }
                                     egui::ComboBox::from_id_salt("skirt_vcad_chair_cb")
                                         .selected_text(
                                             vcad_chair
@@ -645,9 +637,10 @@ pub fn show_skirt_dialog(
                                                     *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
                                                     *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
                                                     *base_ring_thickness_mm = (*base_ring_thickness_mm).max(c.detb_min_base_mm);
-                                                    ui_st.rib_thk_mm = c.detg_rib_thk_mm;
-                                                    ui_st.rib_height_mm = c.a_height_mm;
-                                                    ui_st.cap_thk_mm = c.detc_cap_thk_mm;
+                                                    chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
+                                                    chair_spec.rib_height_mm = c.a_height_mm;
+                                                    chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
+                                                    chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
                                                 }
                                             }
                                         });
@@ -673,9 +666,10 @@ pub fn show_skirt_dialog(
                                             *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
                                             *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
                                             *base_ring_thickness_mm = ((*bottom_diameter_mm / 80.0).clamp(c.detb_min_base_mm, 44.0)).ceil();
-                                            ui_st.rib_thk_mm = c.detg_rib_thk_mm;
-                                            ui_st.rib_height_mm = c.a_height_mm;
-                                            ui_st.cap_thk_mm = c.detc_cap_thk_mm;
+                                            chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
+                                            chair_spec.rib_height_mm = c.a_height_mm;
+                                            chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
+                                            chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
                                         }
                                     }
                                 });
@@ -722,16 +716,18 @@ pub fn show_skirt_dialog(
                                     .show(ui, |ui| {
                                         ui.label("筋板厚 δg / 高 A:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(&mut ui_st.rib_thk_mm).range(8.0..=36.0).speed(1.0));
+                                            ui.add(egui::DragValue::new(&mut chair_spec.rib_thickness_mm).range(8.0..=36.0).speed(1.0));
                                             ui.label("×");
-                                            ui.add(egui::DragValue::new(&mut ui_st.rib_height_mm).range(150.0..=800.0).speed(10.0));
+                                            ui.add(egui::DragValue::new(&mut chair_spec.rib_height_mm).range(150.0..=800.0).speed(10.0));
                                             ui.label("mm");
                                         });
                                         ui.end_row();
-                                        ui.label("盖板厚 δc / 同宽:");
+                                        ui.label("盖板 δc / 垫板 δz:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(&mut ui_st.cap_thk_mm).range(12.0..=50.0).speed(1.0));
-                                            ui.checkbox(&mut ui_st.same_cap_width, "盖板与环板同宽");
+                                            ui.add(egui::DragValue::new(&mut chair_spec.cap_thickness_mm).range(12.0..=50.0).speed(1.0));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(&mut chair_spec.pad_thickness_mm).range(8.0..=40.0).speed(1.0));
+                                            ui.checkbox(&mut chair_spec.same_cap_width, "盖板同宽");
                                         });
                                         ui.end_row();
                                     });
@@ -883,9 +879,9 @@ pub fn show_skirt_dialog(
 
                 ui.vertical(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(255.0, 235.0), egui::Sense::hover());
-                    let chair_lbl = match ui_st.chair_type {
-                        1 => "单环板",
-                        2 => "加筋螺栓座",
+                    let chair_lbl = match chair_spec.chair_type.as_str() {
+                        "单环板" => "单环板",
+                        "加筋座" => "加筋螺栓座",
                         _ => "圈座(双环盖板)",
                     };
                     let lines = vec![
@@ -1018,6 +1014,7 @@ pub fn show_skirt_dialog(
             anchor_bolt_count: *anchor_bolt_count,
             anchor_bolt_size: anchor_bolt_size.clone(),
             anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
+            chair_spec: chair_spec.clone(),
         };
         if let Some(id) = edit_id {
             EngineCommand::UpdateMainComponent {
@@ -1028,7 +1025,7 @@ pub fn show_skirt_dialog(
             }
         } else {
             EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index,
                 name: name.clone(),
                 material: material.clone(),
                 kind,
@@ -1044,6 +1041,7 @@ pub fn show_skirt_dialog(
 pub fn show_gasket_dialog(
     ctx: &egui::Context,
     keep_open: &mut bool,
+    assembly_index: usize,
     edit_id: Option<NodeId>,
     name: &mut String,
     material: &mut String,
@@ -1198,7 +1196,7 @@ pub fn show_gasket_dialog(
             }
         } else {
             EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index,
                 name: name.clone(),
                 material: material.clone(),
                 kind,
@@ -1214,6 +1212,7 @@ pub fn show_gasket_dialog(
 pub fn show_tubesheet_dialog(
     ctx: &egui::Context,
     keep_open: &mut bool,
+    assembly_index: usize,
     shell_mat: Option<&str>,
     edit_id: Option<NodeId>,
     name: &mut String,
@@ -1230,12 +1229,13 @@ pub fn show_tubesheet_dialog(
         .resizable(false)
         .fixed_size([565.0, 325.0])
         .show(ctx, |ui| {
+            let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let gross_area = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
             let hole_area = f64::from(*hole_count)
                 * std::f64::consts::FRAC_PI_4
                 * ((*tube_od_mm + 0.4) / 1000.0).powi(2);
-            let gross_kg = gross_area * (*thickness_mm / 1000.0) * 7850.0;
-            let net_kg = (gross_area - hole_area).max(0.0) * (*thickness_mm / 1000.0) * 7850.0;
+            let gross_kg = gross_area * (*thickness_mm / 1000.0) * ts_rho;
+            let net_kg = (gross_area - hole_area).max(0.0) * (*thickness_mm / 1000.0) * ts_rho;
             let min_bridge = (*tube_pitch_mm - *tube_od_mm).max(0.0);
 
             ui.horizontal(|ui| {
@@ -1316,7 +1316,7 @@ pub fn show_tubesheet_dialog(
             }
         } else {
             EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index,
                 name: name.clone(),
                 material: material.clone(),
                 kind,
@@ -1332,6 +1332,9 @@ pub fn show_tubesheet_dialog(
 pub fn show_flat_cover_dialog(
     ctx: &egui::Context,
     keep_open: &mut bool,
+    assembly_index: usize,
+    design_p: f64,
+    design_t: f64,
     shell_mat: Option<&str>,
     edit_id: Option<NodeId>,
     name: &mut String,
@@ -1345,14 +1348,17 @@ pub fn show_flat_cover_dialog(
         .resizable(false)
         .fixed_size([520.0, 295.0])
         .show(ctx, |ui| {
+            let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
             let mass_kg = std::f64::consts::FRAC_PI_4
                 * (*outer_diameter_mm / 1000.0).powi(2)
                 * (*thickness_mm / 1000.0)
-                * 7850.0;
-            // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按 1.6 MPa / [σ]=170 MPa 基准速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
+                * mat_q.density_kg_m3;
+            // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按当前文档设计压力 p 与材料 [σ]^t 速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
+            let eff_p = design_p.max(0.1);
+            let eff_st = mat_q.sigma_t_mpa.max(50.0);
             let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
-            let ref_t_weld = ref_dc * (0.25 * 1.6 / 170.0_f64).sqrt();
-            let ref_t_bolt = ref_dc * (0.30 * 1.6 / 170.0_f64).sqrt();
+            let ref_t_weld = ref_dc * (0.25 * eff_p / eff_st).sqrt();
+            let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
             Grid::new("fc_form")
                 .num_columns(2)
                 .spacing([8.0, 6.0])
@@ -1398,7 +1404,7 @@ pub fn show_flat_cover_dialog(
                             .color(theme::ACCENT_DARK),
                     );
                     ui.label(
-                        RichText::new(format!("GB/T 150.3 参考计厚（1.6MPa/[σ]=170）：焊接平盖(K=0.25) ≥ {ref_t_weld:.1} mm | 螺栓平盖(K=0.30) ≥ {ref_t_bolt:.1} mm"))
+                        RichText::new(format!("GB/T 150.3 参考计厚（{eff_p:.2}MPa/[σ]^t={eff_st:.0}）：焊接平盖(K=0.25) ≥ {ref_t_weld:.1} mm | 螺栓平盖(K=0.30) ≥ {ref_t_bolt:.1} mm"))
                             .size(10.5)
                             .color(theme::TEXT_SECONDARY),
                     );
@@ -1420,7 +1426,7 @@ pub fn show_flat_cover_dialog(
             }
         } else {
             EngineCommand::AppendMainComponent {
-                assembly_index: 0,
+                assembly_index,
                 name: name.clone(),
                 material: material.clone(),
                 kind,
@@ -1601,13 +1607,9 @@ pub fn show_support_lug_dialog(
     (action, cmd)
 }
 
-/// 外压加强圈弹窗的高惠扩展瞬态状态（型钢类型、内外侧、成组批量数量与间距 E）
+/// 外压加强圈弹窗的瞬态批量状态（截面型钢与内外侧已持久化至 pv-model::StiffeningRingSection）
 #[derive(Debug, Clone)]
 struct StiffeningRingUiState {
-    /// 0=扁钢(-), 1=等边角钢(∠), 2=槽钢([), 3=T型钢(T)
-    profile_kind: u8,
-    /// false=筒体外侧, true=筒体内侧
-    on_inside: bool,
     /// 新建模式批量圈数（1~20）
     batch_count: u32,
     /// 批量加强圈间距 E (mm)
@@ -1617,8 +1619,6 @@ struct StiffeningRingUiState {
 impl Default for StiffeningRingUiState {
     fn default() -> Self {
         Self {
-            profile_kind: 0,
-            on_inside: false,
             batch_count: 1,
             batch_spacing_mm: 1500.0,
         }
@@ -1638,6 +1638,7 @@ pub fn show_stiffening_ring_dialog(
     axial_offset_mm: &mut f64,
     height_mm: &mut f64,
     thickness_mm: &mut f64,
+    section: &mut pv_model::StiffeningRingSection,
     extra_cmds: &mut Vec<EngineCommand>,
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
@@ -1657,71 +1658,24 @@ pub fn show_stiffening_ring_dialog(
             let parent_di = parent_ctx.map(|p| p.parent_di_mm).unwrap_or(1400.0);
             let h = (*height_mm).max(20.0);
             let t = (*thickness_mm).max(4.0);
-            // 按型钢截面估算截面积 A(mm²)、形心距 C(mm)、自身惯性矩 I(mm⁴)
-            let (profile_tag, area_mm2, centroid_c_mm, inertia_mm4) = match ui_st.profile_kind {
-                1 => {
-                    // 等边角钢 L h×h×t
-                    let a1 = h * t;
-                    let a2 = (h - t).max(0.0) * t;
-                    let a = a1 + a2;
-                    let c = if a > 0.0 {
-                        (a1 * (h * 0.5) + a2 * (t * 0.5)) / a
-                    } else {
-                        h * 0.3
-                    };
-                    let i1 = t * h.powi(3) / 12.0 + a1 * (h * 0.5 - c).powi(2);
-                    let i2 = (h - t).max(0.0) * t.powi(3) / 12.0 + a2 * (t * 0.5 - c).powi(2);
-                    (format!("∠{h:.0}×{h:.0}×{t:.0}"), a, c, i1 + i2)
-                }
-                2 => {
-                    // 槽钢 [ h×0.5h×t（翼缘宽取 0.48h，翼缘厚取 1.3t）
-                    let bf = (h * 0.48).max(40.0);
-                    let tf = (t * 1.3).min(24.0);
-                    let web_h = (h - 2.0 * tf).max(10.0);
-                    let a = web_h * t + 2.0 * bf * tf;
-                    let c = h * 0.5;
-                    let i_web = t * web_h.powi(3) / 12.0;
-                    let i_flange = 2.0 * (bf * tf.powi(3) / 12.0 + bf * tf * (0.5 * h - 0.5 * tf).powi(2));
-                    (format!("[{h:.0}×{bf:.0}×{t:.0}"), a, c, i_web + i_flange)
-                }
-                3 => {
-                    // T 型钢（腹板 h×t + 翼缘宽 0.8h × 1.2t）
-                    let bf = (h * 0.8).max(50.0);
-                    let tf = (t * 1.2).min(24.0);
-                    let web_h = (h - tf).max(10.0);
-                    let a1 = web_h * t;
-                    let a2 = bf * tf;
-                    let a = a1 + a2;
-                    let c = if a > 0.0 {
-                        (a1 * (web_h * 0.5) + a2 * (web_h + tf * 0.5)) / a
-                    } else {
-                        h * 0.65
-                    };
-                    let i1 = t * web_h.powi(3) / 12.0 + a1 * (web_h * 0.5 - c).powi(2);
-                    let i2 = bf * tf.powi(3) / 12.0 + a2 * (web_h + tf * 0.5 - c).powi(2);
-                    (format!("T{h:.0}×{bf:.0}×{t:.0}"), a, c, i1 + i2)
-                }
-                _ => {
-                    // 扁钢 -h×t
-                    let a = h * t;
-                    let c = h * 0.5;
-                    let i = t * h.powi(3) / 12.0;
-                    (format!("-{h:.0}×{t:.0}"), a, c, i)
-                }
+            // 直接调用 pv-model::StiffeningRingSection 单一真源截面计算（与 3D/强度/BOM 完全同源）
+            let area_mm2 = section.area_mm2(h, t);
+            let centroid_c_mm = section.centroid_mm(h, t);
+            let inertia_mm4 = section.moment_of_inertia_mm4(h, t);
+            let profile_tag = if !section.section_model.trim().is_empty() {
+                section.section_model.trim().to_string()
+            } else {
+                format!("-{h:.0}×{t:.0}")
             };
             let area_cm2 = area_mm2 / 100.0;
             let inertia_cm4 = inertia_mm4 / 10_000.0;
-            let mean_d = if ui_st.on_inside {
-                (parent_di - 2.0 * centroid_c_mm).max(200.0)
-            } else {
-                parent_di + 2.0 * centroid_c_mm
-            };
-            let outer_d_mm = if ui_st.on_inside {
+            let outer_d_mm = if section.on_inside {
                 parent_di
             } else {
                 parent_di + 2.0 * h
             };
-            let unit_mass_kg = std::f64::consts::PI * (mean_d / 1000.0) * (area_mm2 / 1_000_000.0) * 7850.0;
+            let ring_rho = exact_gb150_material(material, t, 20.0).density_kg_m3;
+            let unit_mass_kg = section.ring_weight_kg(parent_di, h, t, ring_rho);
             let eff_count = if edit_id.is_some() { 1 } else { ui_st.batch_count.max(1) };
             let total_mass_kg = unit_mass_kg * f64::from(eff_count);
 
@@ -1735,19 +1689,27 @@ pub fn show_stiffening_ring_dialog(
                             .show(ui, |ui| {
                                 ui.label("型钢类型:");
                                 ui.horizontal(|ui| {
-                                    for (idx, lbl) in [(0_u8, "扁钢"), (1, "等边角钢"), (2, "槽钢"), (3, "工字钢")] {
-                                        ui.radio_value(&mut ui_st.profile_kind, idx, lbl);
+                                    for lbl in ["扁钢", "等边角钢", "槽钢", "工字钢"] {
+                                        if ui.radio(section.profile_kind == lbl, lbl).clicked() {
+                                            section.profile_kind = lbl.to_string();
+                                            if lbl == "扁钢" {
+                                                section.section_model = format!("-{:.0}×{:.0}", *height_mm, *thickness_mm);
+                                                section.flange_width_mm = 0.0;
+                                                section.flange_thickness_mm = 0.0;
+                                                section.kg_per_m = 0.0;
+                                            }
+                                        }
                                     }
                                 });
                                 ui.end_row();
                                 ui.label("安装位置:");
                                 ui.horizontal(|ui| {
-                                    ui.radio_value(&mut ui_st.on_inside, false, "筒体外侧");
-                                    ui.radio_value(&mut ui_st.on_inside, true, "筒体内侧");
+                                    ui.radio_value(&mut section.on_inside, false, "筒体外侧");
+                                    ui.radio_value(&mut section.on_inside, true, "筒体内侧");
                                 });
                                 ui.end_row();
                                 ui.label("VCAD 型钢快选:");
-                                if ui_st.profile_kind == 0 {
+                                if section.profile_kind == "扁钢" || section.profile_kind.trim().is_empty() {
                                     ui.horizontal_wrapped(|ui| {
                                         for &(lbl, ph, pt) in &[
                                             ("-80×10", 80.0, 10.0),
@@ -1760,16 +1722,23 @@ pub fn show_stiffening_ring_dialog(
                                             if ui.selectable_label(active, lbl).clicked() {
                                                 *height_mm = ph;
                                                 *thickness_mm = pt;
+                                                section.section_model = lbl.to_string();
+                                                section.flange_width_mm = 0.0;
+                                                section.flange_thickness_mm = 0.0;
+                                                section.kg_per_m = 0.0;
                                             }
                                         }
                                     });
                                 } else {
-                                    let list = match ui_st.profile_kind {
-                                        1 => crate::dialogs::vcad_tables::ANGLE_STEEL_SPECS,
-                                        2 => crate::dialogs::vcad_tables::CHANNEL_STEEL_SPECS,
+                                    let list = match section.profile_kind.as_str() {
+                                        "等边角钢" => crate::dialogs::vcad_tables::ANGLE_STEEL_SPECS,
+                                        "槽钢" => crate::dialogs::vcad_tables::CHANNEL_STEEL_SPECS,
                                         _ => crate::dialogs::vcad_tables::I_BEAM_STEEL_SPECS,
                                     };
-                                    let cur_spec = list.iter().find(|s| (*height_mm - s.h_mm).abs() < 0.5 && (*thickness_mm - s.d_web_mm).abs() < 0.5);
+                                    let cur_spec = list
+                                        .iter()
+                                        .find(|s| s.model == section.section_model)
+                                        .or_else(|| list.iter().find(|s| (*height_mm - s.h_mm).abs() < 0.5 && (*thickness_mm - s.d_web_mm).abs() < 0.5));
                                     egui::ComboBox::from_id_salt("sring_vcad_sec_cb")
                                         .selected_text(
                                             cur_spec
@@ -1786,6 +1755,10 @@ pub fn show_stiffening_ring_dialog(
                                                 if ui.selectable_label(cur_spec.is_some_and(|c| c.model == s.model), lbl).clicked() {
                                                     *height_mm = s.h_mm;
                                                     *thickness_mm = s.d_web_mm;
+                                                    section.section_model = s.model.to_string();
+                                                    section.flange_width_mm = s.b_mm;
+                                                    section.flange_thickness_mm = s.t_flange_mm;
+                                                    section.kg_per_m = s.kg_per_m;
                                                 }
                                             }
                                         });
@@ -1838,7 +1811,7 @@ pub fn show_stiffening_ring_dialog(
 
                 ui.vertical(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 178.0), egui::Sense::hover());
-                    let pos_str = if ui_st.on_inside { "筒体内侧" } else { "筒体外侧" };
+                    let pos_str = if section.on_inside { "筒体内侧" } else { "筒体外侧" };
                     let lines = vec![
                         format!("规格: {profile_tag} ({pos_str})"),
                         format!("截面积 A = {area_cm2:.2} cm²"),
@@ -1881,6 +1854,7 @@ pub fn show_stiffening_ring_dialog(
             axial_offset_mm: *axial_offset_mm,
             height_mm: *height_mm,
             thickness_mm: *thickness_mm,
+            section: section.clone(),
         };
         if let Some(id) = edit_id {
             Some(EngineCommand::UpdateAttachment {
@@ -1902,6 +1876,7 @@ pub fn show_stiffening_ring_dialog(
                             axial_offset_mm: next_offset,
                             height_mm: *height_mm,
                             thickness_mm: *thickness_mm,
+                            section: section.clone(),
                         },
                         visual: PartVisual::rgb(232, 168, 48),
                     });
@@ -1927,7 +1902,7 @@ pub fn show_stiffening_ring_dialog(
     (action, cmd)
 }
 
-/// 7. 塔器/卧式操作平台参数弹窗（对齐高惠 4.7.2：宽度快选与悬臂式/角撑式托架自动推荐）
+/// 7. 塔器/卧式操作平台参数弹窗（对齐高惠 HG/T 21543 圆形塔平台：托架角度/槽钢开口方向推荐 + 黑底实时 CAD 平面图）
 #[allow(clippy::too_many_arguments)]
 pub fn show_platform_dialog(
     ctx: &egui::Context,
@@ -1943,145 +1918,259 @@ pub fn show_platform_dialog(
     width_mm: &mut f64,
     guardrail_height_mm: &mut f64,
     is_horizontal_vessel: &mut bool,
+    init_spec: pv_model::PlatformDetailSpec,
+    extra_cmds: &mut Vec<EngineCommand>,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let spec_id = egui::Id::NULL.with(("pv_plat_detail_spec", edit_id.unwrap_or(0)));
+    let mut pspec: pv_model::PlatformDetailSpec = ctx
+        .data_mut(|d| d.get_temp::<pv_model::PlatformDetailSpec>(spec_id))
+        .unwrap_or(init_spec);
+
+    let shell_r = parent_ctx.map(|p| p.parent_di_mm * 0.5).unwrap_or(1000.0);
+    let plat_inner_r = shell_r + pspec.insulation_thickness_mm + 150.0;
+    if pspec.bracket_angles.trim().is_empty() {
+        let (angs, dirs, _) =
+            pspec.recommend_brackets(shell_r, *width_mm, *start_angle_deg, *sweep_angle_deg);
+        pspec.bracket_angles = angs;
+        pspec.channel_open_dirs = dirs;
+    }
+
     let mut action = DialogAction::None;
-    egui::Window::new("操作平台 — HG/T 21543-2018 《化工设备梯子、平台设计规范》")
+    egui::Window::new("平台图 — 根据《HG/T 21543-2009/2018 圆形塔平台通用图》编制")
         .open(keep_open)
         .resizable(false)
-        .fixed_size([595.0, 355.0])
+        .fixed_size([840.0, 520.0])
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
             ui.add_space(4.0);
-            // 高惠 4.7.2 规则：宽度 >= 1400mm 推荐角撑式托架，<= 1200mm 推荐悬臂式托架
-            let bracket_rec = if *width_mm >= 1400.0 {
-                "角撑式托架（宽平台重载推荐）"
-            } else {
-                "悬臂式托架（标准轻中型推荐）"
-            };
-            let bracket_count = ((*sweep_angle_deg / 45.0).ceil() as u32).max(2);
-            // SEI D-CV510901C-2024 设备平台标准图：格栅踏步 / 栏杆 / 平台门 / 托架成套参数
-            let sei = StandardsCatalog::get_sei_platform_standards();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} 平台：格栅踏步深{:.0} | 栏杆Φ{:.0}×{:.1} 高{:.0}@立柱{:.0} | 平台门减窄{:.0}",
-                        sei.standard,
-                        sei.platform.tread_depth,
-                        sei.platform.rail_tube_diameter,
-                        sei.platform.rail_tube_wall,
-                        sei.platform.rail_height,
-                        sei.platform.post_spacing,
-                        sei.gate.width_reduction,
-                    ))
-                    .size(10.8)
-                    .color(theme::ACCENT_DARK),
-                );
-                if ui.small_button("按国标填充栏高").clicked() {
-                    *guardrail_height_mm = sei.platform.rail_height;
-                }
-            });
+            let (_, _, max_chord_mm) =
+                pspec.recommend_brackets(shell_r, *width_mm, *start_angle_deg, *sweep_angle_deg);
 
             ui.horizontal(|ui| {
-                Grid::new("plat_form")
-                    .num_columns(2)
-                    .spacing([8.0, 5.0])
-                    .show(ui, |ui| {
-                        ui.label("平台型式:");
-                        ui.horizontal(|ui| {
-                            ui.radio_value(is_horizontal_vessel, false, "塔器周围平台");
-                            ui.radio_value(is_horizontal_vessel, true, "卧式顶部平台");
-                        });
-                        ui.end_row();
-                        ui.label("名称:");
-                        ui.text_edit_singleline(name);
-                        ui.end_row();
-                        ui.label("材料:");
-                        material_picker_ui(ui, "plat_mat", material, shell_mat, 120.0);
-                        ui.end_row();
-                        ui.label("平台标高(mm):");
-                        ui.add(egui::DragValue::new(elevation_mm).range(0.0..=50000.0).speed(50.0));
-                        ui.end_row();
-                        ui.label("起始角 / 包角(°):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                            ui.label("包角:");
-                            ui.add(egui::DragValue::new(sweep_angle_deg).range(30.0..=360.0).speed(10.0));
-                        });
-                        ui.end_row();
-                        ui.label("平台净宽 W(mm):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(width_mm).range(600.0..=2200.0).speed(50.0));
-                            for w in [900.0, 1000.0, 1200.0, 1500.0] {
-                                if ui.small_button(format!("{w:.0}")).clicked() {
-                                    *width_mm = w;
-                                }
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("护栏高度(mm):");
-                        ui.add(egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0));
-                        ui.end_row();
+                // 左区：高惠 HG/T 21543 全字段双列表单 + 托架角度/槽钢方向推荐
+                ui.vertical(|ui| {
+                    ui.set_width(515.0);
+                    gh_group_box(ui, "平台标高、半径与类型（HG/T 21543）", |ui| {
+                        Grid::new("plat_hgt_grid")
+                            .num_columns(4)
+                            .spacing([8.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("平台标高(mm):");
+                                ui.add(egui::DragValue::new(elevation_mm).range(0.0..=60000.0).speed(50.0));
+                                ui.label("平台种类:");
+                                egui::ComboBox::from_id_salt("plat_kind_cb")
+                                    .selected_text(&pspec.platform_kind)
+                                    .width(128.0)
+                                    .show_ui(ui, |ui| {
+                                        for k in ["部分平台-左侧进", "部分平台-右侧进", "整圈平台", "双侧进"] {
+                                            if ui.selectable_label(pspec.platform_kind == k, k).clicked() {
+                                                pspec.platform_kind = k.to_string();
+                                                if k == "整圈平台" {
+                                                    *sweep_angle_deg = 360.0;
+                                                }
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+
+                                ui.label("设备外半径 R:");
+                                ui.label(RichText::new(format!("{shell_r:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                ui.label("进平台角 ain(°):");
+                                ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                                ui.end_row();
+
+                                ui.label("绝热层厚(mm):");
+                                ui.add(egui::DragValue::new(&mut pspec.insulation_thickness_mm).range(0.0..=300.0).speed(10.0));
+                                ui.label("平台边缘包角(°):");
+                                ui.add(egui::DragValue::new(sweep_angle_deg).range(30.0..=360.0).speed(10.0));
+                                ui.end_row();
+
+                                ui.label("平台内半径 R1:");
+                                ui.label(format!("{plat_inner_r:.0} mm"));
+                                ui.label("铺板类型:");
+                                egui::ComboBox::from_id_salt("plat_deck_cb")
+                                    .selected_text(&pspec.deck_type)
+                                    .width(128.0)
+                                    .show_ui(ui, |ui| {
+                                        for dk in ["6mm花纹钢板", "钢格栅板(G325/30/100)"] {
+                                            if ui.selectable_label(pspec.deck_type == dk, dk).clicked() {
+                                                pspec.deck_type = dk.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+
+                                ui.label("平台宽度(必选):");
+                                egui::ComboBox::from_id_salt("plat_w_cb")
+                                    .selected_text(format!("{:.0} mm", *width_mm))
+                                    .width(96.0)
+                                    .show_ui(ui, |ui| {
+                                        for w in [600.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0, 1500.0] {
+                                            if ui.selectable_label((*width_mm - w).abs() < 1.0, format!("{w:.0}")).clicked() {
+                                                *width_mm = w;
+                                            }
+                                        }
+                                    });
+                                ui.label("布置/预焊比例:");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(&mut pspec.layout_scale).range(10..=100));
+                                    ui.label("/");
+                                    ui.add(egui::DragValue::new(&mut pspec.preweld_scale).range(10..=100));
+                                });
+                                ui.end_row();
+
+                                ui.label("平台载荷 kN/m²:");
+                                egui::ComboBox::from_id_salt("plat_load_cb")
+                                    .selected_text(format!("{:.1}", pspec.load_kn_m2))
+                                    .width(96.0)
+                                    .show_ui(ui, |ui| {
+                                        for ld in [2.0, 4.0] {
+                                            if ui.selectable_label((pspec.load_kn_m2 - ld).abs() < 0.1, format!("{ld:.1}")).clicked() {
+                                                pspec.load_kn_m2 = ld;
+                                            }
+                                        }
+                                    });
+                                ui.label("护栏高(mm):");
+                                ui.add(egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0));
+                                ui.end_row();
+
+                                ui.label("垫板材料:");
+                                material_picker_ui(ui, "plat_pad_mat", &mut pspec.pad_material, shell_mat, 72.0);
+                                ui.label("相邻托架夹角°:");
+                                ui.add(egui::DragValue::new(&mut pspec.bracket_step_deg).range(15.0..=60.0).speed(1.0));
+                                ui.end_row();
+
+                                ui.label("梁材料:");
+                                material_picker_ui(ui, "plat_beam_mat", &mut pspec.beam_material, Some("Q235B"), 72.0);
+                                ui.label("直梯与托架夹角°:");
+                                ui.add(egui::DragValue::new(&mut pspec.ladder_bracket_deg).range(10.0..=45.0).speed(1.0));
+                                ui.end_row();
+
+                                ui.label("名称 / 姿态:");
+                                ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
+                                ui.label("设备类型:");
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(is_horizontal_vessel, false, "塔器");
+                                    ui.radio_value(is_horizontal_vessel, true, "卧式");
+                                });
+                                ui.end_row();
+                            });
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
-                let lines = vec![
-                    format!("标高 EL+{elevation_mm:.0} mm"),
-                    format!("方位 {start_angle_deg:.0}° ~ {:.0}°", *start_angle_deg + *sweep_angle_deg),
-                    format!("净宽 {width_mm:.0} / 护栏 {guardrail_height_mm:.0}"),
-                    format!("推荐托架: {bracket_count} 个"),
-                ];
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21543 平台", &lines);
+
+                    ui.add_space(4.0);
+                    gh_group_box(ui, "托架方位角与槽钢开口方向（* 分隔）", |ui| {
+                        Grid::new("plat_bracket_grid")
+                            .num_columns(2)
+                            .spacing([8.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label("托架角度1:");
+                                ui.add(egui::TextEdit::singleline(&mut pspec.bracket_angles).desired_width(370.0));
+                                ui.end_row();
+                                ui.label("槽钢开口方向1:");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut pspec.channel_open_dirs).desired_width(295.0));
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("推荐").color(Color32::WHITE))
+                                                .fill(theme::ACCENT_BLUE),
+                                        )
+                                        .on_hover_text("按 HG/T 21543 自动计算托架角度与槽钢开口方向")
+                                        .clicked()
+                                    {
+                                        let (angs, dirs, _) = pspec.recommend_brackets(
+                                            shell_r,
+                                            *width_mm,
+                                            *start_angle_deg,
+                                            *sweep_angle_deg,
+                                        );
+                                        pspec.bracket_angles = angs;
+                                        pspec.channel_open_dirs = dirs;
+                                    }
+                                });
+                                ui.end_row();
+                            });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "推荐相邻托架夹角: {:.0}° | 直梯与相邻托架夹角: {:.0}° | 相邻托架最大间距: {max_chord_mm:.2} mm",
+                                    pspec.bracket_step_deg, pspec.ladder_bracket_deg
+                                ))
+                                .size(10.5)
+                                .color(theme::ACCENT_DARK),
+                            );
+                        });
+                    });
+                });
+
+                // 右区：高惠标志性黑底 CAD 实时平面布置图
+                ui.vertical(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(295.0, 395.0), egui::Sense::hover());
+                    diagrams::draw_platform_plan_preview(
+                        ui.painter(),
+                        rect,
+                        *elevation_mm,
+                        shell_r,
+                        plat_inner_r,
+                        *width_mm,
+                        *start_angle_deg,
+                        *sweep_angle_deg,
+                        &pspec.bracket_angles,
+                    );
+                });
             });
-            ui.label(
-                RichText::new(format!(
-                    "规范联动推荐：{bracket_rec} | 建议托架数：{bracket_count} 副 | {} 托架板{:.0}×{:.0}、筋板{:.0}×{:.0}、螺栓M{:.0}@{:.0}",
-                    sei.standard,
-                    sei.bracket.plate_width,
-                    sei.bracket.plate_thick,
-                    sei.bracket.side_height,
-                    sei.bracket.side_thick,
-                    sei.bracket.bolt_diameter,
-                    sei.bracket.bolt_spacing,
-                ))
-                .size(11.0)
-                .color(theme::ACCENT_DARK),
-            );
-            let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+
+            let btn = if edit_id.is_some() { "保存修改" } else { "确定" };
             action = dialog_footer_ui(ui, edit_id.is_some(), true, btn);
         });
 
-    let cmd = matches!(
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<pv_model::PlatformDetailSpec>(spec_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(spec_id, pspec.clone()));
+    }
+
+    let submitted = matches!(
         action,
         DialogAction::ApplyKeepOpen
             | DialogAction::ConfirmAndContinue
             | DialogAction::ConfirmClose
-    )
-    .then(|| {
-        let kind = AttachmentKind::Platform {
-            elevation_mm: *elevation_mm,
-            start_angle_deg: *start_angle_deg,
-            sweep_angle_deg: *sweep_angle_deg,
-            width_mm: *width_mm,
-            guardrail_height_mm: *guardrail_height_mm,
-            is_horizontal_vessel: *is_horizontal_vessel,
-        };
-        if let Some(id) = edit_id {
-            Some(EngineCommand::UpdateAttachment {
-                node_id: id,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-            })
-        } else {
-            parent_ctx.map(|p| EngineCommand::AttachToMain {
-                parent_main_id: p.parent_id,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-                visual: PartVisual::rgb(172, 198, 56),
-            })
-        }
-    })
-    .flatten();
+    );
+    if submitted {
+        *material = pspec.beam_material.clone();
+        extra_cmds.push(EngineCommand::SetPlatformDetailSpec {
+            node_id: edit_id.unwrap_or(0),
+            spec: pspec,
+        });
+    }
+
+    let cmd = submitted
+        .then(|| {
+            let kind = AttachmentKind::Platform {
+                elevation_mm: *elevation_mm,
+                start_angle_deg: *start_angle_deg,
+                sweep_angle_deg: *sweep_angle_deg,
+                width_mm: *width_mm,
+                guardrail_height_mm: *guardrail_height_mm,
+                is_horizontal_vessel: *is_horizontal_vessel,
+            };
+            if let Some(id) = edit_id {
+                Some(EngineCommand::UpdateAttachment {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind,
+                })
+            } else {
+                parent_ctx.map(|p| EngineCommand::AttachToMain {
+                    parent_main_id: p.parent_id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind,
+                    visual: PartVisual::rgb(172, 198, 56),
+                })
+            }
+        })
+        .flatten();
     if action == DialogAction::ConfirmAndContinue {
         *elevation_mm += 3500.0;
     }

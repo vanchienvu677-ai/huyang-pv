@@ -13,7 +13,9 @@ use pv_model::{
     AttachmentKind, LegType, LiftingLugKind, MainComponentKind, NodeId, PvDocument,
     SightGlassKind, SphericalHeadKind, TowerInternalKind,
 };
-use pv_standards::{FlangeStandard, FlangeType, StandardsCatalog, VesselFlangeType};
+use pv_standards::{
+    EAR_LUG_SUPPORT_STANDARDS, FlangeStandard, FlangeType, StandardsCatalog, VesselFlangeType,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -124,6 +126,9 @@ pub struct BomItem {
     pub bolt_count: Option<u32>,
     /// 内衬翻边加长后推荐螺栓长度（mm，若启用内衬加长）
     pub extended_bolt_length_mm: Option<f64>,
+    /// 备注列（对齐高惠 BOM：`S.S=25.921` 覆层净重、`运输鞍座(临时)` 等）
+    #[serde(default)]
+    pub remarks: String,
 }
 
 /// 整机 BOM 汇总结果
@@ -152,6 +157,9 @@ pub struct BomSummary {
     pub total_tubesheet_holes: u32,
     pub total_bolts: u32,
     pub warnings: Vec<String>,
+    /// 企业基础数据与图纸/BOM 表头模板（$公司名称/$项目名称/$装置或单元名称/$合同号/$图纸编号/$版本）
+    #[serde(default)]
+    pub enterprise_header: Option<pv_model::EnterpriseProfile>,
 }
 
 /// 高惠风格：按材料牌号与物料类别聚合的采购汇总行
@@ -255,8 +263,27 @@ impl BomSummary {
     pub fn to_gaohui_detail_csv(&self, equipment_tag: &str, equipment_name: &str) -> String {
         use std::fmt::Write as _;
         let mut csv = String::with_capacity(4096);
-        let _ = writeln!(csv, "设备位号,{equipment_tag},设备名称,{equipment_name},净重合计(kg),{:.2}", self.total_net_weight_kg);
-        csv.push_str("件号,结构分组,管口位号,图号/标准号(含年号全称),零件名称,规格描述,工艺下料尺寸,材料,单台数量,备件数,单重(kg),总重(kg),内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),螺栓套数,工艺路线\n");
+        csv.push('\u{feff}');
+        if let Some(ent) = &self.enterprise_header {
+            let _ = writeln!(
+                csv,
+                "公司名称,{},项目名称,{},装置或单元名称,{},合同号,{},图纸编号,{},版本,{}",
+                bom_csv_escape(&ent.company_name),
+                bom_csv_escape(&ent.project_name),
+                bom_csv_escape(&ent.unit_name),
+                bom_csv_escape(&ent.contract_no),
+                bom_csv_escape(&ent.drawing_no),
+                bom_csv_escape(&ent.revision)
+            );
+        }
+        let _ = writeln!(
+            csv,
+            "设备位号,{},设备名称,{},净重合计(kg),{:.2}",
+            bom_csv_escape(equipment_tag),
+            bom_csv_escape(equipment_name),
+            self.total_net_weight_kg
+        );
+        csv.push_str("件号,结构分组,管口位号,图号/标准号(含年号全称),零件名称,规格描述,工艺下料尺寸,材料,单台数量,备件数,单重(kg),总重(kg),内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),螺栓套数,工艺路线,备注\n");
         let sections = [
             "一、主体承压构件",
             "二、工艺管口及人孔组件",
@@ -285,11 +312,13 @@ impl BomSummary {
                 let bolts = it.bolt_count.map_or_else(|| "-".to_string(), |b| b.to_string());
                 let _ = writeln!(
                     csv,
-                    "{item_no},{sec},{grp},\"{std_ref}\",{},\"{}\",\"{}\",{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{}",
-                    it.name,
-                    it.spec.replace('"', "\"\""),
-                    it.cutting_size.replace('"', "\"\""),
-                    it.material,
+                    "{item_no},{sec},{},{},{},{},{},{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{},{}",
+                    bom_csv_escape(grp),
+                    bom_csv_escape(std_ref),
+                    bom_csv_escape(&it.name),
+                    bom_csv_escape(&it.spec),
+                    bom_csv_escape(&it.cutting_size),
+                    bom_csv_escape(&it.material),
                     it.quantity,
                     it.spare_quantity,
                     it.unit_weight_kg,
@@ -298,7 +327,8 @@ impl BomSummary {
                     it.outer_area_m2,
                     it.internal_volume_m3,
                     bolts,
-                    it.process_route
+                    bom_csv_escape(&it.process_route),
+                    bom_csv_escape(&it.remarks),
                 );
                 sec_wt += it.total_weight_kg;
                 sec_in += it.inner_area_m2;
@@ -308,7 +338,7 @@ impl BomSummary {
             }
             let _ = writeln!(
                 csv,
-                ",{sec} 小计,,,,,,,,,,{:.2},{:.3},{:.3},{:.4},,\n",
+                ",{sec} 小计,,,,,,,,,,{:.2},{:.3},{:.3},{:.4},,",
                 sec_wt, sec_in, sec_out, sec_vol
             );
         }
@@ -332,16 +362,22 @@ impl BomSummary {
     pub fn to_gaohui_material_summary_csv(&self, equipment_tag: &str) -> String {
         use std::fmt::Write as _;
         let mut csv = String::with_capacity(2048);
-        let _ = writeln!(csv, "设备位号,{equipment_tag},材料采购汇总表,总净重(kg),{:.2}", self.total_net_weight_kg);
+        csv.push('\u{feff}');
+        let _ = writeln!(
+            csv,
+            "设备位号,{},材料采购汇总表,总净重(kg),{:.2}",
+            bom_csv_escape(equipment_tag),
+            self.total_net_weight_kg
+        );
         csv.push_str("序号,物料分类,材料牌号,代表规格/下料尺寸,汇总件数,汇总净重(kg),占净重比(%),外表面积(m2),内表面积(m2),采购属性\n");
         for (idx, r) in self.material_procurement_summary().iter().enumerate() {
             let _ = writeln!(
                 csv,
-                "{},{},{},\"{}\",{},{:.2},{:.1}%,{:.3},{:.3},{}",
+                "{},{},{},{},{},{:.2},{:.1}%,{:.3},{:.3},{}",
                 idx + 1,
-                r.category_label,
-                r.material,
-                r.sample_spec.replace('"', "\"\""),
+                bom_csv_escape(&r.category_label),
+                bom_csv_escape(&r.material),
+                bom_csv_escape(&r.sample_spec),
                 r.total_quantity,
                 r.total_weight_kg,
                 r.weight_ratio_pct,
@@ -448,7 +484,7 @@ impl BomSummary {
     <thead>
       <tr>
         <th>件号</th><th>图号/标准号（含年号全称）</th><th>零件名称</th><th>规格描述</th><th>工艺下料尺寸</th>
-        <th>材料</th><th>数量</th><th>单重(kg)</th><th>总重(kg)</th><th>内面积(m²)</th><th>外面积(m²)</th><th>工艺路线</th>
+        <th>材料</th><th>数量</th><th>单重(kg)</th><th>总重(kg)</th><th>内面积(m²)</th><th>外面积(m²)</th><th>工艺路线</th><th>备注</th>
       </tr>
     </thead>
     <tbody>
@@ -482,7 +518,7 @@ impl BomSummary {
             if sec_items.is_empty() {
                 continue;
             }
-            let _ = writeln!(h, "      <tr class=\"sec\"><td colspan=\"12\">{sec}</td></tr>");
+            let _ = writeln!(h, "      <tr class=\"sec\"><td colspan=\"13\">{sec}</td></tr>");
             let (mut swt, mut sin, mut sout) = (0.0, 0.0, 0.0);
             for it in &sec_items {
                 let std_ref = match &it.weight_source {
@@ -491,7 +527,7 @@ impl BomSummary {
                 };
                 let _ = writeln!(
                     h,
-                    "      <tr><td class=\"ctr\">{item_no:02}</td><td>{}</td><td><strong>{}</strong></td><td>{}</td><td>{}</td><td class=\"ctr\">{}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td>{}</td></tr>",
+                    "      <tr><td class=\"ctr\">{item_no:02}</td><td>{}</td><td><strong>{}</strong></td><td>{}</td><td>{}</td><td class=\"ctr\">{}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td>{}</td><td>{}</td></tr>",
                     esc(std_ref),
                     esc(&it.name),
                     esc(&it.spec),
@@ -503,6 +539,7 @@ impl BomSummary {
                     it.inner_area_m2,
                     it.outer_area_m2,
                     esc(&it.process_route),
+                    esc(&it.remarks),
                 );
                 swt += it.total_weight_kg;
                 sin += it.inner_area_m2;
@@ -511,13 +548,13 @@ impl BomSummary {
             }
             let _ = writeln!(
                 h,
-                "      <tr class=\"subtot\"><td colspan=\"8\">{sec} 小计（{} 项）</td><td class=\"num\">{swt:.2}</td><td class=\"num\">{sin:.3}</td><td class=\"num\">{sout:.3}</td><td></td></tr>",
+                "      <tr class=\"subtot\"><td colspan=\"8\">{sec} 小计（{} 项）</td><td class=\"num\">{swt:.2}</td><td class=\"num\">{sin:.3}</td><td class=\"num\">{sout:.3}</td><td colspan=\"2\"></td></tr>",
                 sec_items.len()
             );
         }
         let _ = writeln!(
             h,
-            "      <tr class=\"grand\"><td colspan=\"8\">整机合计（共 {} 项，螺栓 {} 套）</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td>总容积 {:.3} m³</td></tr>",
+            "      <tr class=\"grand\"><td colspan=\"8\">整机合计（共 {} 项，螺栓 {} 套）</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td colspan=\"2\">总容积 {:.3} m³</td></tr>",
             self.items.len(),
             self.total_bolts,
             self.total_net_weight_kg,
@@ -743,13 +780,58 @@ impl BomBuilder {
                     }
                 };
 
+                let clad = doc.get_clad(mc.id);
+                let (mc_material, mc_group, mc_spec, mc_remarks) = if clad.is_active() {
+                    let clad_wt = clad.clad_weight_kg(geom_props.inner_area_m2);
+                    let spec_str = if let MainComponentKind::EllipticalHead {
+                        inner_diameter_mm,
+                        thickness_mm,
+                        min_formed_thickness_mm,
+                        straight_flange_mm,
+                        ..
+                    } = &mc.kind
+                    {
+                        clad.head_spec_description(
+                            *inner_diameter_mm,
+                            *thickness_mm,
+                            *min_formed_thickness_mm,
+                            *straight_flange_mm,
+                        )
+                    } else {
+                        format!(
+                            "{} [{}+{} δc={:.0}]",
+                            mc.kind.spec_description(),
+                            clad.clad_material,
+                            mc.material,
+                            clad.clad_thickness_mm
+                        )
+                    };
+                    (
+                        clad.combined_material(&mat_cls.normalized_grade),
+                        MaterialGroup::CladPlate {
+                            base_grade: mat_cls.normalized_grade.clone(),
+                            clad_grade: clad.clad_material.clone(),
+                            clad_thickness_mm: clad.clad_thickness_mm,
+                        },
+                        spec_str,
+                        format!("S.S={clad_wt:.3}"),
+                    )
+                } else {
+                    (
+                        mat_cls.normalized_grade.clone(),
+                        mat_cls.group.clone(),
+                        mc.kind.spec_description(),
+                        String::new(),
+                    )
+                };
+                let main_item_idx = items.len();
                 items.push(BomItem {
                     node_id: mc.id,
                     name: mc.name.clone(),
                     category,
-                    material: mat_cls.normalized_grade.clone(),
-                    material_group: mat_cls.group.clone(),
-                    spec: mc.kind.spec_description(),
+                    material: mc_material,
+                    material_group: mc_group,
+                    spec: mc_spec,
                     cutting_size: main_component_cutting_size(&mc.kind, geom_props.unfold_length_mm),
                     quantity: 1,
                     spare_quantity: 0,
@@ -764,13 +846,19 @@ impl BomBuilder {
                     is_standard_purchased: is_std,
                     bolt_count: bolts,
                     extended_bolt_length_mm: ext_bolt_len,
+                    remarks: mc_remarks,
                 });
 
-                // 塔器裙座配地脚螺栓时，独立列出地脚螺栓外购标准件 BOM 行并计入总螺栓数
+                // 塔器裙座配地脚螺栓时，独立列出地脚螺栓标准件与螺栓座结构件 BOM 行
                 if let MainComponentKind::Skirt {
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
                     anchor_bolt_count,
                     anchor_bolt_size,
                     anchor_bolt_circle_mm,
+                    chair_spec,
                     ..
                 } = &mc.kind
                     && *anchor_bolt_count > 0
@@ -818,7 +906,74 @@ impl BomBuilder {
                         is_standard_purchased: true,
                         bolt_count: Some(*anchor_bolt_count),
                         extended_bolt_length_mm: None,
+                                remarks: String::new(),
                     });
+
+                    // 螺栓座（圈座 / 加筋座）独立 BOM 明细行，按 SkirtChairSpec 精确算重
+                    // 注：pv-kernel 已将螺栓座钢材计入裙座实体总重，拆出独立行时须从母裙座行扣减避免双计
+                    let chair_kind = chair_spec.chair_type.trim();
+                    let skirt_od = bottom_diameter_mm + 2.0 * thickness_mm;
+                    if *base_ring_od_mm > skirt_od
+                        && *base_ring_thickness_mm > 0.0
+                        && chair_kind != "单环板"
+                        && !chair_kind.is_empty()
+                    {
+                        let radial_out = ((base_ring_od_mm - skirt_od) * 0.5).max(55.0);
+                        let rib_h = chair_spec.rib_height_mm.clamp(80.0, 600.0);
+                        let rib_t = chair_spec.rib_thickness_mm.clamp(8.0, 40.0);
+                        let cap_t = chair_spec.cap_thickness_mm.clamp(10.0, 60.0);
+                        let pad_t = chair_spec.pad_thickness_mm.clamp(8.0, 50.0);
+                        let n_f = f64::from(*anchor_bolt_count);
+                        let rib_vol = 2.0 * n_f * radial_out * rib_h * rib_t / 1e9;
+                        let cap_vol = if chair_kind == "圈座" {
+                            let ro = (skirt_od * 0.5 + radial_out) / 1000.0;
+                            let ri = (skirt_od * 0.5) / 1000.0;
+                            std::f64::consts::PI * (ro * ro - ri * ri) * (cap_t / 1000.0)
+                        } else {
+                            let span_w = (bolt_d_mm * 3.8).max(110.0);
+                            n_f * radial_out * span_w * cap_t / 1e9
+                        };
+                        let pad_w = (bolt_d_mm * 2.4).max(75.0);
+                        let pad_vol = n_f * pad_w * pad_w * pad_t / 1e9;
+                        let chair_total_wt = (rib_vol + cap_vol + pad_vol) * mat_cls.weld_metal_density_kg_m3;
+                        if let Some(skirt_row) = items.get_mut(main_item_idx) {
+                            let deduct = chair_total_wt.min(skirt_row.total_weight_kg);
+                            skirt_row.total_weight_kg = (skirt_row.total_weight_kg - deduct).max(0.0);
+                            skirt_row.unit_weight_kg = skirt_row.total_weight_kg;
+                        }
+                        let chair_qty = if chair_kind == "圈座" { 1 } else { *anchor_bolt_count };
+                        let unit_chair_wt = chair_total_wt / f64::from(chair_qty.max(1));
+                        items.push(BomItem {
+                            node_id: mc.id,
+                            name: format!("{} 螺栓座({chair_kind})", mc.name),
+                            category: BomCategory::SupportAndRing,
+                            material: mat_cls.normalized_grade.clone(),
+                            material_group: mat_cls.group.clone(),
+                            spec: format!(
+                                "NB/T 47041 {chair_kind} {anchor_bolt_count}孔 A={rib_h:.0}"
+                            ),
+                            cutting_size: format!(
+                                "筋板δ{rib_t:.0}×H{rib_h:.0} 盖板δ{cap_t:.0} 垫板δ{pad_t:.0}{}",
+                                if chair_spec.has_thermal_slot { " 顶带隔热槽" } else { "" }
+                            ),
+                            quantity: chair_qty,
+                            spare_quantity: 0,
+                            unit_weight_kg: unit_chair_wt,
+                            total_weight_kg: chair_total_wt,
+                            weight_source: WeightSource::StandardTable {
+                                standard: "NB/T 47041-2014 《塔式容器》 螺栓座".to_string(),
+                            },
+                            outer_area_m2: 0.0,
+                            inner_area_m2: 0.0,
+                            internal_volume_m3: 0.0,
+                            process_route: "下料→组焊→基础环校平".to_string(),
+                            nozzle_group: None,
+                            is_standard_purchased: false,
+                            bolt_count: None,
+                            extended_bolt_length_mm: None,
+                                remarks: String::new(),
+                        });
+                    }
                 }
 
                 let parent_dn = mc.kind.end_diameter_mm().round().max(0.0) as u32;
@@ -845,6 +1000,7 @@ impl BomBuilder {
                             projection_mm,
                             wall_thickness_mm,
                             pn_mpa,
+                            is_manhole,
                             flange_spec,
                             ..
                         } => {
@@ -874,6 +1030,7 @@ impl BomBuilder {
                                     is_standard_purchased: false,
                                     bolt_count: None,
                                     extended_bolt_length_mm: None,
+                                remarks: String::new(),
                                 });
                             } else {
                                 let flg_std = if flange_spec.standard.contains("20623A") {
@@ -903,6 +1060,38 @@ impl BomBuilder {
                                     (pn_mpa * 10.0).round()
                                 };
                                 let p_disp = flange_spec.pressure_display(*pn_mpa);
+                                // 配对 90° 弯头重预先核算：pv-kernel 已将弯头弧段计入 att_props.weight_kg，
+                                // 拆分独立弯头 BOM 行前须从基重中扣减，避免管口净重双计。
+                                let elbow_meta = if flange_spec.has_elbow {
+                                    let is_sr = flange_spec.elbow_radius_kind.eq_ignore_ascii_case("SR");
+                                    let elbow_code = if is_sr { "90°E(S)" } else { "90°E(L)" };
+                                    let elbow_desc = if is_sr { "90°短半径弯头" } else { "90°长半径弯头" };
+                                    let orient_note = if flange_spec.elbow_orient_deg.abs() > 0.5 {
+                                        format!(" U={:.0}°", flange_spec.elbow_orient_deg)
+                                    } else {
+                                        String::new()
+                                    };
+                                    // 弯曲半径取 pv-model 单一真源（含 clamp），与 3D 内核共用，
+                                    // 保证扣减量与几何实际计入量一致，杜绝双计/漏计。
+                                    let elbow_r_mm = pv_model::elbow_bend_radius_mm(
+                                        *dn_mm,
+                                        &flange_spec.elbow_radius_kind,
+                                    );
+                                    let elbow_arc_m =
+                                        std::f64::consts::FRAC_PI_2 * (elbow_r_mm / 1000.0);
+                                    let wt = (std::f64::consts::PI
+                                        * ((*dn_mm + *wall_thickness_mm) / 1000.0)
+                                        * (*wall_thickness_mm / 1000.0)
+                                        * elbow_arc_m
+                                        * att_cls.weld_metal_density_kg_m3)
+                                        .max(0.5);
+                                    Some((elbow_code, elbow_desc, orient_note, wt))
+                                } else {
+                                    None
+                                };
+                                let elbow_wt_deduct = elbow_meta.as_ref().map_or(0.0, |(_, _, _, w)| *w);
+                                let base_nozzle_wt = (att_props.weight_kg - elbow_wt_deduct).max(0.0);
+
                                 let flg_spec_line = format!(
                                     "DN{dn_mm:.0} {p_disp} {} {}",
                                     flange_spec.flange_type, flange_spec.facing
@@ -939,7 +1128,7 @@ impl BomBuilder {
                                         )
                                     } else {
                                         (
-                                            att_props.weight_kg,
+                                            base_nozzle_wt,
                                             WeightSource::GeometricFallback,
                                             Some(n_b),
                                             ext,
@@ -947,7 +1136,7 @@ impl BomBuilder {
                                     }
                                 } else {
                                     (
-                                        att_props.weight_kg,
+                                        base_nozzle_wt,
                                         WeightSource::GeometricFallback,
                                         None,
                                         None,
@@ -974,12 +1163,21 @@ impl BomBuilder {
                                 if flange_spec.eccentricity_mm.abs() > 1.0 {
                                     pipe_cut_extra.push_str(&format!(" 偏心E={:.0}", flange_spec.eccentricity_mm));
                                 }
+                                if !flange_spec.reinforce_type.trim().is_empty() {
+                                    pipe_cut_extra.push_str(&format!(" 补强:{}", flange_spec.reinforce_type.trim()));
+                                }
+                                if (flange_spec.tilt_angle_deg - 90.0).abs() > 0.5 {
+                                    pipe_cut_extra.push_str(&format!(" α={:.0}°", flange_spec.tilt_angle_deg));
+                                }
+                                if *is_manhole && !flange_spec.manhole_open_dir.trim().is_empty() {
+                                    pipe_cut_extra.push_str(&format!(" ({})", flange_spec.manhole_open_dir.trim()));
+                                }
 
-                                // 若官标查到法兰重且小于整套接管+法兰几何重，则分别拆分接管与外购法兰
+                                // 若官标查到法兰重且小于扣除弯头后的接管+法兰基重，则分别拆分接管与外购法兰
                                 if matches!(src, WeightSource::StandardTable { .. })
-                                    && att_props.weight_kg > flange_wt
+                                    && base_nozzle_wt > flange_wt
                                 {
-                                    let pipe_wt = (att_props.weight_kg - flange_wt).max(0.0);
+                                    let pipe_wt = (base_nozzle_wt - flange_wt).max(0.0);
                                     items.push(BomItem {
                                         node_id: att.id,
                                         name: format!("{} 接管", att.name),
@@ -1001,6 +1199,7 @@ impl BomBuilder {
                                         is_standard_purchased: false,
                                         bolt_count: None,
                                         extended_bolt_length_mm: None,
+                                remarks: String::new(),
                                     });
                                     items.push(BomItem {
                                         node_id: att.id,
@@ -1023,6 +1222,7 @@ impl BomBuilder {
                                         is_standard_purchased: true,
                                         bolt_count: n_bolts,
                                         extended_bolt_length_mm: ext_len,
+                                        remarks: String::new(),
                                     });
                                 } else {
                                     items.push(BomItem {
@@ -1046,6 +1246,91 @@ impl BomBuilder {
                                         is_standard_purchased: true,
                                         bolt_count: n_bolts,
                                         extended_bolt_length_mm: ext_len,
+                                        remarks: String::new(),
+                                    });
+                                }
+                                // 管口配对密封垫片与双头螺柱/螺母成套明细行（严格区分 PN 欧标体系与 Class 美标体系）
+                                let is_class_series = flange_spec.is_class_series();
+                                let gasket_std_str = if is_class_series {
+                                    "HG/T 20633-2009 《钢制管法兰用缠绕式垫片》"
+                                } else {
+                                    "HG/T 20610-2009 《钢制管法兰用缠绕式垫片(PN系列)》"
+                                };
+                                let fastener_std_code = if is_class_series {
+                                    "HG/T 20634-2009"
+                                } else {
+                                    "HG/T 20613-2009"
+                                };
+                                let fastener_std_str = if is_class_series {
+                                    "HG/T 20634-2009 《钢制管法兰用紧固件》"
+                                } else {
+                                    "HG/T 20613-2009 《钢制管法兰用紧固件(PN系列)》"
+                                };
+                                let gasket_wt = ((*dn_mm / 100.0) * 0.18).clamp(0.05, 4.5);
+                                let gasket_mat = if doc.meta.material_preset.gasket.trim().is_empty() {
+                                    "304缠绕垫".to_string()
+                                } else {
+                                    doc.meta.material_preset.gasket.trim().to_string()
+                                };
+                                items.push(BomItem {
+                                    node_id: att.id,
+                                    name: format!("{} 垫片", att.name),
+                                    category: BomCategory::Gasket,
+                                    material: gasket_mat,
+                                    material_group: MaterialGroup::NonWeldable,
+                                    spec: format!("DN{dn_mm:.0} {p_disp} {}", flange_spec.facing),
+                                    cutting_size: format!("DN{dn_mm:.0}-{p_disp} 外购标准件"),
+                                    quantity: 1,
+                                    spare_quantity: 0,
+                                    unit_weight_kg: gasket_wt,
+                                    total_weight_kg: gasket_wt,
+                                    weight_source: WeightSource::StandardTable {
+                                        standard: gasket_std_str.to_string(),
+                                    },
+                                    outer_area_m2: 0.0,
+                                    inner_area_m2: 0.0,
+                                    internal_volume_m3: 0.0,
+                                    process_route: "外购入库→复验".to_string(),
+                                    nozzle_group: grp_tag.clone(),
+                                    is_standard_purchased: true,
+                                    bolt_count: None,
+                                    extended_bolt_length_mm: None,
+                                    remarks: String::new(),
+                                });
+                                if let Some(nb) = n_bolts && nb > 0 {
+                                    let stud_mat = if doc.meta.material_preset.fastener_bolt.trim().is_empty() {
+                                        "35CrMoA".to_string()
+                                    } else {
+                                        doc.meta.material_preset.fastener_bolt.trim().to_string()
+                                    };
+                                    let stud_unit_wt = ((*dn_mm / 150.0) * 0.45).clamp(0.15, 3.2);
+                                    items.push(BomItem {
+                                        node_id: att.id,
+                                        name: format!("{} 螺柱/螺母", att.name),
+                                        category: BomCategory::StandardFlange,
+                                        material: stud_mat,
+                                        material_group: MaterialGroup::CarbonSteel,
+                                        spec: format!("DN{dn_mm:.0} {p_disp} 全螺纹螺柱配双螺母 ×{nb}"),
+                                        cutting_size: ext_len.map_or_else(
+                                            || format!("{fastener_std_code} 成套紧固件 ×{nb}"),
+                                            |l| format!("内衬加长 L={l:.0}mm ×{nb}"),
+                                        ),
+                                        quantity: nb,
+                                        spare_quantity: 0,
+                                        unit_weight_kg: stud_unit_wt,
+                                        total_weight_kg: stud_unit_wt * f64::from(nb),
+                                        weight_source: WeightSource::StandardTable {
+                                            standard: fastener_std_str.to_string(),
+                                        },
+                                        outer_area_m2: 0.0,
+                                        inner_area_m2: 0.0,
+                                        internal_volume_m3: 0.0,
+                                        process_route: "外购入库→复验".to_string(),
+                                        nozzle_group: grp_tag.clone(),
+                                        is_standard_purchased: true,
+                                        bolt_count: None,
+                                        extended_bolt_length_mm: ext_len,
+                                        remarks: String::new(),
                                     });
                                 }
                                 // 配对盲板法兰盖 (BL) 独立 BOM 行
@@ -1084,25 +1369,19 @@ impl BomBuilder {
                                         is_standard_purchased: true,
                                         bolt_count: None,
                                         extended_bolt_length_mm: None,
+                                remarks: String::new(),
                                     });
                                 }
-                                // 配对 90° 弯头 (GB/T 12459-2017) 独立 BOM 行
-                                if flange_spec.has_elbow {
-                                    let elbow_arc_m = std::f64::consts::FRAC_PI_2 * (*dn_mm * 1.5 / 1000.0);
-                                    let elbow_wt = (std::f64::consts::PI
-                                        * ((*dn_mm + *wall_thickness_mm) / 1000.0)
-                                        * (*wall_thickness_mm / 1000.0)
-                                        * elbow_arc_m
-                                        * att_cls.weld_metal_density_kg_m3)
-                                        .max(0.5);
+                                // 配对 90° 弯头 (GB/T 12459-2017，区分 LR=1.5D 长半径 / SR=1.0D 短半径) 独立 BOM 行
+                                if let Some((elbow_code, elbow_desc, orient_note, elbow_wt)) = elbow_meta {
                                     items.push(BomItem {
                                         node_id: att.id,
                                         name: format!("{} 90°弯头", att.name),
                                         category: BomCategory::NozzlePipe,
                                         material: att_cls.normalized_grade.clone(),
                                         material_group: att_cls.group.clone(),
-                                        spec: format!("90°E(L) DN{dn_mm:.0}×{wall_thickness_mm:.1} GB/T 12459-2017"),
-                                        cutting_size: format!("GB/T 12459-2017 90°长半径弯头 DN{dn_mm:.0}"),
+                                        spec: format!("{elbow_code} DN{dn_mm:.0}×{wall_thickness_mm:.1} GB/T 12459-2017{orient_note}"),
+                                        cutting_size: format!("GB/T 12459-2017 {elbow_desc} DN{dn_mm:.0}{orient_note}"),
                                         quantity: 1,
                                         spare_quantity: 0,
                                         unit_weight_kg: elbow_wt,
@@ -1116,6 +1395,7 @@ impl BomBuilder {
                                         is_standard_purchased: true,
                                         bolt_count: None,
                                         extended_bolt_length_mm: None,
+                                remarks: String::new(),
                                     });
                                 }
                             }
@@ -1124,11 +1404,18 @@ impl BomBuilder {
                             wrap_angle_deg,
                             center_height_mm,
                             width_mm,
+                            spec,
                             ..
                         } => {
                             let angle = wrap_angle_deg.round().max(0.0) as u32;
+                            let req_type = if spec.saddle_type.trim().is_empty() {
+                                "BI"
+                            } else {
+                                spec.saddle_type.trim()
+                            };
                             let (wt, src) = if !saddle_use_solid_weight_override
-                                && let Some(srec) = StandardsCatalog::find_saddle("BI", angle, parent_dn)
+                                && let Some(srec) = StandardsCatalog::find_saddle(req_type, angle, parent_dn)
+                                    .or_else(|| StandardsCatalog::find_saddle("BI", angle, parent_dn))
                                     .or_else(|| StandardsCatalog::find_saddle("A", angle, parent_dn))
                                     .or_else(|| StandardsCatalog::find_saddle("BII", angle, parent_dn))
                             {
@@ -1141,6 +1428,12 @@ impl BomBuilder {
                             } else {
                                 (att_props.weight_kg, WeightSource::GeometricFallback)
                             };
+                            let end_lbl = if spec.is_sliding { "S滑动端" } else { "F固定端" };
+                            let pad_note = if spec.repad_material.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!(" 垫板:{}", spec.repad_material.trim())
+                            };
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -1148,7 +1441,9 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
-                                cutting_size: format!("宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°"),
+                                cutting_size: format!(
+                                    "{req_type}型({end_lbl}) 宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°{pad_note}"
+                                ),
                                 quantity: 1,
                                 spare_quantity: 0,
                                 unit_weight_kg: wt,
@@ -1162,6 +1457,11 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: if spec.is_transport_saddle {
+                                    "运输鞍座(临时)".to_string()
+                                } else {
+                                    String::new()
+                                },
                             });
                         }
                         AttachmentKind::TubeBundle {
@@ -1192,10 +1492,15 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::SupportLug { count, .. } => {
-                            let (wt, src) = if let Some(rec) = StandardsCatalog::find_ear_lug_support(40.0) {
+                            let (wt, src) = if let Some(rec) = EAR_LUG_SUPPORT_STANDARDS
+                                .iter()
+                                .find(|r| att.name.contains(r.model_code))
+                                .or_else(|| StandardsCatalog::find_ear_lug_support(40.0))
+                            {
                                 (
                                     rec.unit_weight_kg * f64::from(*count),
                                     WeightSource::StandardTable {
@@ -1226,6 +1531,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::SupportLeg {
@@ -1270,6 +1576,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::LiftingLug {
@@ -1316,6 +1623,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::SightGlass { glass_kind, dn_mm, pn_mpa, .. } => {
@@ -1355,6 +1663,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: n_bolts,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::TowerInternal {
@@ -1396,6 +1705,7 @@ impl BomBuilder {
                                 is_standard_purchased: *internal_kind == TowerInternalKind::MeshDemister,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::Platform {
@@ -1426,6 +1736,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::Ladder {
@@ -1464,6 +1775,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::SphereColumns { .. }
@@ -1490,6 +1802,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::NameplateAndGround {
@@ -1524,6 +1837,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::LevelGauge {
@@ -1551,7 +1865,7 @@ impl BomBuilder {
                                     standard: if *is_magnetic {
                                         "HG/T 21584-2016 《磁性液位计》".to_string()
                                     } else {
-                                        "HG/T 21584-2016 《玻璃板液位计》".to_string()
+                                        "HG/T 21588-1995 《玻璃板液位计》".to_string()
                                     },
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
@@ -1562,6 +1876,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::Handhole {
@@ -1588,7 +1903,7 @@ impl BomBuilder {
                                     standard: if *is_quick_open {
                                         "HG/T 21528-2005 《回转盖板式平焊法兰手孔》".to_string()
                                     } else {
-                                        "HG/T 21528-2005 《板式平焊法兰手孔》".to_string()
+                                        "HG/T 21527-2005 《板式平焊法兰手孔》".to_string()
                                     },
                                 },
                                 outer_area_m2: att_props.outer_area_m2,
@@ -1599,6 +1914,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::InsulationSupportRing {
@@ -1630,6 +1946,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::HelicalStrake {
@@ -1665,6 +1982,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::InternalBaffleOrPipe {
@@ -1696,6 +2014,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::BracketSupport {
@@ -1727,6 +2046,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::SafetyReliefDevice {
@@ -1760,6 +2080,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::ExternalJacketOrCoil {
@@ -1792,6 +2113,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::AgitatorAssembly {
@@ -1824,6 +2146,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: Some(12),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                             total_bolts = total_bolts.saturating_add(12);
                         }
@@ -1860,6 +2183,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::CathodicAnode {
@@ -1891,6 +2215,7 @@ impl BomBuilder {
                                 is_standard_purchased: true,
                                 bolt_count: None,
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                         AttachmentKind::DrainAndVentSet {
@@ -1927,6 +2252,7 @@ impl BomBuilder {
                                 is_standard_purchased: false,
                                 bolt_count: Some(n_bolts),
                                 extended_bolt_length_mm: None,
+                                remarks: String::new(),
                             });
                         }
                     }
@@ -1947,7 +2273,10 @@ impl BomBuilder {
         let mut total_internal_volume_m3 = 0.0;
 
         for item in &items {
-            total_net_weight_kg += item.total_weight_kg;
+            let is_temp_transport = item.remarks.contains("运输鞍座(临时)");
+            if !is_temp_transport {
+                total_net_weight_kg += item.total_weight_kg;
+            }
             if item.category == BomCategory::TubeBundle {
                 total_heat_transfer_area_m2 += item.outer_area_m2;
             } else if !internal_node_ids.contains(&item.node_id) {
@@ -1955,29 +2284,35 @@ impl BomBuilder {
                 total_paint_outer_area_m2 += item.outer_area_m2;
             }
             total_internal_volume_m3 += item.internal_volume_m3;
-            if item.is_standard_purchased {
-                standard_parts_weight_kg += item.total_weight_kg;
-            } else {
-                match item.material_group {
-                    MaterialGroup::CarbonSteel => carbon_steel_weight_kg += item.total_weight_kg,
-                    MaterialGroup::StainlessSteel => {
-                        stainless_steel_weight_kg += item.total_weight_kg;
+            if !is_temp_transport {
+                if item.is_standard_purchased {
+                    standard_parts_weight_kg += item.total_weight_kg;
+                } else {
+                    match item.material_group {
+                        MaterialGroup::CarbonSteel => carbon_steel_weight_kg += item.total_weight_kg,
+                        MaterialGroup::StainlessSteel => {
+                            stainless_steel_weight_kg += item.total_weight_kg;
+                        }
+                        MaterialGroup::CladPlate { .. } => {
+                            clad_plate_weight_kg += item.total_weight_kg;
+                        }
+                        MaterialGroup::NonWeldable => {}
                     }
-                    MaterialGroup::CladPlate { .. } => {
-                        clad_plate_weight_kg += item.total_weight_kg;
-                    }
-                    MaterialGroup::NonWeldable => {}
                 }
             }
 
-            match item.material_group {
-                MaterialGroup::CarbonSteel | MaterialGroup::CladPlate { .. } => {
-                    carbon_outer_area_m2 += item.outer_area_m2;
+            if item.category != BomCategory::TubeBundle
+                && !internal_node_ids.contains(&item.node_id)
+            {
+                match item.material_group {
+                    MaterialGroup::CarbonSteel | MaterialGroup::CladPlate { .. } => {
+                        carbon_outer_area_m2 += item.outer_area_m2;
+                    }
+                    MaterialGroup::StainlessSteel => {
+                        stainless_surface_area_m2 += item.outer_area_m2 + item.inner_area_m2;
+                    }
+                    MaterialGroup::NonWeldable => {}
                 }
-                MaterialGroup::StainlessSteel => {
-                    stainless_surface_area_m2 += item.outer_area_m2 + item.inner_area_m2;
-                }
-                MaterialGroup::NonWeldable => {}
             }
         }
 
@@ -1997,7 +2332,16 @@ impl BomBuilder {
             total_tubesheet_holes,
             total_bolts,
             warnings,
+            enterprise_header: Some(doc.enterprise_profile()),
         })
+    }
+}
+
+fn bom_csv_escape(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
     }
 }
 
@@ -2075,6 +2419,7 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
             height_mm,
             base_ring_od_mm,
             base_ring_thickness_mm,
+            chair_spec,
             ..
         } => {
             let slant = ((0.5 * (bottom_diameter_mm - top_diameter_mm)).powi(2)
@@ -2082,12 +2427,19 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
                 .sqrt();
             let avg_u = std::f64::consts::PI
                 * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
+            let slot_tag = if chair_spec.has_thermal_slot { " 带隔热槽" } else { "" };
             if *base_ring_od_mm > 0.0 && *base_ring_thickness_mm > 0.0 {
+                let chair_lbl = chair_spec.chair_type.trim();
+                let chair_note = if chair_lbl.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({chair_lbl})")
+                };
                 format!(
-                    "{avg_u:.0}×{slant:.0}×{thickness_mm:.0} + 基础环Φ{base_ring_od_mm:.0}×{base_ring_thickness_mm:.0}"
+                    "{avg_u:.0}×{slant:.0}×{thickness_mm:.0} + 基础环Φ{base_ring_od_mm:.0}×{base_ring_thickness_mm:.0}{chair_note}{slot_tag}"
                 )
             } else {
-                format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}")
+                format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}{slot_tag}")
             }
         }
         MainComponentKind::SphereShell {
@@ -2194,12 +2546,82 @@ mod tests {
                 assert!(item.is_standard_purchased);
                 assert!(item.total_weight_kg > 200.0);
             }
-            let skirt_item = bom.items.iter().find(|it| it.name.contains("裙座") && !it.name.contains("地脚螺栓"));
+            let skirt_item = bom.items.iter().find(|it| it.name.contains("裙座") && !it.name.contains("地脚螺栓") && !it.name.contains("螺栓座"));
             assert!(
                 skirt_item.is_some_and(|it| it.cutting_size.contains("基础环")),
                 "裙座下料尺寸应标注基础环规格"
             );
+            // 校验裙座主行 + 螺栓座行之和等于 3D 实体重，杜绝双计
+            if let Some(skirt_mc) = doc.assemblies.iter().flat_map(|a| &a.main_chain).find(|m| matches!(m.kind, MainComponentKind::Skirt { .. })) {
+                let geom_wt = scene.props_by_id.get(&skirt_mc.id).map_or(0.0, |p| p.weight_kg);
+                let bom_skirt_plus_chair: f64 = bom
+                    .items
+                    .iter()
+                    .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"))
+                    .map(|it| it.total_weight_kg)
+                    .sum();
+                assert!(
+                    (bom_skirt_plus_chair - geom_wt).abs() < 1e-6,
+                    "裙座与螺栓座重量存在双计：bom={bom_skirt_plus_chair}, geom={geom_wt}"
+                );
+            }
             assert!(bom.total_bolts >= 24);
+        }
+    }
+
+    #[test]
+    fn bom_nozzle_with_elbow_does_not_double_count_weight() {
+        let mut doc = pv_model::presets::preset_y101_spray_tower();
+        let mut target_id = None;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Nozzle {
+                        pn_mpa,
+                        flange_spec,
+                        ..
+                    } = &mut att.kind
+                        && *pn_mpa > 0.0
+                    {
+                        flange_spec.has_elbow = true;
+                        flange_spec.elbow_radius_kind = "LR".to_string();
+                        target_id = Some(att.id);
+                        break;
+                    }
+                }
+                if target_id.is_some() {
+                    break;
+                }
+            }
+            if target_id.is_some() {
+                break;
+            }
+        }
+        let scene = evaluate_document(&doc);
+        let res = BomBuilder::build(&doc, &scene, false);
+        assert!(res.is_ok());
+        if let (Ok(bom), Some(nid)) = (res, target_id) {
+            let att_geom_wt = scene.props_by_id.get(&nid).map_or(0.0, |p| p.weight_kg);
+            let bom_nozzle_sum: f64 = bom
+                .items
+                .iter()
+                .filter(|it| {
+                    it.node_id == nid && !it.name.contains("垫片") && !it.name.contains("螺柱")
+                })
+                .map(|it| it.total_weight_kg)
+                .sum();
+            assert!(
+                bom.items.iter().any(|it| it.node_id == nid && it.name.contains("90°弯头")),
+                "启用弯头的管口应生成独立 90°弯头 BOM 行"
+            );
+            assert!(
+                bom.items.iter().any(|it| it.node_id == nid && it.name.contains("垫片")),
+                "法兰管口应生成配对 HG/T 20633-2009 垫片 BOM 行"
+            );
+            assert!(
+                (bom_nozzle_sum - att_geom_wt).abs() < 1e-6,
+                "管口+法兰+弯头 BOM 重量存在双计：bom={bom_nozzle_sum}, geom={att_geom_wt}"
+            );
         }
     }
 }
