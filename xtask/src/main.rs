@@ -27,6 +27,25 @@ fn crate_layer(name: &str) -> Option<u8> {
 const FORBIDDEN_HEADLESS_DEPS: &[&str] = &["egui", "eframe", "egui-wgpu", "wgpu", "winit", "rfd"];
 
 /// 解析某个 Cargo.toml 的 `[dependencies]` 键名
+/// 是否为参与分层/无头校验的依赖段（普通 / dev / target cfg 三类）
+fn is_dependency_section(section: &str) -> bool {
+    section == "dependencies"
+        || section == "dev-dependencies"
+        || (section.starts_with("target.") && section.ends_with(".dependencies"))
+}
+
+/// 从 `foo = { package = "bar", ... }` 值中提取真实依赖名；普通写法返回 None
+fn extract_package_name(value: &str) -> Option<&str> {
+    let re = value.find("package")?;
+    let rest = &value[re + "package".len()..];
+    let eq = rest.find('=')?;
+    let after = rest[eq + 1..].trim_start();
+    let quote = after.find('"')?;
+    let tail = &after[quote + 1..];
+    let end = tail.find('"')?;
+    Some(&tail[..end])
+}
+
 fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), String> {
     let text = fs::read_to_string(manifest_path)
         .map_err(|e| format!("无法读取 {}: {e}", manifest_path.display()))?;
@@ -49,10 +68,17 @@ fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), Str
         {
             pkg_name = v.trim().trim_matches('"').to_string();
         }
-        if section == "dependencies"
-            && let Some((k, _)) = line.split_once('=')
+        // 审查中危1：依赖段必须覆盖 [dependencies] / [dev-dependencies] / [target.*.dependencies]，
+        // 并解析 foo = { package = "bar" } 改名写法，堵住三类绕过（CI 按 --all-targets 构建时均生效）
+        if is_dependency_section(&section)
+            && let Some((k, v)) = line.split_once('=')
         {
-            deps.push(k.trim().to_string());
+            let key = k.trim();
+            if key.is_empty() || key.starts_with('#') {
+                continue;
+            }
+            let real_name = extract_package_name(v).unwrap_or(key);
+            deps.push(real_name.to_string());
         }
     }
 
@@ -355,5 +381,78 @@ fn main() -> ExitCode {
             println!("  cargo run -p xtask -- bump --major     显式升级主版本 (X+1)");
             ExitCode::SUCCESS
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(tag: &str, content: &str) -> Result<(String, Vec<String>), String> {
+        let path = env::temp_dir().join(format!(
+            "xtask_manifest_test_{tag}_{}",
+            std::process::id()
+        ));
+        fs::write(&path, content).map_err(|e| format!("写夹具失败: {e}"))?;
+        parse_dependencies(&path)
+    }
+
+    /// 审查中危1：三类绕过写法必须被解析进依赖图
+    #[test]
+    fn parser_catches_dev_target_and_rename_bypasses() -> Result<(), String> {
+        let (name, deps) = manifest(
+            "bypass",
+            r#"
+[package]
+name = "sneaky-crate"
+
+[dependencies]
+serde = "1"
+# 注释掉的 fake-dep = "1" 不算
+bar = { package = "gui-secret", version = "0.1" }
+
+[dev-dependencies]
+pv-desktop = { path = "../apps/pv-desktop" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pv-viewport-egui = "2"
+"#,
+        )?;
+        assert_eq!(name, "sneaky-crate");
+        for expect in ["serde", "gui-secret", "pv-desktop", "pv-viewport-egui"] {
+            assert!(
+                deps.iter().any(|d| d == expect),
+                "依赖 {expect} 未被解析，实际: {deps:?}"
+            );
+        }
+        assert!(
+            !deps.iter().any(|d| d.contains("fake-dep")),
+            "注释行不得计入依赖"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parser_keeps_plain_dependencies_behavior() -> Result<(), String> {
+        let (name, deps) = manifest(
+            "plain",
+            r#"
+[package]
+name = "pv-plain"
+version = "0.1.0"
+
+[dependencies]
+pv-geom = { workspace = true }
+serde = { workspace = true }
+
+[features]
+sqlite = []
+"#,
+        )?;
+        assert_eq!(name, "pv-plain");
+        assert!(deps.contains(&"pv-geom".to_string()));
+        assert!(deps.contains(&"serde".to_string()));
+        assert!(!deps.contains(&"sqlite".to_string()), "features 段不得计入依赖");
+        Ok(())
     }
 }
