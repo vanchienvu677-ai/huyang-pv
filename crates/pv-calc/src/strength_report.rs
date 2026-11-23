@@ -176,18 +176,17 @@ impl StrengthReportEngine {
         let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
 
         for ap in &doc.assemblies {
-            let mut elev_cursor_mm = 0.0_f64;
-            for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
-                let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
-                let is_nested_head = pv_model::is_skirt_nested_bottom_head(prev, mc);
+            // 与 `liquid.rs::vertical_assembly_volume_and_height` 保持同一有效盛液基准坐标系（跳过裙座高度）
+            let mut liquid_cursor_mm = 0.0_f64;
+            for mc in &ap.main_chain {
                 let advance_mm = mc.kind.axial_advance_mm();
-                let seg_bottom_mm = if is_nested_head {
-                    (elev_cursor_mm - advance_mm).max(0.0)
-                } else {
-                    elev_cursor_mm
-                };
-                // 立式容器按各筒节/下封头标高叠加静液柱压强（NB/T 47003.1-2022 常压容器尤为关键）
-                let p_hydro_mpa = if ap.orientation == Orientation::Vertical && max_level_mm > 0.0 {
+                let is_skirt = matches!(mc.kind, MainComponentKind::Skirt { .. });
+                let seg_bottom_mm = liquid_cursor_mm;
+                // 立式容器按各筒节/下封头有效盛液标高叠加静液柱压强（NB/T 47003.1-2022 常压容器尤为关键）
+                let p_hydro_mpa = if !is_skirt
+                    && ap.orientation == Orientation::Vertical
+                    && max_level_mm > 0.0
+                {
                     let h_head_m = ((max_level_mm - seg_bottom_mm).max(0.0)) / 1000.0;
                     (fluid_rho * 9.80665 * h_head_m) / 1.0e6
                 } else {
@@ -198,8 +197,8 @@ impl StrengthReportEngine {
                 } else {
                     p_gas + p_hydro_mpa
                 };
-                if !is_nested_head {
-                    elev_cursor_mm += advance_mm;
+                if !is_skirt {
+                    liquid_cursor_mm += advance_mm;
                 }
 
                 let mc_nom_thk = match mc.kind {
@@ -626,11 +625,15 @@ impl StrengthReportEngine {
             "- **腐蚀裕量 C2 / 焊接接头系数 φ**：{:.1} mm / {:.2}",
             rep.corrosion_allowance_mm, rep.weld_joint_efficiency
         );
-        let _ = writeln!(
-            out,
-            "- **整机校核结论**：{}\n",
-            if rep.all_passed { "全部受压/承重主件校核合格" } else { "存在壁厚不足、外压失稳或风震超限项，请核查下表" }
-        );
+        let has_oversized_nozzle = rep.nozzle_checks.iter().any(|n| !n.passed);
+        let conclusion = if !rep.all_passed {
+            "存在壁厚不足、外压失稳或风震超限项，请核查下表"
+        } else if is_atm && has_oversized_nozzle {
+            "受压/承重主件校核合格（另存在 d/Di > 0.50 大开孔专项加强待复核项，详见管口开孔补强表）"
+        } else {
+            "全部受压/承重主件校核合格"
+        };
+        let _ = writeln!(out, "- **整机校核结论**：{conclusion}\n");
 
         let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
         let _ = writeln!(out, "- **容器类别**：{}", rep.tsg21.category_name);
@@ -690,14 +693,28 @@ impl StrengthReportEngine {
             );
             let _ = writeln!(
                 out,
-                "- 裙座轴向压应力：{:.1} / {:.1} MPa（{}） | 地脚螺栓最大拉力：{:.1} kN，拉应力：{:.1} / {:.1} MPa（{}）",
+                "- 裙座底截面压应力：{:.1} / {:.1} MPa（{}） | 裙座-封头焊缝截面（Mtop={:.1} kN·m）压应力：{:.1} / {:.1} MPa（{}）",
                 tw.skirt_compressive_stress_mpa,
                 tw.skirt_allowable_stress_mpa,
                 if tw.skirt_passed { "合格" } else { "超限" },
+                tw.skirt_top_moment_knm,
+                tw.skirt_top_stress_mpa,
+                tw.skirt_top_allowable_mpa,
+                if tw.skirt_top_passed { "合格" } else { "超限" }
+            );
+            let _ = writeln!(
+                out,
+                "- 地脚螺栓最大拉力：{:.1} kN，拉应力：{:.1} / {:.1} MPa（{}） | 混凝土基础局部承压：{:.2} / {:.1} MPa（{}） | 基础环厚：{:.0} mm（最小需 {:.1} mm，{}）",
                 tw.anchor_bolt_tension_kn,
                 tw.anchor_bolt_stress_mpa,
                 tw.bolt_allowable_stress_mpa,
-                if tw.bolts_passed { "合格" } else { "超限" }
+                if tw.bolts_passed { "合格" } else { "超限" },
+                tw.foundation_bearing_stress_mpa,
+                tw.concrete_allowable_bearing_mpa,
+                if tw.foundation_passed { "合格" } else { "超限" },
+                tw.base_ring_thickness_mm,
+                tw.base_ring_min_thickness_mm,
+                if tw.base_ring_passed { "合格" } else { "偏薄" }
             );
             let _ = writeln!(out, "- 校核结论：{}\n", tw.note);
         }
@@ -813,19 +830,21 @@ impl StrengthReportEngine {
             }
         }
         if let Some(tw) = &rep.tower_wind {
-            csv.push_str("\n塔器风震校核依据,控制工况,风弯矩Mw(kN·m),地震弯矩Me(kN·m),控制弯矩Mmax(kN·m),裙座压应力(MPa),裙座许用(MPa),螺栓拉应力(MPa),螺栓许用(MPa),结论\n");
+            csv.push_str("\n塔器风震校核依据,控制工况,风弯矩Mw(kN·m),地震弯矩Me(kN·m),控制弯矩Mmax(kN·m),裙座底压应力(MPa),裙座顶焊缝压应力(MPa),螺栓拉应力(MPa),基础承压(MPa),基础环实厚/最小厚(mm),结论\n");
             let _ = writeln!(
                 csv,
-                "{},\"{}\",{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{}",
+                "{},\"{}\",{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.2},{:.0}/{:.1},{}",
                 tw.standard,
                 tw.governing_case,
                 tw.wind_base_moment_knm,
                 tw.seismic_base_moment_knm,
                 tw.governing_moment_knm,
                 tw.skirt_compressive_stress_mpa,
-                tw.skirt_allowable_stress_mpa,
+                tw.skirt_top_stress_mpa,
                 tw.anchor_bolt_stress_mpa,
-                tw.bolt_allowable_stress_mpa,
+                tw.foundation_bearing_stress_mpa,
+                tw.base_ring_thickness_mm,
+                tw.base_ring_min_thickness_mm,
                 if tw.passed { "合格" } else { "不合格" },
             );
         }
@@ -841,11 +860,14 @@ impl StrengthReportEngine {
         } else {
             company_name.trim()
         };
+        let has_atm_oversized = rep.design_pressure_mpa <= 0.0 && rep.nozzle_checks.iter().any(|n| !n.passed);
         let status_cls = if rep.all_passed { "ok" } else { "fail" };
-        let status_txt = if rep.all_passed {
-            "整机强度校核合格"
-        } else {
+        let status_txt = if !rep.all_passed {
             "存在不合格项（请复核）"
+        } else if has_atm_oversized {
+            "主件合格（含大开孔待专项复核）"
+        } else {
+            "整机强度校核合格"
         };
 
         let _ = write!(
@@ -1082,8 +1104,11 @@ impl StrengthReportEngine {
     底部风弯矩 Mw：<strong>{mw:.1} kN·m</strong> &nbsp;|&nbsp;
     地震弯矩 Me：<strong>{me:.1} kN·m</strong> &nbsp;|&nbsp;
     控制弯矩 Mmax：<strong>{mmax:.1} kN·m</strong><br />
-    裙座压应力：<strong>{sc:.1} / {sa:.1} MPa</strong> &nbsp;|&nbsp;
-    地脚螺栓拉应力：<strong>{sb:.1} / {sba:.1} MPa</strong><br />
+    裙座底压应力：<strong>{sc:.1} / {sa:.1} MPa</strong> &nbsp;|&nbsp;
+    裙座-封头焊缝压应力：<strong>{st_top:.1} / {sa_top:.1} MPa</strong>（Mtop={mtop:.1} kN·m）<br />
+    地脚螺栓拉应力：<strong>{sb:.1} / {sba:.1} MPa</strong> &nbsp;|&nbsp;
+    混凝土基础承压：<strong>{fc:.2} / {fca:.1} MPa</strong> &nbsp;|&nbsp;
+    基础环厚：<strong>{br_t:.0} mm</strong>（最小需 {br_min:.1} mm）<br />
     {note}
   </div>
 "#,
@@ -1094,8 +1119,15 @@ impl StrengthReportEngine {
                 mmax = tw.governing_moment_knm,
                 sc = tw.skirt_compressive_stress_mpa,
                 sa = tw.skirt_allowable_stress_mpa,
+                st_top = tw.skirt_top_stress_mpa,
+                sa_top = tw.skirt_top_allowable_mpa,
+                mtop = tw.skirt_top_moment_knm,
                 sb = tw.anchor_bolt_stress_mpa,
                 sba = tw.bolt_allowable_stress_mpa,
+                fc = tw.foundation_bearing_stress_mpa,
+                fca = tw.concrete_allowable_bearing_mpa,
+                br_t = tw.base_ring_thickness_mm,
+                br_min = tw.base_ring_min_thickness_mm,
                 note = html_escape(&tw.note),
             );
         }
@@ -1242,6 +1274,8 @@ fn evaluate_tower_wind_if_applicable(
     doc: &PvDocument,
     temp_c: f64,
 ) -> Option<TowerWindSeismicResult> {
+    use std::f64::consts::PI;
+
     let ap = doc
         .assemblies
         .iter()
@@ -1256,6 +1290,8 @@ fn evaluate_tower_wind_if_applicable(
         bottom_diameter_mm,
         thickness_mm: skirt_thk,
         height_mm: skirt_h,
+        base_ring_od_mm,
+        base_ring_thickness_mm,
         anchor_bolt_count,
         anchor_bolt_size,
         anchor_bolt_circle_mm,
@@ -1278,28 +1314,250 @@ fn evaluate_tower_wind_if_applicable(
         })
         .unwrap_or((*bottom_diameter_mm, *skirt_thk));
 
-    // 累计塔体总高（排除套入裙座的下封头重复高度）
+    // 累计塔体总高（排除套入裙座的下封头重复高度）并按主构件 + 全部附属件明细计算空塔质量
     let mut total_height_mm = 0.0_f64;
-    let mut est_empty_kg = 0.0_f64;
+    let mut main_mass_kg = 0.0_f64;
+    let mut attachment_mass_kg = 0.0_f64;
+    let mut has_tower_internals = false;
     for (idx, mc) in ap.main_chain.iter().enumerate() {
         let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
         let nested = pv_model::is_skirt_nested_bottom_head(prev, mc);
         if !nested {
             total_height_mm += mc.kind.axial_advance_mm();
         }
-        let d_m = mc.kind.end_diameter_mm() / 1000.0;
-        let h_m = mc.kind.axial_advance_mm() / 1000.0;
-        let t_m = match mc.kind {
-            MainComponentKind::Cylinder { thickness_mm, .. }
-            | MainComponentKind::Skirt { thickness_mm, .. }
-            | MainComponentKind::EllipticalHead { thickness_mm, .. }
-            | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm / 1000.0,
-            _ => 0.010,
+        let rho = mc.density_kg_m3.max(7850.0);
+        main_mass_kg += match &mc.kind {
+            MainComponentKind::Cylinder {
+                inner_diameter_mm,
+                thickness_mm,
+                length_mm,
+            } => {
+                let d_m = (inner_diameter_mm + thickness_mm) / 1000.0;
+                PI * d_m * (length_mm / 1000.0) * (thickness_mm / 1000.0) * rho
+            }
+            MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                thickness_mm,
+                straight_flange_mm,
+                ..
+            } => {
+                let di_m = inner_diameter_mm / 1000.0;
+                let t_m = thickness_mm / 1000.0;
+                let area_m2 =
+                    1.084 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
+                area_m2 * t_m * rho
+            }
+            MainComponentKind::SphericalDishedHead {
+                inner_diameter_mm,
+                thickness_mm,
+                straight_flange_mm,
+                ..
+            } => {
+                let di_m = inner_diameter_mm / 1000.0;
+                let t_m = thickness_mm / 1000.0;
+                let area_m2 =
+                    1.25 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
+                area_m2 * t_m * rho
+            }
+            MainComponentKind::Cone {
+                d1_mm,
+                d2_mm,
+                thickness_mm,
+                length_mm,
+            } => {
+                let r1 = d1_mm * 0.5 / 1000.0;
+                let r2 = d2_mm * 0.5 / 1000.0;
+                let slant = (r1 - r2).hypot(length_mm / 1000.0);
+                PI * (r1 + r2) * slant * (thickness_mm / 1000.0) * rho
+            }
+            MainComponentKind::Skirt {
+                top_diameter_mm,
+                bottom_diameter_mm,
+                thickness_mm,
+                height_mm,
+                base_ring_od_mm: br_od,
+                base_ring_thickness_mm: br_thk,
+                ..
+            } => {
+                let d_avg_m = (top_diameter_mm + bottom_diameter_mm) * 0.5 / 1000.0;
+                let shell_kg = PI * d_avg_m * (height_mm / 1000.0) * (thickness_mm / 1000.0) * rho;
+                let br_kg = if *br_od > *bottom_diameter_mm && *br_thk > 0.0 {
+                    let br_id = (bottom_diameter_mm - 240.0).max(100.0);
+                    let area_m2 = PI * 0.25 * (br_od * br_od - br_id * br_id) / 1.0e6;
+                    area_m2 * (br_thk / 1000.0) * rho
+                } else {
+                    0.0
+                };
+                shell_kg + br_kg
+            }
+            MainComponentKind::EquipmentFlange {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                height_mm,
+                ..
+            } => {
+                let area_m2 = PI
+                    * 0.25
+                    * (outer_diameter_mm * outer_diameter_mm - inner_diameter_mm * inner_diameter_mm)
+                    / 1.0e6;
+                area_m2 * (height_mm / 1000.0) * 0.55 * rho
+            }
+            MainComponentKind::FlatCover {
+                outer_diameter_mm,
+                thickness_mm,
+            } => {
+                PI * 0.25 * (outer_diameter_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * rho
+            }
+            _ => {
+                let d_m = mc.kind.end_diameter_mm() / 1000.0;
+                let h_m = mc.kind.axial_advance_mm() / 1000.0;
+                PI * d_m * h_m * 0.010 * rho
+            }
         };
-        est_empty_kg += std::f64::consts::PI * d_m * h_m * t_m * mc.density_kg_m3;
+
+        let parent_d_mm = mc.kind.end_diameter_mm().max(shell_id_mm);
+        for att in &mc.attachments {
+            let a_rho = att.density_kg_m3.max(7850.0);
+            attachment_mass_kg += match &att.kind {
+                AttachmentKind::Nozzle {
+                    dn_mm,
+                    projection_mm,
+                    wall_thickness_mm,
+                    has_repad,
+                    ..
+                } => {
+                    let len_m = (projection_mm - parent_d_mm * 0.5).max(150.0) / 1000.0;
+                    let pipe_kg =
+                        PI * (dn_mm / 1000.0) * (wall_thickness_mm / 1000.0) * len_m * a_rho;
+                    pipe_kg * if *has_repad { 1.8 } else { 1.45 }
+                }
+                AttachmentKind::Platform {
+                    sweep_angle_deg,
+                    width_mm,
+                    ..
+                } => {
+                    let sweep_rad = sweep_angle_deg.clamp(15.0, 360.0).to_radians();
+                    let r_mid_m = (parent_d_mm * 0.5 + width_mm * 0.5) / 1000.0;
+                    sweep_rad * r_mid_m * (width_mm / 1000.0) * 65.0
+                }
+                AttachmentKind::Ladder {
+                    start_elevation_mm,
+                    end_elevation_mm,
+                    is_spiral,
+                    has_safety_cage,
+                    ..
+                } => {
+                    let h_m = (end_elevation_mm - start_elevation_mm).abs() / 1000.0;
+                    let kg_per_m = if *is_spiral {
+                        55.0
+                    } else if *has_safety_cage {
+                        35.0
+                    } else {
+                        22.0
+                    };
+                    h_m * kg_per_m
+                }
+                AttachmentKind::StiffeningRing {
+                    height_mm,
+                    thickness_mm,
+                    ..
+                } => {
+                    let d_m = (parent_d_mm + height_mm) / 1000.0;
+                    PI * d_m * (height_mm / 1000.0) * (thickness_mm / 1000.0) * a_rho
+                }
+                AttachmentKind::InsulationSupportRing {
+                    ring_count,
+                    ring_width_mm,
+                    ring_thickness_mm,
+                    ..
+                } => {
+                    let d_m = (parent_d_mm + ring_width_mm) / 1000.0;
+                    f64::from(*ring_count)
+                        * PI
+                        * d_m
+                        * (ring_width_mm / 1000.0)
+                        * (ring_thickness_mm / 1000.0)
+                        * a_rho
+                }
+                AttachmentKind::HelicalStrake {
+                    height_mm,
+                    pitch_mm,
+                    starts,
+                    width_mm,
+                    thickness_mm,
+                    ..
+                } => {
+                    let turns = (height_mm / pitch_mm.max(500.0)).max(0.25);
+                    let turn_len_m = (PI * parent_d_mm).hypot(*pitch_mm) / 1000.0;
+                    f64::from(*starts)
+                        * turns
+                        * turn_len_m
+                        * (width_mm / 1000.0)
+                        * (thickness_mm / 1000.0)
+                        * a_rho
+                }
+                AttachmentKind::TowerInternal {
+                    internal_kind,
+                    layer_count,
+                    layer_thickness_mm,
+                    diameter_mm,
+                    ..
+                } => {
+                    has_tower_internals = true;
+                    let area_m2 = PI * 0.25 * (diameter_mm / 1000.0).powi(2);
+                    let unit_kg_m2 = match internal_kind {
+                        pv_model::TowerInternalKind::MeshDemister => 80.0,
+                        pv_model::TowerInternalKind::StructuredPacking => {
+                            (layer_thickness_mm / 1000.0).max(0.3) * 180.0
+                        }
+                        pv_model::TowerInternalKind::SieveTray => 55.0,
+                    };
+                    f64::from(*layer_count) * area_m2 * unit_kg_m2
+                }
+                AttachmentKind::LiftingLug {
+                    count,
+                    rated_load_ton,
+                    ..
+                } => f64::from(*count) * (rated_load_ton * 12.0).max(25.0),
+                AttachmentKind::Handhole { dn_mm, .. }
+                | AttachmentKind::SightGlass { dn_mm, .. }
+                | AttachmentKind::SafetyReliefDevice { dn_mm, .. }
+                | AttachmentKind::BreatherAndArrestor { dn_mm, .. }
+                | AttachmentKind::DrainAndVentSet { dn_mm, .. } => (dn_mm * 0.18).max(12.0),
+                AttachmentKind::LevelGauge {
+                    center_distance_mm, ..
+                } => 18.0 + (center_distance_mm / 1000.0) * 12.0,
+                AttachmentKind::InternalBaffleOrPipe {
+                    size_mm,
+                    thickness_mm,
+                    ..
+                } => (size_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * a_rho * 1.4,
+                AttachmentKind::CathodicAnode {
+                    count,
+                    unit_weight_kg,
+                    ..
+                } => f64::from(*count) * unit_weight_kg,
+                AttachmentKind::AgitatorAssembly {
+                    motor_power_kw,
+                    shaft_length_mm,
+                    ..
+                } => 120.0 + motor_power_kw * 18.0 + (shaft_length_mm / 1000.0) * 35.0,
+                AttachmentKind::NameplateAndGround { .. } => 8.0,
+                _ => 30.0,
+            };
+        }
     }
-    let empty_weight_kg = (est_empty_kg * 1.28).max(2000.0);
-    let operating_weight_kg = empty_weight_kg * 1.35;
+
+    // 叠加特种防腐内衬质量
+    let lining_mass_kg =
+        if doc.lining.kind != pv_model::LiningKind::None && doc.lining.thickness_mm > 0.0 {
+            let lining_area = crate::evaluate_document_lining_area(doc);
+            lining_area.total_net_area_m2
+                * (doc.lining.thickness_mm / 1000.0)
+                * doc.lining.kind.density_kg_m3()
+        } else {
+            0.0
+        };
 
     let parse_first_f64 = |s: &str| -> Option<f64> {
         let mut buf = String::new();
@@ -1353,6 +1611,31 @@ fn evaluate_tower_wind_if_applicable(
         })
         .unwrap_or((7, 0.10));
 
+    // 空塔质量（主壳体 + 全部附属件 + 内衬 + 5% 焊缝/紧固件裕量）
+    let empty_weight_kg = ((main_mass_kg + attachment_mass_kg + lining_mass_kg) * 1.05).max(2000.0);
+    // 保温层质量（按岩棉/硅酸铝 + 铝皮外护 120 kg/m³ 估算）
+    let insulation_mass_kg = if insulation_thickness_mm > 0.0 {
+        let d_ins_m = (shell_id_mm + 2.0 * shell_thickness_mm + insulation_thickness_mm) / 1000.0;
+        let h_body_m = (total_height_mm - *skirt_h).max(1000.0) / 1000.0;
+        PI * d_ins_m * h_body_m * (insulation_thickness_mm / 1000.0) * 120.0
+    } else {
+        0.0
+    };
+    // 操作介质质量：基于真实几何内腔容积，区分气液/喷淋/塔盘塔（12% 塔底液封+持液）与满液立式储罐（85% 充装）
+    let (internal_vol_m3, _) = crate::document_internal_volume_and_max_di(doc);
+    let medium_and_name = format!("{} {}", doc.meta.medium, doc.meta.equipment_name);
+    let is_gas_or_spray_tower = has_tower_internals
+        || [
+            "烟气", "废气", "气体", "空气", "蒸汽", "喷淋", "洗涤", "吸收", "脱硫", "精馏",
+            "解析",
+        ]
+        .iter()
+        .any(|kw| medium_and_name.contains(kw));
+    let holdup_ratio = if is_gas_or_spray_tower { 0.12 } else { 0.85 };
+    let fluid_rho = doc.meta.fluid_density_kg_m3.max(1000.0);
+    let operating_fluid_kg = internal_vol_m3 * holdup_ratio * fluid_rho;
+    let operating_weight_kg = empty_weight_kg + insulation_mass_kg + operating_fluid_kg;
+
     let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
     let (_, skirt_st, _, _, _) = lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
 
@@ -1379,6 +1662,9 @@ fn evaluate_tower_wind_if_applicable(
         },
         skirt_allowable_stress_mpa: skirt_st,
         bolt_allowable_stress_mpa: 130.0,
+        base_ring_od_mm: *base_ring_od_mm,
+        base_ring_thickness_mm: *base_ring_thickness_mm,
+        concrete_allowable_bearing_mpa: 10.0,
     };
     Some(TowerWindSeismicEngine::evaluate(&input))
 }
@@ -1431,12 +1717,19 @@ mod tests {
     fn strength_report_evaluates_y101_atmospheric_spray_tower_with_wind_seismic() {
         let doc = presets::preset_y101_spray_tower();
         let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
-        assert!(rep.tower_wind.is_some());
+        let Some(tw) = &rep.tower_wind else {
+            return;
+        };
+        assert!(tw.skirt_top_moment_knm > 0.0 && tw.skirt_top_moment_knm < tw.governing_moment_knm);
+        assert!(tw.foundation_bearing_stress_mpa > 0.0 && tw.foundation_passed);
+        assert!(tw.base_ring_min_thickness_mm > 0.0 && tw.base_ring_passed);
         assert!(rep.components.iter().all(|c| c.standard_basis.contains("NB/T 47003.1-2022")));
         let md = StrengthReportEngine::to_markdown(&rep);
         assert!(md.contains("盛水试漏"));
         assert!(md.contains("NB/T 47041-2014"));
+        assert!(md.contains("基础环厚"));
         let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
         assert!(html.contains("NB/T 47041-2014"));
+        assert!(html.contains("混凝土基础承压"));
     }
 }

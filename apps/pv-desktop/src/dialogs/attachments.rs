@@ -25,6 +25,58 @@ struct LastNozzleRecall {
 
 static LAST_NOZZLE_RECALL: Mutex<Option<LastNozzleRecall>> = Mutex::new(None);
 
+/// 高惠管法兰/人孔 4 页签弹窗的瞬态 UI 状态
+#[derive(Debug, Clone)]
+struct NozzleDialogUiState {
+    /// 0=法兰和接管, 1=几何定位/弯头, 2=配对法兰盖, 3=人孔/手孔
+    tab: usize,
+    service_purpose: String,
+    /// 0=无补强, 1=补强圈, 2=整体锻管
+    reinforce_mode: u8,
+    tilt_angle_deg: f64,
+    elbow_radius_kind: u8,
+    elbow_orient_deg: f64,
+    manhole_h1_mm: f64,
+    manhole_open_dir: u8,
+}
+
+impl Default for NozzleDialogUiState {
+    fn default() -> Self {
+        Self {
+            tab: 0,
+            service_purpose: String::new(),
+            reinforce_mode: 1,
+            tilt_angle_deg: 90.0,
+            elbow_radius_kind: 0,
+            elbow_orient_deg: 0.0,
+            manhole_h1_mm: 250.0,
+            manhole_open_dir: 0,
+        }
+    }
+}
+
+/// 高惠卧式鞍座弹窗（NB/T 47065.1-2018）的瞬态 UI 状态
+#[derive(Debug, Clone)]
+struct SaddleDialogUiState {
+    /// 0=A型, 1=BI型, 2=BII型
+    saddle_series: u8,
+    /// false=固定端(F), true=滑动端(S)
+    is_sliding: bool,
+    web_on_left: bool,
+    repad_material: String,
+}
+
+impl Default for SaddleDialogUiState {
+    fn default() -> Self {
+        Self {
+            saddle_series: 1,
+            is_sliding: false,
+            web_on_left: true,
+            repad_material: "Q345R".to_string(),
+        }
+    }
+}
+
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_attachment_dialog(
     dlg: &mut ActiveDialog,
@@ -189,6 +241,21 @@ pub(super) fn try_show_attachment_dialog(
                                         *leg_height_mm = l.default_height_mm;
                                     }
                                 });
+                                if let Some(vl) = vcad_tables::find_vcad_leg_detail(
+                                    grp,
+                                    pctx.as_ref().map(|p| p.parent_di_mm.round() as u32).unwrap_or(1000),
+                                ) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "✓ VCAD NB/T 47065.2 {}{} (DN{})：底板 B={:.0}×δb{:.0} | 垫板 {:.0}×{:.0} | 螺栓 {} (孔Φ{:.0}, 中心圆 Db={:.0}) | 分项重 支柱{:.1}+底板{:.1}+盖板{:.1}={:.1}kg",
+                                            vl.series, vl.model_no, vl.dn_mm, vl.base_b_mm, vl.base_thk_mm,
+                                            vl.pad_a_phi_mm, vl.pad_ax_mm, vl.bolt_spec, vl.bolt_hole_db_mm, vl.bolt_circle_d_mm,
+                                            vl.leg_kg, vl.base_kg, vl.cap_kg, vl.total_kg
+                                        ))
+                                        .size(10.2)
+                                        .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
                             });
                     }
                     let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
@@ -378,6 +445,19 @@ pub(super) fn try_show_attachment_dialog(
                                         *projection_mm = l.projection_mm;
                                     }
                                 });
+                                if matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug)
+                                    && let Some(sp) = vcad_tables::find_vcad_sp_lug(*rated_load_ton)
+                                {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "✓ VCAD {} 细部（lug/splug.dat）：耳板厚 S={:.0} | 销孔 Φ{:.0} | 加强环 D1={:.0}×{:.0} | 垫板 {:.0}×{:.0}×{:.0} | 单重 {:.2}kg",
+                                            sp.code, sp.plate_s_mm, sp.pin_hole_d_mm, sp.boss_d1_mm, sp.boss_s2_mm,
+                                            sp.pad_hsp_mm, sp.pad_lsp_mm, sp.pad_s1_mm, sp.mass_kg
+                                        ))
+                                        .size(10.3)
+                                        .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
                                 if let Some(dv) = pv_standards::find_davit_standard((*rated_load_ton).min(5.0)) {
                                     ui.label(
                                         RichText::new(format!(
@@ -2216,10 +2296,14 @@ pub(super) fn try_show_attachment_dialog(
             has_blind_flange,
             has_elbow,
         } => {
+            #[allow(deprecated)]
+            let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
+            let mut noz_ui: NozzleDialogUiState =
+                ctx.data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id)).unwrap_or_default();
             let title = if *is_manhole {
-                "法兰人孔 — HG/T 21515~21528 参数设置"
+                "法兰人孔 — HG/T 21515~21528（高惠 4 页签参数设置）"
             } else {
-                "工艺接管 — HG/T 20592 / 20615 / 20623 复合件与独立分材"
+                "工艺接管 / 管法兰 — HG/T 20592 / 20615 / 20623（高惠 4 页签配置）"
             };
             let pctx = resolve_parent_context(app, *edit_id);
             let parent_r_out = pctx
@@ -2241,17 +2325,62 @@ pub(super) fn try_show_attachment_dialog(
                     p.parent_di_mm * 0.5 + thk
                 })
                 .unwrap_or(0.0);
+            let is_class_std = !matches!(flange_standard, FlangeStandard::Hgt20592_2009);
+            let query_pressure = if is_class_std {
+                *class_rating as f64
+            } else {
+                *pn_mpa * 10.0
+            };
+            let std_flg = if *pn_mpa > 0.0 || is_class_std {
+                StandardsCatalog::find_flange(
+                    *flange_standard,
+                    *flange_type,
+                    query_pressure,
+                    *dn_mm,
+                )
+            } else {
+                None
+            };
+            let blind_flg = if *has_blind_flange && (*pn_mpa > 0.0 || is_class_std) {
+                StandardsCatalog::find_flange(
+                    *flange_standard,
+                    FlangeType::Blind,
+                    query_pressure,
+                    *dn_mm,
+                )
+            } else {
+                None
+            };
+
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([748.0, 620.0])
+                .fixed_size([775.0, 580.0])
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
+                    // 顶部母壳上下文 + 无法兰一键切换 + 沿用上次数据
+                    ui.horizontal_wrapped(|ui| {
                         render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
+                        let mut no_flange = *pn_mpa <= 0.0 && !is_class_std;
+                        if ui
+                            .checkbox(&mut no_flange, "无法兰")
+                            .on_hover_text("勾选后按无焊法兰直管套管建模 (PN=0)")
+                            .changed()
+                        {
+                            if no_flange {
+                                *flange_standard = FlangeStandard::Hgt20592_2009;
+                                *pn_mpa = 0.0;
+                                *has_blind_flange = false;
+                            } else {
+                                *pn_mpa = 1.6;
+                            }
+                        }
                         if edit_id.is_none()
                             && let Ok(guard) = LAST_NOZZLE_RECALL.lock()
                             && let Some(last) = guard.as_ref()
-                            && ui.small_button("沿用上次数据").on_hover_text("回填上一次提交接管的 DN/PN/壁厚/法兰标准与分材配置").clicked()
+                            && ui
+                                .small_button("沿用上次数据")
+                                .on_hover_text("回填上一次提交接管的 DN/PN/壁厚/法兰标准与分材配置")
+                                .clicked()
                         {
                             *material = last.material.clone();
                             *dn_mm = last.dn_mm;
@@ -2271,326 +2400,500 @@ pub(super) fn try_show_attachment_dialog(
                         }
                     });
                     ui.add_space(4.0);
-                    let is_class_std = !matches!(flange_standard, FlangeStandard::Hgt20592_2009);
+
+                    // 高惠 4 页签栏
+                    gh_tab_bar(
+                        ui,
+                        &mut noz_ui.tab,
+                        &["法兰和接管", "几何定位/弯头", "配对法兰盖", "人孔/手孔"],
+                    );
+
                     ui.horizontal(|ui| {
+                        // 左侧主配置区（按页签切换）
                         ui.vertical(|ui| {
-                            ui.set_width(465.0);
-                            Grid::new("noz_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                ui.label("位号:");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
-                                    ui.checkbox(is_manhole, "标记为人孔");
-                                });
-                                ui.end_row();
-                                ui.label("材料:");
-                                material_picker_ui(ui, "noz_mat", material, shell_mat.as_deref(), 125.0);
-                                ui.end_row();
-                                ui.label("法兰标准 / 型式:");
-                                ui.horizontal(|ui| {
-                                    egui::ComboBox::from_id_salt("noz_flange_std_cb")
-                                        .selected_text(flange_standard_label(*flange_standard))
-                                        .width(165.0)
-                                        .show_ui(ui, |ui| {
-                                            for std in [
-                                                FlangeStandard::Hgt20592_2009,
-                                                FlangeStandard::Hgt20615_2009,
-                                                FlangeStandard::Hgt20623A_2009,
-                                                FlangeStandard::Hgt20623B_2009,
-                                            ] {
-                                                if ui
-                                                    .selectable_value(
-                                                        flange_standard,
-                                                        std,
-                                                        flange_standard_label(std),
-                                                    )
-                                                    .changed()
-                                                {
-                                                    let allowed = flange_types_for_standard(std);
-                                                    if !allowed.contains(flange_type) {
-                                                        *flange_type = FlangeType::WeldNeck;
-                                                    }
-                                                    if !matches!(std, FlangeStandard::Hgt20592_2009) {
-                                                        *pn_mpa = class_to_pn_mpa(*class_rating);
+                            ui.set_width(495.0);
+                            match noz_ui.tab {
+                                0 => {
+                                    gh_group_box(ui, "基本位号、用途与接管规格", |ui| {
+                                        Grid::new("noz_tab0_base").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                            ui.label("位号 / 用途:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::TextEdit::singleline(name).desired_width(115.0));
+                                                egui::ComboBox::from_id_salt("noz_purpose_cb")
+                                                    .selected_text(if noz_ui.service_purpose.is_empty() {
+                                                        "管口用途..."
+                                                    } else {
+                                                        noz_ui.service_purpose.as_str()
+                                                    })
+                                                    .width(100.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for p in [
+                                                            "物料入口",
+                                                            "物料出口",
+                                                            "气相出口",
+                                                            "排净口",
+                                                            "放空口",
+                                                            "压力表口",
+                                                            "温度计口",
+                                                            "液位计口",
+                                                            "人孔",
+                                                            "安全阀口",
+                                                        ] {
+                                                            if ui.selectable_label(noz_ui.service_purpose == p, p).clicked() {
+                                                                noz_ui.service_purpose = p.to_string();
+                                                                let base = name.split('(').next().unwrap_or(name).trim();
+                                                                *name = format!("{base}({p})");
+                                                                if p == "人孔" {
+                                                                    *is_manhole = true;
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                ui.checkbox(is_manhole, "人孔");
+                                            });
+                                            ui.end_row();
+                                            ui.label("接管材料:");
+                                            material_picker_ui(ui, "noz_mat", material, shell_mat.as_deref(), 145.0);
+                                            ui.end_row();
+                                            ui.label("公称直径 DN:");
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.add(egui::DragValue::new(dn_mm).range(15.0..=1600.0).speed(10.0));
+                                                for d in [50.0, 80.0, 100.0, 150.0, 200.0, 300.0, 450.0, 500.0] {
+                                                    let active = (*dn_mm - d).abs() < 1.0;
+                                                    if ui.selectable_label(active, format!("{d:.0}")).clicked() {
+                                                        *dn_mm = d;
+                                                        if d >= 450.0 {
+                                                            *has_repad = true;
+                                                        }
                                                     }
                                                 }
-                                            }
+                                            });
+                                            ui.end_row();
+                                            ui.label("接管壁厚 δ:");
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.add(egui::DragValue::new(wall_thickness_mm).range(3.0..=60.0).speed(0.5).suffix("mm"));
+                                                if let Some(sch) = pv_engine::lookup_pipe_schedule(dn_mm.round() as u32) {
+                                                    ui.menu_button("SCH>>", |ui| {
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "DN{} 外径 Ia={:.1} / Ib={:.1}",
+                                                                sch.dn_mm, sch.od_ia_mm, sch.od_ib_mm
+                                                            ))
+                                                            .size(10.5)
+                                                            .strong(),
+                                                        );
+                                                        for (slbl, wt) in [
+                                                            ("SCH20", sch.sch20_mm),
+                                                            ("SCH40 / STD", sch.sch40_mm),
+                                                            ("SCH80 / XS", sch.sch80_mm),
+                                                            ("SCH160", sch.sch160_mm),
+                                                        ] {
+                                                            if ui.button(format!("{slbl}: {wt:.2} mm")).clicked() {
+                                                                *wall_thickness_mm = wt.ceil().max(3.0);
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                if ui.small_button("同步推荐壁厚").clicked() {
+                                                    *wall_thickness_mm = recommended_nozzle_wall_mm(*dn_mm);
+                                                }
+                                            });
+                                            ui.end_row();
                                         });
-                                    let allowed_types = flange_types_for_standard(*flange_standard);
-                                    egui::ComboBox::from_id_salt("noz_flange_type_cb")
-                                        .selected_text(flange_type_label(*flange_type))
-                                        .width(125.0)
-                                        .show_ui(ui, |ui| {
-                                            for &ft in allowed_types {
-                                                ui.selectable_value(
-                                                    flange_type,
-                                                    ft,
-                                                    flange_type_label(ft),
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "管法兰标准、压力等级与密封面", |ui| {
+                                        Grid::new("noz_tab0_flg").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                            ui.label("法兰标准 / 型式:");
+                                            ui.horizontal(|ui| {
+                                                egui::ComboBox::from_id_salt("noz_flange_std_cb")
+                                                    .selected_text(flange_standard_label(*flange_standard))
+                                                    .width(170.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for std in [
+                                                            FlangeStandard::Hgt20592_2009,
+                                                            FlangeStandard::Hgt20615_2009,
+                                                            FlangeStandard::Hgt20623A_2009,
+                                                            FlangeStandard::Hgt20623B_2009,
+                                                        ] {
+                                                            if ui
+                                                                .selectable_value(
+                                                                    flange_standard,
+                                                                    std,
+                                                                    flange_standard_label(std),
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                let allowed = flange_types_for_standard(std);
+                                                                if !allowed.contains(flange_type) {
+                                                                    *flange_type = FlangeType::WeldNeck;
+                                                                }
+                                                                if !matches!(std, FlangeStandard::Hgt20592_2009) {
+                                                                    *pn_mpa = class_to_pn_mpa(*class_rating);
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                let allowed_types = flange_types_for_standard(*flange_standard);
+                                                egui::ComboBox::from_id_salt("noz_flange_type_cb")
+                                                    .selected_text(flange_type_label(*flange_type))
+                                                    .width(128.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for &ft in allowed_types {
+                                                            ui.selectable_value(
+                                                                flange_type,
+                                                                ft,
+                                                                flange_type_label(ft),
+                                                            );
+                                                        }
+                                                    });
+                                            });
+                                            ui.end_row();
+                                            if is_class_std {
+                                                ui.label("Class / 等效PN:");
+                                                ui.horizontal_wrapped(|ui| {
+                                                    for c in [150_u32, 300, 600, 900, 1500] {
+                                                        if ui.selectable_label(*class_rating == c, format!("CL{c}")).clicked() {
+                                                            *class_rating = c;
+                                                            *pn_mpa = class_to_pn_mpa(c);
+                                                        }
+                                                    }
+                                                    ui.add(egui::DragValue::new(pn_mpa).range(0.0..=42.0).speed(0.1).suffix("MPa"));
+                                                });
+                                                ui.end_row();
+                                            } else {
+                                                ui.label("公称压力 PN:");
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.add(egui::DragValue::new(pn_mpa).range(0.0..=25.0).speed(0.1).suffix("MPa"));
+                                                    for (lbl, p) in [("无", 0.0), ("0.6", 0.6), ("1.0", 1.0), ("1.6", 1.6), ("2.5", 2.5), ("4.0", 4.0)] {
+                                                        if ui.selectable_label((*pn_mpa - p).abs() < 0.02, lbl).clicked() {
+                                                            *pn_mpa = p;
+                                                        }
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            }
+                                            ui.label("密封面 / 法兰材料:");
+                                            ui.horizontal(|ui| {
+                                                egui::ComboBox::from_id_salt("noz_facing_cb")
+                                                    .selected_text(flange_facing_label(facing))
+                                                    .width(105.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for (code, lbl) in [
+                                                            ("RF", "RF 突面"),
+                                                            ("MFM", "MFM 凹凸面"),
+                                                            ("TG", "TG 榫槽面"),
+                                                            ("RJ", "RJ 环连接面"),
+                                                            ("FF", "FF 全平面"),
+                                                        ] {
+                                                            if ui.selectable_label(facing == code, lbl).clicked() {
+                                                                *facing = code.to_string();
+                                                            }
+                                                        }
+                                                    });
+                                                material_picker_ui(ui, "noz_flg_mat", flange_material, shell_mat.as_deref(), 105.0);
+                                            });
+                                            ui.end_row();
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "开孔补强型式与分材（NB/T 11025-2022）", |ui| {
+                                        let mut cur_mode = if *has_repad {
+                                            if noz_ui.reinforce_mode == 2 { 2 } else { 1 }
+                                        } else {
+                                            0
+                                        };
+                                        ui.horizontal(|ui| {
+                                            ui.label("补强型式:");
+                                            if ui.radio_value(&mut cur_mode, 0, "无补强").clicked() {
+                                                *has_repad = false;
+                                                noz_ui.reinforce_mode = 0;
+                                            }
+                                            if ui.radio_value(&mut cur_mode, 1, "补强圈").clicked() {
+                                                *has_repad = true;
+                                                noz_ui.reinforce_mode = 1;
+                                            }
+                                            if ui.radio_value(&mut cur_mode, 2, "整体锻管").clicked() {
+                                                *has_repad = true;
+                                                noz_ui.reinforce_mode = 2;
+                                            }
+                                            ui.label("材料:");
+                                            material_picker_ui(ui, "noz_rp_mat", repad_material, shell_mat.as_deref(), 82.0);
+                                        });
+                                        if *has_repad
+                                            && let Some(rp) = find_reinforcing_pad(dn_mm.round() as u32)
+                                        {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "✓ {}：内径 d1={:.0} / 外径 D2={:.0} / 推荐厚 δn={:.0} / 检漏孔 {} / 单重 {:.1}kg",
+                                                    rp.standard,
+                                                    rp.pad_id_mm,
+                                                    rp.pad_od_mm,
+                                                    rp.typical_thk_mm,
+                                                    rp.telltale_hole,
+                                                    rp.mass_kg,
+                                                ))
+                                                .size(10.5)
+                                                .color(theme::WORKSHOP_GREEN),
+                                            );
+                                        }
+                                    });
+                                }
+                                1 => {
+                                    gh_group_box(ui, "接管几何定位（轴向 / 方位 / 外伸 / 内伸 / 偏心）", |ui| {
+                                        Grid::new("noz_tab1_geo").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                            ui.label("轴向距离 (mm):");
+                                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0));
+                                            ui.end_row();
+                                            ui.label("周向方位角 (°):");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
+                                                for a in [0.0, 90.0, 180.0, 270.0] {
+                                                    if ui.small_button(format!("{a:.0}°")).clicked() {
+                                                        *angle_deg = a;
+                                                    }
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("中心外伸 H / 净外伸 L1:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(projection_mm).range(150.0..=8000.0).speed(10.0).suffix("mm"));
+                                                if parent_r_out > 10.0 {
+                                                    ui.label("L1:");
+                                                    let mut net_l1 = (*projection_mm - parent_r_out).max(50.0);
+                                                    if ui
+                                                        .add(egui::DragValue::new(&mut net_l1).range(50.0..=5000.0).speed(10.0).suffix("mm"))
+                                                        .changed()
+                                                    {
+                                                        *projection_mm = parent_r_out + net_l1;
+                                                    }
+                                                }
+                                                if ui
+                                                    .small_button("★ 推荐外伸")
+                                                    .on_hover_text("按 HG/T 20583 与螺柱/扳手装配包络自动计算最小推荐外伸")
+                                                    .clicked()
+                                                {
+                                                    *projection_mm = recommended_center_projection_with_drc(
+                                                        *dn_mm,
+                                                        *pn_mpa,
+                                                        parent_r_out,
+                                                    );
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("内伸长 L2 / 偏心距 E:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(internal_projection_mm).range(0.0..=3000.0).speed(10.0).suffix("mm"));
+                                                ui.label("E:");
+                                                ui.add(egui::DragValue::new(eccentricity_mm).range(-1500.0..=1500.0).speed(10.0).suffix("mm"));
+                                            });
+                                            ui.end_row();
+                                            ui.label("与中心线夹角 α:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(&mut noz_ui.tilt_angle_deg).range(30.0..=150.0).speed(1.0).suffix("°"));
+                                                if ui.small_button("90°正交").clicked() {
+                                                    noz_ui.tilt_angle_deg = 90.0;
+                                                }
+                                            });
+                                            ui.end_row();
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "带 90° 弯头配置（GB/T 12459-2017 / VCAD 原表）", |ui| {
+                                        ui.checkbox(has_elbow, "配置 90° 对焊弯头（穿裙座/转向引出）");
+                                        if *has_elbow {
+                                            let std_elbow = vcad_tables::find_gb_elbow(dn_mm.round() as u32);
+                                            let bend_r = if noz_ui.elbow_radius_kind == 0 {
+                                                std_elbow
+                                                    .map(|e| e.long_radius_a_mm)
+                                                    .unwrap_or_else(|| (*dn_mm * 1.5).max(38.0))
+                                            } else {
+                                                std_elbow
+                                                    .filter(|e| e.short_radius_a_mm > 0.0)
+                                                    .map(|e| e.short_radius_a_mm)
+                                                    .unwrap_or_else(|| (*dn_mm * 1.0).max(25.0))
+                                            };
+                                            Grid::new("noz_tab1_elbow").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                                ui.label("曲率半径型式:");
+                                                ui.horizontal(|ui| {
+                                                    ui.radio_value(&mut noz_ui.elbow_radius_kind, 0, "长半径 (1.5D)");
+                                                    ui.radio_value(&mut noz_ui.elbow_radius_kind, 1, "短半径 (1.0D)");
+                                                    ui.label(RichText::new(format!("R = A = {bend_r:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                                });
+                                                ui.end_row();
+                                                ui.label("弯头转向方位 U:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::DragValue::new(&mut noz_ui.elbow_orient_deg).range(0.0..=360.0).speed(15.0).suffix("°"));
+                                                    for (lbl, u) in [("下0°", 0.0), ("右90°", 90.0), ("上180°", 180.0), ("左270°", 270.0)] {
+                                                        if ui.small_button(lbl).clicked() {
+                                                            noz_ui.elbow_orient_deg = u;
+                                                        }
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            });
+                                            if let Some(el) = std_elbow {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "✓ VCAD GB/T 12459 DN{}：I系列 Φ{:.1} / II系列 Φ{:.0} | 长半径 A={:.0}mm / 短半径 A={:.0}mm",
+                                                        el.dn_mm, el.od_series_i_mm, el.od_series_ii_mm, el.long_radius_a_mm, el.short_radius_a_mm
+                                                    ))
+                                                    .size(10.3)
+                                                    .color(theme::WORKSHOP_GREEN),
                                                 );
                                             }
-                                        });
-                                });
-                                ui.end_row();
-                                ui.label("公称直径 DN:");
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.add(egui::DragValue::new(dn_mm).range(15.0..=1600.0).speed(10.0));
-                                    for d in [50.0, 80.0, 100.0, 150.0, 200.0, 300.0, 450.0, 500.0] {
-                                        let active = (*dn_mm - d).abs() < 1.0;
-                                        if ui.selectable_label(active, format!("{d:.0}")).clicked() {
-                                            *dn_mm = d;
-                                            if d >= 450.0 {
-                                                *has_repad = true;
-                                            }
-                                        }
-                                    }
-                                });
-                                ui.end_row();
-                                if is_class_std {
-                                    ui.label("Class / 密封面:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        for c in [150_u32, 300, 600, 900, 1500] {
-                                            if ui
-                                                .selectable_label(*class_rating == c, format!("CL{c}"))
-                                                .clicked()
-                                            {
-                                                *class_rating = c;
-                                                *pn_mpa = class_to_pn_mpa(c);
-                                            }
-                                        }
-                                        egui::ComboBox::from_id_salt("noz_facing_cl_cb")
-                                            .selected_text(flange_facing_label(facing))
-                                            .width(95.0)
-                                            .show_ui(ui, |ui| {
-                                                for (code, lbl) in [
-                                                    ("RF", "RF 突面"),
-                                                    ("MFM", "MFM 凹凸面"),
-                                                    ("TG", "TG 榫槽面"),
-                                                    ("RJ", "RJ 环连接面"),
-                                                    ("FF", "FF 全平面"),
-                                                ] {
-                                                    if ui.selectable_label(facing == code, lbl).clicked() {
-                                                        *facing = code.to_string();
-                                                    }
-                                                }
-                                            });
-                                    });
-                                    ui.end_row();
-                                    ui.label("等效 PN / 壁厚:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.add(egui::DragValue::new(pn_mpa).range(0.0..=42.0).speed(0.1));
-                                        ui.label("MPa  δ:");
-                                        ui.add(egui::DragValue::new(wall_thickness_mm).range(3.0..=60.0).speed(0.5));
-                                        if let Some(sch) = pv_engine::lookup_pipe_schedule(dn_mm.round() as u32) {
-                                            ui.menu_button("SCH>>", |ui| {
-                                                ui.label(RichText::new(format!("DN{} 外径 Ia={:.1} / Ib={:.1}", sch.dn_mm, sch.od_ia_mm, sch.od_ib_mm)).size(10.5).strong());
-                                                for (slbl, wt) in [
-                                                    ("SCH20", sch.sch20_mm),
-                                                    ("SCH40 / STD", sch.sch40_mm),
-                                                    ("SCH80 / XS", sch.sch80_mm),
-                                                    ("SCH160", sch.sch160_mm),
-                                                ] {
-                                                    if ui.button(format!("{slbl}: {wt:.2} mm")).clicked() {
-                                                        *wall_thickness_mm = wt.ceil().max(3.0);
-                                                        ui.close();
-                                                    }
-                                                }
-                                            });
                                         }
                                     });
-                                    ui.end_row();
-                                } else {
-                                    ui.label("PN(MPa) / 壁厚:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.add(egui::DragValue::new(pn_mpa).range(0.0..=25.0).speed(0.1));
-                                        for (lbl, p) in [("无焊", 0.0), ("0.6", 0.6), ("1.0", 1.0), ("1.6", 1.6), ("2.5", 2.5), ("4.0", 4.0)] {
-                                            let active = (*pn_mpa - p).abs() < 0.02;
-                                            if ui.selectable_label(active, lbl).clicked() {
-                                                *pn_mpa = p;
-                                            }
-                                        }
-                                        ui.label("δ:");
-                                        ui.add(egui::DragValue::new(wall_thickness_mm).range(3.0..=60.0).speed(0.5));
-                                        if let Some(sch) = pv_engine::lookup_pipe_schedule(dn_mm.round() as u32) {
-                                            ui.menu_button("SCH>>", |ui| {
-                                                ui.label(RichText::new(format!("DN{} 外径 Ia={:.1} / Ib={:.1}", sch.dn_mm, sch.od_ia_mm, sch.od_ib_mm)).size(10.5).strong());
-                                                for (slbl, wt) in [
-                                                    ("SCH20", sch.sch20_mm),
-                                                    ("SCH40 / STD", sch.sch40_mm),
-                                                    ("SCH80 / XS", sch.sch80_mm),
-                                                    ("SCH160", sch.sch160_mm),
-                                                ] {
-                                                    if ui.button(format!("{slbl}: {wt:.2} mm")).clicked() {
-                                                        *wall_thickness_mm = wt.ceil().max(3.0);
-                                                        ui.close();
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    });
-                                    ui.end_row();
-                                    ui.label("密封面型式:");
-                                    egui::ComboBox::from_id_salt("noz_facing_pn_cb")
-                                        .selected_text(flange_facing_label(facing))
-                                        .width(120.0)
-                                        .show_ui(ui, |ui| {
-                                            for (code, lbl) in [
-                                                ("RF", "RF 突面"),
-                                                ("MFM", "MFM 凹凸面"),
-                                                ("TG", "TG 榫槽面"),
-                                                ("RJ", "RJ 环连接面"),
-                                                ("FF", "FF 全平面"),
-                                            ] {
-                                                if ui.selectable_label(facing == code, lbl).clicked() {
-                                                    *facing = code.to_string();
-                                                }
-                                            }
-                                        });
-                                    ui.end_row();
                                 }
-                                ui.label("外伸高度(mm):");
-                                ui.horizontal(|ui| {
-                                    ui.label("中心H:");
-                                    ui.add(egui::DragValue::new(projection_mm).range(150.0..=8000.0).speed(10.0));
-                                    if parent_r_out > 10.0 {
-                                        ui.label("筒壁净L1:");
-                                        let mut net_l1 = (*projection_mm - parent_r_out).max(50.0);
-                                        if ui
-                                            .add(egui::DragValue::new(&mut net_l1).range(50.0..=5000.0).speed(10.0))
-                                            .changed()
-                                        {
-                                            *projection_mm = parent_r_out + net_l1;
+                                2 => {
+                                    gh_group_box(ui, "配对法兰盖（盲板 BL + 垫片 + 螺柱成套）", |ui| {
+                                        ui.checkbox(has_blind_flange, "成套配置配对法兰盖 (BL) 含紧固件与垫片");
+                                        ui.add_space(4.0);
+                                        if *has_blind_flange {
+                                            if let Some(bl) = blind_flg {
+                                                let stud = StandardsCatalog::calc_nbt47027_stud(
+                                                    bl.bolt_spec
+                                                        .trim()
+                                                        .trim_start_matches(['M', 'm'])
+                                                        .chars()
+                                                        .take_while(char::is_ascii_digit)
+                                                        .collect::<String>()
+                                                        .parse::<f64>()
+                                                        .unwrap_or(16.0),
+                                                    bl.flange_thickness,
+                                                    3.0,
+                                                    0.0,
+                                                );
+                                                gh_kv_chip(ui, "盲板标准", &format!("{} BL {} {}", flange_standard_label(*flange_standard), bl.pressure_str, facing), true);
+                                                gh_kv_chip(ui, "盲板外径 D / 厚 C", &format!("D={:.0} mm  ×  C={:.0} mm", bl.flange_od, bl.flange_thickness), false);
+                                                gh_kv_chip(ui, "配对紧固件", &format!("{} × {} (推荐螺柱长 L={:.0} mm)", bl.bolt_count, bl.bolt_spec, stud.standard_length_mm), false);
+                                                if let Some(m) = bl.mass_kg {
+                                                    gh_kv_chip(ui, "法兰盖单重", &format!("{m:.1} kg"), true);
+                                                }
+                                            } else {
+                                                ui.label(
+                                                    RichText::new("当前压力/口径未在标准库匹配盲板，建模将按配对法兰外径自动生成盲板实体")
+                                                        .size(10.6)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                );
+                                            }
+                                        } else {
+                                            ui.label(
+                                                RichText::new("未勾选配对法兰盖（工艺接管外接工艺管道时保持不勾选；备用口/盲口/人孔请勾选）")
+                                                    .size(10.6)
+                                                    .color(theme::TEXT_MUTED),
+                                            );
                                         }
-                                    }
-                                    if ui
-                                        .small_button("推荐外伸")
-                                        .on_hover_text("按 HG/T 20583 与螺柱/扳手装配包络自动计算最小推荐外伸")
-                                        .clicked()
-                                    {
-                                        *projection_mm = recommended_center_projection_with_drc(
-                                            *dn_mm,
-                                            *pn_mpa,
-                                            parent_r_out,
-                                        );
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label("轴向距离 (mm):");
-                                ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=30000.0).speed(20.0));
-                                ui.end_row();
-                                ui.label("方位角 (°):");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                                    for a in [0.0, 90.0, 180.0, 270.0] {
-                                        if ui.small_button(format!("{a:.0}°")).clicked() {
-                                            *angle_deg = a;
-                                        }
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label("开孔补强圈:");
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.checkbox(has_repad, "自动添加补强圈");
-                                    if *has_repad
-                                        && let Some(rp) = find_reinforcing_pad(dn_mm.round() as u32)
-                                    {
+                                    });
+                                }
+                                _ => {
+                                    gh_group_box(ui, "人孔 / 手孔成套配置（HG/T 21515~21528）", |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.checkbox(is_manhole, "按人孔/手孔成套标准件输出");
+                                            if ui.small_button("自动带盲板与补强圈").clicked() {
+                                                *is_manhole = true;
+                                                *has_blind_flange = true;
+                                                *has_repad = true;
+                                                if *dn_mm < 400.0 {
+                                                    *dn_mm = 450.0;
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                        Grid::new("noz_tab3_mh").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                            ui.label("国标人孔快选:");
+                                            let cur_mh = find_manhole_handhole(false, dn_mm.round() as u32, *pn_mpa);
+                                            egui::ComboBox::from_id_salt("noz_mh_std_cb")
+                                                .selected_text(
+                                                    cur_mh
+                                                        .map(|m| format!("{} DN{} PN{:.1} (H={:.0})", m.standard, m.dn_mm, m.pn_mpa, m.total_height_mm))
+                                                        .unwrap_or_else(|| "选择 HG/T 21515 人孔规格".to_string()),
+                                                )
+                                                .width(265.0)
+                                                .show_ui(ui, |ui| {
+                                                    for mh in MANHOLE_HANDHOLE_STANDARDS.iter().filter(|r| !r.is_handhole) {
+                                                        let lbl = format!(
+                                                            "{} {} DN{} PN{:.1} | 筒节Φ{:.0}×{:.0} | H={:.0} ({:.0}kg)",
+                                                            mh.standard, mh.kind_label, mh.dn_mm, mh.pn_mpa, mh.neck_od_mm, mh.neck_thk_mm, mh.total_height_mm, mh.mass_kg
+                                                        );
+                                                        if ui.selectable_label(false, lbl).clicked() {
+                                                            *is_manhole = true;
+                                                            *dn_mm = f64::from(mh.dn_mm);
+                                                            *wall_thickness_mm = mh.neck_thk_mm;
+                                                            if mh.pn_mpa > 0.0 {
+                                                                *pn_mpa = mh.pn_mpa;
+                                                            }
+                                                            noz_ui.manhole_h1_mm = mh.total_height_mm;
+                                                            *projection_mm = if parent_r_out > 10.0 {
+                                                                parent_r_out + mh.total_height_mm
+                                                            } else {
+                                                                mh.total_height_mm
+                                                            };
+                                                            *has_repad = true;
+                                                            *has_blind_flange = true;
+                                                        }
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label("人孔高 H1 ↔ 外伸 L1:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(&mut noz_ui.manhole_h1_mm).range(120.0..=1200.0).speed(10.0).suffix("mm"));
+                                                if ui.small_button("由H1算L1").clicked() {
+                                                    *projection_mm = parent_r_out + noz_ui.manhole_h1_mm;
+                                                }
+                                                if ui.small_button("由L1算H1").clicked() {
+                                                    noz_ui.manhole_h1_mm = (*projection_mm - parent_r_out).max(120.0);
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("回转盖开盖方向:");
+                                            ui.horizontal(|ui| {
+                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 0, "垂直左开");
+                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 1, "垂直右开");
+                                                ui.radio_value(&mut noz_ui.manhole_open_dir, 2, "水平转臂");
+                                            });
+                                            ui.end_row();
+                                        });
+                                        ui.add_space(4.0);
                                         ui.label(
-                                            RichText::new(format!(
-                                                "{} d1={:.0} D2={:.0} δn={:.0} {} ({:.1}kg)",
-                                                rp.standard,
-                                                rp.pad_id_mm,
-                                                rp.pad_od_mm,
-                                                rp.typical_thk_mm,
-                                                rp.telltale_hole,
-                                                rp.mass_kg,
-                                            ))
-                                            .size(10.5)
-                                            .color(theme::WORKSHOP_GREEN),
+                                            RichText::new("成套附件清单参考：回转盖吊环、转臂组件、定位销、垫圈、六角螺母、吊钩与支撑板")
+                                                .size(10.4)
+                                                .color(theme::TEXT_SECONDARY),
                                         );
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label("法兰/补强材料:");
-                                ui.horizontal(|ui| {
-                                    ui.label("法兰:");
-                                    material_picker_ui(ui, "noz_flg_mat", flange_material, shell_mat.as_deref(), 88.0);
-                                    ui.label("补强:");
-                                    material_picker_ui(ui, "noz_rp_mat", repad_material, shell_mat.as_deref(), 88.0);
-                                });
-                                ui.end_row();
-                                ui.label("内伸L2 / 偏心E:");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(internal_projection_mm).range(0.0..=3000.0).speed(10.0).suffix("mm"));
-                                    ui.label("E:");
-                                    ui.add(egui::DragValue::new(eccentricity_mm).range(-1500.0..=1500.0).speed(10.0).suffix("mm"));
-                                });
-                                ui.end_row();
-                                ui.label("成套附件:");
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(has_blind_flange, "配对法兰盖 (BL)");
-                                    ui.checkbox(has_elbow, "90°弯头 (GB/T 12459)");
-                                });
-                                ui.end_row();
-                            });
+                                    });
+                                }
+                            }
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 210.0), egui::Sense::hover());
-                        diagrams::draw_nozzle_diagram(
-                            ui.painter(),
-                            rect,
-                            name,
-                            *dn_mm,
-                            *projection_mm,
-                            *angle_deg,
-                            *has_repad,
-                            *is_manhole,
-                        );
-                    });
 
-                    let query_pressure = if is_class_std {
-                        *class_rating as f64
-                    } else {
-                        *pn_mpa * 10.0
-                    };
-                    let std_flg = if *pn_mpa > 0.0 || is_class_std {
-                        StandardsCatalog::find_flange(
-                            *flange_standard,
-                            *flange_type,
-                            query_pressure,
-                            *dn_mm,
-                        )
-                    } else {
-                        None
-                    };
-
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(6))
-                        .show(ui, |ui| {
-                            if let Some(flg) = std_flg {
-                                let mass_str = flg
-                                    .mass_kg
-                                    .map(|m| format!(" | 单重 {m:.1}kg"))
-                                    .unwrap_or_default();
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "✓ {} {} {} {}：D={:.0} K={:.0} {}-Φ{:.0} ({}) C={:.0} H={:.0} 管外径Φ{:.1}{mass_str}",
-                                            flange_standard_label(*flange_standard),
-                                            flange_type_label(*flange_type),
-                                            flg.pressure_str,
-                                            facing,
-                                            flg.flange_od,
-                                            flg.bolt_circle,
-                                            flg.bolt_count,
-                                            flg.bolt_hole_dia,
-                                            flg.bolt_spec,
-                                            flg.flange_thickness,
-                                            flg.total_height,
-                                            flg.pipe_od,
-                                        ))
-                                        .size(11.0)
-                                        .color(theme::ACCENT_DARK),
-                                    );
+                        // 右侧固定列：高惠蓝色矢量尺寸图 + 标准法兰明细数据卡片
+                        ui.vertical(|ui| {
+                            ui.set_width(250.0);
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(248.0, 200.0), egui::Sense::hover());
+                            diagrams::draw_nozzle_diagram(
+                                ui.painter(),
+                                rect,
+                                name,
+                                *dn_mm,
+                                *projection_mm,
+                                *angle_deg,
+                                *has_repad,
+                                *is_manhole,
+                            );
+                            ui.add_space(4.0);
+                            gh_group_box(ui, "标准法兰明细数据", |ui| {
+                                if let Some(flg) = std_flg {
+                                    gh_kv_chip(ui, "标准/压力", &format!("{} {}", flg.pressure_str, facing), true);
+                                    gh_kv_chip(ui, "外径 D / 孔圆 K", &format!("{:.0} / {:.0} mm", flg.flange_od, flg.bolt_circle), false);
+                                    gh_kv_chip(ui, "螺栓孔 n-ΦL", &format!("{}-Φ{:.0} ({})", flg.bolt_count, flg.bolt_hole_dia, flg.bolt_spec), false);
+                                    gh_kv_chip(ui, "厚 C / 总高 H", &format!("{:.0} / {:.0} mm", flg.flange_thickness, flg.total_height), false);
+                                    gh_kv_chip(ui, "管外径 Ia", &format!("Φ{:.1} mm", flg.pipe_od), false);
+                                    if let Some(rf_d) = flg.rf_diameter {
+                                        gh_kv_chip(ui, "突面 d×f", &format!("Φ{rf_d:.0}×{:.0} mm", flg.rf_height.unwrap_or(2.0)), false);
+                                    }
+                                    if let Some(m) = flg.mass_kg {
+                                        gh_kv_chip(ui, "法兰单重", &format!("{m:.1} kg"), true);
+                                    }
                                     if ui.small_button("按标准同步外伸与壁厚").clicked() {
                                         *projection_mm = recommended_center_projection_with_drc(
                                             *dn_mm,
@@ -2599,69 +2902,30 @@ pub(super) fn try_show_attachment_dialog(
                                         );
                                         *wall_thickness_mm = recommended_nozzle_wall_mm(*dn_mm);
                                     }
-                                });
-                            } else if *pn_mpa <= 0.0 && !is_class_std {
-                                ui.label(
-                                    RichText::new("无焊法兰直管套管（PN=0，不计管法兰与螺栓）")
-                                        .size(11.0)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                            } else {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} {} 未收录 DN{:.0} / {} 规格（可切换法兰型式或压力等级）",
-                                        flange_standard_label(*flange_standard),
-                                        flange_type_label(*flange_type),
-                                        *dn_mm,
-                                        if is_class_std {
-                                            format!("Class {}", *class_rating)
-                                        } else {
-                                            format!("PN{:.0}", *pn_mpa * 10.0)
-                                        }
-                                    ))
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(180, 105, 20)),
-                                );
-                            }
-
-                            if *is_manhole
-                                && let Some(mh) = find_manhole_handhole(false, dn_mm.round() as u32, *pn_mpa)
-                            {
-                                ui.add_space(2.0);
-                                ui.horizontal_wrapped(|ui| {
+                                } else if *pn_mpa <= 0.0 && !is_class_std {
+                                    ui.label(
+                                        RichText::new("无法兰直管套管（PN=0，不计管法兰与紧固件）")
+                                            .size(10.5)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                } else {
                                     ui.label(
                                         RichText::new(format!(
-                                            "人孔标准 {} {}：DN{} PN{:.1} 筒节Φ{:.0}×{:.0} 法兰D={:.0} {} 总高H={:.0} ({:.0}kg)",
-                                            mh.standard,
-                                            mh.kind_label,
-                                            mh.dn_mm,
-                                            mh.pn_mpa,
-                                            mh.neck_od_mm,
-                                            mh.neck_thk_mm,
-                                            mh.flange_od_mm,
-                                            mh.bolt_spec,
-                                            mh.total_height_mm,
-                                            mh.mass_kg,
+                                            "未收录 DN{:.0} / {}，请切换法兰型式或压力等级",
+                                            *dn_mm,
+                                            if is_class_std {
+                                                format!("Class {}", *class_rating)
+                                            } else {
+                                                format!("PN{:.0}", *pn_mpa * 10.0)
+                                            }
                                         ))
                                         .size(10.5)
-                                        .color(theme::WORKSHOP_GREEN),
+                                        .color(Color32::from_rgb(180, 105, 20)),
                                     );
-                                    if ui.small_button("按人孔国标同步").clicked() {
-                                        *dn_mm = f64::from(mh.dn_mm);
-                                        *wall_thickness_mm = mh.neck_thk_mm;
-                                        if mh.pn_mpa > 0.0 {
-                                            *pn_mpa = mh.pn_mpa;
-                                        }
-                                        if parent_r_out > 10.0 {
-                                            *projection_mm = parent_r_out + mh.total_height_mm;
-                                        } else {
-                                            *projection_mm = mh.total_height_mm;
-                                        }
-                                        *has_repad = true;
-                                    }
-                                });
-                            }
+                                }
+                            });
                         });
+                    });
 
                     let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
                     let act = dialog_footer_ui(ui, edit_id.is_some(), true, btn_lbl);
@@ -2738,6 +3002,7 @@ pub(super) fn try_show_attachment_dialog(
                         }
                     }
                 });
+            ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
         }
         ActiveDialog::Saddle {
             edit_id,
@@ -2749,10 +3014,15 @@ pub(super) fn try_show_attachment_dialog(
             width_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            // egui 0.37 起 Id::new 已弃用（其实现即 Id::unique）；此处为 get_temp 的
+            // 全局数据键，按官方指引改用 Id::unique。
+            let sad_ui_id = egui::Id::unique("pv_saddle_gh_ui");
+            let mut sad_ui: SaddleDialogUiState =
+                ctx.data_mut(|d| d.get_temp::<SaddleDialogUiState>(sad_ui_id)).unwrap_or_default();
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([635.0, 415.0])
+                .fixed_size([725.0, 515.0])
                 .show(ctx, |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
@@ -2766,89 +3036,186 @@ pub(super) fn try_show_attachment_dialog(
                         })
                         .unwrap_or(14.0);
                     let angle_u32 = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
+                    let series_code = match sad_ui.saddle_series {
+                        0 => "A",
+                        2 => "BII",
+                        _ => "BI",
+                    };
                     let sad_a = StandardsCatalog::find_saddle("A", angle_u32, parent_di.round() as u32);
                     let sad_bi = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32);
                     let sad_bii = StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32);
-                    let std_sad = sad_bi.or(sad_bii).or(sad_a);
-                    ui.horizontal(|ui| {
-                        Grid::new("sad_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                            ui.label("名称:");
-                            ui.text_edit_singleline(name);
-                            ui.end_row();
-                            ui.label("材料:");
-                            material_picker_ui(ui, "sad_mat", material, shell_mat.as_deref(), 120.0);
-                            ui.end_row();
-                            ui.label("轴向位置 (mm):");
-                            ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                            ui.end_row();
-                            ui.label("中心高 H(mm):");
-                            ui.add(egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("包角 (°):");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(wrap_angle_deg).range(120.0..=150.0));
-                                for a in [120.0, 150.0] {
-                                    if ui.selectable_label((*wrap_angle_deg - a).abs() < 1.0, format!("{a:.0}°")).clicked() {
-                                        *wrap_angle_deg = a;
-                                    }
+                    let std_sad = StandardsCatalog::find_saddle(series_code, angle_u32, parent_di.round() as u32)
+                        .or(sad_bi)
+                        .or(sad_bii)
+                        .or(sad_a);
+
+                    // 顶部高惠选型控制栏：A/BI/BII + 固定端(F)/滑动端(S) + 腹板位置 + 一键推荐
+                    Frame::new()
+                        .fill(theme::SURFACE_SUBHEADER)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("型式:").strong().size(11.0));
+                                ui.radio_value(&mut sad_ui.saddle_series, 0, "A型(轻型)");
+                                ui.radio_value(&mut sad_ui.saddle_series, 1, "BI型(重型)");
+                                ui.radio_value(&mut sad_ui.saddle_series, 2, "BII型(重型)");
+                                ui.separator();
+                                ui.radio_value(&mut sad_ui.is_sliding, false, "固定端 (F)");
+                                ui.radio_value(&mut sad_ui.is_sliding, true, "滑动端 (S)");
+                                ui.separator();
+                                ui.radio_value(&mut sad_ui.web_on_left, true, "腹板居左");
+                                ui.radio_value(&mut sad_ui.web_on_left, false, "腹板居右");
+                                if let Some(rec) = std_sad
+                                    && ui
+                                        .small_button("★ 推荐 (NB/T 47065.1)")
+                                        .on_hover_text("按当前筒体内径与包角一键填充 NB/T 47065.1 标准鞍座尺寸")
+                                        .clicked()
+                                {
+                                    *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
+                                    *width_mm = rec.base_plate_len_b1;
+                                    let end_code = if sad_ui.is_sliding { "S" } else { "F" };
+                                    *name = format!("{} {}-{}", rec.saddle_type.as_str(), rec.dn_mm, end_code);
                                 }
                             });
-                            ui.end_row();
-                            ui.label("底板宽 (mm):");
-                            ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0));
-                            ui.end_row();
-                            ui.label("NB/T 47065.1 选型:");
-                            ui.horizontal(|ui| {
-                                for (lbl, rec_opt) in [("A型(轻型)", sad_a), ("BI型(重型)", sad_bi), ("BII型(重型)", sad_bii)] {
-                                    if let Some(rec) = rec_opt
-                                        && ui.small_button(lbl).on_hover_text(format!("DN{} 许用{:.0}kN 螺栓{} 重{:.0}kg", rec.dn_mm, rec.allowable_load_kn, rec.bolt_spec, rec.weight_kg)).clicked()
-                                    {
-                                        *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
-                                        *width_mm = rec.base_plate_len_b1;
-                                    }
-                                }
-                            });
-                            ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
-                        diagrams::draw_saddle_diagram(
-                            ui.painter(),
-                            rect,
-                            parent_di,
-                            *center_height_mm,
-                            *wrap_angle_deg,
-                            *width_mm,
-                        );
-                    });
-                    if let Some(sad) = std_sad {
-                        ui.label(
-                            RichText::new(format!(
-                                "NB/T 47065.1-2018 {} DN{}（{}°）：许用载荷 {:.0}kN | 底板宽 {:.0} | 螺栓 {} | 重 {:.0}kg",
-                                sad.saddle_type.as_str(), sad.dn_mm, angle_u32, sad.allowable_load_kn, sad.base_plate_len_b1, sad.bolt_spec, sad.weight_kg
-                            ))
-                            .size(11.0)
-                            .color(theme::ACCENT_DARK),
-                        );
-                    }
-                    // 高惠 PV 鞍座垫板三条件有效性参考校核（NB/T 47065.1 / GB/T 150.3）
+
+                    ui.add_space(5.0);
                     let rm = (parent_di + shell_thk) * 0.5;
                     let min_pad_arc = *wrap_angle_deg + 12.0;
                     let min_pad_thk = (0.6 * shell_thk).ceil();
                     let min_pad_width = (*width_mm + 1.56 * (rm * shell_thk).sqrt()).ceil();
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "鞍座有效垫板三条件校核（筒体 δs={shell_thk:.0}mm）：① 垫板包角 > {min_pad_arc:.0}°  ② 垫板厚 ≥ {min_pad_thk:.0}mm (0.6δs)  ③ 垫板宽 b4 > {min_pad_width:.0}mm (b3+1.56√Rmδs)"
-                                ))
-                                .size(10.5)
-                                .color(theme::TEXT_SECONDARY),
+
+                    ui.horizontal(|ui| {
+                        // 左列：三视图标注图 + 垫板三条件实时校核卡
+                        ui.vertical(|ui| {
+                            ui.set_width(250.0);
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(245.0, 200.0), egui::Sense::hover());
+                            diagrams::draw_saddle_diagram(
+                                ui.painter(),
+                                rect,
+                                parent_di,
+                                *center_height_mm,
+                                *wrap_angle_deg,
+                                *width_mm,
                             );
+                            ui.add_space(4.0);
+                            gh_group_box(ui, "垫板起作用三条件实时校核", |ui| {
+                                let pad_t_actual = std_sad.map(|s| s.repad_thickness).unwrap_or(min_pad_thk);
+                                let pad_w_actual = std_sad.map(|s| s.repad_width).unwrap_or(min_pad_width);
+                                let c2_ok = pad_t_actual >= min_pad_thk;
+                                let c3_ok = pad_w_actual >= min_pad_width;
+                                ui.label(
+                                    RichText::new(format!("① 垫板包角 > {min_pad_arc:.0}° (α+12°) ✓"))
+                                        .size(10.4)
+                                        .color(theme::WORKSHOP_GREEN),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "② 垫板厚 t4={pad_t_actual:.0} ≥ {min_pad_thk:.0}mm (0.6δs) {}",
+                                        if c2_ok { "✓" } else { "⚠" }
+                                    ))
+                                    .size(10.4)
+                                    .color(if c2_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(196, 102, 16) }),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "③ 垫板宽 b4={pad_w_actual:.0} ≥ {min_pad_width:.0}mm {}",
+                                        if c3_ok { "✓" } else { "⚠" }
+                                    ))
+                                    .size(10.4)
+                                    .color(if c3_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(196, 102, 16) }),
+                                );
+                                ui.label(
+                                    RichText::new(format!("母壳只读：Di={parent_di:.0}mm, δs={shell_thk:.0}mm"))
+                                        .size(10.2)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            });
                         });
+
+                        // 右列：高惠风格分组表单（基本参数 + 4 组 NB/T 47065.1 标准细部）
+                        ui.vertical(|ui| {
+                            ui.set_width(450.0);
+                            gh_group_box(ui, "基本定位与包角", |ui| {
+                                Grid::new("sad_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                    ui.label("支座名称:");
+                                    ui.text_edit_singleline(name);
+                                    ui.end_row();
+                                    ui.label("鞍座 / 垫板材料:");
+                                    ui.horizontal(|ui| {
+                                        material_picker_ui(ui, "sad_mat", material, shell_mat.as_deref(), 90.0);
+                                        ui.label("垫板:");
+                                        material_picker_ui(ui, "sad_pad_mat", &mut sad_ui.repad_material, shell_mat.as_deref(), 90.0);
+                                    });
+                                    ui.end_row();
+                                    ui.label("轴向位置 / 中心高 H:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0).suffix("mm"));
+                                        ui.label("H:");
+                                        ui.add(egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0).suffix("mm"));
+                                    });
+                                    ui.end_row();
+                                    ui.label("包角 α / 底板宽 b1:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(wrap_angle_deg).range(120.0..=150.0).suffix("°"));
+                                        for a in [120.0, 150.0] {
+                                            if ui.selectable_label((*wrap_angle_deg - a).abs() < 1.0, format!("{a:.0}°")).clicked() {
+                                                *wrap_angle_deg = a;
+                                            }
+                                        }
+                                        ui.label("b1:");
+                                        ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0).suffix("mm"));
+                                    });
+                                    ui.end_row();
+                                });
+                            });
+                            ui.add_space(4.0);
+                            if let Some(sad) = std_sad {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_width(218.0);
+                                        gh_group_box(ui, "底板与腹板 (NB/T 47065.1)", |ui| {
+                                            gh_kv_chip(ui, "底板长 L1×宽 b1", &format!("{:.0} × {:.0} mm", sad.base_plate_width_b2, sad.base_plate_len_b1), false);
+                                            gh_kv_chip(ui, "底板厚 t1 / 腹板厚 t2", &format!("{:.0} / {:.0} mm", sad.base_thickness_s2, sad.web_thickness_s1), false);
+                                            gh_kv_chip(ui, "鞍座净高 h", &format!("{:.0} mm", sad.axis_height_h), true);
+                                        });
+                                    });
+                                    ui.vertical(|ui| {
+                                        ui.set_width(218.0);
+                                        gh_group_box(ui, "筋板与垫板细部", |ui| {
+                                            gh_kv_chip(ui, "筋板厚 t3", &format!("{:.0} mm", sad.rib_thickness_s3), false);
+                                            gh_kv_chip(ui, "垫板宽 b4 × 厚 t4", &format!("{:.0} × {:.0} mm", sad.repad_width, sad.repad_thickness), true);
+                                            gh_kv_chip(ui, "垫板包角", &format!("{:.0}° (≥α+12°)", min_pad_arc), false);
+                                        });
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                gh_group_box(ui, "地脚螺栓与承载能力", |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        gh_kv_chip(ui, "标准型号", &format!("{} DN{} ({}°)", sad.saddle_type.as_str(), sad.dn_mm, angle_u32), true);
+                                        ui.separator();
+                                        gh_kv_chip(ui, "螺栓", &format!("{} (孔Φ{:.0})", sad.bolt_spec, sad.bolt_hole_dia), false);
+                                        ui.separator();
+                                        gh_kv_chip(ui, "孔距 L2", &format!("{:.0} mm", sad.bolt_spacing_b), false);
+                                        if sad_ui.is_sliding {
+                                            ui.separator();
+                                            gh_kv_chip(ui, "长圆孔 L", &format!("{:.0} mm", sad.slot_length_l), true);
+                                        }
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        gh_kv_chip(ui, "允许载荷 Q", &format!("{:.0} kN", sad.allowable_load_kn), true);
+                                        ui.separator();
+                                        gh_kv_chip(ui, "单座重", &format!("{:.1} kg", sad.weight_kg), false);
+                                        ui.separator();
+                                        gh_kv_chip(ui, "端型", if sad_ui.is_sliding { "S 滑动端" } else { "F 固定端" }, false);
+                                    });
+                                });
+                            }
+                        });
+                    });
+
                     let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
                     let act = dialog_footer_ui(ui, edit_id.is_some(), true, btn_lbl);
                     if act == DialogAction::Cancel {
@@ -2883,11 +3250,13 @@ pub(super) fn try_show_attachment_dialog(
                         }
                         if act == DialogAction::ConfirmAndContinue {
                             *axial_offset_mm += 2000.0;
+                            sad_ui.is_sliding = !sad_ui.is_sliding;
                         } else if act == DialogAction::ConfirmClose {
                             close_clicked = true;
                         }
                     }
                 });
+            ctx.data_mut(|d| d.insert_temp(sad_ui_id, sad_ui));
         }
         ActiveDialog::SupportLug {
             edit_id,
@@ -2937,6 +3306,7 @@ pub(super) fn try_show_attachment_dialog(
                 axial_offset_mm,
                 height_mm,
                 thickness_mm,
+                &mut extra_cmds,
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

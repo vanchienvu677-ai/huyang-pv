@@ -239,6 +239,107 @@ pub fn export_fabrication_dxf_to_file(
     Ok(report)
 }
 
+/// 内存导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9，支持先隔离/隐藏构件后导出）
+pub fn export_visible_projection_dxf_to_string(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+) -> Result<(String, ExportReport), ExportError> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_z = f64::INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    let mut visible_parts = 0_usize;
+
+    for part in &scene.parts {
+        if !part.visual.visible {
+            continue;
+        }
+        visible_parts += 1;
+        for pt in &part.mesh.edge_positions {
+            let x = f64::from(pt[0]);
+            let z = f64::from(pt[2]);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
+        }
+    }
+    if visible_parts == 0 || !min_x.is_finite() {
+        min_x = 0.0;
+        max_x = 1000.0;
+        min_z = 0.0;
+        max_z = 1000.0;
+    }
+    let span_x = (max_x - min_x).max(200.0);
+    let span_z = (max_z - min_z).max(200.0);
+    let mut sheet = sheet::DrawingSheet::new(span_x + 400.0, span_z + 400.0, 1.0);
+
+    for part in &scene.parts {
+        if !part.visual.visible {
+            continue;
+        }
+        for seg in part.mesh.edge_positions.chunks_exact(2) {
+            let x0 = f64::from(seg[0][0]);
+            let y0 = f64::from(seg[0][2]);
+            let x1 = f64::from(seg[1][0]);
+            let y1 = f64::from(seg[1][2]);
+            if (x1 - x0).hypot(y1 - y0) >= 0.5 {
+                sheet.add_line("PV_OUTLINE", x0, y0, x1, y1);
+            }
+        }
+    }
+    let text_h = (span_x.max(span_z) * 0.018).clamp(18.0, 120.0);
+    sheet.add_text(
+        "PV_TEXT",
+        min_x,
+        min_z - text_h * 2.2,
+        text_h,
+        0.0,
+        sheet::TextAlign::Left,
+        format!(
+            "{} 可见模型投影轮廓 (XZ立面, 可见构件 {} 件, 包络 {:.0}x{:.0} mm)",
+            doc.meta.equipment_tag, visible_parts, span_x, span_z
+        ),
+    );
+
+    let entity_count = sheet.entities.len();
+    let (content, warnings) = write_r12_dxf(&sheet, encoding);
+    let report = ExportReport {
+        format: "DXF AC1009 (R12) 可见投影轮廓".to_string(),
+        output_path: None,
+        stats: ExportStats {
+            byte_len: content.len(),
+            entity_count,
+            instanced_tube_count: 0,
+            tube_prototype_count: 0,
+        },
+        warnings,
+    };
+    Ok((content, report))
+}
+
+/// 导出「当前可见构件」的正交投影轮廓 AC1009 DXF 文件
+pub fn export_visible_projection_dxf_to_file(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+) -> Result<ExportReport, ExportError> {
+    let (content, mut report) = export_visible_projection_dxf_to_string(doc, scene, encoding)?;
+    let path_ref = path.as_ref();
+    if let Some(parent) = path_ref.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
+    }
+    std::fs::write(path_ref, content.as_bytes())
+        .map_err(|e| ExportError::Io(format!("写入可见投影轮廓 DXF 文件失败: {e}")))?;
+    report.output_path = Some(path_ref.display().to_string());
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,6 +590,26 @@ mod tests {
             dxf2.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
             "缺任一签署即应退回水印"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn visible_projection_dxf_respects_part_visibility() -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let mut scene = evaluate_document(&doc);
+        let (full_dxf, full_rep) =
+            export_visible_projection_dxf_to_string(&doc, &scene, DxfTextEncoding::Utf8)?;
+        assert_valid_ac1009_pairs(&full_dxf);
+        assert!(full_rep.stats.entity_count > 50);
+
+        for (i, part) in scene.parts.iter_mut().enumerate() {
+            part.visual.visible = i == 0;
+        }
+        let (iso_dxf, iso_rep) =
+            export_visible_projection_dxf_to_string(&doc, &scene, DxfTextEncoding::Utf8)?;
+        assert_valid_ac1009_pairs(&iso_dxf);
+        assert!(iso_rep.stats.entity_count < full_rep.stats.entity_count);
+        assert!(iso_dxf.contains("可见构件 1 件"));
         Ok(())
     }
 }

@@ -746,17 +746,52 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 &["地脚螺栓规格", "螺栓规格"],
             )
             .unwrap_or_else(|| "M36".to_string());
+            let overlap_bottom_head = extract_str_any(
+                &props,
+                contrast,
+                &["overlap_bottom_head"],
+                &["搭接下封头"],
+            )
+            .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
+            let base_ring_od_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["base_ring_od_mm", "base_ring_od"],
+                &["基础环外径"],
+            )
+            .unwrap_or(bottom_diameter_mm + 260.0);
+            let base_ring_thickness_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["base_ring_thickness_mm", "base_ring_thk"],
+                &["基础环厚度"],
+            )
+            .unwrap_or(24.0);
+            let anchor_bolt_count = extract_f64_any(
+                &props,
+                contrast,
+                &["anchor_bolt_count", "bolt_count"],
+                &["地脚螺栓数量"],
+            )
+            .map_or(16u32, |n| (n.round() as u32).clamp(4, 64));
+            let anchor_bolt_circle_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["anchor_bolt_circle_mm", "bolt_circle"],
+                &["地脚螺栓分布圆"],
+            )
+            .unwrap_or(bottom_diameter_mm + 160.0);
             MainComponentKind::Skirt {
                 top_diameter_mm,
                 bottom_diameter_mm,
                 thickness_mm,
                 height_mm,
-                overlap_bottom_head: true,
-                base_ring_od_mm: bottom_diameter_mm + 260.0,
-                base_ring_thickness_mm: 24.0,
-                anchor_bolt_count: 16,
+                overlap_bottom_head,
+                base_ring_od_mm,
+                base_ring_thickness_mm,
+                anchor_bolt_count,
                 anchor_bolt_size,
-                anchor_bolt_circle_mm: bottom_diameter_mm + 160.0,
+                anchor_bolt_circle_mm,
             }
         }
         // 1130: 平盖 (FlatCover)
@@ -1819,20 +1854,30 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
         let mut axial_cursor = 0.0_f64;
         let mut chain_nodes = Vec::with_capacity(ap.main_chain.len());
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev, mc);
+            let adv = mc.kind.axial_advance_mm();
+            let seg_cursor = if nested_in_skirt {
+                axial_cursor - adv
+            } else {
+                axial_cursor
+            };
             let loc = if is_vertical {
                 GhpvPoint3::xyz(
                     ap.origin_mm[0],
                     ap.origin_mm[1],
-                    ap.origin_mm[2] + axial_cursor,
+                    ap.origin_mm[2] + seg_cursor,
                 )
             } else {
                 GhpvPoint3::xyz(
-                    ap.origin_mm[0] + axial_cursor,
+                    ap.origin_mm[0] + seg_cursor,
                     ap.origin_mm[1],
                     ap.origin_mm[2],
                 )
             };
-            axial_cursor += mc.kind.axial_advance_mm();
+            if !nested_in_skirt {
+                axial_cursor += adv;
+            }
 
             let mut sub_nodes = Vec::with_capacity(1 + mc.attachments.len());
             let parent_radius_mm = Some(mc.kind.end_diameter_mm() * 0.5);
@@ -2037,14 +2082,23 @@ fn build_ghpv_main_subnode(
             bottom_diameter_mm,
             thickness_mm,
             height_mm,
+            overlap_bottom_head,
+            base_ring_od_mm,
+            base_ring_thickness_mm,
+            anchor_bolt_count,
             anchor_bolt_size,
-            ..
+            anchor_bolt_circle_mm,
         } => {
             props.insert("g_ID".to_string(), ghpv_prop("裙座内径ID", format!("{bottom_diameter_mm}")));
             props.insert("h_topID".to_string(), ghpv_prop("上部内径TD", format!("{top_diameter_mm}")));
             props.insert("i_SkirtH".to_string(), ghpv_prop("裙座高度", format!("{height_mm}")));
             props.insert("j_SkirtTHK".to_string(), ghpv_prop("裙座厚度", format!("{thickness_mm}")));
+            props.insert("overlap_bottom_head".to_string(), ghpv_prop("搭接下封头", if *overlap_bottom_head { "1" } else { "0" }));
+            props.insert("base_ring_od_mm".to_string(), ghpv_prop("基础环外径", format!("{base_ring_od_mm}")));
+            props.insert("base_ring_thickness_mm".to_string(), ghpv_prop("基础环厚度", format!("{base_ring_thickness_mm}")));
+            props.insert("anchor_bolt_count".to_string(), ghpv_prop("地脚螺栓数量", format!("{anchor_bolt_count}")));
             props.insert("m_boltSize".to_string(), ghpv_prop("地脚螺栓规格", anchor_bolt_size.clone()));
+            props.insert("anchor_bolt_circle_mm".to_string(), ghpv_prop("地脚螺栓分布圆", format!("{anchor_bolt_circle_mm}")));
             1080
         }
         MainComponentKind::TankBottom {

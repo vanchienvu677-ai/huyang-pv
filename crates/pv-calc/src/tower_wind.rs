@@ -44,6 +44,19 @@ pub struct TowerWindSeismicInput {
     pub skirt_allowable_stress_mpa: f64,
     /// 地脚螺栓许用拉应力 [σ]_b (MPa)
     pub bolt_allowable_stress_mpa: f64,
+    /// 基础环外径 (mm，0 时按裙座外径 + 240mm 估算)
+    #[serde(default)]
+    pub base_ring_od_mm: f64,
+    /// 基础环名义厚度 (mm，0 时按 24mm 估算)
+    #[serde(default)]
+    pub base_ring_thickness_mm: f64,
+    /// 混凝土基础局部许用压应力 [σ]_cf (MPa，C25/C30 混凝土按 NB/T 47041-2014 取 10.0 MPa)
+    #[serde(default = "default_concrete_allowable_bearing_mpa")]
+    pub concrete_allowable_bearing_mpa: f64,
+}
+
+const fn default_concrete_allowable_bearing_mpa() -> f64 {
+    10.0
 }
 
 /// 塔式容器风载与抗震校核结果。
@@ -69,12 +82,24 @@ pub struct TowerWindSeismicResult {
     pub governing_moment_knm: f64,
     /// 控制工况说明
     pub governing_case: String,
-    /// 裙座截面最大轴向压应力 σc (MPa)
+    /// 裙座底部截面最大轴向压应力 σc (MPa)
     pub skirt_compressive_stress_mpa: f64,
     /// 裙座许用压应力 [σ]c (MPa)
     pub skirt_allowable_stress_mpa: f64,
-    /// 裙座校核是否通过
+    /// 裙座底部截面校核是否通过
     pub skirt_passed: bool,
+    /// 裙座与下封头焊缝截面（EL=裙座高）组合弯矩 Mtop (kN·m)
+    #[serde(default)]
+    pub skirt_top_moment_knm: f64,
+    /// 裙座与下封头焊缝截面最大轴向压应力 σtop (MPa)
+    #[serde(default)]
+    pub skirt_top_stress_mpa: f64,
+    /// 裙座与下封头焊缝截面许用压应力 0.85·[σ]c (MPa)
+    #[serde(default)]
+    pub skirt_top_allowable_mpa: f64,
+    /// 裙座-封头焊缝截面校核是否通过
+    #[serde(default)]
+    pub skirt_top_passed: bool,
     /// 单根地脚螺栓最大拉力 Fb (kN)
     pub anchor_bolt_tension_kn: f64,
     /// 单根地脚螺栓应力截面积 As (mm²)
@@ -85,6 +110,24 @@ pub struct TowerWindSeismicResult {
     pub bolt_allowable_stress_mpa: f64,
     /// 地脚螺栓校核是否通过
     pub bolts_passed: bool,
+    /// 混凝土基础最大局部压应力 σcf (MPa)
+    #[serde(default)]
+    pub foundation_bearing_stress_mpa: f64,
+    /// 混凝土基础局部许用压应力 [σ]cf (MPa)
+    #[serde(default)]
+    pub concrete_allowable_bearing_mpa: f64,
+    /// 混凝土基础承压校核是否通过
+    #[serde(default)]
+    pub foundation_passed: bool,
+    /// 基础环实际名义厚度 t_br (mm)
+    #[serde(default)]
+    pub base_ring_thickness_mm: f64,
+    /// 基础环悬臂弯矩最小所需厚度 t_br,min (mm)
+    #[serde(default)]
+    pub base_ring_min_thickness_mm: f64,
+    /// 基础环厚度校核是否通过
+    #[serde(default)]
+    pub base_ring_passed: bool,
     /// 综合校核结论
     pub passed: bool,
     /// 校核说明与建议
@@ -156,10 +199,11 @@ impl TowerWindSeismicEngine {
         }
     }
 
-    /// 执行完整风载 + 抗震 + 裙座 + 地脚螺栓校核。
+    /// 执行完整风载 + 抗震 + 裙座（底截面 & 封头焊缝截面）+ 基础环/混凝土承压 + 地脚螺栓校核。
     pub fn evaluate(input: &TowerWindSeismicInput) -> TowerWindSeismicResult {
         const G: f64 = 9.80665;
         let h_m = (input.total_height_mm / 1000.0).max(0.1);
+        let h_skirt_m = (input.skirt_height_mm / 1000.0).clamp(0.0, h_m * 0.8);
         let shell_od_mm = input.shell_id_mm + 2.0 * input.shell_thickness_mm;
         // 含保温层及爬梯/平台/管线附加宽度 (+0.4m)
         let de_m = (shell_od_mm + 2.0 * input.insulation_thickness_mm) / 1000.0 + 0.4;
@@ -169,11 +213,12 @@ impl TowerWindSeismicEngine {
         let slenderness = h_m / (shell_od_mm / 1000.0).max(0.2);
         let beta_z = (1.0 + 0.03 * (slenderness - 4.0).max(0.0)).clamp(1.0, 2.2);
 
-        // 10 段数值积分求底部风剪力与风弯矩
-        let segments: usize = 10;
+        // 20 段数值积分求底部及裙座顶截面（z = h_skirt_m）风剪力与风弯矩
+        let segments: usize = 20;
         let dz = h_m / segments as f64;
         let mut wind_shear_n = 0.0;
         let mut wind_moment_nm = 0.0;
+        let mut wind_top_moment_nm = 0.0;
         for i in 0..segments {
             let z = (i as f64 + 0.5) * dz;
             let mu_z = Self::wind_height_factor(z);
@@ -181,9 +226,13 @@ impl TowerWindSeismicEngine {
             let df = q_n_per_m * dz;
             wind_shear_n += df;
             wind_moment_nm += df * z;
+            if z > h_skirt_m {
+                wind_top_moment_nm += df * (z - h_skirt_m);
+            }
         }
         let wind_base_shear_kn = wind_shear_n / 1000.0;
         let wind_base_moment_knm = wind_moment_nm / 1000.0;
+        let wind_top_moment_knm = wind_top_moment_nm / 1000.0;
 
         // 地震作用（底部剪力法，NB/T 47041-2014 第 6 章）
         let alpha_max = Self::seismic_alpha_max(input.seismic_accel_g, input.seismic_intensity_deg);
@@ -203,6 +252,7 @@ impl TowerWindSeismicEngine {
         let seismic_base_shear_kn = 0.85 * alpha_1 * input.operating_weight_kg * G / 1000.0;
         // 等效重心高度按 0.67H 计（顶部附加载荷偏高）
         let seismic_base_moment_knm = seismic_base_shear_kn * 0.67 * h_m;
+        let seismic_top_moment_knm = seismic_base_shear_kn * (0.67 * h_m - h_skirt_m).max(0.0);
 
         // 工况组合：风载单控 vs 地震 + 0.25 风载组合
         let combo_seismic_knm = seismic_base_moment_knm + 0.25 * wind_base_moment_knm;
@@ -220,17 +270,25 @@ impl TowerWindSeismicEngine {
                 format!("风载控制（Po={:.0}Pa）", input.basic_wind_pressure_pa),
             )
         };
+        let skirt_top_moment_knm =
+            wind_top_moment_knm.max(seismic_top_moment_knm + 0.25 * wind_top_moment_knm);
 
-        // 裙座截面轴向压应力校核
+        // 裙座底部截面与裙座-下封头焊缝截面（EL=skirt_height_mm）轴向压应力校核
         let d_sk_o = input.skirt_od_mm.max(100.0);
         let t_sk = input.skirt_thickness_mm.max(4.0);
         let d_sk_i = (d_sk_o - 2.0 * t_sk).max(50.0);
         let a_skirt_mm2 = PI * 0.25 * (d_sk_o * d_sk_o - d_sk_i * d_sk_i);
         let w_skirt_mm3 = PI * (d_sk_o.powi(4) - d_sk_i.powi(4)) / (32.0 * d_sk_o);
         let m_max_nmm = governing_moment_knm * 1.0e6;
+        let m_top_nmm = skirt_top_moment_knm * 1.0e6;
         let w_op_n = input.operating_weight_kg * G;
         let skirt_compressive_stress_mpa = (w_op_n / a_skirt_mm2) + (m_max_nmm / w_skirt_mm3);
         let skirt_passed = skirt_compressive_stress_mpa <= input.skirt_allowable_stress_mpa;
+
+        // 裙座-下封头搭接/对接焊缝截面按焊接接头系数 0.85 折减许用应力
+        let skirt_top_allowable_mpa = input.skirt_allowable_stress_mpa * 0.85;
+        let skirt_top_stress_mpa = (w_op_n / a_skirt_mm2) + (m_top_nmm / w_skirt_mm3);
+        let skirt_top_passed = skirt_top_stress_mpa <= skirt_top_allowable_mpa;
 
         // 地脚螺栓最大拉应力校核（空塔最不利抗倾覆工况）
         let n_bolts = input.anchor_bolt_count.max(4) as f64;
@@ -242,28 +300,71 @@ impl TowerWindSeismicEngine {
         let anchor_bolt_stress_mpa = bolt_tension_n / anchor_bolt_root_area_mm2;
         let bolts_passed = anchor_bolt_stress_mpa <= input.bolt_allowable_stress_mpa;
 
-        let passed = skirt_passed && bolts_passed;
+        // 混凝土基础局部承压与基础环悬臂弯矩厚度校核（NB/T 47041-2014 第 8.3 节）
+        let concrete_allowable = if input.concrete_allowable_bearing_mpa > 0.0 {
+            input.concrete_allowable_bearing_mpa
+        } else {
+            default_concrete_allowable_bearing_mpa()
+        };
+        let br_od_mm = if input.base_ring_od_mm > d_sk_o {
+            input.base_ring_od_mm
+        } else {
+            d_sk_o + 240.0
+        };
+        let outer_cantilever_mm = ((br_od_mm - d_sk_o) * 0.5).max(40.0);
+        let inner_cantilever_mm = outer_cantilever_mm.min(120.0);
+        let br_id_mm = (d_sk_i - 2.0 * inner_cantilever_mm).max(50.0);
+        let a_br_mm2 = PI * 0.25 * (br_od_mm * br_od_mm - br_id_mm * br_id_mm);
+        let w_br_mm3 = PI * (br_od_mm.powi(4) - br_id_mm.powi(4)) / (32.0 * br_od_mm);
+        let foundation_bearing_stress_mpa = (w_op_n / a_br_mm2) + (m_max_nmm / w_br_mm3);
+        let foundation_passed = foundation_bearing_stress_mpa <= concrete_allowable;
+
+        let base_ring_thickness_mm = if input.base_ring_thickness_mm > 0.0 {
+            input.base_ring_thickness_mm
+        } else {
+            24.0
+        };
+        let base_ring_min_thickness_mm = outer_cantilever_mm
+            * (3.0 * foundation_bearing_stress_mpa / input.skirt_allowable_stress_mpa.max(50.0))
+                .sqrt();
+        let base_ring_passed = base_ring_thickness_mm + 1e-6 >= base_ring_min_thickness_mm;
+
+        let passed =
+            skirt_passed && skirt_top_passed && bolts_passed && foundation_passed && base_ring_passed;
         let note = if passed {
             format!(
-                "按 NB/T 47041-2014 《塔式容器》校核合格：{}，裙座压应力 {:.1}/{:.1} MPa，{}-M{:.0} 地脚螺栓拉应力 {:.1}/{:.1} MPa。",
+                "按 NB/T 47041-2014 《塔式容器》校核合格：{}，裙座底/顶焊缝压应力 {:.1}/{:.1} MPa，{}-M{:.0} 地脚螺栓 {:.1}/{:.1} MPa，基础承压 {:.2}/{:.1} MPa，基础环厚 {:.0}≥{:.1} mm。",
                 governing_case,
                 skirt_compressive_stress_mpa,
-                input.skirt_allowable_stress_mpa,
+                skirt_top_stress_mpa,
                 input.anchor_bolt_count,
                 input.anchor_bolt_diameter_mm,
                 anchor_bolt_stress_mpa,
                 input.bolt_allowable_stress_mpa,
+                foundation_bearing_stress_mpa,
+                concrete_allowable,
+                base_ring_thickness_mm,
+                base_ring_min_thickness_mm,
             )
         } else {
             format!(
-                "按 NB/T 47041-2014 《塔式容器》校核未通过：{}，裙座压应力 {:.1}/{:.1} MPa（{}），地脚螺栓拉应力 {:.1}/{:.1} MPa（{}），请增厚裙座或加大地脚螺栓规格。",
+                "按 NB/T 47041-2014 《塔式容器》校核未通过：{}，裙座底 {:.1}/{:.1} MPa（{}），裙座顶焊缝 {:.1}/{:.1} MPa（{}），地脚螺栓 {:.1}/{:.1} MPa（{}），基础承压 {:.2}/{:.1} MPa（{}），基础环厚 {:.0}/{:.1} mm（{}）。",
                 governing_case,
                 skirt_compressive_stress_mpa,
                 input.skirt_allowable_stress_mpa,
                 if skirt_passed { "合格" } else { "超限" },
+                skirt_top_stress_mpa,
+                skirt_top_allowable_mpa,
+                if skirt_top_passed { "合格" } else { "超限" },
                 anchor_bolt_stress_mpa,
                 input.bolt_allowable_stress_mpa,
                 if bolts_passed { "合格" } else { "超限" },
+                foundation_bearing_stress_mpa,
+                concrete_allowable,
+                if foundation_passed { "合格" } else { "超限" },
+                base_ring_thickness_mm,
+                base_ring_min_thickness_mm,
+                if base_ring_passed { "合格" } else { "偏薄" },
             )
         };
 
@@ -281,11 +382,21 @@ impl TowerWindSeismicEngine {
             skirt_compressive_stress_mpa,
             skirt_allowable_stress_mpa: input.skirt_allowable_stress_mpa,
             skirt_passed,
+            skirt_top_moment_knm,
+            skirt_top_stress_mpa,
+            skirt_top_allowable_mpa,
+            skirt_top_passed,
             anchor_bolt_tension_kn,
             anchor_bolt_root_area_mm2,
             anchor_bolt_stress_mpa,
             bolt_allowable_stress_mpa: input.bolt_allowable_stress_mpa,
             bolts_passed,
+            foundation_bearing_stress_mpa,
+            concrete_allowable_bearing_mpa: concrete_allowable,
+            foundation_passed,
+            base_ring_thickness_mm,
+            base_ring_min_thickness_mm,
+            base_ring_passed,
             passed,
             note,
         }
@@ -317,12 +428,54 @@ mod tests {
             anchor_bolt_circle_mm: 2684.0,
             skirt_allowable_stress_mpa: 125.0,
             bolt_allowable_stress_mpa: 130.0,
+            base_ring_od_mm: 2824.0,
+            base_ring_thickness_mm: 28.0,
+            concrete_allowable_bearing_mpa: 10.0,
         };
         let res = TowerWindSeismicEngine::evaluate(&input);
         assert!(res.wind_base_moment_knm > 500.0);
         assert!(res.seismic_base_moment_knm > 100.0);
+        assert!(
+            res.skirt_top_moment_knm > 0.0 && res.skirt_top_moment_knm < res.governing_moment_knm,
+            "裙座顶焊缝截面弯矩应小于底部弯矩: top={} vs base={}",
+            res.skirt_top_moment_knm,
+            res.governing_moment_knm
+        );
         assert!(res.skirt_passed, "Y-101 skirt should pass: {}", res.note);
+        assert!(res.skirt_top_passed, "Y-101 skirt top weld should pass: {}", res.note);
         assert!(res.bolts_passed, "Y-101 24-M48 bolts should pass: {}", res.note);
+        assert!(res.foundation_passed, "Y-101 concrete bearing should pass: {}", res.note);
+        assert!(res.base_ring_passed, "Y-101 28mm base ring should pass: {}", res.note);
         assert!(res.passed);
+    }
+
+    #[test]
+    fn thin_base_ring_fails_check() {
+        let input = TowerWindSeismicInput {
+            shell_id_mm: 2500.0,
+            shell_thickness_mm: 12.0,
+            insulation_thickness_mm: 60.0,
+            total_height_mm: 30000.0,
+            skirt_height_mm: 2000.0,
+            skirt_od_mm: 2524.0,
+            skirt_thickness_mm: 12.0,
+            basic_wind_pressure_pa: 850.0,
+            seismic_intensity_deg: 7,
+            seismic_accel_g: 0.15,
+            site_class: 2,
+            operating_weight_kg: 32000.0,
+            empty_weight_kg: 22801.61,
+            anchor_bolt_count: 24,
+            anchor_bolt_diameter_mm: 48.0,
+            anchor_bolt_circle_mm: 2684.0,
+            skirt_allowable_stress_mpa: 125.0,
+            bolt_allowable_stress_mpa: 130.0,
+            base_ring_od_mm: 2824.0,
+            base_ring_thickness_mm: 10.0,
+            concrete_allowable_bearing_mpa: 10.0,
+        };
+        let res = TowerWindSeismicEngine::evaluate(&input);
+        assert!(!res.base_ring_passed, "10mm 基础环在 30m 塔器下应判定偏薄");
+        assert!(!res.passed);
     }
 }

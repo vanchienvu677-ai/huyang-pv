@@ -51,7 +51,14 @@ pub fn export_fea_inp_to_string(
     for ap in &doc.assemblies {
         let mut z_cursor = 0.0_f64;
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev, mc);
             let adv = mc.kind.axial_advance_mm();
+            let seg_z0 = if nested_in_skirt {
+                z_cursor - adv
+            } else {
+                z_cursor
+            };
             let set_name = format!("SHELL_PART_{}", mc_idx + 1);
             match &mc.kind {
                 MainComponentKind::Cylinder {
@@ -65,9 +72,28 @@ pub fn export_fea_inp_to_string(
                         &mut nodes,
                         c_divs,
                         &(0..=z_divs)
-                            .map(|j| (r_mid, z_cursor + length_mm * (j as f64 / z_divs as f64)))
+                            .map(|j| (r_mid, seg_z0 + length_mm * (j as f64 / z_divs as f64)))
                             .collect::<Vec<_>>(),
                     );
+                    sections.push((set_name, *thickness_mm, quads));
+                }
+                MainComponentKind::Skirt {
+                    top_diameter_mm,
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    height_mm,
+                    ..
+                } => {
+                    let r1 = bottom_diameter_mm * 0.5 + thickness_mm * 0.5;
+                    let r2 = top_diameter_mm * 0.5 + thickness_mm * 0.5;
+                    let z_divs = ((*height_mm / elem_sz).ceil() as usize).clamp(2, 48);
+                    let prof: Vec<(f64, f64)> = (0..=z_divs)
+                        .map(|j| {
+                            let t = j as f64 / z_divs as f64;
+                            (r1 + (r2 - r1) * t, seg_z0 + height_mm * t)
+                        })
+                        .collect();
+                    let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
                     sections.push((set_name, *thickness_mm, quads));
                 }
                 MainComponentKind::Cone {
@@ -82,7 +108,7 @@ pub fn export_fea_inp_to_string(
                     let prof: Vec<(f64, f64)> = (0..=z_divs)
                         .map(|j| {
                             let t = j as f64 / z_divs as f64;
-                            (r1 + (r2 - r1) * t, z_cursor + length_mm * t)
+                            (r1 + (r2 - r1) * t, seg_z0 + length_mm * t)
                         })
                         .collect();
                     let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
@@ -102,9 +128,9 @@ pub fn export_fea_inp_to_string(
                     let mut prof = Vec::with_capacity(v_divs + 2);
                     let map_z = |lz: f64| {
                         if *flipped {
-                            z_cursor + (total_h - lz)
+                            seg_z0 + (total_h - lz)
                         } else {
-                            z_cursor + lz
+                            seg_z0 + lz
                         }
                     };
                     prof.push((r_mid, map_z(0.0)));
@@ -125,7 +151,7 @@ pub fn export_fea_inp_to_string(
                     let prof: Vec<(f64, f64)> = (0..=v_divs)
                         .map(|j| {
                             let th = 0.08 + (j as f64 / v_divs as f64) * (PI - 0.16);
-                            (r_mid * th.sin(), z_cursor + r_mid + r_mid * th.cos())
+                            (r_mid * th.sin(), seg_z0 + r_mid + r_mid * th.cos())
                         })
                         .collect();
                     let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
@@ -139,16 +165,18 @@ pub fn export_fea_inp_to_string(
                 } => {
                     let r_mid = diameter_mm * 0.5;
                     let prof = vec![
-                        (r_mid, z_cursor),
-                        (r_mid * 0.5, z_cursor + rise_height_mm * 0.65),
-                        (r_mid * 0.08, z_cursor + rise_height_mm),
+                        (r_mid, seg_z0),
+                        (r_mid * 0.5, seg_z0 + rise_height_mm * 0.65),
+                        (r_mid * 0.08, seg_z0 + rise_height_mm),
                     ];
                     let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
                     sections.push((set_name, *thickness_mm, quads));
                 }
                 _ => {}
             }
-            z_cursor += adv;
+            if !nested_in_skirt {
+                z_cursor += adv;
+            }
         }
     }
 

@@ -158,11 +158,15 @@ pub enum ProjectDialog {
         step_path: String,
         step_opts: StepExportOptions,
     },
-    /// 本地 .pvdoc 项目文件保存与打开弹窗（含目录自动扫描）
+    /// 本地 .pvdoc / .ghpv 项目文件保存、打开、原生文件夹浏览与外部 .stl/.obj 参考底模导入弹窗
     ProjectFileIo {
         save_path: String,
         load_path: String,
         scanned_files: Vec<String>,
+        folder_path: String,
+        folder_scanned_files: Vec<String>,
+        folder_ref_meshes: Vec<String>,
+        ref_mesh_scale: f32,
     },
     /// 2D 工程施工图 / 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗
     Drawing2DPreview(Box<crate::drawing_2d_preview::Drawing2DPreviewState>),
@@ -1760,11 +1764,15 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
             save_path,
             load_path,
             scanned_files,
+            folder_path,
+            folder_scanned_files,
+            folder_ref_meshes,
+            ref_mesh_scale,
         } => {
-            egui::Window::new("本地项目文件管理 (.pvdoc / .ghpv 导入与导出)")
+            egui::Window::new("本地项目文件管理、文件夹浏览与参考底模导入 (.pvdoc / .ghpv / .stl / .obj)")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([660.0, 420.0])
+                .default_size([720.0, 620.0])
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -1780,7 +1788,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             );
                             ui.horizontal(|ui| {
                                 ui.label("保存路径:");
-                                ui.add(egui::TextEdit::singleline(save_path).desired_width(310.0));
+                                ui.add(egui::TextEdit::singleline(save_path).desired_width(340.0));
                                 if ui
                                     .add(egui::Button::new(RichText::new("保存文档").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                     .clicked()
@@ -1804,7 +1812,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             });
                         });
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -1814,18 +1822,18 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("二、打开本地项目文件 (.pvdoc / .ghpv)")
+                                    RichText::new("二、打开单个项目文件 (.pvdoc / .ghpv)")
                                         .size(12.5)
                                         .strong()
                                         .color(theme::ACCENT_DARK),
                                 );
-                                if ui.small_button("刷新本地目录").clicked() {
+                                if ui.small_button("刷新默认目录").clicked() {
                                     *scanned_files = scan_local_pvdoc_files();
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label("打开路径:");
-                                ui.add(egui::TextEdit::singleline(load_path).desired_width(380.0));
+                                ui.label("文件路径:");
+                                ui.add(egui::TextEdit::singleline(load_path).desired_width(420.0));
                                 if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
                                     cmds.push(EngineCommand::LoadDocument {
                                         path: load_path.trim().to_string(),
@@ -1833,22 +1841,22 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     close_clicked = true;
                                 }
                             });
-                            ui.add_space(4.0);
+                            ui.add_space(3.0);
                             ui.label(
-                                RichText::new(format!("已发现 projects/ 与 output/ 下的项目文件（{} 个，支持 .pvdoc 与 .ghpv）：", scanned_files.len()))
+                                RichText::new(format!("已发现默认目录 (projects/、output/、backups/) 下的模型（{} 个）：", scanned_files.len()))
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
                             ScrollArea::vertical()
                                 .id_salt("pvdoc_files_scroll")
-                                .max_height(150.0)
+                                .max_height(110.0)
                                 .show(ui, |ui| {
                                     if scanned_files.is_empty() {
-                                        ui.label(RichText::new("暂无已保存的 .pvdoc 或 .ghpv 文件，点击上方「保存文档」即可创建。").size(11.0).color(theme::TEXT_MUTED));
+                                        ui.label(RichText::new("暂无已保存的 .pvdoc 或 .ghpv 文件，可直接将模型文件或文件夹拖入窗口导入。").size(11.0).color(theme::TEXT_MUTED));
                                     } else {
                                         for fpath in scanned_files.iter() {
                                             ui.horizontal(|ui| {
-                                                ui.label(RichText::new(fpath).size(11.5));
+                                                ui.label(RichText::new(fpath).size(11.2));
                                                 if ui.small_button("打开").clicked() {
                                                     cmds.push(EngineCommand::LoadDocument {
                                                         path: fpath.clone(),
@@ -1859,6 +1867,145 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         }
                                     }
                                 });
+                        });
+
+                    ui.add_space(6.0);
+
+                    Frame::new()
+                        .fill(theme::SURFACE_TOP)
+                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("三、从任意文件夹递归扫描并导入模型 / 只读参考底模（支持直接拖入主窗口）")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("目录路径:");
+                                ui.add(
+                                    egui::TextEdit::singleline(folder_path)
+                                        .hint_text("点击「浏览文件夹…」选择目录，或粘贴本地路径")
+                                        .desired_width(290.0),
+                                );
+                                if ui.button("浏览文件夹…").clicked() {
+                                    if let Some(chosen) = pick_folder_native() {
+                                        *folder_path = chosen;
+                                        let p = std::path::Path::new(folder_path.trim());
+                                        if p.is_dir() {
+                                            *folder_scanned_files = scan_model_files_in_dir(p, 6);
+                                            *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                                            toast_msg = Some(format!(
+                                                "已扫描目录：{} 个参数化模型（.pvdoc/.ghpv），{} 个参考底模（.stl/.obj）",
+                                                folder_scanned_files.len(),
+                                                folder_ref_meshes.len()
+                                            ));
+                                        }
+                                    }
+                                }
+                                if ui.button("递归扫描").clicked() {
+                                    let p = std::path::Path::new(folder_path.trim());
+                                    if p.is_dir() {
+                                        *folder_scanned_files = scan_model_files_in_dir(p, 6);
+                                        *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                                        toast_msg = Some(format!(
+                                            "目录扫描完成：{} 个 .pvdoc/.ghpv，{} 个 .stl/.obj",
+                                            folder_scanned_files.len(),
+                                            folder_ref_meshes.len()
+                                        ));
+                                    } else {
+                                        folder_scanned_files.clear();
+                                        folder_ref_meshes.clear();
+                                        toast_msg = Some(format!("目录不存在或不是文件夹：{}", folder_path.trim()));
+                                    }
+                                }
+                                if !folder_scanned_files.is_empty()
+                                    && ui
+                                        .add(
+                                            egui::Button::new(RichText::new("批量导入(≤12)").color(Color32::WHITE))
+                                                .fill(theme::ACCENT_BLUE),
+                                        )
+                                        .clicked()
+                                {
+                                    for fpath in folder_scanned_files.iter().take(12) {
+                                        cmds.push(EngineCommand::LoadDocument {
+                                            path: fpath.clone(),
+                                        });
+                                    }
+                                    close_clicked = true;
+                                }
+                            });
+                            ui.label(
+                                RichText::new(
+                                    "说明：.pvdoc / .ghpv 作为可编辑参数化文档打开；.stl / .obj 作为只读半透明参考底模叠加至当前视口（不计入设备重量/BOM）。",
+                                )
+                                .size(10.8)
+                                .color(theme::TEXT_MUTED),
+                            );
+                            ScrollArea::vertical()
+                                .id_salt("folder_models_scroll")
+                                .max_height(110.0)
+                                .show(ui, |ui| {
+                                    if folder_scanned_files.is_empty() {
+                                        ui.label(
+                                            RichText::new("点击「浏览文件夹…」选择本地目录，或直接将文件夹拖入主窗口。")
+                                                .size(11.0)
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    } else {
+                                        for fpath in folder_scanned_files.iter() {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(fpath).size(11.2));
+                                                if ui.small_button("打开").clicked() {
+                                                    cmds.push(EngineCommand::LoadDocument {
+                                                        path: fpath.clone(),
+                                                    });
+                                                    close_clicked = true;
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("参考底模 (.stl / .obj，发现 {} 个)  单位比例:", folder_ref_meshes.len()))
+                                        .size(11.2)
+                                        .strong(),
+                                );
+                                ui.selectable_value(ref_mesh_scale, 1.0_f32, "1× (mm)");
+                                ui.selectable_value(ref_mesh_scale, 1000.0_f32, "1000× (m→mm)");
+                                if !folder_ref_meshes.is_empty() && ui.small_button("全部叠加(≤6)").clicked() {
+                                    for mpath in folder_ref_meshes.iter().take(6) {
+                                        cmds.push(EngineCommand::LoadReferenceMesh {
+                                            path: mpath.clone(),
+                                            scale: *ref_mesh_scale,
+                                        });
+                                    }
+                                    close_clicked = true;
+                                }
+                            });
+                            if !folder_ref_meshes.is_empty() {
+                                ScrollArea::vertical()
+                                    .id_salt("folder_ref_meshes_scroll")
+                                    .max_height(88.0)
+                                    .show(ui, |ui| {
+                                        for mpath in folder_ref_meshes.iter() {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(mpath).size(11.0).color(theme::TEXT_SECONDARY));
+                                                if ui.small_button("叠加底模").clicked() {
+                                                    cmds.push(EngineCommand::LoadReferenceMesh {
+                                                        path: mpath.clone(),
+                                                        scale: *ref_mesh_scale,
+                                                    });
+                                                    close_clicked = true;
+                                                }
+                                            });
+                                        }
+                                    });
+                            }
                         });
                 });
         }
@@ -1925,21 +2072,141 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     }
 }
 
-/// 扫描本地 `projects/` 与 `output/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
-pub fn scan_local_pvdoc_files() -> Vec<String> {
-    let mut found = Vec::new();
-    for dir in ["projects", "output"] {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if let Some(ext) = path.extension().and_then(|e| e.to_str())
-                    && (ext.eq_ignore_ascii_case("pvdoc") || ext.eq_ignore_ascii_case("ghpv"))
-                {
-                    found.push(path.to_string_lossy().to_string());
+/// 调用系统原生文件夹选择弹窗（零外部依赖：macOS Finder / Windows PowerShell / Linux zenity）
+pub fn pick_folder_native() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("POSIX path of (choose folder with prompt \"选择包含压力容器模型或参考底模的文件夹\")")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.SelectedPath }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let out = std::process::Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=选择模型文件夹"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+}
+
+/// 判断路径是否为本系统可导入的参数化模型文件（`.pvdoc` 或 `.ghpv`）
+pub fn is_supported_model_file(path: &std::path::Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pvdoc") || ext.eq_ignore_ascii_case("ghpv"))
+}
+
+/// 判断路径是否为支持的外部只读参考底模文件（`.stl` 或 `.obj`）
+pub fn is_reference_mesh_file(path: &std::path::Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("stl") || ext.eq_ignore_ascii_case("obj"))
+}
+
+/// 递归扫描指定目录下的 `.stl` 与 `.obj` 只读参考底模（上限 200 条）
+pub fn scan_reference_mesh_files_in_dir(root: &std::path::Path, max_depth: usize) -> Vec<String> {
+    fn walk(dir: &std::path::Path, depth: usize, max_depth: usize, out: &mut Vec<String>) {
+        if depth > max_depth || out.len() >= 200 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= 200 {
+                break;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                let skip = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.') || n == "target" || n == "node_modules");
+                if !skip {
+                    walk(&path, depth + 1, max_depth, out);
                 }
+            } else if is_reference_mesh_file(&path) {
+                out.push(path.to_string_lossy().to_string());
             }
         }
     }
+    let mut found = Vec::new();
+    walk(root, 0, max_depth, &mut found);
     found.sort();
+    found.dedup();
+    found
+}
+
+/// 递归扫描指定目录下的 `.pvdoc` 与 `.ghpv` 模型文件（自动跳过隐藏目录与 `target/`，上限 500 条）
+pub fn scan_model_files_in_dir(root: &std::path::Path, max_depth: usize) -> Vec<String> {
+    fn walk(dir: &std::path::Path, depth: usize, max_depth: usize, out: &mut Vec<String>) {
+        if depth > max_depth || out.len() >= 500 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= 500 {
+                break;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                let skip = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.') || n == "target" || n == "node_modules");
+                if !skip {
+                    walk(&path, depth + 1, max_depth, out);
+                }
+            } else if is_supported_model_file(&path) {
+                out.push(path.to_string_lossy().to_string());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, 0, max_depth, &mut found);
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// 扫描本地 `projects/`、`output/` 与 `backups/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
+pub fn scan_local_pvdoc_files() -> Vec<String> {
+    let mut found = Vec::new();
+    for dir in ["projects", "output", "backups"] {
+        found.extend(scan_model_files_in_dir(std::path::Path::new(dir), 3));
+    }
+    found.sort();
+    found.dedup();
     found
 }

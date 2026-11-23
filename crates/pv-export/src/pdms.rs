@@ -169,6 +169,11 @@ pub fn export_pdms_macro_to_string(
                     top_diameter_mm,
                     thickness_mm,
                     height_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
+                    anchor_bolt_count,
+                    anchor_bolt_size,
+                    anchor_bolt_circle_mm,
                     ..
                 } => {
                     let _ = writeln!(out, "  NEW CONE");
@@ -182,6 +187,28 @@ pub fn export_pdms_macro_to_string(
                     let _ = writeln!(out, "    POS {pos_str}");
                     let _ = writeln!(out, "    {ori_str}");
                     entity_count += 1;
+
+                    if *base_ring_od_mm > 0.0 && *base_ring_thickness_mm > 0.0 {
+                        let br_mid_z = seg_cursor_mm + base_ring_thickness_mm * 0.5;
+                        let br_pos = if is_horizontal {
+                            format!("E {br_mid_z:.1} N 0 U 0")
+                        } else {
+                            format!("E 0 N 0 U {br_mid_z:.1}")
+                        };
+                        let _ = writeln!(out, "  NEW CYLI");
+                        let _ = writeln!(
+                            out,
+                            "    $* BaseRing {}: OD={base_ring_od_mm:.1} t={base_ring_thickness_mm:.1} Bolts={anchor_bolt_count}-{anchor_bolt_size} BCD={anchor_bolt_circle_mm:.1}",
+                            mc.name
+                        );
+                        let _ = writeln!(
+                            out,
+                            "    DIAM {base_ring_od_mm:.1} HEIG {base_ring_thickness_mm:.1}"
+                        );
+                        let _ = writeln!(out, "    POS {br_pos}");
+                        let _ = writeln!(out, "    {ori_str}");
+                        entity_count += 1;
+                    }
                 }
                 MainComponentKind::TankRoof {
                     diameter_mm,
@@ -201,16 +228,74 @@ pub fn export_pdms_macro_to_string(
                 _ => {}
             }
 
-            // 导出全部工艺接管 NOZZ（配管提资核心）
+            // 导出全部工艺接管及配管接口 NOZZ（含排净/手孔/视镜/安全阀/呼吸阀，确保配管提资零遗漏）
             for att in &mc.attachments {
-                if let AttachmentKind::Nozzle {
-                    dn_mm,
-                    projection_mm,
-                    axial_offset_mm,
-                    angle_deg,
-                    pn_mpa,
-                    ..
-                } = &att.kind
+                let nozz_params: Option<(f64, f64, f64, f64, f64, &str)> = match &att.kind {
+                    AttachmentKind::Nozzle {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        pn_mpa,
+                        ..
+                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "")),
+                    AttachmentKind::DrainAndVentSet {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        pn_mpa,
+                        ..
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        *pn_mpa,
+                        "排净/放空",
+                    )),
+                    AttachmentKind::Handhole {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        pn_mpa,
+                        ..
+                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "手孔")),
+                    AttachmentKind::SightGlass {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        pn_mpa,
+                        ..
+                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "视镜")),
+                    AttachmentKind::SafetyReliefDevice {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        set_pressure_mpa,
+                        ..
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        *set_pressure_mpa,
+                        "安全泄放",
+                    )),
+                    AttachmentKind::BreatherAndArrestor {
+                        dn_mm,
+                        projection_mm,
+                        axial_offset_mm,
+                        angle_deg,
+                        ..
+                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, 0.25, "呼吸阀")),
+                    _ => None,
+                };
+                if let Some((dn_mm, projection_mm, axial_offset_mm, angle_deg, pn_mpa, kind_note)) =
+                    nozz_params
                 {
                     let noz_tag = sanitize_pdms_name(&att.name);
                     let z_noz = seg_cursor_mm + axial_offset_mm;
@@ -223,7 +308,7 @@ pub fn export_pdms_macro_to_string(
                         format!("E {dx:.1} N {dy:.1} U {z_noz:.1}")
                     };
                     let _ = writeln!(out, "  NEW NOZZ /{eq_name}-{noz_tag}");
-                    if *pn_mpa <= 0.0 {
+                    if pn_mpa <= 0.0 {
                         let _ = writeln!(
                             out,
                             "    CATREF {}/DN{:.0}_SLEEVE",
@@ -241,10 +326,19 @@ pub fn export_pdms_macro_to_string(
                     }
                     let _ = writeln!(out, "    HEIG {:.1}", (projection_mm * 0.35).max(150.0));
                     let _ = writeln!(out, "    POS {noz_pos}");
-                    if *pn_mpa <= 0.0 {
-                        let _ = writeln!(out, "    DESC '{} DN{:.0} 无焊法兰'", att.name, dn_mm);
+                    let suffix = if kind_note.is_empty() {
+                        String::new()
                     } else {
-                        let _ = writeln!(out, "    DESC '{} DN{:.0} PN{:.1}'", att.name, dn_mm, pn_mpa);
+                        format!(" [{kind_note}]")
+                    };
+                    if pn_mpa <= 0.0 {
+                        let _ = writeln!(out, "    DESC '{} DN{:.0} 无焊法兰{suffix}'", att.name, dn_mm);
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "    DESC '{} DN{:.0} PN{:.1}{suffix}'",
+                            att.name, dn_mm, pn_mpa
+                        );
                     }
                     entity_count += 1;
                 }
@@ -305,6 +399,16 @@ mod tests {
         assert!(mac.contains("NEW CYLI"));
         assert!(mac.contains("NEW NOZZ /3E-128-D1"));
         assert!(report.stats.entity_count >= 15);
+        Ok(())
+    }
+
+    #[test]
+    fn pdms_macro_exports_y101_skirt_base_ring_and_drain_nozzle() -> Result<(), ExportError> {
+        let doc = presets::preset_y101_spray_tower();
+        let (mac, _report) = export_pdms_macro_to_string(&doc, &PdmsExportOptions::default())?;
+        assert!(mac.contains("BaseRing"), "应导出裙座基础环 CYLI 实体");
+        assert!(mac.contains("DIAM 2824.0 HEIG 28.0"), "基础环尺寸应为 Φ2824×28");
+        assert!(mac.contains("排净/放空"), "应导出下封头排净弯管口作为 NOZZ");
         Ok(())
     }
 }

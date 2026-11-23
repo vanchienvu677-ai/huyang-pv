@@ -20,6 +20,7 @@ pub use dxf::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, PaperSize,
     ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams, export_dxf_to_file,
     export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
@@ -66,4 +67,14 @@ pub fn export_fabrication_dxf_r12(
     options: &FabricationDxfOptions,
 ) -> Result<ExportReport, ExportError> {
     export_fabrication_dxf_to_file(path, doc, scene, options)
+}
+
+/// 快捷导出「当前可见构件」正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9）
+pub fn export_visible_projection_dxf_r12(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+) -> Result<ExportReport, ExportError> {
+    export_visible_projection_dxf_to_file(path, doc, scene, encoding)
 }

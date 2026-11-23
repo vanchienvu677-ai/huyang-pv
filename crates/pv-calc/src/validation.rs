@@ -88,7 +88,9 @@ impl DocumentValidator {
             let mut total_cyl_len_mm = 0.0_f64;
             let mut running_z_mm = 0.0_f64;
             let mut saddle_positions_mm: Vec<(String, f64)> = Vec::new();
-            for mc in &ap.main_chain {
+            for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+                let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+                let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev, mc);
                 if let MainComponentKind::Cylinder { length_mm, .. } = mc.kind {
                     total_cyl_len_mm += length_mm.max(0.0);
                     for att in &mc.attachments {
@@ -97,7 +99,9 @@ impl DocumentValidator {
                         }
                     }
                 }
-                running_z_mm += mc.kind.axial_advance_mm().max(0.0);
+                if !nested_in_skirt {
+                    running_z_mm += mc.kind.axial_advance_mm().max(0.0);
+                }
             }
             if ap.orientation == Orientation::Horizontal
                 && saddle_positions_mm.len() == 2

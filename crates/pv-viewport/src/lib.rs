@@ -492,6 +492,8 @@ pub struct ViewportState {
     pub measurements: Vec<MeasurementPair>,
     /// 是否高亮干涉/净距告警构件
     pub highlight_clashes: bool,
+    /// 触摸板双指滑动默认模式：`true` 双指直接旋转（macOS 推荐），`false` 竖向优先滚轮缩放
+    pub trackpad_two_finger_orbit: bool,
 }
 
 /// 组装/拆解动画模式
@@ -702,6 +704,7 @@ impl Default for ViewportState {
             pending_measure_start: None,
             measurements: Vec::new(),
             highlight_clashes: false,
+            trackpad_two_finger_orbit: cfg!(target_os = "macos"),
         }
     }
 }

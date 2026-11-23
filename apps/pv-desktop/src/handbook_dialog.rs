@@ -16,12 +16,14 @@ use pv_engine::{
 };
 use pv_model::MaterialPreset;
 use pv_standards::{
-    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, GASKET_STANDARDS,
-    MANHOLE_HANDHOLE_STANDARDS, REINFORCING_PAD_STANDARDS,
+    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, GASKET_MY_TABLE, GASKET_STANDARDS,
+    HX_TOLERANCE_TABLE, MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE,
+    RAL_PAINT_TABLE, REINFORCING_PAD_STANDARDS, WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE,
+    recommend_nelson_steel,
 };
 use pv_ui_kit::theme;
 
-/// 工程规范速查工具箱 4 大页签
+/// 工程规范速查工具箱 10 大页签（对齐 VCAD-2024 & GHPV-2025 工程工具箱）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HandbookTab {
     /// GB/T 150.2 材料许用应力 / 弹模 / 线膨胀系数（按厚度分组）
@@ -35,6 +37,16 @@ pub enum HandbookTab {
     InsulationAndLiquid,
     /// 人手孔 / 支承式支座 / 补强圈 / 垫片标准原表
     StandardTables,
+    /// GB/T 151-2014 管壳式热交换器制造公差 (VCAD httol)
+    HxTolerances,
+    /// GB/T 150.3 法兰垫片系数 m 与最小设计压紧比压 y (VCAD gasketmy)
+    GasketMy,
+    /// HG/T 20583 螺栓扳手操作空间 (VCAD bskj)
+    WrenchClearance,
+    /// API RP 941 纳尔逊曲线抗氢选材与 TSG 21 介质危害分类 (VCAD nelson)
+    NelsonAndHazard,
+    /// 常用压力容器焊材推荐与 RAL 油漆色卡 (VCAD hjcl / ral)
+    WeldAndRal,
 }
 
 /// 工程规范速查工具箱状态
@@ -55,6 +67,12 @@ pub struct CodeHandbookState {
     pub liquid_level_mm: f64,
     /// 标准原表子页签索引（0=人手孔, 1=支承式支座, 2=补强圈, 3=垫片）
     pub std_table_idx: usize,
+    /// 纳尔逊曲线查询温度 (℃)
+    pub nelson_temp_c: f64,
+    /// 纳尔逊曲线查询氢分压 (MPa)
+    pub nelson_h2_mpa: f64,
+    /// 介质危害分类检索词
+    pub hazard_query: String,
 }
 
 impl CodeHandbookState {
@@ -115,6 +133,9 @@ impl CodeHandbookState {
             insul_density_kg_m3: 120.0,
             liquid_level_mm: init_lvl,
             std_table_idx: 0,
+            nelson_temp_c: temp.max(200.0),
+            nelson_h2_mpa: pn.max(2.0),
+            hazard_query: String::new(),
         }
     }
 }
@@ -241,36 +262,61 @@ pub fn show_code_handbook_window(
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
 ) {
-    egui::Window::new("工程规范速查工具箱 — GB/T 150.2 · SCH壁厚 · 法兰MAWP · 保温油漆")
+    egui::Window::new("工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线")
         .open(keep_open)
         .resizable(true)
-        .default_size([760.0, 500.0])
+        .default_size([880.0, 550.0])
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::MaterialStress,
-                    "1. GB/T 150.2 许用应力/弹模",
+                    "1. GB/T 150.2 许用应力",
                 );
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::PipeSchAndProj,
-                    "2. 钢管 SCH 壁厚与外伸高",
+                    "2. 钢管 SCH 与外伸高",
                 );
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::FlangeMawp,
-                    "3. 管法兰 MAWP (HG/T 20592)",
+                    "3. 法兰 MAWP",
                 );
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::InsulationAndLiquid,
-                    "4. 油漆保温与液位容积",
+                    "4. 保温油漆与液位",
                 );
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::StandardTables,
-                    "5. 人手孔/支座/补强圈/垫片原表",
+                    "5. 标准件原表",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::HxTolerances,
+                    "6. 换热器公差 (GB/T 151)",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::GasketMy,
+                    "7. 垫片 m/y 值",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::WrenchClearance,
+                    "8. 螺栓扳手空间",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::NelsonAndHazard,
+                    "9. 纳尔逊曲线与介质危害",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::WeldAndRal,
+                    "10. 焊材推荐与 RAL 色卡",
                 );
             });
             ui.separator();
@@ -281,6 +327,11 @@ pub fn show_code_handbook_window(
                 HandbookTab::FlangeMawp => render_flange_mawp_tab(ui, state),
                 HandbookTab::InsulationAndLiquid => render_insulation_liquid_tab(app, ui, state),
                 HandbookTab::StandardTables => render_standard_tables_tab(ui, state),
+                HandbookTab::HxTolerances => render_hx_tolerances_tab(ui),
+                HandbookTab::GasketMy => render_gasket_my_tab(ui),
+                HandbookTab::WrenchClearance => render_wrench_clearance_tab(ui),
+                HandbookTab::NelsonAndHazard => render_nelson_and_hazard_tab(ui, state),
+                HandbookTab::WeldAndRal => render_weld_and_ral_tab(ui),
             }
         });
 }
@@ -773,5 +824,277 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     }
                 });
         }
+    });
+}
+
+fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new("GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查（借鉴 VCAD httol）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.add_space(6.0);
+    ScrollArea::both().max_height(390.0).show(ui, |ui| {
+        Grid::new("hb_hx_tol_grid")
+            .striped(true)
+            .num_columns(5)
+            .spacing([12.0, 5.0])
+            .show(ui, |ui| {
+                for h in ["检验项目", "依据条款", "适用范围", "允许公差 / 间隙 (mm)", "制造检验要点"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in HX_TOLERANCE_TABLE {
+                    ui.label(RichText::new(r.item).strong());
+                    ui.label(r.standard_clause);
+                    ui.label(r.nominal_range);
+                    ui.label(RichText::new(r.tolerance_mm).strong().color(theme::ACCENT_DARK));
+                    ui.label(r.note);
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_gasket_my_tab(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new("GB/T 150.3-2024 法兰垫片系数 m 与最小设计压紧比压 y 速查（借鉴 VCAD gasketmy）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.add_space(6.0);
+    ScrollArea::both().max_height(390.0).show(ui, |ui| {
+        Grid::new("hb_gasket_my_grid")
+            .striped(true)
+            .num_columns(7)
+            .spacing([12.0, 5.0])
+            .show(ui, |ui| {
+                for h in ["垫片型式", "材料与标准", "典型厚度(mm)", "系数 m", "比压 y(MPa)", "最高温(℃)", "推荐密封面"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in GASKET_MY_TABLE {
+                    ui.label(RichText::new(r.gasket_name).strong());
+                    ui.label(r.material_spec);
+                    ui.label(r.thickness_range_mm);
+                    ui.label(RichText::new(format!("{:.2}", r.m_factor)).strong().color(theme::ACCENT_DARK));
+                    ui.label(RichText::new(format!("{:.1}", r.y_mpa)).strong().color(Color32::from_rgb(16, 132, 58)));
+                    ui.label(format!("{:.0}", r.max_temp_c));
+                    ui.label(r.facing_hint);
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_wrench_clearance_tab(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new("HG/T 20583-2020 螺栓扳手操作空间与最小螺栓中心距速查（借鉴 VCAD bskj）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.add_space(6.0);
+    ScrollArea::both().max_height(390.0).show(ui, |ui| {
+        Grid::new("hb_wrench_grid")
+            .striped(true)
+            .num_columns(6)
+            .spacing([16.0, 5.0])
+            .show(ui, |ui| {
+                for h in [
+                    "螺栓规格",
+                    "六角对边 S (mm)",
+                    "至壁最小净距 C (mm)",
+                    "最小中心距 P (mm)",
+                    "常规套筒外径 (mm)",
+                    "扳手回转半径 R (mm)",
+                ] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in WRENCH_CLEARANCE_TABLE {
+                    ui.label(RichText::new(r.bolt_size).strong().color(theme::ACCENT_DARK));
+                    ui.label(format!("{:.0}", r.across_flats_s_mm));
+                    ui.label(RichText::new(format!("{:.0}", r.min_radial_c_mm)).strong());
+                    ui.label(format!("{:.0}", r.min_pitch_p_mm));
+                    ui.label(format!("{:.0}", r.socket_od_mm));
+                    ui.label(format!("{:.0}", r.wrench_swing_r_mm));
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_nelson_and_hazard_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
+    ui.label(
+        RichText::new("一、API RP 941 纳尔逊曲线抗氢选材速查（借鉴 GHPV §4.1 / VCAD nelson）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label("操作温度 t (℃):");
+        ui.add(egui::DragValue::new(&mut state.nelson_temp_c).range(100.0..=600.0).speed(5.0));
+        ui.label("氢分压 P_H2 (MPa):");
+        ui.add(egui::DragValue::new(&mut state.nelson_h2_mpa).range(0.1..=25.0).speed(0.5));
+    });
+    let rec = recommend_nelson_steel(state.nelson_temp_c, state.nelson_h2_mpa);
+    Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "推荐抗氢钢种：{}（{}）",
+                    rec.steel_grade, rec.typical_service
+                ))
+                .size(11.5)
+                .strong()
+                .color(Color32::from_rgb(16, 132, 58)),
+            );
+        });
+    ui.add_space(4.0);
+    Grid::new("hb_nelson_grid")
+        .striped(true)
+        .num_columns(6)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            for h in ["钢种", "≤1 MPa", "5 MPa", "10 MPa", "20 MPa", "典型工况"] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for r in NELSON_CURVE_TABLE {
+                let hit = r.steel_grade == rec.steel_grade;
+                let col = if hit { Color32::from_rgb(16, 132, 58) } else { theme::TEXT_PRIMARY };
+                ui.label(RichText::new(r.steel_grade).color(col).strong());
+                ui.label(format!("{:.0}℃", r.max_temp_c_at_1mpa));
+                ui.label(format!("{:.0}℃", r.max_temp_c_at_5mpa));
+                ui.label(format!("{:.0}℃", r.max_temp_c_at_10mpa));
+                ui.label(format!("{:.0}℃", r.max_temp_c_at_20mpa));
+                ui.label(r.typical_service);
+                ui.end_row();
+            }
+        });
+
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("二、TSG 21-2016 / HG/T 20660 常用介质危害分类")
+                .size(12.0)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut state.hazard_query)
+                .hint_text("搜索介质名称/化学式（如 液氨、H2S、苯、盐酸）...")
+                .desired_width(240.0),
+        );
+    });
+    let q = state.hazard_query.trim().to_lowercase();
+    ScrollArea::vertical().id_salt("hb_hazard_scroll").max_height(155.0).show(ui, |ui| {
+        Grid::new("hb_hazard_grid")
+            .striped(true)
+            .num_columns(6)
+            .spacing([10.0, 3.0])
+            .show(ui, |ui| {
+                for h in ["介质", "化学式", "TSG21分组", "毒性危害", "易燃易爆", "工程选材与检验提示"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for m in MEDIUM_HAZARD_TABLE {
+                    if !q.is_empty()
+                        && !m.medium_name.to_lowercase().contains(&q)
+                        && !m.formula.to_lowercase().contains(&q)
+                        && !m.tsg21_group.to_lowercase().contains(&q)
+                        && !m.note.to_lowercase().contains(&q)
+                    {
+                        continue;
+                    }
+                    ui.label(RichText::new(m.medium_name).strong());
+                    ui.label(m.formula);
+                    let grp_col = if m.tsg21_group == "第一组" {
+                        Color32::from_rgb(198, 46, 46)
+                    } else {
+                        theme::ACCENT_DARK
+                    };
+                    ui.label(RichText::new(m.tsg21_group).strong().color(grp_col));
+                    ui.label(m.toxicity_level);
+                    ui.label(if m.explosive { "是" } else { "否" });
+                    ui.label(m.note);
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn render_weld_and_ral_tab(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new("一、NB/T 47018 常用压力容器焊材推荐（借鉴 VCAD hjcl）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ScrollArea::both().id_salt("hb_weld_scroll").max_height(195.0).show(ui, |ui| {
+        Grid::new("hb_weld_grid")
+            .striped(true)
+            .num_columns(6)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                for h in ["母材组合", "焊条 (SMAW)", "氩弧焊丝 (GTAW)", "埋弧焊丝+焊剂 (SAW)", "预热建议", "热处理与工艺要点"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for w in WELD_CONSUMABLE_TABLE {
+                    ui.label(RichText::new(w.base_metal_pair).strong());
+                    ui.label(RichText::new(w.smaw_electrode).color(theme::ACCENT_DARK));
+                    ui.label(w.gtaw_wire);
+                    ui.label(w.saw_wire_flux);
+                    ui.label(w.preheat_temp_c);
+                    ui.label(w.pwht_note);
+                    ui.end_row();
+                }
+            });
+    });
+
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new("二、石化压力容器常用 RAL 油漆色卡（借鉴 VCAD ral）")
+            .size(12.0)
+            .strong()
+            .color(theme::ACCENT_DARK),
+    );
+    ScrollArea::both().id_salt("hb_ral_scroll").max_height(175.0).show(ui, |ui| {
+        Grid::new("hb_ral_grid")
+            .striped(true)
+            .num_columns(4)
+            .spacing([14.0, 4.0])
+            .show(ui, |ui| {
+                for h in ["色卡预览", "RAL 色号", "中文色名", "压力容器典型涂装部位"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for c in RAL_PAINT_TABLE {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(2),
+                        Color32::from_rgb(c.rgb[0], c.rgb[1], c.rgb[2]),
+                    );
+                    ui.painter().rect_stroke(
+                        rect,
+                        CornerRadius::same(2),
+                        Stroke::new(0.8, theme::BORDER_LIGHT),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.label(RichText::new(c.ral_code).strong().color(theme::ACCENT_DARK));
+                    ui.label(c.zh_name);
+                    ui.label(c.typical_vessel_usage);
+                    ui.end_row();
+                }
+            });
     });
 }

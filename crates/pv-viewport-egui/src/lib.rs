@@ -1,10 +1,8 @@
-//! L5 egui 3D 视口画布与高惠原版交互控制器
+//! L5 egui 3D 视口画布与高惠原版交互控制器（兼容鼠标 + macOS/Windows 精密触摸板手势）
 //!
-//! 1:1 复刻高惠PV操作习惯：
-//! - 按住鼠标左键拖动：围绕设备旋转
-//! - 按住鼠标右键上下拖动：中心缩放
-//! - 按住鼠标中键或 Shift+左键拖动：平移
-//! - 鼠标滚轮：实时缩放
+//! 1:1 复刻高惠PV操作习惯并扩展触摸板手势：
+//! - 鼠标：左键拖动旋转 / 右键上下拖动缩放 / 中键或 Shift+左键平移 / 滚轮缩放
+//! - 触摸板：双指捏合缩放 / 双指滑动旋转（或 Option+双指旋转）/ Shift+双指平移 / Cmd(Ctrl)+双指缩放
 //! - 单击构件：CPU 射线精确拾取（双向联动左树与右栏）
 //! - 测量模式单击：表面两点精准测距（mm 虚线标注）
 //! - 右上角可点击 3D 中文 ViewCube（前/后/左/右/上/下）+ 左下角 XYZ 三轴坐标
@@ -79,12 +77,14 @@ pub fn show_cad_viewport(
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
     });
 
-    // 2. 高惠原版鼠标手势控制（左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放）
-    let shift_down = ui.input(|i| i.modifiers.shift);
+    // 2. 高惠原版鼠标 + 触摸板手势控制
+    //    鼠标：左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放
+    //    触摸板：双指捏合缩放 / 双指滑动旋转（含 Option+双指）/ Shift+双指平移 / Cmd(Ctrl)+双指缩放
+    let (zoom_delta, scroll, modifiers) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.modifiers));
     if !pointer_in_cube {
         let delta = response.drag_delta();
         if response.dragged_by(PointerButton::Primary) {
-            if shift_down {
+            if modifiers.shift {
                 vp_state.camera.pan(delta.x, delta.y, rect.height());
             } else {
                 vp_state.camera.orbit(delta.x, delta.y);
@@ -98,10 +98,32 @@ pub fn show_cad_viewport(
         }
 
         if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll.abs() > 0.1 {
-                let factor = (1.0 - scroll * 0.0018).clamp(0.72, 1.35);
+            // 2.1 双指捏合/张开（macOS/Windows 精密触摸板 PinchGesture）
+            if (zoom_delta - 1.0).abs() > 1e-4 {
+                let factor = (1.0 / zoom_delta).clamp(0.65, 1.50);
                 vp_state.camera.zoom(factor);
+            } else if scroll.length_sq() > 0.01 {
+                // 2.2 双指滑动 / 滚轮组合手势
+                if modifiers.shift {
+                    // Shift + 双指滑动：屏幕空间平移
+                    vp_state.camera.pan(scroll.x, scroll.y, rect.height());
+                } else if modifiers.command || modifiers.ctrl {
+                    // Cmd/Ctrl + 双指上下滑：精准缩放
+                    if scroll.y.abs() > 0.1 {
+                        let factor = (1.0 - scroll.y * 0.0022).clamp(0.72, 1.35);
+                        vp_state.camera.zoom(factor);
+                    }
+                } else if modifiers.alt {
+                    // Option/Alt + 双指滑动：强制环绕旋转
+                    vp_state.camera.orbit(scroll.x * 0.85, scroll.y * 0.85);
+                } else if vp_state.trackpad_two_finger_orbit || scroll.x.abs() > 0.35 {
+                    // 触摸板双指环绕旋转（macOS 默认开启；非 macOS 在检测到横向双指位移时自动启用）
+                    vp_state.camera.orbit(scroll.x * 0.78, scroll.y * 0.78);
+                } else if scroll.y.abs() > 0.1 {
+                    // 传统鼠标滚轮竖向缩放
+                    let factor = (1.0 - scroll.y * 0.0018).clamp(0.72, 1.35);
+                    vp_state.camera.zoom(factor);
+                }
             }
         }
 

@@ -766,6 +766,61 @@ impl BomBuilder {
                     extended_bolt_length_mm: ext_bolt_len,
                 });
 
+                // 塔器裙座配地脚螺栓时，独立列出地脚螺栓外购标准件 BOM 行并计入总螺栓数
+                if let MainComponentKind::Skirt {
+                    anchor_bolt_count,
+                    anchor_bolt_size,
+                    anchor_bolt_circle_mm,
+                    ..
+                } = &mc.kind
+                    && *anchor_bolt_count > 0
+                {
+                    let size_lbl = if anchor_bolt_size.trim().is_empty() {
+                        "M36"
+                    } else {
+                        anchor_bolt_size.trim()
+                    };
+                    let bolt_d_mm: f64 = size_lbl
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit())
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect::<String>()
+                        .parse::<f64>()
+                        .unwrap_or(36.0)
+                        .clamp(16.0, 72.0);
+                    let bolt_len_m = (bolt_d_mm * 20.0).max(800.0) / 1000.0;
+                    let unit_bolt_wt =
+                        std::f64::consts::PI * (bolt_d_mm / 2000.0).powi(2) * bolt_len_m * 7850.0 * 1.15;
+                    let tot_bolt_wt = unit_bolt_wt * f64::from(*anchor_bolt_count);
+                    total_bolts = total_bolts.saturating_add(*anchor_bolt_count);
+                    items.push(BomItem {
+                        node_id: mc.id,
+                        name: format!("{} 地脚螺栓", mc.name),
+                        category: BomCategory::SupportAndRing,
+                        material: "Q235B".to_string(),
+                        material_group: MaterialGroup::CarbonSteel,
+                        spec: format!(
+                            "{anchor_bolt_count}-{size_lbl} BCD={anchor_bolt_circle_mm:.0}"
+                        ),
+                        cutting_size: format!("{size_lbl}×{:.0} (配双螺母垫圈)", bolt_len_m * 1000.0),
+                        quantity: *anchor_bolt_count,
+                        spare_quantity: 0,
+                        unit_weight_kg: unit_bolt_wt,
+                        total_weight_kg: tot_bolt_wt,
+                        weight_source: WeightSource::StandardTable {
+                            standard: "NB/T 47041-2014 《塔式容器》 地脚螺栓".to_string(),
+                        },
+                        outer_area_m2: 0.0,
+                        inner_area_m2: 0.0,
+                        internal_volume_m3: 0.0,
+                        process_route: "外购标准件→现场预埋".to_string(),
+                        nozzle_group: None,
+                        is_standard_purchased: true,
+                        bolt_count: Some(*anchor_bolt_count),
+                        extended_bolt_length_mm: None,
+                    });
+                }
+
                 let parent_dn = mc.kind.end_diameter_mm().round().max(0.0) as u32;
                 for att in &mc.attachments {
                     let att_props = scene.props_by_id.get(&att.id).copied().unwrap_or_default();
@@ -2018,6 +2073,8 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
             bottom_diameter_mm,
             thickness_mm,
             height_mm,
+            base_ring_od_mm,
+            base_ring_thickness_mm,
             ..
         } => {
             let slant = ((0.5 * (bottom_diameter_mm - top_diameter_mm)).powi(2)
@@ -2025,7 +2082,13 @@ fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> 
                 .sqrt();
             let avg_u = std::f64::consts::PI
                 * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
-            format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}")
+            if *base_ring_od_mm > 0.0 && *base_ring_thickness_mm > 0.0 {
+                format!(
+                    "{avg_u:.0}×{slant:.0}×{thickness_mm:.0} + 基础环Φ{base_ring_od_mm:.0}×{base_ring_thickness_mm:.0}"
+                )
+            } else {
+                format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}")
+            }
         }
         MainComponentKind::SphereShell {
             inner_diameter_mm,
@@ -2114,6 +2177,29 @@ mod tests {
             assert!(detail_csv.contains("二、工艺管口及人孔组件"));
             let mat_csv = bom.to_gaohui_material_summary_csv(&doc.meta.equipment_tag);
             assert!(mat_csv.contains("材料采购汇总表"));
+        }
+    }
+
+    #[test]
+    fn bom_includes_skirt_anchor_bolts_and_base_ring_cutting_size() {
+        let doc = pv_model::presets::preset_y101_spray_tower();
+        let scene = evaluate_document(&doc);
+        let res = BomBuilder::build(&doc, &scene, false);
+        assert!(res.is_ok());
+        if let Ok(bom) = res {
+            let anchor_item = bom.items.iter().find(|it| it.name.contains("地脚螺栓"));
+            assert!(anchor_item.is_some(), "Y-101 BOM 应包含裙座地脚螺栓标准件行");
+            if let Some(item) = anchor_item {
+                assert_eq!(item.quantity, 24);
+                assert!(item.is_standard_purchased);
+                assert!(item.total_weight_kg > 200.0);
+            }
+            let skirt_item = bom.items.iter().find(|it| it.name.contains("裙座") && !it.name.contains("地脚螺栓"));
+            assert!(
+                skirt_item.is_some_and(|it| it.cutting_size.contains("基础环")),
+                "裙座下料尺寸应标注基础环规格"
+            );
+            assert!(bom.total_bolts >= 24);
         }
     }
 }

@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>高惠 PV (GHPV) 全部元件编辑弹窗与界面参考图库（共 56 张）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f3f6fa; color: #1e293b; }
+  header { position: sticky; top: 0; z-index: 10; background: #0f3d4c; color: #fff; padding: 14px 22px; box-shadow: 0 2px 10px rgba(0,0,0,0.12); }
+  header h1 { margin: 0 0 8px 0; font-size: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tab { background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 12.5px; }
+  .tab.active, .tab:hover { background: #14b8a6; border-color: #14b8a6; }
+  #search { margin-left: auto; padding: 6px 12px; border-radius: 6px; border: none; width: 220px; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; padding: 18px 22px 40px; }
+  .card { background: #fff; border: 1px solid #dbe4ee; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(15,23,42,0.05); transition: transform .15s; }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(15,23,42,0.10); }
+  .thumb { height: 220px; background: #f8fafc; display: flex; align-items: center; justify-content: center; cursor: zoom-in; padding: 6px; }
+  .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .meta { padding: 9px 12px; border-top: 1px solid #edf2f7; display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .tag { background: #e0f2fe; color: #0369a1; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+  .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #lightbox { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.88); z-index: 99; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+  #lightbox.open { display: flex; }
+  #lightbox img { max-width: 94vw; max-height: 84vh; background: #fff; border-radius: 6px; box-shadow: 0 8px 32px rgba(0,0,0,0.45); }
+  #lb-caption { color: #f8fafc; margin-top: 12px; font-size: 14px; font-weight: 600; }
+  #lb-close { position: fixed; top: 18px; right: 24px; background: #fff; color: #0f172a; border: none; border-radius: 999px; width: 36px; height: 36px; font-size: 20px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>高惠 PV (GHPV) 全部元件编辑弹窗与界面参考图库（共 56 张）</h1>
+  <div class="controls">
+    <button class="tab active" onclick="filterCat('ALL', this)">全部 (56)</button><button class="tab" onclick="filterCat('01_主构件弹窗', this)">01_主构件弹窗 (12)</button><button class="tab" onclick="filterCat('02_接管与人手孔弹窗', this)">02_接管与人手孔弹窗 (6)</button><button class="tab" onclick="filterCat('03_支座与吊耳弹窗', this)">03_支座与吊耳弹窗 (10)</button><button class="tab" onclick="filterCat('04_换热器与塔内件弹窗', this)">04_换热器与塔内件弹窗 (9)</button><button class="tab" onclick="filterCat('05_通用工具与交付弹窗', this)">05_通用工具与交付弹窗 (19)</button>
+    <input id="search" type="search" placeholder="搜索弹窗关键词（如：裙座、鞍座、法兰）" oninput="applyFilter()" />
+  </div>
+</header>
+<div class="grid" id="grid">
+  
+      <div class="card" data-cat="01_主构件弹窗" data-title="01_椭圆封头_eha">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/01_椭圆封头_EHA.png', '01_椭圆封头_EHA')">
+          <img src="01_主构件弹窗/01_椭圆封头_EHA.png" alt="01_椭圆封头_EHA" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="01_椭圆封头_EHA">01. 01_椭圆封头_EHA</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="02_筒体_dlg_shell">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/02_筒体_Dlg_Shell.png', '02_筒体_Dlg_Shell')">
+          <img src="01_主构件弹窗/02_筒体_Dlg_Shell.png" alt="02_筒体_Dlg_Shell" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="02_筒体_Dlg_Shell">02. 02_筒体_Dlg_Shell</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="03_锥壳属性_正锥折边">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/03_锥壳属性_正锥折边.png', '03_锥壳属性_正锥折边')">
+          <img src="01_主构件弹窗/03_锥壳属性_正锥折边.png" alt="03_锥壳属性_正锥折边" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="03_锥壳属性_正锥折边">03. 03_锥壳属性_正锥折边</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="04_设备法兰_nb47023">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/04_设备法兰_NB47023.png', '04_设备法兰_NB47023')">
+          <img src="01_主构件弹窗/04_设备法兰_NB47023.png" alt="04_设备法兰_NB47023" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="04_设备法兰_NB47023">04. 04_设备法兰_NB47023</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="05_设备法兰_螺栓连接件匹配">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/05_设备法兰_螺栓连接件匹配.png', '05_设备法兰_螺栓连接件匹配')">
+          <img src="01_主构件弹窗/05_设备法兰_螺栓连接件匹配.png" alt="05_设备法兰_螺栓连接件匹配" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="05_设备法兰_螺栓连接件匹配">05. 05_设备法兰_螺栓连接件匹配</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="06_垫片属性_nb47024">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/06_垫片属性_NB47024.png', '06_垫片属性_NB47024')">
+          <img src="01_主构件弹窗/06_垫片属性_NB47024.png" alt="06_垫片属性_NB47024" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="06_垫片属性_NB47024">06. 06_垫片属性_NB47024</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="07_裙座_dlg_skirt_螺栓座5页签">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/07_裙座_Dlg_Skirt_螺栓座5页签.png', '07_裙座_Dlg_Skirt_螺栓座5页签')">
+          <img src="01_主构件弹窗/07_裙座_Dlg_Skirt_螺栓座5页签.png" alt="07_裙座_Dlg_Skirt_螺栓座5页签" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="07_裙座_Dlg_Skirt_螺栓座5页签">07. 07_裙座_Dlg_Skirt_螺栓座5页签</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="08_固定管板">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/08_固定管板.png', '08_固定管板')">
+          <img src="01_主构件弹窗/08_固定管板.png" alt="08_固定管板" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="08_固定管板">08. 08_固定管板</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="09_u型管板与浮头管板">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/09_U型管板与浮头管板.png', '09_U型管板与浮头管板')">
+          <img src="01_主构件弹窗/09_U型管板与浮头管板.png" alt="09_U型管板与浮头管板" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="09_U型管板与浮头管板">09. 09_U型管板与浮头管板</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="10_膨胀节_gbt16749">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/10_膨胀节_GBT16749.png', '10_膨胀节_GBT16749')">
+          <img src="01_主构件弹窗/10_膨胀节_GBT16749.png" alt="10_膨胀节_GBT16749" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="10_膨胀节_GBT16749">10. 10_膨胀节_GBT16749</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="11_焊接管板_d型与1型">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/11_焊接管板_d型与1型.png', '11_焊接管板_d型与1型')">
+          <img src="01_主构件弹窗/11_焊接管板_d型与1型.png" alt="11_焊接管板_d型与1型" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="11_焊接管板_d型与1型">11. 11_焊接管板_d型与1型</span>
+        </div>
+      </div>
+      <div class="card" data-cat="01_主构件弹窗" data-title="12_夹套封头_v1_9">
+        <div class="thumb" onclick="openLightbox('01_主构件弹窗/12_夹套封头_V1_9.png', '12_夹套封头_V1_9')">
+          <img src="01_主构件弹窗/12_夹套封头_V1_9.png" alt="12_夹套封头_V1_9" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">01</span>
+          <span class="name" title="12_夹套封头_V1_9">12. 12_夹套封头_V1_9</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="01_管法兰人孔_法兰和接管页签">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/01_管法兰人孔_法兰和接管页签.png', '01_管法兰人孔_法兰和接管页签')">
+          <img src="02_接管与人手孔弹窗/01_管法兰人孔_法兰和接管页签.png" alt="01_管法兰人孔_法兰和接管页签" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="01_管法兰人孔_法兰和接管页签">13. 01_管法兰人孔_法兰和接管页签</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="02_管法兰人孔_几何定位弯头页签">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/02_管法兰人孔_几何定位弯头页签.png', '02_管法兰人孔_几何定位弯头页签')">
+          <img src="02_接管与人手孔弹窗/02_管法兰人孔_几何定位弯头页签.png" alt="02_管法兰人孔_几何定位弯头页签" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="02_管法兰人孔_几何定位弯头页签">14. 02_管法兰人孔_几何定位弯头页签</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="03_管法兰人孔_人手孔勾选细部">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/03_管法兰人孔_人手孔勾选细部.png', '03_管法兰人孔_人手孔勾选细部')">
+          <img src="02_接管与人手孔弹窗/03_管法兰人孔_人手孔勾选细部.png" alt="03_管法兰人孔_人手孔勾选细部" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="03_管法兰人孔_人手孔勾选细部">15. 03_管法兰人孔_人手孔勾选细部</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="04_管法兰人孔_人孔手孔页签">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/04_管法兰人孔_人孔手孔页签.png', '04_管法兰人孔_人孔手孔页签')">
+          <img src="02_接管与人手孔弹窗/04_管法兰人孔_人孔手孔页签.png" alt="04_管法兰人孔_人孔手孔页签" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="04_管法兰人孔_人孔手孔页签">16. 04_管法兰人孔_人孔手孔页签</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="05_sh3406管法兰与材料价格_v1_9">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/05_SH3406管法兰与材料价格_V1_9.png', '05_SH3406管法兰与材料价格_V1_9')">
+          <img src="02_接管与人手孔弹窗/05_SH3406管法兰与材料价格_V1_9.png" alt="05_SH3406管法兰与材料价格_V1_9" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="05_SH3406管法兰与材料价格_V1_9">17. 05_SH3406管法兰与材料价格_V1_9</span>
+        </div>
+      </div>
+      <div class="card" data-cat="02_接管与人手孔弹窗" data-title="06_倾斜设备管口角度定位">
+        <div class="thumb" onclick="openLightbox('02_接管与人手孔弹窗/06_倾斜设备管口角度定位.png', '06_倾斜设备管口角度定位')">
+          <img src="02_接管与人手孔弹窗/06_倾斜设备管口角度定位.png" alt="06_倾斜设备管口角度定位" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">02</span>
+          <span class="name" title="06_倾斜设备管口角度定位">18. 06_倾斜设备管口角度定位</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="01_鞍座_nb47065_1">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/01_鞍座_NB47065_1.png', '01_鞍座_NB47065_1')">
+          <img src="03_支座与吊耳弹窗/01_鞍座_NB47065_1.png" alt="01_鞍座_NB47065_1" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="01_鞍座_NB47065_1">19. 01_鞍座_NB47065_1</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="02_支腿_standbar_nb47065_2">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/02_支腿_StandBar_NB47065_2.png', '02_支腿_StandBar_NB47065_2')">
+          <img src="03_支座与吊耳弹窗/02_支腿_StandBar_NB47065_2.png" alt="02_支腿_StandBar_NB47065_2" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="02_支腿_StandBar_NB47065_2">20. 02_支腿_StandBar_NB47065_2</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="03_耳式支座_nb47065_3">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/03_耳式支座_NB47065_3.png', '03_耳式支座_NB47065_3')">
+          <img src="03_支座与吊耳弹窗/03_耳式支座_NB47065_3.png" alt="03_耳式支座_NB47065_3" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="03_耳式支座_NB47065_3">21. 03_耳式支座_NB47065_3</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="04_刚性环支座_nb47065_5">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/04_刚性环支座_NB47065_5.png', '04_刚性环支座_NB47065_5')">
+          <img src="03_支座与吊耳弹窗/04_刚性环支座_NB47065_5.png" alt="04_刚性环支座_NB47065_5" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="04_刚性环支座_NB47065_5">22. 04_刚性环支座_NB47065_5</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="05_轴式吊耳_hgt21574">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/05_轴式吊耳_HGT21574.png', '05_轴式吊耳_HGT21574')">
+          <img src="03_支座与吊耳弹窗/05_轴式吊耳_HGT21574.png" alt="05_轴式吊耳_HGT21574" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="05_轴式吊耳_HGT21574">23. 05_轴式吊耳_HGT21574</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="06_塔顶吊柱_hgt21639">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/06_塔顶吊柱_HGT21639.png', '06_塔顶吊柱_HGT21639')">
+          <img src="03_支座与吊耳弹窗/06_塔顶吊柱_HGT21639.png" alt="06_塔顶吊柱_HGT21639" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="06_塔顶吊柱_HGT21639">24. 06_塔顶吊柱_HGT21639</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="07_垫板_圆形矩形批量">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/07_垫板_圆形矩形批量.png', '07_垫板_圆形矩形批量')">
+          <img src="03_支座与吊耳弹窗/07_垫板_圆形矩形批量.png" alt="07_垫板_圆形矩形批量" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="07_垫板_圆形矩形批量">25. 07_垫板_圆形矩形批量</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="08_侧壁式吊耳自动吊装计算_v2_0">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/08_侧壁式吊耳自动吊装计算_V2_0.png', '08_侧壁式吊耳自动吊装计算_V2_0')">
+          <img src="03_支座与吊耳弹窗/08_侧壁式吊耳自动吊装计算_V2_0.png" alt="08_侧壁式吊耳自动吊装计算_V2_0" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="08_侧壁式吊耳自动吊装计算_V2_0">26. 08_侧壁式吊耳自动吊装计算_V2_0</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="09_侧壁式吊耳计算与工艺过程卡">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/09_侧壁式吊耳计算与工艺过程卡.png', '09_侧壁式吊耳计算与工艺过程卡')">
+          <img src="03_支座与吊耳弹窗/09_侧壁式吊耳计算与工艺过程卡.png" alt="09_侧壁式吊耳计算与工艺过程卡" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="09_侧壁式吊耳计算与工艺过程卡">27. 09_侧壁式吊耳计算与工艺过程卡</span>
+        </div>
+      </div>
+      <div class="card" data-cat="03_支座与吊耳弹窗" data-title="10_塔顶吊柱与人手孔超级图库_v1_6">
+        <div class="thumb" onclick="openLightbox('03_支座与吊耳弹窗/10_塔顶吊柱与人手孔超级图库_V1_6.png', '10_塔顶吊柱与人手孔超级图库_V1_6')">
+          <img src="03_支座与吊耳弹窗/10_塔顶吊柱与人手孔超级图库_V1_6.png" alt="10_塔顶吊柱与人手孔超级图库_V1_6" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">03</span>
+          <span class="name" title="10_塔顶吊柱与人手孔超级图库_V1_6">28. 10_塔顶吊柱与人手孔超级图库_V1_6</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="01_外压加强圈_stiffeningring">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/01_外压加强圈_StiffeningRing.png', '01_外压加强圈_StiffeningRing')">
+          <img src="04_换热器与塔内件弹窗/01_外压加强圈_StiffeningRing.png" alt="01_外压加强圈_StiffeningRing" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="01_外压加强圈_StiffeningRing">29. 01_外压加强圈_StiffeningRing</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="02_板式塔盘">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/02_板式塔盘.png', '02_板式塔盘')">
+          <img src="04_换热器与塔内件弹窗/02_板式塔盘.png" alt="02_板式塔盘" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="02_板式塔盘">30. 02_板式塔盘</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="03_丝网除沫器_hgt21618">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/03_丝网除沫器_HGT21618.png', '03_丝网除沫器_HGT21618')">
+          <img src="04_换热器与塔内件弹窗/03_丝网除沫器_HGT21618.png" alt="03_丝网除沫器_HGT21618" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="03_丝网除沫器_HGT21618">31. 03_丝网除沫器_HGT21618</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="04_管排布管_dlg_tubelayout">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/04_管排布管_Dlg_TubeLayout.png', '04_管排布管_Dlg_TubeLayout')">
+          <img src="04_换热器与塔内件弹窗/04_管排布管_Dlg_TubeLayout.png" alt="04_管排布管_Dlg_TubeLayout" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="04_管排布管_Dlg_TubeLayout">32. 04_管排布管_Dlg_TubeLayout</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="05_浮头勾圈">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/05_浮头勾圈.png', '05_浮头勾圈')">
+          <img src="04_换热器与塔内件弹窗/05_浮头勾圈.png" alt="05_浮头勾圈" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="05_浮头勾圈">33. 05_浮头勾圈</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="06_标准换热器布管自动导入3d_v1_6">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/06_标准换热器布管自动导入3D_V1_6.png', '06_标准换热器布管自动导入3D_V1_6')">
+          <img src="04_换热器与塔内件弹窗/06_标准换热器布管自动导入3D_V1_6.png" alt="06_标准换热器布管自动导入3D_V1_6" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="06_标准换热器布管自动导入3D_V1_6">34. 06_标准换热器布管自动导入3D_V1_6</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="07_gbt28712换热器规范数据查询_v1_6">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/07_GBT28712换热器规范数据查询_V1_6.png', '07_GBT28712换热器规范数据查询_V1_6')">
+          <img src="04_换热器与塔内件弹窗/07_GBT28712换热器规范数据查询_V1_6.png" alt="07_GBT28712换热器规范数据查询_V1_6" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="07_GBT28712换热器规范数据查询_V1_6">35. 07_GBT28712换热器规范数据查询_V1_6</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="08_标准u形管与浮头布管图导入表_v1_9">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/08_标准U形管与浮头布管图导入表_V1_9.png', '08_标准U形管与浮头布管图导入表_V1_9')">
+          <img src="04_换热器与塔内件弹窗/08_标准U形管与浮头布管图导入表_V1_9.png" alt="08_标准U形管与浮头布管图导入表_V1_9" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="08_标准U形管与浮头布管图导入表_V1_9">36. 08_标准U形管与浮头布管图导入表_V1_9</span>
+        </div>
+      </div>
+      <div class="card" data-cat="04_换热器与塔内件弹窗" data-title="09_管排布管_dlg_tubelayout_v1_9新版">
+        <div class="thumb" onclick="openLightbox('04_换热器与塔内件弹窗/09_管排布管_Dlg_TubeLayout_V1_9新版.png', '09_管排布管_Dlg_TubeLayout_V1_9新版')">
+          <img src="04_换热器与塔内件弹窗/09_管排布管_Dlg_TubeLayout_V1_9新版.png" alt="09_管排布管_Dlg_TubeLayout_V1_9新版" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">04</span>
+          <span class="name" title="09_管排布管_Dlg_TubeLayout_V1_9新版">37. 09_管排布管_Dlg_TubeLayout_V1_9新版</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="01_视口背景设置_dlg_config">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/01_视口背景设置_Dlg_Config.png', '01_视口背景设置_Dlg_Config')">
+          <img src="05_通用工具与交付弹窗/01_视口背景设置_Dlg_Config.png" alt="01_视口背景设置_Dlg_Config" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="01_视口背景设置_Dlg_Config">38. 01_视口背景设置_Dlg_Config</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="02_右侧属性栏_筒体属性">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/02_右侧属性栏_筒体属性.png', '02_右侧属性栏_筒体属性')">
+          <img src="05_通用工具与交付弹窗/02_右侧属性栏_筒体属性.png" alt="02_右侧属性栏_筒体属性" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="02_右侧属性栏_筒体属性">39. 02_右侧属性栏_筒体属性</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="03_剖视图_xyz三向剖切">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/03_剖视图_XYZ三向剖切.png', '03_剖视图_XYZ三向剖切')">
+          <img src="05_通用工具与交付弹窗/03_剖视图_XYZ三向剖切.png" alt="03_剖视图_XYZ三向剖切" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="03_剖视图_XYZ三向剖切">40. 03_剖视图_XYZ三向剖切</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="04_材料表_materialstable">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/04_材料表_MaterialsTable.png', '04_材料表_MaterialsTable')">
+          <img src="05_通用工具与交付弹窗/04_材料表_MaterialsTable.png" alt="04_材料表_MaterialsTable" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="04_材料表_MaterialsTable">41. 04_材料表_MaterialsTable</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="05_ghpv_view导入模型弹窗">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/05_GHPV_View导入模型弹窗.png', '05_GHPV_View导入模型弹窗')">
+          <img src="05_通用工具与交付弹窗/05_GHPV_View导入模型弹窗.png" alt="05_GHPV_View导入模型弹窗" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="05_GHPV_View导入模型弹窗">42. 05_GHPV_View导入模型弹窗</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="06_三维导出设置_dlg_3dexport">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/06_三维导出设置_Dlg_3DExport.png', '06_三维导出设置_Dlg_3DExport')">
+          <img src="05_通用工具与交付弹窗/06_三维导出设置_Dlg_3DExport.png" alt="06_三维导出设置_Dlg_3DExport" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="06_三维导出设置_Dlg_3DExport">43. 06_三维导出设置_Dlg_3DExport</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="07_全新材料系统选材弹窗_v1_6">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/07_全新材料系统选材弹窗_V1_6.png', '07_全新材料系统选材弹窗_V1_6')">
+          <img src="05_通用工具与交付弹窗/07_全新材料系统选材弹窗_V1_6.png" alt="07_全新材料系统选材弹窗_V1_6" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="07_全新材料系统选材弹窗_V1_6">44. 07_全新材料系统选材弹窗_V1_6</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="08_计算表格图库浏览器_v1_7">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/08_计算表格图库浏览器_V1_7.png', '08_计算表格图库浏览器_V1_7')">
+          <img src="05_通用工具与交付弹窗/08_计算表格图库浏览器_V1_7.png" alt="08_计算表格图库浏览器_V1_7" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="08_计算表格图库浏览器_V1_7">45. 08_计算表格图库浏览器_V1_7</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="09_vcad超级图库浏览器_v1_7">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/09_VCAD超级图库浏览器_V1_7.png', '09_VCAD超级图库浏览器_V1_7')">
+          <img src="05_通用工具与交付弹窗/09_VCAD超级图库浏览器_V1_7.png" alt="09_VCAD超级图库浏览器_V1_7" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="09_VCAD超级图库浏览器_V1_7">46. 09_VCAD超级图库浏览器_V1_7</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="10_用户自定义系列化附属件参数表_v2_0">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/10_用户自定义系列化附属件参数表_V2_0.png', '10_用户自定义系列化附属件参数表_V2_0')">
+          <img src="05_通用工具与交付弹窗/10_用户自定义系列化附属件参数表_V2_0.png" alt="10_用户自定义系列化附属件参数表_V2_0" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="10_用户自定义系列化附属件参数表_V2_0">47. 10_用户自定义系列化附属件参数表_V2_0</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="11_用户自定义模型_导入与属性设置">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/11_用户自定义模型_导入与属性设置.jpg', '11_用户自定义模型_导入与属性设置')">
+          <img src="05_通用工具与交付弹窗/11_用户自定义模型_导入与属性设置.jpg" alt="11_用户自定义模型_导入与属性设置" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="11_用户自定义模型_导入与属性设置">48. 11_用户自定义模型_导入与属性设置</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="12_用户自定义模型_定位调整弹窗">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/12_用户自定义模型_定位调整弹窗.png', '12_用户自定义模型_定位调整弹窗')">
+          <img src="05_通用工具与交付弹窗/12_用户自定义模型_定位调整弹窗.png" alt="12_用户自定义模型_定位调整弹窗" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="12_用户自定义模型_定位调整弹窗">49. 12_用户自定义模型_定位调整弹窗</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="13_用户自定义模型_参数化鞍座构建">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/13_用户自定义模型_参数化鞍座构建.png', '13_用户自定义模型_参数化鞍座构建')">
+          <img src="05_通用工具与交付弹窗/13_用户自定义模型_参数化鞍座构建.png" alt="13_用户自定义模型_参数化鞍座构建" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="13_用户自定义模型_参数化鞍座构建">50. 13_用户自定义模型_参数化鞍座构建</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="14_压力容器tsg21划类弹窗">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/14_压力容器TSG21划类弹窗.png', '14_压力容器TSG21划类弹窗')">
+          <img src="05_通用工具与交付弹窗/14_压力容器TSG21划类弹窗.png" alt="14_压力容器TSG21划类弹窗" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="14_压力容器TSG21划类弹窗">51. 14_压力容器TSG21划类弹窗</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="15_压力容器tsg21划类曲线图弹窗">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/15_压力容器TSG21划类曲线图弹窗.png', '15_压力容器TSG21划类曲线图弹窗')">
+          <img src="05_通用工具与交付弹窗/15_压力容器TSG21划类曲线图弹窗.png" alt="15_压力容器TSG21划类曲线图弹窗" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="15_压力容器TSG21划类曲线图弹窗">52. 15_压力容器TSG21划类曲线图弹窗</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="16_内置百本规范材料与价格汇总表_v1_9">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/16_内置百本规范材料与价格汇总表_V1_9.png', '16_内置百本规范材料与价格汇总表_V1_9')">
+          <img src="05_通用工具与交付弹窗/16_内置百本规范材料与价格汇总表_V1_9.png" alt="16_内置百本规范材料与价格汇总表_V1_9" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="16_内置百本规范材料与价格汇总表_V1_9">53. 16_内置百本规范材料与价格汇总表_V1_9</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="17_pdms_e3d原生重构与出图改进_v1_6">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/17_PDMS_E3D原生重构与出图改进_V1_6.png', '17_PDMS_E3D原生重构与出图改进_V1_6')">
+          <img src="05_通用工具与交付弹窗/17_PDMS_E3D原生重构与出图改进_V1_6.png" alt="17_PDMS_E3D原生重构与出图改进_V1_6" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="17_PDMS_E3D原生重构与出图改进_V1_6">54. 17_PDMS_E3D原生重构与出图改进_V1_6</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="18_ghpv_v2_1桌面端主界面与ribbon">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/18_GHPV_V2_1桌面端主界面与Ribbon.png', '18_GHPV_V2_1桌面端主界面与Ribbon')">
+          <img src="05_通用工具与交付弹窗/18_GHPV_V2_1桌面端主界面与Ribbon.png" alt="18_GHPV_V2_1桌面端主界面与Ribbon" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="18_GHPV_V2_1桌面端主界面与Ribbon">55. 18_GHPV_V2_1桌面端主界面与Ribbon</span>
+        </div>
+      </div>
+      <div class="card" data-cat="05_通用工具与交付弹窗" data-title="19_ghpv_view工程参数与属性栏">
+        <div class="thumb" onclick="openLightbox('05_通用工具与交付弹窗/19_GHPV_View工程参数与属性栏.png', '19_GHPV_View工程参数与属性栏')">
+          <img src="05_通用工具与交付弹窗/19_GHPV_View工程参数与属性栏.png" alt="19_GHPV_View工程参数与属性栏" loading="lazy" />
+        </div>
+        <div class="meta">
+          <span class="tag">05</span>
+          <span class="name" title="19_GHPV_View工程参数与属性栏">56. 19_GHPV_View工程参数与属性栏</span>
+        </div>
+      </div>
+</div>
+<div id="lightbox" onclick="closeLightbox(event)">
+  <button id="lb-close" onclick="closeLightbox(event)">×</button>
+  <img id="lb-img" src="" />
+  <div id="lb-caption"></div>
+</div>
+<script>
+  let currentCat = 'ALL';
+  function filterCat(cat, btn) {
+    currentCat = cat;
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    applyFilter();
+  }
+  function applyFilter() {
+    const q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('.card').forEach(c => {
+      const okCat = currentCat === 'ALL' || c.dataset.cat === currentCat;
+      const okQ = !q || c.dataset.title.includes(q);
+      c.style.display = (okCat && okQ) ? '' : 'none';
+    });
+  }
+  function openLightbox(src, title) {
+    document.getElementById('lb-img').src = src;
+    document.getElementById('lb-caption').textContent = title;
+    document.getElementById('lightbox').classList.add('open');
+  }
+  function closeLightbox(e) {
+    if (e.target.id === 'lightbox' || e.target.id === 'lb-close') {
+      document.getElementById('lightbox').classList.remove('open');
+    }
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open'); });
+</script>
+</body>
+</html>

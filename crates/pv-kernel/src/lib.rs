@@ -188,6 +188,43 @@ pub struct EvaluatedScene {
     pub clash_alerts: Vec<ClashAlert>,
 }
 
+/// 只读参考底模保留节点 ID 起始值（与文档正常自增 NodeId 彻底隔离）
+pub const REFERENCE_NODE_ID_BASE: NodeId = u64::MAX - 10_000;
+
+/// 构造只读外部参考底模的渲染单元（不计入重量/BOM/干涉告警）
+#[must_use]
+pub fn build_reference_render_part(
+    slot: usize,
+    name: String,
+    mesh: CadMesh,
+    alpha: u8,
+    visible: bool,
+) -> RenderPart {
+    let aabb = mesh.compute_aabb();
+    let tri_cnt = mesh.indices.len() / 3;
+    RenderPart {
+        node_id: REFERENCE_NODE_ID_BASE.saturating_add(slot as u64),
+        name,
+        type_label: "参考底模(只读)".to_string(),
+        spec: format!("外部网格 ({tri_cnt} 三角面)"),
+        is_shell: false,
+        visual: PartVisual {
+            r: 142,
+            g: 158,
+            b: 176,
+            alpha,
+            visible,
+        },
+        mfg_stage: MfgStage::NotStarted,
+        explode_offset_mm: Vec3::ZERO,
+        bundle_pull_offset_mm: Vec3::ZERO,
+        mesh,
+        aabb,
+        props: PhysicalProps::default(),
+        nozzle_label: None,
+    }
+}
+
 /// 射线拾取命中结果
 #[derive(Debug, Clone, Copy)]
 pub struct RayHit {
@@ -230,7 +267,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
             .enumerate()
             .map(|(idx, m)| {
                 let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
-                if is_skirt_nested_bottom_head(prev, m) {
+                if pv_model::is_skirt_nested_bottom_head(prev, m) {
                     0.0
                 } else {
                     m.kind.axial_advance_mm()
@@ -243,7 +280,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
 
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
             let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
-            let nested_in_skirt = is_skirt_nested_bottom_head(prev_mc, mc);
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
             let advance = mc.kind.axial_advance_mm();
             let seg_cursor_mm = if nested_in_skirt {
                 cursor_mm - advance
@@ -441,22 +478,6 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
     scene
 }
 
-/// 判断当前主构件是否为套入前一件裙座顶部搭接焊的下封头
-fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComponent) -> bool {
-    let prev_is_overlap_skirt = matches!(
-        prev.map(|m| &m.kind),
-        Some(MainComponentKind::Skirt {
-            overlap_bottom_head: true,
-            ..
-        })
-    );
-    let curr_is_bottom_head = matches!(
-        curr.kind,
-        MainComponentKind::EllipticalHead { flipped: true, .. }
-            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
-    );
-    prev_is_overlap_skirt && curr_is_bottom_head
-}
 
 /// 计算装配点局部 +Z 轴到世界空间的旋转四元数
 ///

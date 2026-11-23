@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
 use super::*;
@@ -68,12 +70,19 @@ pub(super) fn try_show_main_part_dialog(
             flipped,
             standard,
         } => {
-            egui::Window::new("椭圆封头 — 参数设置与规范查询")
+            let eh_tab_id = egui::Id::new("pv_eh_gh_tab");
+            let mut eh_tab = ctx.data_mut(|d| d.get_temp::<usize>(eh_tab_id)).unwrap_or(0);
+            let eh_form_id = egui::Id::new("pv_eh_form_method");
+            let mut form_method = ctx.data_mut(|d| d.get_temp::<u8>(eh_form_id)).unwrap_or(0);
+            egui::Window::new("椭圆封头 — GB/T 25198-2023（高惠双页签与成形计算）")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([605.0, 425.0])
+                .fixed_size([645.0, 470.0])
                 .show(ctx, |ui| {
+                    gh_tab_bar(ui, &mut eh_tab, &["几何信息", "封头成形与材料"]);
                     let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
+                    let dome_hi = *di_mm * 0.25;
+                    let total_depth = dome_hi + *straight_flange_mm;
                     let inner_area =
                         formulas::elliptical_head_2to1_surface_area_m2(*di_mm, *straight_flange_mm);
                     let outer_area = formulas::elliptical_head_2to1_surface_area_m2(
@@ -100,46 +109,76 @@ pub(super) fn try_show_main_part_dialog(
                     let head_ok = min_formed >= head_calc.design_thickness_mm;
 
                     ui.horizontal(|ui| {
-                        // 左段：参数表单
+                        // 左段：高惠双页签分组表单
                         ui.vertical(|ui| {
-                            ui.set_width(265.0);
-                            Grid::new("eh_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                ui.label("元件名称:");
-                                ui.text_edit_singleline(name);
-                                ui.end_row();
-                                ui.label("材料牌号:");
-                                material_picker_ui(ui, "eh_mat", material, shell_mat.as_deref(), 108.0);
-                                ui.end_row();
-                                ui.label("上下翻转:");
-                                ui.checkbox(flipped, "作为左/下封头");
-                                ui.end_row();
-                                ui.label("封头标准:");
-                                ui.label(RichText::new(standard.as_str()).color(theme::ACCENT_DARK));
-                                ui.end_row();
-                                ui.label("封头直径 Di(mm):");
-                                ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
-                                ui.end_row();
-                                ui.label("直边高度 h(mm):");
-                                ui.add(egui::DragValue::new(straight_flange_mm).range(15.0..=100.0));
-                                ui.end_row();
-                                ui.label("名义厚度 δn(mm):");
-                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
-                                ui.end_row();
-                                ui.label("投料厚度 (mm):");
-                                ui.add(egui::DragValue::new(blank_thickness_mm).range(3.0..=160.0).speed(0.5));
-                                ui.end_row();
-                                ui.label("厚度减薄率 (%):");
-                                ui.add(egui::DragValue::new(thinning_pct).range(5.0..=25.0).speed(0.5));
-                                ui.end_row();
-                                ui.label("最小成形厚度:");
-                                ui.label(RichText::new(format!("{min_formed:.1} mm")).strong());
-                                ui.end_row();
-                            });
+                            ui.set_width(315.0);
+                            if eh_tab == 0 {
+                                gh_group_box(ui, "封头基本几何参数", |ui| {
+                                    Grid::new("eh_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label("元件名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料牌号:");
+                                        material_picker_ui(ui, "eh_mat", material, shell_mat.as_deref(), 120.0);
+                                        ui.end_row();
+                                        ui.label("上下翻转:");
+                                        ui.checkbox(flipped, "作为左/下封头");
+                                        ui.end_row();
+                                        ui.label("封头标准:");
+                                        ui.label(RichText::new(standard.as_str()).color(theme::ACCENT_DARK));
+                                        ui.end_row();
+                                        ui.label("封头内径 Di(mm):");
+                                        ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label("直边高度 h(mm):");
+                                        ui.add(egui::DragValue::new(straight_flange_mm).range(15.0..=100.0));
+                                        ui.end_row();
+                                        ui.label("名义厚度 δn(mm):");
+                                        ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
+                                        ui.end_row();
+                                    });
+                                });
+                            } else {
+                                gh_group_box(ui, "封头成形与减薄计算（GB/T 25198）", |ui| {
+                                    Grid::new("eh_form_tab1").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label("成形方法:");
+                                        ui.horizontal(|ui| {
+                                            if ui.radio_value(&mut form_method, 0, "冷冲压").clicked() {
+                                                *thinning_pct = 15.0;
+                                            }
+                                            if ui.radio_value(&mut form_method, 1, "热冲压").clicked() {
+                                                *thinning_pct = 10.0;
+                                            }
+                                            if ui.radio_value(&mut form_method, 2, "旋压").clicked() {
+                                                *thinning_pct = 12.0;
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("投料厚度 (mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(blank_thickness_mm).range(3.0..=160.0).speed(0.5));
+                                            if ui.small_button("反算投料").on_hover_text("按名义厚与减薄率反算推荐投料厚").clicked() {
+                                                *blank_thickness_mm = (*thickness_mm / (1.0 - *thinning_pct / 100.0).max(0.5)).ceil();
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("厚度减薄率 (%):");
+                                        ui.add(egui::DragValue::new(thinning_pct).range(5.0..=25.0).speed(0.5));
+                                        ui.end_row();
+                                        ui.label("最小成形厚度:");
+                                        ui.label(RichText::new(format!("{min_formed:.1} mm")).strong().color(theme::ACCENT_DARK));
+                                        ui.end_row();
+                                        ui.label("材料许用应力:");
+                                        ui.label(format!("{allow_s:.1} MPa ({} {})", mat_q.grade, mat_q.thickness_range_label));
+                                        ui.end_row();
+                                    });
+                                });
+                            }
                         });
 
                         // 右段：高惠标志性蓝色矢量工程尺寸图
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("图示 (2:1 标准椭圆封头)").size(11.5).color(theme::TEXT_SECONDARY));
+                            ui.label(RichText::new("图示 (2:1 标准椭圆封头 EHA)").size(11.5).color(theme::TEXT_SECONDARY));
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(300.0, 210.0), egui::Sense::hover());
                             diagrams::draw_elliptical_head_diagram(
                                 ui.painter(),
@@ -168,15 +207,17 @@ pub(super) fn try_show_main_part_dialog(
                                     }
                                 }
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(format!("容积: {vol_m3:.4} m³"));
                                 ui.separator();
-                                ui.label(format!("质量: {mass_kg:.2} kg"));
+                                ui.label(format!("质量: {mass_kg:.1} kg"));
                                 ui.separator();
-                                ui.label(format!("内面积: {inner_area:.3} m²"));
+                                ui.label(format!("曲面高/总深: {dome_hi:.0}/{total_depth:.0} mm"));
+                                ui.separator();
+                                ui.label(format!("内/外面积: {inner_area:.2}/{outer_area:.2} m²"));
                                 ui.separator();
                                 let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
-                                ui.label(format!("毛坯径: {std_d0:.0} mm"));
+                                ui.label(format!("展开径: {std_d0:.0} mm"));
                             });
                             ui.horizontal(|ui| {
                                 let (tag, col) = if head_ok {
@@ -237,6 +278,10 @@ pub(super) fn try_show_main_part_dialog(
                         }
                     }
                 });
+            ctx.data_mut(|d| {
+                d.insert_temp(eh_tab_id, eh_tab);
+                d.insert_temp(eh_form_id, form_method);
+            });
         }
         ActiveDialog::Cylinder {
             edit_id,
@@ -247,20 +292,27 @@ pub(super) fn try_show_main_part_dialog(
             thickness_mm,
             length_mm,
         } => {
+            let cyl_tab_id = egui::Id::new("pv_cyl_gh_tab");
+            let mut cyl_tab = ctx.data_mut(|d| d.get_temp::<usize>(cyl_tab_id)).unwrap_or(0);
+            let cyl_type_id = egui::Id::new("pv_cyl_gh_type");
+            let mut cyl_type = ctx.data_mut(|d| d.get_temp::<u8>(cyl_type_id)).unwrap_or(0);
             let title = if insert_before.is_some() {
                 "插入主构件（筒节）— 顺推后续构件"
             } else {
-                "筒体 — 三段式参数设置"
+                "筒体 — 高惠双页签参数设置与削边校核"
             };
             egui::Window::new(title)
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([585.0, 358.0])
+                .fixed_size([635.0, 425.0])
                 .show(ctx, |ui| {
+                    gh_tab_bar(ui, &mut cyl_tab, &["几何信息", "材料与不等厚削边"]);
                     let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
                     let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
                     let weight = vol * 7850.0;
                     let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
+                    let outer_area = std::f64::consts::PI * ((*di_mm + 2.0 * *thickness_mm) / 1000.0) * (*length_mm / 1000.0);
+                    let inner_area = std::f64::consts::PI * (*di_mm / 1000.0) * (*length_mm / 1000.0);
                     let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
                     let allow_s = mat_q.sigma_t_mpa;
                     let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
@@ -273,35 +325,7 @@ pub(super) fn try_show_main_part_dialog(
                     );
                     let cyl_ok = *thickness_mm >= cyl_calc.design_thickness_mm;
 
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(265.0);
-                            Grid::new("cyl_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                                ui.label("元件名:");
-                                ui.text_edit_singleline(name);
-                                ui.end_row();
-                                ui.label("材料:");
-                                material_picker_ui(ui, "cyl_mat", material, shell_mat.as_deref(), 108.0);
-                                ui.end_row();
-                                ui.label("筒体内径 Di(mm):");
-                                ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
-                                ui.end_row();
-                                ui.label("名义壁厚 δn(mm):");
-                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=200.0).speed(0.5));
-                                ui.end_row();
-                                ui.label("筒体长度 L(mm):");
-                                ui.add(egui::DragValue::new(length_mm).range(100.0..=30000.0).speed(25.0));
-                                ui.end_row();
-                            });
-                        });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(280.0, 170.0), egui::Sense::hover());
-                        diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
-                    });
-
-                    // 高惠 PV 筒体始端/末端不等厚对焊削边自动校核（GB/T 150.4-2024：Δδ > 3mm 或 Δδ > 0.25·δmin 时须 1:3 削边）
-                    //
-                    // `AdjacentCourseThk` 类型别名避免在三处闭包签名里重复书写嵌套元组，
-                    // 同时消除 clippy::type_complexity 告警。
+                    // 高惠 PV 筒体始端/末端不等厚对焊削边自动校核（GB/T 150.4-2024）
                     let adj_thicknesses: (AdjacentCourseThk, AdjacentCourseThk) = app
                         .engine
                         .current()
@@ -333,6 +357,67 @@ pub(super) fn try_show_main_part_dialog(
                         })
                         .unwrap_or((None, None));
 
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(325.0);
+                            if cyl_tab == 0 {
+                                gh_group_box(ui, "筒体参数", |ui| {
+                                    Grid::new("cyl_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label("筒体类型:");
+                                        ui.horizontal(|ui| {
+                                            ui.radio_value(&mut cyl_type, 0, "卷制筒体");
+                                            ui.radio_value(&mut cyl_type, 1, "无缝钢管");
+                                            ui.radio_value(&mut cyl_type, 2, "锻焊筒体");
+                                        });
+                                        ui.end_row();
+                                        ui.label("元件名:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(ui, "cyl_mat", material, shell_mat.as_deref(), 125.0);
+                                        ui.end_row();
+                                        ui.label("筒体内径 Di(mm):");
+                                        ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label("名义壁厚 δn(mm):");
+                                        ui.add(egui::DragValue::new(thickness_mm).range(3.0..=200.0).speed(0.5));
+                                        ui.end_row();
+                                        ui.label("筒体长度 L(mm):");
+                                        ui.add(egui::DragValue::new(length_mm).range(100.0..=30000.0).speed(25.0));
+                                        ui.end_row();
+                                    });
+                                });
+                            } else {
+                                gh_group_box(ui, "材料规范与始/末端削边（GB/T 150.4）", |ui| {
+                                    gh_kv_chip(ui, "材料牌号", &format!("{} ({})", mat_q.grade, mat_q.thickness_range_label), true);
+                                    gh_kv_chip(ui, "设计温度许用应力", &format!("{allow_s:.1} MPa (钢板负偏差 {:.2}mm)", mat_q.mill_tolerance_mm), false);
+                                    ui.add_space(4.0);
+                                    for (end_lbl, adj_opt) in [("始端对接", &adj_thicknesses.0), ("末端对接", &adj_thicknesses.1)] {
+                                        if let Some((adj_name, adj_t)) = adj_opt {
+                                            let diff = (*thickness_mm - *adj_t).abs();
+                                            let need_taper = diff > 3.0 || diff > 0.25 * (*thickness_mm).min(*adj_t);
+                                            let rec_len = (diff * 3.0).ceil();
+                                            let txt = if need_taper {
+                                                format!("{end_lbl}「{adj_name}」(δ={adj_t:.0})：Δδ={diff:.1}mm → 需 1:3 削边 L≥{rec_len:.0}mm")
+                                            } else {
+                                                format!("{end_lbl}「{adj_name}」(δ={adj_t:.0})：Δδ={diff:.1}mm ✓ 无需削边")
+                                            };
+                                            ui.label(
+                                                RichText::new(txt)
+                                                    .size(10.5)
+                                                    .color(if need_taper { Color32::from_rgb(186, 102, 16) } else { theme::WORKSHOP_GREEN }),
+                                            );
+                                        } else {
+                                            ui.label(RichText::new(format!("{end_lbl}：无相邻承压壳体")).size(10.3).color(theme::TEXT_MUTED));
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(280.0, 180.0), egui::Sense::hover());
+                        diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
+                    });
+
                     ui.add_space(6.0);
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -340,12 +425,14 @@ pub(super) fn try_show_main_part_dialog(
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(format!("理论单重: {weight:.1} kg"));
                                 ui.separator();
                                 ui.label(format!("内容积: {ivol:.4} m³"));
                                 ui.separator();
-                                ui.label(format!("下料展开长: {unfold:.1} mm"));
+                                ui.label(format!("展开长: {unfold:.1} mm"));
+                                ui.separator();
+                                ui.label(format!("外/内面积: {outer_area:.2}/{inner_area:.2} m²"));
                             });
                             ui.horizontal(|ui| {
                                 let (tag, col) = if cyl_ok {
@@ -369,22 +456,6 @@ pub(super) fn try_show_main_part_dialog(
                                     *thickness_mm = cyl_calc.recommended_nominal_mm;
                                 }
                             });
-                            for (end_lbl, adj_opt) in [("始端", adj_thicknesses.0), ("末端", adj_thicknesses.1)] {
-                                if let Some((adj_name, adj_t)) = adj_opt {
-                                    let diff = (*thickness_mm - adj_t).abs();
-                                    let min_t = (*thickness_mm).min(adj_t);
-                                    if diff > 3.0 || diff > 0.25 * min_t {
-                                        let rec_len = (diff * 3.0).ceil();
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "⚠ GB/T 150.4 {end_lbl}与「{adj_name}」(δ={adj_t:.0}mm) 不等厚 Δδ={diff:.1}mm → 推荐 1:3 削边长 L≥{rec_len:.0}mm"
-                                            ))
-                                            .size(10.4)
-                                            .color(Color32::from_rgb(186, 102, 16)),
-                                        );
-                                    }
-                                }
-                            }
                         });
 
                     let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
@@ -427,6 +498,10 @@ pub(super) fn try_show_main_part_dialog(
                         }
                     }
                 });
+            ctx.data_mut(|d| {
+                d.insert_temp(cyl_tab_id, cyl_tab);
+                d.insert_temp(cyl_type_id, cyl_type);
+            });
         }
         ActiveDialog::Cone {
             edit_id,
@@ -437,11 +512,18 @@ pub(super) fn try_show_main_part_dialog(
             thickness_mm,
             length_mm,
         } => {
-            egui::Window::new("锥壳变径段 — GB/T 150.3-2024 双向反算与强度校核")
+            #[allow(deprecated)]
+            let cone_ui_id = egui::Id::new("pv_cone_gh_ui");
+            let mut cone_tab = ctx.data_mut(|d| d.get_temp::<usize>(cone_ui_id)).unwrap_or(0);
+            #[allow(deprecated)]
+            let cone_kind_id = egui::Id::new("pv_cone_kind_ui");
+            let mut cone_kind = ctx.data_mut(|d| d.get_temp::<u8>(cone_kind_id)).unwrap_or(0);
+            egui::Window::new("锥壳变径段 — GB/T 150.3-2024（高惠双页签与总长/角度互算）")
                 .open(&mut keep_open)
                 .resizable(false)
-                .fixed_size([600.0, 378.0])
+                .fixed_size([645.0, 440.0])
                 .show(ctx, |ui| {
+                    gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
                     let (sv, iv, oa, _) = formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
                     let mut half_apex_deg = (0.5 * (*d1_mm - *d2_mm).abs())
                         .atan2((*length_mm).max(1.0))
@@ -455,51 +537,84 @@ pub(super) fn try_show_main_part_dialog(
                     let cone_ok = *thickness_mm >= cone_design_t;
 
                     ui.horizontal(|ui| {
-                        Grid::new("cone_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                            ui.label("名称:");
-                            ui.text_edit_singleline(name);
-                            ui.end_row();
-                            ui.label("材料:");
-                            material_picker_ui(ui, "cone_mat", material, shell_mat.as_deref(), 115.0);
-                            ui.end_row();
-                            ui.label("起点内径 D1(mm):");
-                            ui.add(egui::DragValue::new(d1_mm).range(150.0..=10000.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("终点内径 D2(mm):");
-                            ui.add(egui::DragValue::new(d2_mm).range(150.0..=10000.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("壁厚 δn(mm):");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
-                                if !cone_ok && ui.small_button(format!("补齐至 {:.0}", cone_design_t.ceil())).clicked() {
-                                    *thickness_mm = cone_design_t.ceil();
-                                }
-                            });
-                            ui.end_row();
-                            ui.label("轴向高度 L(mm):");
-                            ui.add(egui::DragValue::new(length_mm).range(100.0..=6000.0).speed(10.0));
-                            ui.end_row();
-                            ui.label("半顶角 α(°):");
-                            ui.horizontal(|ui| {
-                                if ui.add(egui::DragValue::new(&mut half_apex_deg).range(5.0..=60.0).speed(0.5).suffix("°")).changed() {
-                                    let dr = 0.5 * (*d1_mm - *d2_mm).abs();
-                                    if dr > 1.0 {
-                                        *length_mm = (dr / half_apex_deg.to_radians().tan()).clamp(100.0, 6000.0);
-                                    }
-                                }
-                                for deg in [15.0_f64, 30.0, 45.0] {
-                                    let active = (half_apex_deg - deg).abs() < 0.6;
-                                    if ui.selectable_label(active, format!("{deg:.0}°")).clicked() {
-                                        let dr = 0.5 * (*d1_mm - *d2_mm).abs();
-                                        if dr > 1.0 {
-                                            *length_mm = (dr / deg.to_radians().tan()).clamp(100.0, 6000.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(370.0);
+                            if cone_tab == 0 {
+                                gh_group_box(ui, "锥壳类型与几何尺寸", |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (idx, lbl) in [(0_u8, "正锥"), (1, "偏心锥"), (2, "单折边"), (3, "双折边")] {
+                                            ui.radio_value(&mut cone_kind, idx, lbl);
                                         }
-                                    }
-                                }
-                            });
-                            ui.end_row();
+                                    });
+                                    ui.add_space(3.0);
+                                    Grid::new("cone_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("起点 / 终点内径:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(d1_mm).range(150.0..=10000.0).speed(10.0).suffix("mm"));
+                                            ui.label("→");
+                                            ui.add(egui::DragValue::new(d2_mm).range(150.0..=10000.0).speed(10.0).suffix("mm"));
+                                        });
+                                        ui.end_row();
+                                        ui.label("壁厚 δn(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5));
+                                            if !cone_ok && ui.small_button(format!("补齐至 {:.0}", cone_design_t.ceil())).clicked() {
+                                                *thickness_mm = cone_design_t.ceil();
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("轴向总长 H(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(length_mm).range(100.0..=6000.0).speed(10.0));
+                                            if ui.small_button("已知总长求α").clicked() {
+                                                // 实时已自动由 length_mm 算出 half_apex_deg
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("半顶角 α(°):");
+                                        ui.horizontal(|ui| {
+                                            if ui.add(egui::DragValue::new(&mut half_apex_deg).range(5.0..=60.0).speed(0.5).suffix("°")).changed() {
+                                                let dr = 0.5 * (*d1_mm - *d2_mm).abs();
+                                                if dr > 1.0 {
+                                                    *length_mm = (dr / half_apex_deg.to_radians().tan()).clamp(100.0, 6000.0);
+                                                }
+                                            }
+                                            for deg in [15.0_f64, 30.0, 45.0] {
+                                                let active = (half_apex_deg - deg).abs() < 0.6;
+                                                if ui.selectable_label(active, format!("{deg:.0}°")).clicked() {
+                                                    let dr = 0.5 * (*d1_mm - *d2_mm).abs();
+                                                    if dr > 1.0 {
+                                                        *length_mm = (dr / deg.to_radians().tan()).clamp(100.0, 6000.0);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        ui.end_row();
+                                    });
+                                });
+                            } else {
+                                gh_group_box(ui, "材料信息与折边过渡推荐（GB/T 150.3）", |ui| {
+                                    Grid::new("cone_mat_tab").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.label("材料牌号:");
+                                        material_picker_ui(ui, "cone_mat", material, shell_mat.as_deref(), 135.0);
+                                        ui.end_row();
+                                        ui.label("许用应力 [σ]t:");
+                                        ui.label(RichText::new(format!("{:.1} MPa ({} {})", mat_q.sigma_t_mpa, mat_q.grade, mat_q.thickness_range_label)).color(theme::ACCENT_DARK));
+                                        ui.end_row();
+                                        ui.label("推荐大端折边 R1:");
+                                        ui.label(format!("{:.0} mm (≥0.1D 且 ≥3δn)", (cone_d_max * 0.1).max(3.0 * *thickness_mm)));
+                                        ui.end_row();
+                                        ui.label("推荐直边高 h1/h2:");
+                                        ui.label("40 mm (GB/T 25198 常规)");
+                                        ui.end_row();
+                                    });
+                                });
+                            }
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, 195.0), egui::Sense::hover());
                         diagrams::draw_cone_diagram(
                             ui.painter(),
                             rect,
@@ -517,7 +632,7 @@ pub(super) fn try_show_main_part_dialog(
                         .inner_margin(Margin::same(6))
                         .show(ui, |ui| {
                             ui.label(format!(
-                                "净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 半顶角 α={half_apex_deg:.1}°",
+                                "查询结果：净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 半顶角 α={half_apex_deg:.1}°",
                                 sv * 7850.0, iv, oa
                             ));
                             let status_color = if cone_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(198, 46, 46) };
@@ -569,6 +684,10 @@ pub(super) fn try_show_main_part_dialog(
                         }
                     }
                 });
+            ctx.data_mut(|d| {
+                d.insert_temp(cone_ui_id, cone_tab);
+                d.insert_temp(cone_kind_id, cone_kind);
+            });
         }
         ActiveDialog::EquipmentFlange {
             edit_id,
@@ -1309,6 +1428,7 @@ pub(super) fn try_show_main_part_dialog(
                 anchor_bolt_count,
                 anchor_bolt_size,
                 anchor_bolt_circle_mm,
+                &mut extra_cmds,
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

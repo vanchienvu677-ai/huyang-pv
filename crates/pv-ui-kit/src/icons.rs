@@ -786,6 +786,23 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: CadIcon, dimmed: bool) {
 mod tests {
     use super::*;
 
+    fn strip_xml_comments(xml: &str) -> String {
+        let mut out = String::with_capacity(xml.len());
+        let mut rest = xml;
+        while let Some(start) = rest.find("<!--") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 4..];
+            if let Some(end) = after.find("-->") {
+                rest = &after[end + 3..];
+            } else {
+                rest = "";
+                break;
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
     #[test]
     fn all_svg_icons_rasterize_with_visible_pixels() {
         assert_eq!(CadIcon::ALL.len(), 102, "图标清单数量应与 102 枚 SVG 资产严格对齐");
@@ -793,8 +810,9 @@ mod tests {
             let xml = std::str::from_utf8(icon.svg_bytes()).ok();
             assert!(xml.is_some(), "{} 应为合法 UTF-8 SVG", icon.id_name());
             if let Some(s) = xml {
+                let stripped = strip_xml_comments(s);
                 assert!(
-                    !s.contains("<text"),
+                    !stripped.contains("<text"),
                     "{} 不得包含 <text> 元素以防无系统字体特性下丢失文字",
                     icon.id_name()
                 );

@@ -116,6 +116,12 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             }
                             ui.close();
                         }
+                        ui.separator();
+                        if ui.button("立即备份至 backups/ 目录").clicked() {
+                            app.perform_backup_now(true);
+                            ui.close();
+                        }
+                        ui.checkbox(&mut app.auto_backup_enabled, "自动定时备份 (每 5 分钟 -> backups/)");
                     });
 
                     ui.menu_button("编辑", |ui| {
@@ -237,6 +243,29 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             ui.checkbox(&mut tab.viewport.show_overall_dims, "显示整机外形尺寸");
                             ui.checkbox(&mut tab.viewport.show_world_axes, "显示 3D 空间三轴基准线");
                             ui.checkbox(&mut tab.viewport.show_review_notes, "显示审图批注气泡");
+                            ui.separator();
+                            ui.checkbox(
+                                &mut tab.viewport.trackpad_two_finger_orbit,
+                                "触摸板双指默认旋转（关则滚轮缩放）",
+                            );
+                        }
+                        ui.separator();
+                        let ref_cnt = app
+                            .engine
+                            .current()
+                            .map(|t| t.reference_meshes.len())
+                            .unwrap_or(0);
+                        if ui
+                            .button(format!("显示/隐藏参考底模 ({ref_cnt})"))
+                            .clicked()
+                        {
+                            app.engine
+                                .dispatch(EngineCommand::ToggleReferenceMeshesVisible);
+                            ui.close();
+                        }
+                        if ref_cnt > 0 && ui.button("清空全部参考底模").clicked() {
+                            app.engine.dispatch(EngineCommand::ClearReferenceMeshes);
+                            ui.close();
                         }
                         ui.separator();
                         if ui.button("缩放适配全机 (F)").clicked() {
@@ -327,9 +356,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             app.show_about_dialog = true;
                             ui.close();
                         }
-                        if ui.button("鼠标手势说明").clicked() {
+                        if ui.button("鼠标与触摸板手势说明").clicked() {
                             app.engine.status_message =
-                                "三维视口鼠标操作：左键旋转 | 右键上下拖缩放 | 中键或Shift+左键平移 | 滚轮缩放 | 单击拾取构件"
+                                "鼠标：左键旋转/右键上下拖缩放/中键或Shift+左键平移/滚轮缩放 | 触摸板：双指捏合缩放/双指滑旋转/Shift+双指平移/Cmd+双指缩放"
                                     .to_string();
                             ui.close();
                         }
@@ -783,60 +812,82 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::StiffeningRing, "外加强圈", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_stiffening_ring());
         }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if ui.small_button("A/C 支腿...").clicked() {
+                app.open_new_dialog(ActiveDialog::new_support_leg());
+            }
+            if ui.small_button("支承式支座...").clicked() {
+                app.open_new_dialog(ActiveDialog::new_bracket_support());
+            }
+            if ui.small_button("保温支承圈...").clicked() {
+                app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
+            }
+        });
     });
-    ribbon_group(ui, "支腿/吊耳/视镜/塔内件", |ui| {
-        if ribbon_large_btn(ui, CadIcon::SupportLeg, "A/C支腿", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_support_leg());
-        }
-        if ribbon_large_btn(ui, CadIcon::LiftingLug, "吊耳/轴耳", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_lifting_lug());
-        }
+    ribbon_group(ui, "仪表/内件与搅拌", |ui| {
         if ribbon_large_btn(ui, CadIcon::SightGlass, "视镜", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_sight_glass(di));
         }
         if ribbon_large_btn(ui, CadIcon::TowerInternal, "塔盘/填料", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_tower_internal(di));
         }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.menu_button("手孔与仪表 ▾", |ui| {
+                if ui.button("快开手孔 (HG/T 21528)...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_handhole(di));
+                    ui.close();
+                }
+                if ui.button("磁翻板 / 玻璃板液位计...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_level_gauge(di));
+                    ui.close();
+                }
+                if ui.button("铭牌座与静电接地极...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_nameplate_and_ground());
+                    ui.close();
+                }
+            });
+            ui.menu_button("内件与夹套 ▾", |ui| {
+                if ui.button("入口防冲板 / 破涡器...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_internal_baffle());
+                    ui.close();
+                }
+                if ui.button("顶置搅拌器总成...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_agitator(di));
+                    ui.close();
+                }
+                if ui.button("整体夹套 / 外半管盘管...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_external_jacket());
+                    ui.close();
+                }
+            });
+        });
     });
-    ribbon_group(ui, "高频通用附件 & 支承座", |ui| {
-        if ribbon_large_btn(ui, CadIcon::TechTable, "铭牌/接地", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_nameplate_and_ground());
+    ribbon_group(ui, "吊装与安全防腐", |ui| {
+        if ribbon_large_btn(ui, CadIcon::LiftingLug, "吊耳/轴耳", false, None).clicked() {
+            app.open_new_dialog(ActiveDialog::new_lifting_lug());
         }
-        if ribbon_large_btn(ui, CadIcon::SightGlass, "磁翻板液位计", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_level_gauge(di));
-        }
-        if ribbon_large_btn(ui, CadIcon::Manhole, "快开手孔", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_handhole(di));
-        }
-        if ribbon_large_btn(ui, CadIcon::StiffeningRing, "保温支承圈", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
-        }
-        if ribbon_large_btn(ui, CadIcon::TowerInternal, "防冲板/内件", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_internal_baffle());
-        }
-        if ribbon_large_btn(ui, CadIcon::SupportLug, "支承式支座", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_bracket_support());
-        }
-    });
-    ribbon_group(ui, "安全泄放/夹套/搅拌/防腐", |ui| {
-        if ribbon_large_btn(ui, CadIcon::Nozzle, "安全阀/爆破片", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_safety_relief(di));
-        }
-        if ribbon_large_btn(ui, CadIcon::Cylinder, "夹套/半管", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_external_jacket());
-        }
-        if ribbon_large_btn(ui, CadIcon::TowerInternal, "顶置搅拌器", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_agitator(di));
-        }
-        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "呼吸阀/阻火器", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_breather_arrestor(di));
-        }
-        if ribbon_large_btn(ui, CadIcon::Lining, "牺牲阳极块", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_cathodic_anode());
-        }
-        if ribbon_large_btn(ui, CadIcon::Manhole, "排净/放空口", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_drain_vent(di));
-        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.menu_button("安全泄放/排净 ▾", |ui| {
+                if ui.button("安全阀 / 爆破片...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_safety_relief(di));
+                    ui.close();
+                }
+                if ui.button("呼吸阀 + 阻火器...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_breather_arrestor(di));
+                    ui.close();
+                }
+                if ui.button("排净口 / 放空口 / 虹吸弯管...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_drain_vent(di));
+                    ui.close();
+                }
+            });
+            if ui.small_button("牺牲阳极块...").clicked() {
+                app.open_new_dialog(ActiveDialog::new_cathodic_anode());
+            }
+        });
     });
 }
 
@@ -1173,6 +1224,23 @@ fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 options: pv_engine::StepExportOptions::default(),
             });
         }
+        if ribbon_large_btn(ui, CadIcon::ExportStep, "简化STEP", false, None)
+            .on_hover_text("配管提资精简 STEP（省略内部换热管与折流板，体积极小）")
+            .clicked()
+        {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            app.engine.dispatch(EngineCommand::ExportStep {
+                path: format!("output/{tag}_简化提资.stp"),
+                options: pv_engine::StepExportOptions {
+                    mode: pv_engine::StepExportMode::PipingSimplified,
+                    ..Default::default()
+                },
+            });
+        }
         if ribbon_large_btn(ui, CadIcon::SaveAs, "导出.ghpv", false, None).clicked() {
             let tag = app
                 .engine
@@ -1199,6 +1267,12 @@ fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "环纵焊缝展开", false, None).clicked() {
             app.open_fab_unfold_preview_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "可见轮廓DXF", false, None)
+            .on_hover_text("导出当前 3D 可见构件的正交投影轮廓 DXF（可先隔离/隐藏构件，对齐高惠 §3.9）")
+            .clicked()
+        {
+            app.trigger_registered_command("export.visible_projection_dxf");
         }
         if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, None).clicked() {
             let tag = app
@@ -1267,6 +1341,12 @@ fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 path: format!("output/{tag}.mac"),
                 options: pv_engine::PdmsExportOptions::default(),
             });
+        }
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "管口提资CSV", false, None)
+            .on_hover_text("导出供 SP3D / PDMS / 管道专业对接的完整管口提资表 CSV（对齐高惠 §3.9）")
+            .clicked()
+        {
+            app.trigger_registered_command("export.nozzle_data_csv");
         }
         if ribbon_large_btn(ui, CadIcon::ClashCheck, "干涉净距", false, None).clicked() {
             app.active_dialog = Some(ActiveDialog::ClashReport);

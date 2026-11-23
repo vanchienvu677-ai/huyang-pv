@@ -60,6 +60,10 @@ pub struct PvStudioApp {
     pub plugins: plugins::PluginRegistry,
     /// 「关于 PVStudio / 软件说明」弹窗开关
     pub show_about_dialog: bool,
+    /// 是否启用定时自动备份（对齐高惠手册 §3.11 `backups/` 目录）
+    pub auto_backup_enabled: bool,
+    /// 上次自动备份时间戳
+    last_auto_backup: std::time::Instant,
 }
 
 impl PvStudioApp {
@@ -93,6 +97,8 @@ impl PvStudioApp {
             tree_expand_override: None,
             plugins: plugins::PluginRegistry::discover_default(),
             show_about_dialog: false,
+            auto_backup_enabled: true,
+            last_auto_backup: std::time::Instant::now(),
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -112,6 +118,48 @@ impl PvStudioApp {
         }
 
         app
+    }
+
+    /// 执行当前文档备份至 `backups/` 目录（对齐高惠手册 §3.11 自动备份，最多保留最近 10 份）
+    pub fn perform_backup_now(&mut self, manual: bool) {
+        let Some(tab) = self.engine.current() else {
+            return;
+        };
+        if !manual && !tab.doc.dirty {
+            return;
+        }
+        let tag: String = tab
+            .doc
+            .meta
+            .equipment_tag
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let safe_tag = if tag.is_empty() { "vessel".to_string() } else { tag };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let path = format!("backups/{safe_tag}_{ts}.pvdoc");
+        if let Ok(bytes) = self.engine.backup_current_to(&path) {
+            self.last_auto_backup = std::time::Instant::now();
+            if manual {
+                self.engine.status_message = format!("已备份当前模型至 {path}（{bytes} 字节）");
+            }
+            if let Ok(entries) = std::fs::read_dir("backups") {
+                let mut files: Vec<_> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pvdoc"))
+                    .collect();
+                files.sort();
+                if files.len() > 10 {
+                    for old in &files[..files.len() - 10] {
+                        let _ = std::fs::remove_file(old);
+                    }
+                }
+            }
+        }
     }
 
     /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
@@ -221,11 +269,117 @@ impl PvStudioApp {
             .current()
             .map(|t| t.doc.meta.equipment_tag.clone())
             .unwrap_or_else(|| "vessel".to_string());
+        let scanned = project_dialogs::scan_local_pvdoc_files();
         self.project_dialog = Some(ProjectDialog::ProjectFileIo {
             save_path: format!("projects/{tag}.pvdoc"),
             load_path: format!("projects/{tag}.pvdoc"),
-            scanned_files: project_dialogs::scan_local_pvdoc_files(),
+            scanned_files: scanned,
+            folder_path: "projects".to_string(),
+            folder_scanned_files: Vec::new(),
+            folder_ref_meshes: Vec::new(),
+            ref_mesh_scale: 1.0,
         });
+    }
+
+    /// 处理从系统文件管理器拖入窗口的 `.pvdoc`/`.ghpv` 模型、`.stl`/`.obj` 参考底模或文件夹
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let (dropped, hovering) = ctx.input(|i| (
+            i.raw.dropped_files.clone(),
+            !i.raw.hovered_files.is_empty(),
+        ));
+
+        if hovering {
+            let rect = ctx.content_rect();
+            #[allow(deprecated)]
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("ghpv_drop_overlay"),
+            ));
+            painter.rect_filled(
+                rect,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(18, 66, 128, 72),
+            );
+            let banner = egui::Rect::from_center_size(rect.center(), egui::vec2(500.0, 76.0));
+            painter.rect(
+                banner,
+                egui::CornerRadius::same(8),
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 245),
+                egui::Stroke::new(2.0, theme::ACCENT_BLUE),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                banner.center(),
+                egui::Align2::CENTER_CENTER,
+                "松开鼠标即可导入 .pvdoc / .ghpv 参数化模型 或 .stl / .obj 只读参考底模\n（若拖入文件夹将自动递归扫描，单次最多打开 12 个模型 / 6 个底模）",
+                egui::FontId::proportional(12.8),
+                theme::ACCENT_DARK,
+            );
+        }
+
+        if dropped.is_empty() {
+            return;
+        }
+
+        let mut model_paths: Vec<String> = Vec::new();
+        let mut ref_mesh_paths: Vec<String> = Vec::new();
+        let mut skipped_other = 0_usize;
+        for file in dropped {
+            let path = file.path();
+            if path.is_dir() {
+                model_paths.extend(project_dialogs::scan_model_files_in_dir(path, 6));
+                ref_mesh_paths.extend(project_dialogs::scan_reference_mesh_files_in_dir(path, 6));
+            } else if project_dialogs::is_supported_model_file(path) {
+                model_paths.push(path.to_string_lossy().to_string());
+            } else if project_dialogs::is_reference_mesh_file(path) {
+                ref_mesh_paths.push(path.to_string_lossy().to_string());
+            } else {
+                skipped_other += 1;
+            }
+        }
+        model_paths.sort();
+        model_paths.dedup();
+        ref_mesh_paths.sort();
+        ref_mesh_paths.dedup();
+
+        if model_paths.is_empty() && ref_mesh_paths.is_empty() {
+            self.engine.status_message = if skipped_other > 0 {
+                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc / .ghpv 模型与 .stl / .obj 参考底模）")
+            } else {
+                "拖入的文件夹中未找到 .pvdoc/.ghpv 模型或 .stl/.obj 参考底模".to_string()
+            };
+            return;
+        }
+
+        const MAX_BATCH: usize = 12;
+        const MAX_REF: usize = 6;
+        let total_models = model_paths.len();
+        let mut loaded_models = 0_usize;
+        for p in model_paths.into_iter().take(MAX_BATCH) {
+            self.engine.dispatch(EngineCommand::LoadDocument { path: p });
+            loaded_models += 1;
+        }
+        let mut loaded_refs = 0_usize;
+        for mp in ref_mesh_paths.into_iter().take(MAX_REF) {
+            self.engine.dispatch(EngineCommand::LoadReferenceMesh {
+                path: mp,
+                scale: 1.0,
+            });
+            loaded_refs += 1;
+        }
+        if total_models > MAX_BATCH {
+            self.engine.status_message = format!(
+                "拖入目录共发现 {total_models} 个模型，已按上限打开前 {loaded_models} 个标签页（可在 文件→打开 中按需选择其余模型）"
+            );
+        } else if loaded_models > 0 && loaded_refs > 0 {
+            self.engine.status_message = format!(
+                "已通过拖放导入 {loaded_models} 个参数化模型并叠加 {loaded_refs} 个只读参考底模"
+            );
+        } else if skipped_other > 0 && loaded_models > 0 {
+            self.engine.status_message = format!(
+                "已通过拖放导入 {loaded_models} 个模型（忽略 {skipped_other} 个不支持格式的文件）"
+            );
+        }
     }
 
     pub fn open_dxf_preview_dialog(&mut self) {
@@ -720,6 +874,28 @@ impl PvStudioApp {
             "export.config_dialog" => self.open_export_config_dialog(),
             "export.dxf_preview" => self.open_dxf_preview_dialog(),
             "export.fabrication_dxf" => self.open_fab_unfold_preview_dialog(),
+            "export.visible_projection_dxf" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine
+                    .dispatch(EngineCommand::ExportVisibleProjectionDxf {
+                        path: format!("output/{tag}_可见轮廓.dxf"),
+                        encoding: pv_engine::DxfTextEncoding::Utf8,
+                    });
+            }
+            "export.nozzle_data_csv" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportNozzleDataCsv {
+                    path: format!("output/{tag}_管口提资表.csv"),
+                });
+            }
             "file.save" | "file.open" => self.open_project_file_io_dialog(),
             "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
@@ -775,11 +951,16 @@ impl eframe::App for PvStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_shortcuts(&ctx);
+        self.handle_dropped_files(&ctx);
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
         if let Some(tab) = self.engine.current_mut()
             && tab.viewport.step_animation(dt)
         {
             ctx.request_repaint();
+        }
+        // 对齐高惠手册 §3.11：每 5 分钟自动备份有改动的工程文档至 backups/
+        if self.auto_backup_enabled && self.last_auto_backup.elapsed().as_secs() >= 300 {
+            self.perform_backup_now(false);
         }
 
         // 1. 顶部区：菜单栏 + 快速访问栏 + 模式胶囊 + 9 大 GHPV Ribbon + 视口快捷工具条
@@ -1152,7 +1333,10 @@ impl eframe::App for PvStudioApp {
 
                 if let Some(picked) = events.picked_node {
                     self.viewport_context_menu = None;
-                    if let Some(tab) = self.engine.current_mut() {
+                    if picked >= pv_kernel::REFERENCE_NODE_ID_BASE {
+                        self.engine.status_message =
+                            "已点选只读参考底模（不计入设备重量与 BOM，可在 视图 菜单中显隐或清空）".to_string();
+                    } else if let Some(tab) = self.engine.current_mut() {
                         tab.selected_node = Some(picked);
                         if let Some(m) = tab.doc.find_main(picked) {
                             self.engine.status_message =
@@ -1248,9 +1432,9 @@ impl PvStudioApp {
                 ui.label(egui::RichText::new("二、常用操作与快捷键").size(12.5).strong().color(theme::ACCENT_DARK));
                 ui.label(
                     egui::RichText::new(
-                        "左键拖动：旋转 | 右键上下拖/滚轮：缩放 | 中键或 Shift+左键：平移 | 单击：拾取构件 | 双击：编辑参数\n快捷键：S 命令面板 | F 适配全机 | X 壳体透视 | W 车间看板模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/O 项目存取",
+                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/O 打开/文件夹导入（亦支持直接拖入）",
                     )
-                    .size(11.2)
+                    .size(11.0)
                     .color(theme::TEXT_SECONDARY),
                 );
 

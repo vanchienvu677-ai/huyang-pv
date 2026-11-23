@@ -155,6 +155,9 @@ pub struct Sw6TransferDocument {
     pub components: Vec<Sw6ComponentInput>,
     /// 开孔补强输入列表
     pub nozzles: Vec<Sw6NozzleInput>,
+    /// 可选塔式容器风载/抗震/裙座/基础环校核数据（NB/T 47041-2014）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tower_wind: Option<crate::tower_wind::TowerWindSeismicResult>,
 }
 
 /// 从 `PvDocument` + 自研强度报告导出 SW6 中转文件。
@@ -208,6 +211,7 @@ pub fn export_sw6_transfer(doc: &PvDocument, report: &StrengthCalcReport) -> Sw6
         },
         components,
         nozzles,
+        tower_wind: report.tower_wind.clone(),
     }
     .with_document_tag(doc)
 }
@@ -761,5 +765,45 @@ mod tests {
         );
         // 设备名称回退到文档标题
         assert!(!t.equipment.name.trim().is_empty(), "设备名称不得为空");
+    }
+
+    /// 塔式容器（Y-101）导出 SW6 中转文件应携带风震/裙座/基础环校核数据并可无损 JSON 往返。
+    #[test]
+    fn sw6_transfer_exports_y101_tower_wind_and_base_ring() {
+        let doc = presets::preset_y101_spray_tower();
+        let report = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let transfer = export_sw6_transfer(&doc, &report);
+        assert!(transfer.tower_wind.is_some(), "Y-101 应携带风震与裙座基础环数据");
+        if let Some(tw) = &transfer.tower_wind {
+            assert!(tw.skirt_top_moment_knm > 0.0);
+            assert!(tw.foundation_bearing_stress_mpa > 0.0);
+            assert!(tw.base_ring_min_thickness_mm > 0.0);
+        }
+        let json = transfer.to_json();
+        assert!(json.is_ok());
+        if let Ok(text) = json {
+            let back = Sw6TransferDocument::from_json(&text);
+            assert!(back.is_ok());
+            if let Ok(parsed) = back {
+                assert_eq!(transfer.schema, parsed.schema);
+                assert_eq!(transfer.generator, parsed.generator);
+                assert_eq!(transfer.equipment, parsed.equipment);
+                assert_eq!(transfer.design_conditions, parsed.design_conditions);
+                assert_eq!(transfer.components, parsed.components);
+                assert_eq!(transfer.nozzles, parsed.nozzles);
+                assert!(transfer.tower_wind.is_some() && parsed.tower_wind.is_some());
+                if let (Some(t_tw), Some(p_tw)) = (&transfer.tower_wind, &parsed.tower_wind) {
+                    assert_eq!(t_tw.standard, p_tw.standard);
+                    assert_eq!(t_tw.governing_case, p_tw.governing_case);
+                    assert!((t_tw.governing_moment_knm - p_tw.governing_moment_knm).abs() < 1e-4);
+                    assert!((t_tw.skirt_compressive_stress_mpa - p_tw.skirt_compressive_stress_mpa).abs() < 1e-4);
+                    assert!((t_tw.skirt_top_moment_knm - p_tw.skirt_top_moment_knm).abs() < 1e-4);
+                    assert!((t_tw.foundation_bearing_stress_mpa - p_tw.foundation_bearing_stress_mpa).abs() < 1e-4);
+                    assert!((t_tw.base_ring_min_thickness_mm - p_tw.base_ring_min_thickness_mm).abs() < 1e-4);
+                    assert_eq!(t_tw.passed, p_tw.passed);
+                    assert_eq!(t_tw.note, p_tw.note);
+                }
+            }
+        }
     }
 }

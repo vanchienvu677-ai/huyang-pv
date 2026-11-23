@@ -32,7 +32,7 @@ pub use pv_export::{
 use pv_export::{
     ExportBomRow, ExportBomTable, ExportTechSummary, export_dxf_r12, export_fabrication_dxf_r12,
     export_fea_inp_to_file, export_html_delivery_to_file, export_pdms_macro_to_file,
-    export_step_ap214,
+    export_step_ap214, export_visible_projection_dxf_r12,
 };
 pub use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, MaterialProcurementRow, NozzleGroupSummary,
@@ -506,6 +506,13 @@ pub enum EngineCommand {
         /// 制造图导出配置
         options: FabricationDxfOptions,
     },
+    /// 导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9）
+    ExportVisibleProjectionDxf {
+        /// 目标输出文件路径（如 `output/3E-128_可见轮廓.dxf`）
+        path: String,
+        /// 字符编码策略
+        encoding: DxfTextEncoding,
+    },
     /// 将当前文档原子保存为 `.pvdoc` 或高惠 `.ghpv` 文件
     SaveDocument {
         /// 目标保存路径
@@ -582,6 +589,11 @@ pub enum EngineCommand {
         path: String,
         /// PDMS 导出配置
         options: PdmsExportOptions,
+    },
+    /// 导出配管专业管口提资表 CSV（供 SP3D / PDMS / 管道专业对接，对齐高惠手册 §3.9）
+    ExportNozzleDataCsv {
+        /// 目标输出文件路径（如 `output/3E-128_管口提资表.csv`）
+        path: String,
     },
     /// 导出 GHPV View 风格零依赖离线 HTML 数字化交付看图包（`.html`）
     ExportHtmlDelivery {
@@ -719,10 +731,40 @@ pub enum EngineCommand {
         /// 密度（kg/m³）
         density_kg_m3: f64,
     },
+    /// 加载外部 `.stl` / `.obj` 为当前视口的只读参考底模叠加层（不计入设备重量/BOM）
+    LoadReferenceMesh {
+        /// 源 `.stl` 或 `.obj` 文件路径
+        path: String,
+        /// 统一缩放比例（1.0 = mm，1000.0 = m→mm）
+        scale: f32,
+    },
+    /// 切换当前文档所有只读参考底模的显示/隐藏
+    ToggleReferenceMeshesVisible,
+    /// 清空当前文档加载的全部只读参考底模
+    ClearReferenceMeshes,
     /// 撤销
     Undo,
     /// 重做
     Redo,
+}
+
+/// 外部只读参考底模图层（如厂房钢结构、管道走廊 `.stl` / `.obj`）
+#[derive(Debug, Clone)]
+pub struct ReferenceMeshLayer {
+    /// 显示名称（文件名）
+    pub name: String,
+    /// 源文件路径
+    pub source_path: String,
+    /// 原始网格（未缩放平移）
+    pub raw_mesh: pv_geom::CadMesh,
+    /// 缩放倍率（1.0 = mm，1000.0 = m→mm）
+    pub scale: f32,
+    /// 世界坐标偏移（mm）
+    pub offset_mm: [f32; 3],
+    /// 是否可见
+    pub visible: bool,
+    /// 不透明度（0..=255，默认半透明 135）
+    pub alpha: u8,
 }
 
 /// 单个打开的文档会话（文档 + 缓存 3D 场景 + 报价缓存 + 视口状态 + 独立 Undo/Redo 栈）
@@ -740,6 +782,8 @@ pub struct DocumentTab {
     pub pricing_profile: PricingProfile,
     /// 最近一次 14 列报价核算缓存（模型变更后自动失效，避免展示过期报价）
     pub quote_cache: Option<Arc<QuoteReport>>,
+    /// 外部只读参考底模叠加层（不进入 PvDocument/BOM/强度计算）
+    pub reference_meshes: Vec<ReferenceMeshLayer>,
     /// 撤销栈
     undo_stack: Vec<PvDocument>,
     /// 重做栈
@@ -771,14 +815,30 @@ impl DocumentTab {
             selected_node: first_node,
             pricing_profile: PricingProfile::default(),
             quote_cache: None,
+            reference_meshes: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
     }
 
-    /// 重新求值几何与重量统计（同时令旧报价缓存失效）
+    /// 重新求值几何与重量统计（同时令旧报价缓存失效并重新叠加只读参考底模）
     pub fn rebuild_scene(&mut self) {
-        self.scene = Arc::new(evaluate_document(&self.doc));
+        let mut evaluated = evaluate_document(&self.doc);
+        for (idx, layer) in self.reference_meshes.iter().enumerate() {
+            let mesh = layer.raw_mesh.scaled_translated(layer.scale, layer.offset_mm);
+            let part = pv_kernel::build_reference_render_part(
+                idx,
+                layer.name.clone(),
+                mesh,
+                layer.alpha,
+                layer.visible,
+            );
+            if !evaluated.total_aabb.is_valid() {
+                evaluated.total_aabb.union(&part.aabb);
+            }
+            evaluated.parts.push(part);
+        }
+        self.scene = Arc::new(evaluated);
         self.quote_cache = None;
     }
 
@@ -1616,6 +1676,12 @@ impl PvEngine {
         self.tabs.get_mut(self.active_tab)
     }
 
+    /// 将当前激活文档静默备份为 `.pvdoc` 文件（不修改 dirty 标志，供自动备份目录使用）
+    pub fn backup_current_to(&self, path: &str) -> Result<usize, String> {
+        let tab = self.current().ok_or_else(|| "无激活文档".to_string())?;
+        save_pvdoc(path, &tab.doc).map_err(|e| e.to_string())
+    }
+
     /// 关闭标签页（至少保留 1 个标签）
     pub fn close_tab(&mut self, idx: usize) {
         if self.tabs.len() <= 1 || idx >= self.tabs.len() {
@@ -2236,6 +2302,21 @@ impl PvEngine {
                     }
                 }
             }
+            EngineCommand::ExportVisibleProjectionDxf { path, encoding } => {
+                if let Some(tab) = self.current() {
+                    match export_visible_projection_dxf_r12(&path, &tab.doc, &tab.scene, encoding) {
+                        Ok(report) => {
+                            self.status_message = format!(
+                                "当前可见模型投影轮廓 DXF 已导出至 {}（{} 图元，{} 字节）",
+                                path, report.stats.entity_count, report.stats.byte_len,
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("可见模型投影 DXF 导出失败：{err}");
+                        }
+                    }
+                }
+            }
             EngineCommand::SaveDocument { path } => {
                 if let Some(tab) = self.current_mut() {
                     match save_pvdoc(&path, &tab.doc) {
@@ -2494,6 +2575,76 @@ impl PvEngine {
                         }
                         Err(err) => {
                             self.status_message = format!("PDMS/E3D 导出失败：{err}");
+                        }
+                    }
+                }
+            }
+            EngineCommand::ExportNozzleDataCsv { path } => {
+                if let Some(tab) = self.current() {
+                    use std::fmt::Write as _;
+                    let mut csv = String::from(
+                        "\u{feff}位号,所在主构件,DN(mm),PN(MPa),壁厚(mm),外伸H(mm),内伸L2(mm),偏心E(mm),轴向偏移(mm),方位角(deg),法兰标准,法兰型式,密封面,接管材料,法兰材料,补强圈,盲板BL,90度弯头\n",
+                    );
+                    let mut count = 0_usize;
+                    for ap in &tab.doc.assemblies {
+                        for mc in &ap.main_chain {
+                            for att in &mc.attachments {
+                                if let AttachmentKind::Nozzle {
+                                    dn_mm,
+                                    projection_mm,
+                                    wall_thickness_mm,
+                                    axial_offset_mm,
+                                    angle_deg,
+                                    has_repad,
+                                    pn_mpa,
+                                    flange_spec,
+                                    ..
+                                } = &att.kind
+                                {
+                                    let flg_mat = if flange_spec.flange_material.is_empty() {
+                                        att.material.as_str()
+                                    } else {
+                                        flange_spec.flange_material.as_str()
+                                    };
+                                    let _ = writeln!(
+                                        csv,
+                                        "{},{},{:.0},{:.2},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},{},{},{},{}",
+                                        att.name,
+                                        mc.name,
+                                        dn_mm,
+                                        pn_mpa,
+                                        wall_thickness_mm,
+                                        projection_mm,
+                                        flange_spec.internal_projection_mm,
+                                        flange_spec.eccentricity_mm,
+                                        axial_offset_mm,
+                                        angle_deg,
+                                        flange_spec.standard,
+                                        flange_spec.flange_type,
+                                        flange_spec.facing,
+                                        att.material,
+                                        flg_mat,
+                                        if *has_repad { "是" } else { "否" },
+                                        if flange_spec.has_blind_flange { "是" } else { "否" },
+                                        if flange_spec.has_elbow { "是" } else { "否" },
+                                    );
+                                    count += 1;
+                                }
+                            }
+                        }
+                    }
+                    let p = std::path::Path::new(&path);
+                    if let Some(par) = p.parent() && !par.as_os_str().is_empty() {
+                        let _ = std::fs::create_dir_all(par);
+                    }
+                    match std::fs::write(p, csv.as_bytes()) {
+                        Ok(()) => {
+                            self.status_message = format!(
+                                "配管专业管口提资表 CSV 已导出至 {path}（共 {count} 个管口，兼容 SP3D/PDMS 提资）"
+                            );
+                        }
+                        Err(err) => {
+                            self.status_message = format!("导出管口提资表失败：{err}");
                         }
                     }
                 }
@@ -3026,6 +3177,68 @@ impl PvEngine {
                     tab.doc.dirty = true;
                     tab.rebuild_scene();
                     self.status_message = format!("已将全机 {count} 件主承压壳体统一换材为 {material}（ρ={density_kg_m3:.0}）");
+                }
+            }
+            EngineCommand::LoadReferenceMesh { path, scale } => {
+                let p = std::path::Path::new(&path);
+                match pv_geom::load_reference_mesh_file(p) {
+                    Ok(raw_mesh) => {
+                        let tri_cnt = raw_mesh.indices.len() / 3;
+                        let name = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("参考底模")
+                            .to_string();
+                        if let Some(tab) = self.current_mut() {
+                            let had_valid_aabb = tab.scene.total_aabb.is_valid();
+                            tab.reference_meshes.push(ReferenceMeshLayer {
+                                name: name.clone(),
+                                source_path: path.clone(),
+                                raw_mesh,
+                                scale,
+                                offset_mm: [0.0, 0.0, 0.0],
+                                visible: true,
+                                alpha: 135,
+                            });
+                            tab.rebuild_scene();
+                            if !had_valid_aabb {
+                                let aabb = tab.scene.total_aabb;
+                                tab.viewport.camera.fit_aabb(&aabb);
+                            }
+                            self.status_message = format!(
+                                "已叠加只读参考底模「{name}」（{tri_cnt} 三角面，比例 {scale}×，不计入设备重量与 BOM）"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        self.status_message = format!("加载参考底模失败：{err}");
+                    }
+                }
+            }
+            EngineCommand::ToggleReferenceMeshesVisible => {
+                if let Some(tab) = self.current_mut() {
+                    if tab.reference_meshes.is_empty() {
+                        self.status_message = "当前文档未加载参考底模".to_string();
+                    } else {
+                        let next = !tab.reference_meshes.iter().any(|r| r.visible);
+                        for r in &mut tab.reference_meshes {
+                            r.visible = next;
+                        }
+                        tab.rebuild_scene();
+                        self.status_message = if next {
+                            format!("已显示 {} 个只读参考底模", tab.reference_meshes.len())
+                        } else {
+                            "已隐藏全部只读参考底模".to_string()
+                        };
+                    }
+                }
+            }
+            EngineCommand::ClearReferenceMeshes => {
+                if let Some(tab) = self.current_mut() {
+                    let cnt = tab.reference_meshes.len();
+                    tab.reference_meshes.clear();
+                    tab.rebuild_scene();
+                    self.status_message = format!("已清空 {cnt} 个只读参考底模");
                 }
             }
             EngineCommand::Undo => {

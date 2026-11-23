@@ -3,11 +3,11 @@
 
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
-    DialogAction, active_material_preset, dialog_footer_ui, exact_gb150_material,
-    material_picker_ui, next_incremented_tag, primary_shell_material, render_parent_el_banner,
-    resolve_parent_context, show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog,
-    show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
-    show_tubesheet_dialog, suggest_next_nozzle_tag,
+    DialogAction, active_material_preset, dialog_footer_ui, exact_gb150_material, gh_group_box,
+    gh_kv_chip, gh_tab_bar, material_picker_ui, next_incremented_tag, primary_shell_material,
+    render_parent_el_banner, resolve_parent_context, show_flat_cover_dialog, show_gasket_dialog,
+    show_ladder_dialog, show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog,
+    show_support_lug_dialog, show_tubesheet_dialog, suggest_next_nozzle_tag,
 };
 use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
@@ -25,8 +25,8 @@ use pv_model::{
 };
 use pv_standards::{
     BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
-    LIFTING_LUG_STANDARDS, SIGHT_GLASS_STANDARDS, StandardsCatalog, VesselFlangeType,
-    find_manhole_handhole, find_reinforcing_pad,
+    LIFTING_LUG_STANDARDS, MANHOLE_HANDHOLE_STANDARDS, SIGHT_GLASS_STANDARDS, StandardsCatalog,
+    VesselFlangeType, find_manhole_handhole, find_reinforcing_pad,
 };
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::{BackgroundConfig, ViewportColorScheme};
@@ -37,6 +37,7 @@ mod attachments;
 mod main_parts;
 mod tools;
 mod constructors;
+pub mod vcad_tables;
 
 pub use command_palette::show_command_palette;
 /// 当前激活弹窗类型

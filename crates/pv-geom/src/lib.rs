@@ -15,6 +15,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
+pub mod mesh_io;
+pub use mesh_io::{load_reference_mesh_file, parse_obj_str, parse_stl_bytes};
+
 /// 渲染与拾取用三维网格顶点（与 WGSL 布局严格对齐）
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, PartialEq)]
@@ -169,6 +172,20 @@ impl CadMesh {
             let p = transform.transform_point3(Vec3::from(ep));
             self.edge_positions.push(p.to_array());
         }
+    }
+
+    /// 按统一缩放系数与平移偏移生成新的网格副本（用于外部参考底模单位换算与定位）
+    #[must_use]
+    pub fn scaled_translated(&self, scale: f32, offset_mm: [f32; 3]) -> Self {
+        let s = if scale.is_finite() && scale > 1e-6 {
+            scale
+        } else {
+            1.0
+        };
+        let mut out = Self::default();
+        let xform = Mat4::from_translation(Vec3::from(offset_mm)) * Mat4::from_scale(Vec3::splat(s));
+        out.append_transformed(self, xform);
+        out
     }
 }
 
