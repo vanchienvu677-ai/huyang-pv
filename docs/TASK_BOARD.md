@@ -14,7 +14,8 @@
 | 视口滑杆毫米精确读出与 ViewCube 轴测快捷切换 | Antigravity | da0b4bb | 已合 | ViewCube ISO 按钮 + 三向剖切毫米输入 |
 | GB/T 150.4-2024 表 4 细分钢号 PWHT 判定 | Antigravity | da0b4bb | 已合 | 铬钼钢 0mm、低合金 25/32mm、不锈钢免除 |
 | PWHT 三处口径统一（引擎下沉 L0 pv-standards） | ZCode | PR #12（ae2a663） | 已合 | 阈值数值未改；表 4 预热放宽值与铁素体不锈钢待用户核对 |
-| worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | feat/worktree-clean-fix | 待审 | 本 PR；macOS bash 3.2 空数组必崩、rebase 合并后删不掉分支 |
+| worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | PR #13（a75696d） | 已合 | — |
+| 合并门禁脚本 pr-merge-when-green + clean 目录校验 + clean-all 路径修复 | ZCode | feat/pr-ci-gate | 待审 | 本 PR；由该脚本自己合并（自举验证） |
 
 ## 历史认领（已合入，留存备查）
 
