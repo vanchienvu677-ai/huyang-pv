@@ -155,11 +155,13 @@ pub fn show_material_preset_window(
     preset: &mut MaterialPreset,
     cmds: &mut Vec<EngineCommand>,
 ) -> bool {
-    let mut close_clicked = false;
+    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Window::new("设备主材预设 — 借鉴 VCAD mainmt（新建元件自动向下继承）")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([560.0, 360.0])
+        .fixed_size(crate::dialog_helpers::gh_window_clamp_size(ctx, 560.0, 360.0))
         .show(ctx, |ui| {
             ui.label(
                 RichText::new("一键套用常见压力容器材料体系：")
@@ -270,10 +272,15 @@ pub fn show_code_handbook_window(
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
 ) {
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *keep_open = false;
+    }
     egui::Window::new("工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(true)
-        .default_size([880.0, 550.0])
+        .default_size(crate::dialog_helpers::gh_window_clamp_size(ctx, 880.0, 550.0))
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(

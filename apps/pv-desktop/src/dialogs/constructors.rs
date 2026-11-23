@@ -539,6 +539,18 @@ impl ActiveDialog {
         }
     }
 
+    /// 新建平盖封头弹窗
+    #[must_use]
+    pub fn new_flat_cover(di_mm: f64) -> Self {
+        Self::FlatCover {
+            edit_id: None,
+            name: "平盖封头".to_string(),
+            material: "Q345R".to_string(),
+            outer_diameter_mm: di_mm + 120.0,
+            thickness_mm: (di_mm * 0.025).clamp(16.0, 120.0).round(),
+        }
+    }
+
     /// 新建立式耳座弹窗
     #[must_use]
     pub fn new_support_lug() -> Self {

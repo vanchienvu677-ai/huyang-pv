@@ -364,8 +364,10 @@ pub(super) fn try_show_main_part_dialog(
             let mut form_method = ctx.data_mut(|d| d.get_temp::<u8>(eh_form_id)).unwrap_or(0);
             egui::Window::new("椭圆封头 — GB/T 25198-2023（高惠双页签：几何信息与复层 / 设计条件）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([675.0, 525.0])
+                .fixed_size(gh_window_clamp_size(ctx, 675.0, 525.0))
                 .show(ctx, |ui| {
                     gh_tab_bar(ui, &mut eh_tab, &["几何信息", "设计条件"]);
                     let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
@@ -671,8 +673,10 @@ pub(super) fn try_show_main_part_dialog(
             };
             egui::Window::new(title)
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([675.0, 505.0])
+                .fixed_size(gh_window_clamp_size(ctx, 675.0, 505.0))
                 .show(ctx, |ui| {
                     gh_tab_bar(ui, &mut cyl_tab, &["几何信息", "设计条件"]);
                     let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
@@ -939,8 +943,10 @@ pub(super) fn try_show_main_part_dialog(
             let mut cone_kind = ctx.data_mut(|d| d.get_temp::<u8>(cone_kind_id)).unwrap_or(0);
             egui::Window::new("锥壳变径段 — GB/T 150.3-2024（高惠双页签与总长/角度互算）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([645.0, 440.0])
+                .fixed_size(gh_window_clamp_size(ctx, 645.0, 440.0))
                 .show(ctx, |ui| {
                     gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
                     let (sv, iv, oa, _) = formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
@@ -1137,8 +1143,10 @@ pub(super) fn try_show_main_part_dialog(
                 .unwrap_or(0.0);
             egui::Window::new("设备法兰与配对螺柱算长 — NB/T 47021~47023-2012 《压力容器法兰》")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([650.0, 495.0])
+                .fixed_size(gh_window_clamp_size(ctx, 650.0, 495.0))
                 .show(ctx, |ui| {
                     let mut std_key_changed = false;
 
@@ -1468,8 +1476,10 @@ pub(super) fn try_show_main_part_dialog(
         } => {
             egui::Window::new("球形 / 碟形 / 球冠形封头 — GB/T 25198-2023 《压力容器封头》")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([640.0, 465.0])
+                .fixed_size(gh_window_clamp_size(ctx, 640.0, 465.0))
                 .show(ctx, |ui| {
                     let mut std_key_changed = false;
                     let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
@@ -1690,8 +1700,10 @@ pub(super) fn try_show_main_part_dialog(
         } => {
             egui::Window::new("金属波纹膨胀节 — GB/T 16749-2018 《压力容器波形膨胀节》")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([605.0, 415.0])
+                .fixed_size(gh_window_clamp_size(ctx, 605.0, 415.0))
                 .show(ctx, |ui| {
                     let std_ej = StandardsCatalog::find_expansion_joint(di_mm.round() as u32);
                     let bellows_len = f64::from(*wave_count) * *wave_pitch_mm;

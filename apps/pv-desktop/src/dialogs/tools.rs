@@ -55,8 +55,10 @@ pub(super) fn try_show_tool_dialog(
         } => {
             egui::Window::new("装配点坐标定位与组合件复制（汽包/重叠换热器）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([450.0, 290.0])
+                .fixed_size(gh_window_clamp_size(ctx, 450.0, 290.0))
                 .show(ctx, |ui| {
                     Grid::new("ap_edit_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("装配点名称:");
@@ -125,8 +127,10 @@ pub(super) fn try_show_tool_dialog(
         ActiveDialog::EquipmentWizard(spec) => {
             egui::Window::new("设备向导式建模（立/卧容器 · 塔器 · 换热器）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([480.0, 340.0])
+                .fixed_size(gh_window_clamp_size(ctx, 480.0, 340.0))
                 .show(ctx, |ui| {
                     Grid::new("wiz_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                         ui.label("设备型式:");
@@ -195,8 +199,10 @@ pub(super) fn try_show_tool_dialog(
             let default_proj = (app.suggested_diameter_mm() * 0.5 + 320.0).max(650.0);
             egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入（借鉴 VCAD batgbfl）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
-                .default_size([960.0, 490.0])
+                .default_size(gh_window_clamp_size(ctx, 960.0, 490.0))
                 .show(ctx, |ui| {
                     ui.label(
                         RichText::new("表格行编辑（支持直接修改材料与管法兰标准/型式/密封面，点击确定一次性挂载至当前主构件）：")
@@ -361,8 +367,10 @@ pub(super) fn try_show_tool_dialog(
             // EngineCommand::ApplyNozzleSchedule 按位号回写（单事务撤销）。
             egui::Window::new("管口表双向驱动（SEC-21：模型 ↔ 图表联动）")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
-                .default_size([1080.0, 540.0])
+                .default_size(gh_window_clamp_size(ctx, 1080.0, 540.0))
                 .show(ctx, |ui| {
                     ui.label(
                         RichText::new(
@@ -508,8 +516,10 @@ pub(super) fn try_show_tool_dialog(
             // 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config`：背景色 + 管口字高 + 显示精度 + 配色方案持久化
             egui::Window::new("Dlg_Config — 视口背景、字高与配色方案设置")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([430.0, 385.0])
+                .fixed_size(gh_window_clamp_size(ctx, 430.0, 385.0))
                 .show(ctx, |ui| {
                     ui.label(RichText::new("1. 视口背景模式（线框模式下建议切换纯色）").strong());
                     ui.horizontal(|ui| {
@@ -651,8 +661,10 @@ pub(super) fn try_show_tool_dialog(
         ActiveDialog::TriClip => {
             egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切")
                 .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(false)
-                .fixed_size([430.0, 260.0])
+                .fixed_size(gh_window_clamp_size(ctx, 430.0, 260.0))
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current_mut() {
                         let aabb = tab.scene.total_aabb;
@@ -736,7 +748,9 @@ pub(super) fn try_show_tool_dialog(
         ActiveDialog::ClashReport => {
             egui::Window::new("3D 干涉与 50mm 安全净距检查报告")
                 .open(&mut keep_open)
-                .fixed_size([460.0, 260.0])
+                .collapsible(false)
+                .constrain(true)
+                .fixed_size(gh_window_clamp_size(ctx, 460.0, 260.0))
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current() {
                         if tab.scene.clash_alerts.is_empty() {

@@ -232,7 +232,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
         return;
     };
     let mut keep_open = true;
-    let mut close_clicked = false;
+    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut cmds: Vec<EngineCommand> = Vec::new();
     let mut toast_msg: Option<String> = None;
 

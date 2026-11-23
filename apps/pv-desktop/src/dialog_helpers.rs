@@ -211,6 +211,130 @@ pub fn gh_kv_chip(ui: &mut Ui, key: &str, value: &str, highlight: bool) {
     });
 }
 
+/// 高惠 V2.1 三段式弹窗第三段：底部实时工程计算与标准查表摘要条
+pub fn gh_bottom_summary_bar(
+    ui: &mut Ui,
+    title: &str,
+    chips: &[(&str, String, bool)],
+) {
+    Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(
+                    RichText::new(title)
+                        .size(10.8)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                for (k, v, hi) in chips {
+                    gh_kv_chip(ui, k, v, *hi);
+                }
+            });
+        });
+}
+
+/// 高惠风格工程参数校验横幅（红框阻断非法参数，黄框提示规范建议）；返回 true 表示无阻断性错误
+pub fn gh_validation_banner(ui: &mut Ui, errors: &[String], warnings: &[String]) -> bool {
+    if !errors.is_empty() {
+        Frame::new()
+            .fill(Color32::from_rgb(255, 236, 236))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(208, 64, 64)))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                for err in errors {
+                    ui.label(
+                        RichText::new(format!("✖ {err}"))
+                            .size(10.8)
+                            .strong()
+                            .color(Color32::from_rgb(180, 32, 32)),
+                    );
+                }
+            });
+        ui.add_space(3.0);
+    }
+    if !warnings.is_empty() {
+        Frame::new()
+            .fill(Color32::from_rgb(255, 248, 228))
+            .stroke(Stroke::new(0.9, Color32::from_rgb(212, 152, 42)))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                for warn in warnings {
+                    ui.label(
+                        RichText::new(format!("⚠ {warn}"))
+                            .size(10.6)
+                            .color(Color32::from_rgb(148, 92, 12)),
+                    );
+                }
+            });
+        ui.add_space(3.0);
+    }
+    errors.is_empty()
+}
+
+/// 带参数校验门禁的弹窗底部按钮栏
+pub fn dialog_footer_checked_ui(
+    ui: &mut Ui,
+    is_edit: bool,
+    allow_continue: bool,
+    confirm_label: &str,
+    can_confirm: bool,
+) -> DialogAction {
+    let mut action = DialogAction::None;
+    ui.add_space(6.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button("取消").on_hover_text("关闭弹窗 (Esc)").clicked() {
+            action = DialogAction::Cancel;
+        }
+        let confirm_btn = egui::Button::new(RichText::new(confirm_label).color(Color32::WHITE))
+            .fill(if can_confirm {
+                theme::ACCENT_BLUE
+            } else {
+                theme::BORDER_LIGHT
+            });
+        if ui
+            .add_enabled(can_confirm, confirm_btn)
+            .on_disabled_hover_text("请先修正上方红色错误提示后再提交")
+            .clicked()
+        {
+            action = DialogAction::ConfirmClose;
+        }
+        if is_edit {
+            if ui
+                .add_enabled(can_confirm, egui::Button::new("应用"))
+                .on_hover_text("立即更新 3D 模型并保持弹窗打开，便于继续微调")
+                .clicked()
+            {
+                action = DialogAction::ApplyKeepOpen;
+            }
+        } else if allow_continue
+            && ui
+                .add_enabled(can_confirm, egui::Button::new("确定并继续"))
+                .on_hover_text("挂载当前元件并保持弹窗打开，自动递增位号/位置")
+                .clicked()
+        {
+            action = DialogAction::ConfirmAndContinue;
+        }
+    });
+    action
+}
+
+/// 根据当前屏幕尺寸对弹窗宽高做安全钳位，避免小屏笔记本或分屏时弹窗溢出
+#[must_use]
+pub fn gh_window_clamp_size(ctx: &egui::Context, desired_w: f32, desired_h: f32) -> [f32; 2] {
+    let screen = ctx.content_rect().size();
+    [
+        desired_w.min((screen.x - 24.0).max(460.0)),
+        desired_h.min((screen.y - 48.0).max(320.0)),
+    ]
+}
+
 /// 获取当前文档的设备主材预设（借鉴 VCAD `mainmt`）
 #[must_use]
 pub fn active_material_preset(app: &PvStudioApp) -> pv_model::MaterialPreset {
@@ -483,8 +607,10 @@ pub fn show_skirt_dialog(
 
     egui::Window::new("塔器裙座 — NB/T 47041-2014 《塔式容器》（5页签完整配置）")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([690.0, 485.0])
+        .fixed_size(gh_window_clamp_size(ctx, 690.0, 485.0))
         .show(ctx, |ui| {
             gh_tab_bar(
                 ui,
@@ -1053,8 +1179,10 @@ pub fn show_gasket_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("法兰垫片 — HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([600.0, 365.0])
+        .fixed_size(gh_window_clamp_size(ctx, 600.0, 365.0))
         .show(ctx, |ui| {
             let is_spiral = material.contains("缠绕");
             let std_gasket = find_gasket_standard(inner_diameter_mm.round() as u32, is_spiral);
@@ -1226,8 +1354,10 @@ pub fn show_tubesheet_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("固定管板 — GB/T 151-2014 《热交换器》")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([565.0, 325.0])
+        .fixed_size(gh_window_clamp_size(ctx, 640.0, 385.0))
         .show(ctx, |ui| {
             let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let gross_area = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
@@ -1239,34 +1369,39 @@ pub fn show_tubesheet_dialog(
             let min_bridge = (*tube_pitch_mm - *tube_od_mm).max(0.0);
 
             ui.horizontal(|ui| {
-                Grid::new("ts_form")
-                    .num_columns(2)
-                    .spacing([8.0, 5.0])
-                    .show(ui, |ui| {
-                        ui.label("名称:");
-                        ui.text_edit_singleline(name);
-                        ui.end_row();
-                        ui.label("锻件材料:");
-                        material_picker_ui(ui, "ts_mat", material, shell_mat, 120.0);
-                        ui.end_row();
-                        ui.label("管板外径 D(mm):");
-                        ui.add(egui::DragValue::new(outer_diameter_mm).range(250.0..=6000.0).speed(10.0));
-                        ui.end_row();
-                        ui.label("管板厚度 δ(mm):");
-                        ui.add(egui::DragValue::new(thickness_mm).range(16.0..=400.0).speed(2.0));
-                        ui.end_row();
-                        ui.label("管外径 / 管心距:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(tube_od_mm).range(10.0..=60.0).speed(1.0));
-                            ui.label("/");
-                            ui.add(egui::DragValue::new(tube_pitch_mm).range(14.0..=90.0).speed(1.0));
-                        });
-                        ui.end_row();
-                        ui.label("钻孔数量 (孔):");
-                        ui.add(egui::DragValue::new(hole_count).range(0..=30000).speed(10.0));
-                        ui.end_row();
+                ui.vertical(|ui| {
+                    ui.set_width(370.0);
+                    gh_group_box(ui, "管板几何与钻孔参数", |ui| {
+                        Grid::new("ts_form")
+                            .num_columns(2)
+                            .spacing([8.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("名称:");
+                                ui.text_edit_singleline(name);
+                                ui.end_row();
+                                ui.label("锻件材料:");
+                                material_picker_ui(ui, "ts_mat", material, shell_mat, 130.0);
+                                ui.end_row();
+                                ui.label("管板外径 D(mm):");
+                                ui.add(egui::DragValue::new(outer_diameter_mm).range(250.0..=6000.0).speed(10.0));
+                                ui.end_row();
+                                ui.label("管板厚度 δ(mm):");
+                                ui.add(egui::DragValue::new(thickness_mm).range(16.0..=400.0).speed(2.0));
+                                ui.end_row();
+                                ui.label("管外径 / 管心距:");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(tube_od_mm).range(10.0..=60.0).speed(1.0));
+                                    ui.label("/");
+                                    ui.add(egui::DragValue::new(tube_pitch_mm).range(14.0..=90.0).speed(1.0));
+                                });
+                                ui.end_row();
+                                ui.label("钻孔数量 (孔):");
+                                ui.add(egui::DragValue::new(hole_count).range(0..=30000).speed(10.0));
+                                ui.end_row();
+                            });
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                });
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
                 let lines = vec![
                     format!("管板 Φ{outer_diameter_mm:.0} × δ{thickness_mm:.0}"),
                     format!("换热管 Φ{tube_od_mm:.0}  管心距 P={tube_pitch_mm:.0}"),
@@ -1277,26 +1412,25 @@ pub fn show_tubesheet_dialog(
                 diagrams::draw_generic_part_diagram(ui.painter(), rect, "固定管板示意图", &lines);
             });
 
-            ui.add_space(6.0);
-            Frame::new()
-                .fill(theme::SURFACE_TOP)
-                .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("实心毛重(未开孔): {gross_kg:.1} kg"));
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!("开孔净重: {net_kg:.1} kg"))
-                                .strong()
-                                .color(theme::ACCENT_DARK),
-                        );
-                        ui.separator();
-                        ui.label(format!("管桥宽: {min_bridge:.1} mm"));
-                    });
-                });
-            action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
+            ui.add_space(4.0);
+            gh_bottom_summary_bar(ui, "GB/T 151 管板摘要", &[
+                ("实心毛重", format!("{gross_kg:.1} kg"), false),
+                ("开孔净重", format!("{net_kg:.1} kg"), true),
+                ("管桥宽", format!("{min_bridge:.1} mm"), min_bridge < 4.5),
+            ]);
+            let mut errors = Vec::new();
+            if name.trim().is_empty() {
+                errors.push("元件名称不能为空".to_string());
+            }
+            if *tube_pitch_mm <= *tube_od_mm {
+                errors.push("管心距必须大于换热管外径".to_string());
+            }
+            let mut warnings = Vec::new();
+            if *tube_pitch_mm > *tube_od_mm && min_bridge < 4.5 {
+                warnings.push(format!("管桥宽 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"));
+            }
+            let can_confirm = gh_validation_banner(ui, &errors, &warnings);
+            action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
         });
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
@@ -1345,71 +1479,84 @@ pub fn show_flat_cover_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("平盖封头 — GB/T 150.3-2024")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([520.0, 295.0])
+        .fixed_size(gh_window_clamp_size(ctx, 645.0, 360.0))
         .show(ctx, |ui| {
             let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
-            let mass_kg = std::f64::consts::FRAC_PI_4
-                * (*outer_diameter_mm / 1000.0).powi(2)
-                * (*thickness_mm / 1000.0)
-                * mat_q.density_kg_m3;
+            let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
+            let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
             // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按当前文档设计压力 p 与材料 [σ]^t 速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
             let eff_p = design_p.max(0.1);
             let eff_st = mat_q.sigma_t_mpa.max(50.0);
             let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
             let ref_t_weld = ref_dc * (0.25 * eff_p / eff_st).sqrt();
             let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
-            Grid::new("fc_form")
-                .num_columns(2)
-                .spacing([8.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label("名称:");
-                    ui.text_edit_singleline(name);
-                    ui.end_row();
-                    ui.label("材料:");
-                    material_picker_ui(ui, "fc_mat", material, shell_mat, 140.0);
-                    ui.end_row();
-                    ui.label("外径 Do (mm):");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::DragValue::new(outer_diameter_mm).range(150.0..=6000.0).speed(10.0));
-                        for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
-                            if ui.selectable_label((*outer_diameter_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
-                                *outer_diameter_mm = d;
-                            }
-                        }
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(385.0);
+                    gh_group_box(ui, "平盖几何与强度校核", |ui| {
+                        Grid::new("fc_form")
+                            .num_columns(2)
+                            .spacing([8.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("名称:");
+                                ui.text_edit_singleline(name);
+                                ui.end_row();
+                                ui.label("材料:");
+                                material_picker_ui(ui, "fc_mat", material, shell_mat, 140.0);
+                                ui.end_row();
+                                ui.label("外径 Do (mm):");
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::DragValue::new(outer_diameter_mm).range(150.0..=6000.0).speed(10.0));
+                                    for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
+                                        if ui.selectable_label((*outer_diameter_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
+                                            *outer_diameter_mm = d;
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                                ui.label("厚度 δn (mm):");
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::DragValue::new(thickness_mm).range(8.0..=300.0).speed(1.0));
+                                    if ui.small_button(format!("焊接K=0.25({:.0})", ref_t_weld.ceil())).clicked() {
+                                        *thickness_mm = (ref_t_weld + 2.0).ceil();
+                                    }
+                                    if ui.small_button(format!("螺栓K=0.30({:.0})", ref_t_bolt.ceil())).clicked() {
+                                        *thickness_mm = (ref_t_bolt + 2.0).ceil();
+                                    }
+                                });
+                                ui.end_row();
+                            });
                     });
-                    ui.end_row();
-                    ui.label("厚度 δn (mm):");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(thickness_mm).range(8.0..=300.0).speed(1.0));
-                        if ui.small_button(format!("按焊接K=0.25({:.0})", ref_t_weld.ceil())).clicked() {
-                            *thickness_mm = (ref_t_weld + 2.0).ceil();
-                        }
-                        if ui.small_button(format!("按螺栓K=0.30({:.0})", ref_t_bolt.ceil())).clicked() {
-                            *thickness_mm = (ref_t_bolt + 2.0).ceil();
-                        }
-                    });
-                    ui.end_row();
                 });
-            ui.add_space(6.0);
-            Frame::new()
-                .fill(theme::SURFACE_TOP)
-                .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(6))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!("理论单重: {mass_kg:.1} kg | 展开面积: {:.2} m²", std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2)))
-                            .strong()
-                            .color(theme::ACCENT_DARK),
-                    );
-                    ui.label(
-                        RichText::new(format!("GB/T 150.3 参考计厚（{eff_p:.2}MPa/[σ]^t={eff_st:.0}）：焊接平盖(K=0.25) ≥ {ref_t_weld:.1} mm | 螺栓平盖(K=0.30) ≥ {ref_t_bolt:.1} mm"))
-                            .size(10.5)
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                });
-            action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
+                let lines = vec![
+                    format!("外径 Do = {outer_diameter_mm:.0} mm"),
+                    format!("名义厚 δn = {thickness_mm:.0} mm"),
+                    format!("焊接计厚 ≥ {ref_t_weld:.1} mm"),
+                    format!("螺栓计厚 ≥ {ref_t_bolt:.1} mm"),
+                ];
+                diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 150.3 平盖封头", &lines);
+            });
+            ui.add_space(4.0);
+            gh_bottom_summary_bar(ui, "GB/T 150.3 平盖摘要", &[
+                ("理论单重", format!("{mass_kg:.1} kg"), true),
+                ("展开面积", format!("{area_m2:.2} m²"), false),
+                ("焊接计厚", format!("≥ {ref_t_weld:.1} mm"), *thickness_mm < ref_t_weld),
+                ("许用应力", format!("[σ]^t={eff_st:.0} MPa"), false),
+            ]);
+            let mut errors = Vec::new();
+            if name.trim().is_empty() {
+                errors.push("元件名称不能为空".to_string());
+            }
+            let mut warnings = Vec::new();
+            if *thickness_mm < ref_t_weld {
+                warnings.push(format!("当前厚度 {thickness_mm:.1}mm 低于焊接平盖参考计算厚度 {ref_t_weld:.1}mm"));
+            }
+            let can_confirm = gh_validation_banner(ui, &errors, &warnings);
+            action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
         });
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
@@ -1455,8 +1602,10 @@ pub fn show_support_lug_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("立式耳式支座 — NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([605.0, 365.0])
+        .fixed_size(gh_window_clamp_size(ctx, 605.0, 365.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
@@ -1649,8 +1798,10 @@ pub fn show_stiffening_ring_dialog(
 
     egui::Window::new("外压加强圈 — GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([660.0, 425.0])
+        .fixed_size(gh_window_clamp_size(ctx, 660.0, 425.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
@@ -1938,8 +2089,10 @@ pub fn show_platform_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("平台图 — 根据《HG/T 21543-2009/2018 圆形塔平台通用图》编制")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([840.0, 520.0])
+        .fixed_size(gh_window_clamp_size(ctx, 840.0, 520.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
             ui.add_space(4.0);
@@ -2197,8 +2350,10 @@ pub fn show_ladder_dialog(
     let mut action = DialogAction::None;
     egui::Window::new("钢直梯 / 螺旋盘梯 — GB 4053.1-2009 / HG/T 21543-2018")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(false)
-        .fixed_size([580.0, 340.0])
+        .fixed_size(gh_window_clamp_size(ctx, 580.0, 340.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
             ui.add_space(4.0);

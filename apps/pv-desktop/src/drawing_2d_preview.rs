@@ -50,6 +50,8 @@ pub struct Drawing2DPreviewState {
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
+    /// VCAD 白底纯黑打印校对模式（按 2:1 粗细比模拟出图效果）
+    pub monochrome_print: bool,
     pub layer_mask: [bool; 11],
     pub cache: Option<Box<Drawing2DPreviewCache>>,
 }
@@ -75,6 +77,7 @@ impl Drawing2DPreviewState {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
+            monochrome_print: false,
             layer_mask: [true; 11],
             cache: None,
         }
@@ -97,19 +100,34 @@ pub fn show_drawing_2d_preview_window(
         zoom,
         pan,
         dark_cad_bg,
+        monochrome_print,
         layer_mask,
         cache,
     } = state;
 
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *keep_open = false;
+    }
+    let prev_mode = *mode;
     egui::Window::new("2D 工程施工图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览")
         .open(keep_open)
+        .collapsible(false)
+        .constrain(true)
         .resizable(true)
-        .default_size(default_size)
+        .default_size(crate::dialog_helpers::gh_window_clamp_size(
+            ctx,
+            default_size[0],
+            default_size[1],
+        ))
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(mode, PreviewMode::Engineering, "总装施工图");
                 ui.selectable_value(mode, PreviewMode::FabUnfold, "筒体环纵焊缝展开图");
                 ui.selectable_value(mode, PreviewMode::VisibleProjection, "3D当前可见轮廓");
+                if *mode != prev_mode {
+                    *zoom = 1.0;
+                    *pan = egui::Vec2::ZERO;
+                }
                 ui.separator();
                 match *mode {
                     PreviewMode::FabUnfold => {
@@ -156,7 +174,12 @@ pub fn show_drawing_2d_preview_window(
                         );
                     }
                 }
-                ui.checkbox(dark_cad_bg, "CAD黑底");
+                if ui.checkbox(dark_cad_bg, "CAD黑底").clicked() && *dark_cad_bg {
+                    *monochrome_print = false;
+                }
+                if ui.checkbox(monochrome_print, "打印校对").on_hover_text("参考 VCAD 工程出图线宽比（白底纯黑，粗实线:细实线 = 2:1）").clicked() && *monochrome_print {
+                    *dark_cad_bg = false;
+                }
                 ui.separator();
                 if ui.small_button("-").on_hover_text("缩小").clicked() {
                     *zoom = (*zoom * 0.8).clamp(0.25, 18.0);
@@ -171,6 +194,10 @@ pub fn show_drawing_2d_preview_window(
                 }
                 if ui.small_button("+").on_hover_text("放大").clicked() {
                     *zoom = (*zoom * 1.25).clamp(0.25, 18.0);
+                }
+                if ui.small_button("图签").on_hover_text("快速放大至右下角标题栏/明细表区域核对图号与签名").clicked() {
+                    *zoom = 2.6;
+                    *pan = egui::vec2(-340.0, -180.0);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let btn_txt = match *mode {
@@ -301,6 +328,14 @@ pub fn show_drawing_2d_preview_window(
                 if ui.small_button("全显").clicked() {
                     *layer_mask = [true; 11];
                 }
+                if ui.small_button("仅轮廓").clicked() {
+                    *layer_mask = [false; 11];
+                    layer_mask[0] = true;
+                    layer_mask[1] = true;
+                    layer_mask[3] = true;
+                    layer_mask[4] = true;
+                    layer_mask[7] = true;
+                }
             });
             ui.separator();
 
@@ -308,7 +343,7 @@ pub fn show_drawing_2d_preview_window(
                 Some(Ok(sheet)) => {
                     ui.label(
                         RichText::new(format!(
-                            "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 光标中心滚轮缩放 · 左键拖曳平移",
+                            "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 滚轮缩放 · 拖曳平移 · 双击复位",
                             sheet.paper_width_mm,
                             sheet.paper_height_mm,
                             sheet.scale,
@@ -317,7 +352,7 @@ pub fn show_drawing_2d_preview_window(
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                     );
-                    render_2d_drawing_canvas(ui, sheet, zoom, pan, *dark_cad_bg, *layer_mask);
+                    render_2d_drawing_canvas(ui, sheet, zoom, pan, *dark_cad_bg, *monochrome_print, *layer_mask);
                 }
                 Some(Err(err)) => {
                     ui.label(
@@ -431,6 +466,7 @@ fn render_2d_drawing_canvas(
     zoom: &mut f32,
     pan: &mut egui::Vec2,
     dark_cad_bg: bool,
+    monochrome_print: bool,
     layer_mask: [bool; 11],
 ) {
     let desired = egui::vec2(
@@ -438,6 +474,10 @@ fn render_2d_drawing_canvas(
         (ui.available_height() - 6.0).max(380.0),
     );
     let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
+    if resp.double_clicked() {
+        *zoom = 1.0;
+        *pan = egui::Vec2::ZERO;
+    }
     if resp.dragged() {
         *pan += resp.drag_delta();
     }
@@ -455,7 +495,9 @@ fn render_2d_drawing_canvas(
         }
     }
 
-    let bg = if dark_cad_bg {
+    let bg = if monochrome_print {
+        Color32::WHITE
+    } else if dark_cad_bg {
         Color32::from_rgb(20, 24, 30)
     } else {
         Color32::from_rgb(252, 253, 255)
@@ -514,7 +556,14 @@ fn render_2d_drawing_canvas(
     };
 
     let layer_color = |layer: &str| -> Color32 {
-        if dark_cad_bg {
+        if monochrome_print {
+            match layer {
+                "PV_FRAME" | "PV_OUTLINE" => Color32::from_rgb(12, 14, 18),
+                "PV_HIDDEN" | "PV_HATCH" => Color32::from_rgb(96, 102, 112),
+                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(150, 155, 165, 90),
+                _ => Color32::from_rgb(28, 32, 38),
+            }
+        } else if dark_cad_bg {
             match layer {
                 "PV_FRAME" => Color32::from_rgb(185, 200, 218),
                 "PV_OUTLINE" => Color32::from_rgb(245, 248, 252),
@@ -575,14 +624,14 @@ fn render_2d_drawing_canvas(
                 };
                 let col = layer_color(layer);
                 if *layer == "PV_CENTER" {
-                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.9, col), true);
+                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.85, col), true);
                 } else if *layer == "PV_LINING" || *layer == "PV_HIDDEN" {
-                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.95, col), false);
+                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.85, col), false);
                 } else {
                     let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
-                        1.35
+                        if monochrome_print { 1.75 } else { 1.45 }
                     } else {
-                        0.9
+                        0.85
                     };
                     painter.line_segment([c1, c2], Stroke::new(width, col));
                 }
@@ -638,7 +687,17 @@ fn render_2d_drawing_canvas(
                     let ang = (start_angle_deg + span * (i as f64 / segs as f64)).to_radians();
                     pts.push(to_screen(cx + radius * ang.cos(), cy + radius * ang.sin()));
                 }
-                painter.add(egui::Shape::line(pts, Stroke::new(1.1, layer_color(layer))));
+                let col = layer_color(layer);
+                if *layer == "PV_CENTER" || *layer == "PV_HIDDEN" || *layer == "PV_LINING" {
+                    let dash_dot = *layer == "PV_CENTER";
+                    for w in pts.windows(2) {
+                        if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
+                            draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.95, col), dash_dot);
+                        }
+                    }
+                } else {
+                    painter.add(egui::Shape::line(pts, Stroke::new(1.1, col)));
+                }
             }
             Entity2D::Polyline {
                 layer,
@@ -673,7 +732,22 @@ fn render_2d_drawing_canvas(
                     {
                         pts.push(first);
                     }
-                    painter.add(egui::Shape::line(pts, Stroke::new(1.1, layer_color(layer))));
+                    let col = layer_color(layer);
+                    if *layer == "PV_CENTER" || *layer == "PV_HIDDEN" || *layer == "PV_LINING" {
+                        let dash_dot = *layer == "PV_CENTER";
+                        for w in pts.windows(2) {
+                            if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
+                                draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.95, col), dash_dot);
+                            }
+                        }
+                    } else {
+                        let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
+                            1.3
+                        } else {
+                            1.05
+                        };
+                        painter.add(egui::Shape::line(pts, Stroke::new(width, col)));
+                    }
                 }
             }
             Entity2D::Text {
@@ -681,30 +755,56 @@ fn render_2d_drawing_canvas(
                 x,
                 y,
                 height,
+                rotation_deg,
                 align,
                 content,
-                ..
             } => {
-                let font_px = ((*height as f32) * px_per_mm * 1.15).clamp(5.0, 26.0);
-                if font_px < 5.5 {
+                let raw_px = (*height as f32) * px_per_mm * 1.15;
+                if raw_px < 4.0 {
                     continue;
                 }
+                let font_px = raw_px.clamp(5.0, 96.0);
                 let sp = to_screen(*x, *y);
                 if !text_clip_rect.contains(sp) {
                     continue;
                 }
-                let anchor = match align {
-                    TextAlign::Left => egui::Align2::LEFT_BOTTOM,
-                    TextAlign::Center => egui::Align2::CENTER_BOTTOM,
-                    TextAlign::Right => egui::Align2::RIGHT_BOTTOM,
-                };
-                painter.text(
-                    sp,
-                    anchor,
-                    content,
-                    egui::FontId::proportional(font_px),
-                    layer_color(layer),
-                );
+                let col = layer_color(layer);
+                if rotation_deg.abs() > 0.5 {
+                    let galley = painter.layout_no_wrap(
+                        content.clone(),
+                        egui::FontId::proportional(font_px),
+                        col,
+                    );
+                    let sz = galley.size();
+                    let ox = match align {
+                        TextAlign::Left => 0.0,
+                        TextAlign::Center => -sz.x * 0.5,
+                        TextAlign::Right => -sz.x,
+                    };
+                    let oy = -sz.y;
+                    let angle_rad = -(*rotation_deg as f32).to_radians();
+                    let (sin_a, cos_a) = angle_rad.sin_cos();
+                    let pos = egui::pos2(
+                        sp.x + ox * cos_a - oy * sin_a,
+                        sp.y + ox * sin_a + oy * cos_a,
+                    );
+                    painter.add(
+                        egui::epaint::TextShape::new(pos, galley, col).with_angle(angle_rad),
+                    );
+                } else {
+                    let anchor = match align {
+                        TextAlign::Left => egui::Align2::LEFT_BOTTOM,
+                        TextAlign::Center => egui::Align2::CENTER_BOTTOM,
+                        TextAlign::Right => egui::Align2::RIGHT_BOTTOM,
+                    };
+                    painter.text(
+                        sp,
+                        anchor,
+                        content,
+                        egui::FontId::proportional(font_px),
+                        col,
+                    );
+                }
             }
         }
     }
