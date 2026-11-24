@@ -1512,3 +1512,48 @@ fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.engine.dispatch(c);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drc_parsers_extract_coil_axial_and_projection_values() {
+        let coil_msg = "管口 N1 (θ=180°) 与外半管盘管干涉，建议将轴向偏移调整至 L=1125.5mm 避开盘管";
+        assert_eq!(parse_suggested_coil_axial_mm(coil_msg), Some(1125.5));
+        assert_eq!(parse_suggested_coil_axial_mm("调整至 L=0mm"), Some(0.0));
+        assert_eq!(parse_suggested_coil_axial_mm("无建议位"), None);
+
+        let drc3_msg = "接管外伸不足，按 SEC-15 建议外伸 ≥285mm";
+        assert_eq!(parse_recommended_projection_mm(drc3_msg), Some(285.0));
+        assert_eq!(parse_recommended_projection_mm("外伸不足"), None);
+    }
+
+    #[test]
+    fn find_issue_node_id_resolves_single_slash_and_coil_tags() -> Result<(), &'static str> {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let (nozzle_id, nozzle_name) = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .find(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+            .map(|a| (a.id, a.name.clone()))
+            .ok_or("preset should contain at least one nozzle")?;
+
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name}")),
+            Some(nozzle_id)
+        );
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} / 鞍座1")),
+            Some(nozzle_id)
+        );
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} ↔ 半管盘管1")),
+            Some(nozzle_id)
+        );
+        assert_eq!(find_issue_node_id(&doc, "不存在的构件"), None);
+        Ok(())
+    }
+}

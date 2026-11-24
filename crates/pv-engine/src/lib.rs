@@ -4033,6 +4033,9 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     let len = spec.shell_length_mm.clamp(500.0, 40000.0);
     let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
     let wizard_density = lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
+    let support_density = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
+    let tubesheet_density =
+        lookup_gb150_material("16MnIII", (thk * 4.5).clamp(45.0, 120.0), 20.0).density_kg_m3;
     let orientation = match spec.equipment_type {
         WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => Orientation::Vertical,
         WizardEquipmentType::HorizontalVessel
@@ -4141,7 +4144,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板1".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: wizard_density,
+            density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -4167,7 +4170,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                         id: doc.alloc_id(),
                         name: lbl.to_string(),
                         material: "Q235B".to_string(),
-                        density_kg_m3: wizard_density,
+                        density_kg_m3: support_density,
                         kind: AttachmentKind::Saddle {
                             axial_offset_mm: pos,
                             center_height_mm: h_center,
@@ -4185,7 +4188,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                     id: doc.alloc_id(),
                     name: "耳座×4".to_string(),
                     material: "Q235B".to_string(),
-                    density_kg_m3: wizard_density,
+                    density_kg_m3: support_density,
                     kind: AttachmentKind::SupportLug {
                         axial_offset_mm: len * 0.55,
                         count: 4,
@@ -4258,7 +4261,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板2".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: wizard_density,
+            density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -4294,7 +4297,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             "右椭圆封头".to_string()
         },
         material: spec.material.clone(),
-        density_kg_m3: 7850.0,
+        density_kg_m3: wizard_density,
         kind: MainComponentKind::EllipticalHead {
             inner_diameter_mm: di,
             thickness_mm: thk,
@@ -4857,6 +4860,65 @@ mod tests {
             engine.current().map(|t| t.viewport.nozzle_label_pill),
             Some(false),
             "切换车间模式应保留用户管口标牌设置"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn update_attachment_and_wizard_sync_material_density() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        let spec = EquipmentWizardSpec {
+            material: "S30408".to_string(),
+            ..Default::default()
+        };
+        engine.dispatch(EngineCommand::GenerateFromWizard { spec });
+
+        let tab = engine.current().ok_or("wizard tab")?;
+        let chain = &tab.doc.assemblies[0].main_chain;
+        let s304_rho = lookup_gb150_material("S30408", 14.0, 120.0).density_kg_m3;
+        let q235_rho = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
+        // 左/右双封头与主筒体均应按 S30408 密度赋值，Q235B 鞍座保持碳钢密度
+        for mc in chain {
+            assert!(
+                (mc.density_kg_m3 - s304_rho).abs() < 1e-6,
+                "主构件 {} 密度应与 S30408 一致，实际 {}",
+                mc.name,
+                mc.density_kg_m3
+            );
+        }
+        let saddle = chain[1]
+            .attachments
+            .first()
+            .ok_or("expected wizard saddle")?;
+        assert!(
+            (saddle.density_kg_m3 - q235_rho).abs() < 1e-6,
+            "Q235B 鞍座应保持碳钢密度"
+        );
+        let saddle_id = saddle.id;
+        let saddle_name = saddle.name.clone();
+        let saddle_kind = saddle.kind.clone();
+        let dry_before = tab.scene.summary.dry_weight_kg;
+
+        // UpdateAttachment 将鞍座换为 TA2 钛材后，密度与整机净重必须同步更新
+        let ta2_rho = lookup_gb150_material("TA2", 12.0, 20.0).density_kg_m3;
+        engine.dispatch(EngineCommand::UpdateAttachment {
+            node_id: saddle_id,
+            name: saddle_name,
+            material: "TA2".to_string(),
+            kind: saddle_kind,
+        });
+        let tab_after = engine.current().ok_or("tab after update")?;
+        let updated = tab_after
+            .doc
+            .find_attachment(saddle_id)
+            .ok_or("saddle not found")?;
+        assert!(
+            (updated.density_kg_m3 - ta2_rho).abs() < 1e-6,
+            "UpdateAttachment 应同步更新附属件密度"
+        );
+        assert!(
+            tab_after.scene.summary.dry_weight_kg < dry_before,
+            "换为低密度 TA2 后整机净重应同步降低"
         );
         Ok(())
     }
