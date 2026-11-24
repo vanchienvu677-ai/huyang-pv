@@ -1,7 +1,7 @@
-# PVStudio v2.1.0 — 压力容器三维参数化与数字化交付平台
+# PVStudio v2.2.0 — 压力容器三维参数化与数字化交付平台
 
 **出品与版权**：PVStudio 工业数字化团队（PVStudio Software Systems）  
-**当前版本**：`v2.1.0`  
+**当前版本**：`v2.2.0`  
 **许可方式**：专有商业许可（详见 [LICENSE-PROPRIETARY.txt](LICENSE-PROPRIETARY.txt)）
 
 ## 一、软件简介

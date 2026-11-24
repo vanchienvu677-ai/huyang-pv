@@ -227,7 +227,7 @@ pub const ANCHOR_BOLT_SPECS: &[AnchorBoltSpec] = &[
     AnchorBoltSpec { bolt_size: "M64", dia_mm: 64, recommended_length_mm: 1800.0, stress_area_mm2: 2676.0, base_hole_dia_mm: 72.0, unit_weight_kg: 54.5, standard: "GB/T 799-2020" },
 ];
 
-/// 查询管法兰成套紧固件规格（`series` 为 `"PN"` 或 `"Class"`）
+/// 查询管法兰成套紧固件规格（`series` 为 `"PN"` 或 `"Class"`；超表压力上限返回 `None`，禁止静默降级）
 #[must_use]
 pub fn find_flange_bolt_set(
     series: &str,
@@ -236,20 +236,26 @@ pub fn find_flange_bolt_set(
 ) -> Option<&'static FlangeBoltSetSpec> {
     let is_class = series.trim().eq_ignore_ascii_case("class");
     let target_series = if is_class { "Class" } else { "PN" };
-    FLANGE_BOLT_SET_STANDARDS
+    if let Some(exact) = FLANGE_BOLT_SET_STANDARDS
         .iter()
         .find(|r| r.series == target_series && r.pressure_rating == pressure_rating && r.dn_mm == dn_mm)
+    {
+        return Some(exact);
+    }
+    let matched_rating = FLANGE_BOLT_SET_STANDARDS
+        .iter()
+        .filter(|r| r.series == target_series && r.pressure_rating >= pressure_rating)
+        .map(|r| r.pressure_rating)
+        .min()?;
+    FLANGE_BOLT_SET_STANDARDS
+        .iter()
+        .filter(|r| r.series == target_series && r.pressure_rating == matched_rating && r.dn_mm >= dn_mm)
+        .min_by_key(|r| r.dn_mm)
         .or_else(|| {
             FLANGE_BOLT_SET_STANDARDS
                 .iter()
-                .filter(|r| r.series == target_series && r.pressure_rating == pressure_rating)
+                .filter(|r| r.series == target_series && r.pressure_rating == matched_rating)
                 .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        })
-        .or_else(|| {
-            FLANGE_BOLT_SET_STANDARDS
-                .iter()
-                .filter(|r| r.series == target_series)
-                .min_by_key(|r| r.pressure_rating.abs_diff(pressure_rating) * 10 + r.dn_mm.abs_diff(dn_mm))
         })
 }
 

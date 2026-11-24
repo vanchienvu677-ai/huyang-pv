@@ -165,7 +165,7 @@ pub const TANK_HATCH_STANDARDS: &[TankHatchRecord] = &[
     TankHatchRecord { hatch_kind: "CLEANOUT", nominal_size: "600×900", dn_mm: 900, unit_weight_kg: 195.0, standard: "SH/T 3007-2014" },
 ];
 
-/// 查询液位计 / 液面计标准规格
+/// 查询液位计 / 液面计标准规格（超表压力上限时返回 `None`，禁止静默降级至低压力等级）
 #[must_use]
 pub fn find_level_gauge(
     is_magnetic: bool,
@@ -185,36 +185,24 @@ pub fn find_level_gauge(
                         .total_cmp(&(b.center_distance_mm - center_distance_mm).abs())
                 })
         })
-        .or_else(|| {
-            LEVEL_GAUGE_STANDARDS
-                .iter()
-                .filter(|r| r.gauge_kind == kind)
-                .min_by(|a, b| {
-                    (a.center_distance_mm - center_distance_mm)
-                        .abs()
-                        .total_cmp(&(b.center_distance_mm - center_distance_mm).abs())
-                })
-        })
 }
 
-/// 查询弹簧安全阀标准规格
+/// 查询弹簧安全阀标准规格（超表压力上限时返回 `None`，禁止静默降级至低压力等级）
 #[must_use]
 pub fn find_safety_valve(inlet_dn_mm: u32, pn_bar: u32) -> Option<&'static SafetyValveStandardRecord> {
     SAFETY_VALVE_STANDARDS
         .iter()
         .filter(|r| r.pn_bar >= pn_bar)
         .min_by_key(|r| (r.pn_bar - pn_bar, r.inlet_dn_mm.abs_diff(inlet_dn_mm)))
-        .or_else(|| SAFETY_VALVE_STANDARDS.iter().min_by_key(|r| r.inlet_dn_mm.abs_diff(inlet_dn_mm)))
 }
 
-/// 查询爆破片安全装置标准规格
+/// 查询爆破片安全装置标准规格（超表压力上限时返回 `None`，禁止静默降级至低压力等级）
 #[must_use]
 pub fn find_rupture_disc(dn_mm: u32, pn_bar: u32) -> Option<&'static RuptureDiscStandardRecord> {
     RUPTURE_DISC_STANDARDS
         .iter()
         .filter(|r| r.pn_bar >= pn_bar)
         .min_by_key(|r| (r.pn_bar - pn_bar, r.dn_mm.abs_diff(dn_mm)))
-        .or_else(|| RUPTURE_DISC_STANDARDS.iter().min_by_key(|r| r.dn_mm.abs_diff(dn_mm)))
 }
 
 /// 查询呼吸阀 / 阻火器标准规格

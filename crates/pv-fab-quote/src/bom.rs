@@ -1885,7 +1885,7 @@ impl BomBuilder {
                             let n_bolts = 8_u32;
                             total_bolts = total_bolts.saturating_add(n_bolts);
                             let pn_bar = (pn_mpa * 10.0).round().max(10.0) as u32;
-                            let (wt, std_label) = if let Some(rec) = StandardsCatalog::find_level_gauge(
+                            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_level_gauge(
                                 *is_magnetic,
                                 pn_bar,
                                 *center_distance_mm,
@@ -1893,15 +1893,24 @@ impl BomBuilder {
                                 let title = if *is_magnetic { "磁性浮子液位计" } else { "玻璃板液位计" };
                                 (
                                     rec.assembly_weight_kg,
-                                    format!("{} 《{title}》 C={:.0}mm", rec.standard, rec.center_distance_mm),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} 《{title}》 C={:.0}mm", rec.standard, rec.center_distance_mm),
+                                    },
                                 )
                             } else {
+                                warnings.push(format!(
+                                    "液位计「{}」（PN{pn_mpa:.1} MPa）超出内置标准表压力上限（PN40），BOM 暂按 3D 几何估算重，请人工核定外购单重",
+                                    att.name
+                                ));
+                                let fallback_std = if *is_magnetic {
+                                    "HG/T 21584-2016 《磁性浮子液位计》"
+                                } else {
+                                    "HG/T 21588-2016 《玻璃板液位计》"
+                                };
                                 (
                                     att_props.weight_kg,
-                                    if *is_magnetic {
-                                        "HG/T 21584-2016 《磁性浮子液位计》".to_string()
-                                    } else {
-                                        "HG/T 21588-2016 《玻璃板液位计》".to_string()
+                                    WeightSource::Estimated {
+                                        basis: format!("{fallback_std}（超标准表范围，按3D几何估算重）"),
                                     },
                                 )
                             };
@@ -1917,7 +1926,7 @@ impl BomBuilder {
                                 spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
-                                weight_source: WeightSource::StandardTable { standard: std_label },
+                                weight_source: wt_src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
                                 internal_volume_m3: 0.0,
@@ -1938,18 +1947,23 @@ impl BomBuilder {
                             let n_bolts = if *dn_mm >= 250.0 { 12 } else { 8 };
                             total_bolts = total_bolts.saturating_add(n_bolts);
                             let dn_u = dn_mm.round().max(100.0) as u32;
-                            let (wt, std_label) = if let Some(rec) = StandardsCatalog::find_manhole_handhole(true, dn_u, *pn_mpa) {
+                            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_manhole_handhole(true, dn_u, *pn_mpa) {
                                 (
                                     rec.mass_kg,
-                                    format!("{} 《{}》 DN{}", rec.standard, rec.kind_label, rec.dn_mm),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} 《{}》 DN{}", rec.standard, rec.kind_label, rec.dn_mm),
+                                    },
                                 )
                             } else {
+                                let fallback_std = if *is_quick_open {
+                                    "HG/T 21531-2014 《垂直吊盖带颈平焊法兰手孔》"
+                                } else {
+                                    "HG/T 21528-2014 《板式平焊法兰手孔》"
+                                };
                                 (
                                     att_props.weight_kg,
-                                    if *is_quick_open {
-                                        "HG/T 21531-2014 《垂直吊盖带颈平焊法兰手孔》".to_string()
-                                    } else {
-                                        "HG/T 21528-2014 《板式平焊法兰手孔》".to_string()
+                                    WeightSource::Estimated {
+                                        basis: format!("{fallback_std}（超标准表范围，按3D几何估算重）"),
                                     },
                                 )
                             };
@@ -1965,7 +1979,7 @@ impl BomBuilder {
                                 spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
-                                weight_source: WeightSource::StandardTable { standard: std_label },
+                                weight_source: wt_src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: att_props.inner_area_m2,
                                 internal_volume_m3: att_props.internal_volume_m3,
@@ -2119,38 +2133,72 @@ impl BomBuilder {
                             total_bolts = total_bolts.saturating_add(n_bolts);
                             let dn_u = dn_mm.round().max(25.0) as u32;
                             let pn_bar = (set_pressure_mpa * 10.0).ceil().max(16.0) as u32;
-                            let (wt, std_label) = match device_kind {
+                            let (wt, wt_src) = match device_kind {
                                 SafetyReliefKind::SafetyValve => {
                                     if let Some(sv) = StandardsCatalog::find_safety_valve(dn_u, pn_bar) {
                                         (
                                             sv.unit_weight_kg,
-                                            format!("{} 《弹簧直接载荷式安全阀》 DN{}×{}", sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm),
+                                            WeightSource::StandardTable {
+                                                standard: format!("{} 《弹簧直接载荷式安全阀》 DN{}×{}", sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm),
+                                            },
                                         )
                                     } else {
-                                        (att_props.weight_kg, "GB/T 12243-2021 《弹簧直接载荷式安全阀》".to_string())
+                                        warnings.push(format!(
+                                            "安全阀「{}」（Pset={set_pressure_mpa:.2} MPa）超出内置标准表上限（PN40），BOM 暂按 3D 几何估算重，请人工核定",
+                                            att.name
+                                        ));
+                                        (
+                                            att_props.weight_kg,
+                                            WeightSource::Estimated {
+                                                basis: "GB/T 12243-2021 《弹簧直接载荷式安全阀》（超标准表范围，按3D几何估算重）".to_string(),
+                                            },
+                                        )
                                     }
                                 }
                                 SafetyReliefKind::RuptureDisc => {
                                     if let Some(rd) = StandardsCatalog::find_rupture_disc(dn_u, pn_bar) {
                                         (
                                             rd.assembly_weight_kg,
-                                            format!("{} 《爆破片安全装置 第1部分：基本要求》 DN{}", rd.standard, rd.dn_mm),
+                                            WeightSource::StandardTable {
+                                                standard: format!("{} 《爆破片安全装置 第1部分：基本要求》 DN{}", rd.standard, rd.dn_mm),
+                                            },
                                         )
                                     } else {
-                                        (att_props.weight_kg, "GB/T 567.1-2012 《爆破片安全装置 第1部分：基本要求》".to_string())
+                                        warnings.push(format!(
+                                            "爆破片「{}」（Pset={set_pressure_mpa:.2} MPa）超出内置标准表上限（PN40），BOM 暂按 3D 几何估算重，请人工核定",
+                                            att.name
+                                        ));
+                                        (
+                                            att_props.weight_kg,
+                                            WeightSource::Estimated {
+                                                basis: "GB/T 567.1-2012 《爆破片安全装置 第1部分：基本要求》（超标准表范围，按3D几何估算重）".to_string(),
+                                            },
+                                        )
                                     }
                                 }
                                 SafetyReliefKind::ValveAndDisc => {
                                     let sv_wt = StandardsCatalog::find_safety_valve(dn_u, pn_bar).map(|r| r.unit_weight_kg);
                                     let rd_wt = StandardsCatalog::find_rupture_disc(dn_u, pn_bar).map(|r| r.assembly_weight_kg);
-                                    let sum_wt = match (sv_wt, rd_wt) {
-                                        (Some(a), Some(b)) => a + b,
-                                        _ => att_props.weight_kg,
-                                    };
-                                    (
-                                        sum_wt,
-                                        "GB/T 12243-2021 《弹簧直接载荷式安全阀》 + GB/T 567.1-2012 《爆破片安全装置》".to_string(),
-                                    )
+                                    match (sv_wt, rd_wt) {
+                                        (Some(a), Some(b)) => (
+                                            a + b,
+                                            WeightSource::StandardTable {
+                                                standard: "GB/T 12243-2021 《弹簧直接载荷式安全阀》 + GB/T 567.1-2012 《爆破片安全装置》".to_string(),
+                                            },
+                                        ),
+                                        _ => {
+                                            warnings.push(format!(
+                                                "泄放串联总成「{}」（Pset={set_pressure_mpa:.2} MPa）超出内置标准表上限（PN40），BOM 暂按 3D 几何估算重，请人工核定",
+                                                att.name
+                                            ));
+                                            (
+                                                att_props.weight_kg,
+                                                WeightSource::Estimated {
+                                                    basis: "GB/T 12243-2021 + GB/T 567.1-2012（超标准表范围，按3D几何估算重）".to_string(),
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             };
                             items.push(BomItem {
@@ -2165,7 +2213,7 @@ impl BomBuilder {
                                 spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
-                                weight_source: WeightSource::StandardTable { standard: std_label },
+                                weight_source: wt_src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
                                 internal_volume_m3: 0.0,
@@ -2253,15 +2301,19 @@ impl BomBuilder {
                             total_bolts = total_bolts.saturating_add(n_bolts);
                             let dn_u = dn_mm.round().max(50.0) as u32;
                             let kind_key = if *has_flame_arrestor { "COMBINED" } else { "BREATHER" };
-                            let (wt, std_label) = if let Some(rec) = StandardsCatalog::find_breather_arrestor(kind_key, dn_u) {
+                            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_breather_arrestor(kind_key, dn_u) {
                                 (
                                     rec.unit_weight_kg,
-                                    format!("{} DN{}", rec.standard, rec.dn_mm),
+                                    WeightSource::StandardTable {
+                                        standard: format!("{} DN{}", rec.standard, rec.dn_mm),
+                                    },
                                 )
                             } else {
                                 (
                                     att_props.weight_kg,
-                                    "GB/T 13347-2010 《石油气体管道阻火器》 / SY/T 0511.1-2010 《石油储罐附件 呼吸阀》".to_string(),
+                                    WeightSource::Estimated {
+                                        basis: "GB/T 13347-2010 / SY/T 0511.1-2010（超标准表范围，按3D几何估算重）".to_string(),
+                                    },
                                 )
                             };
                             items.push(BomItem {
@@ -2279,7 +2331,7 @@ impl BomBuilder {
                                 spare_quantity: 0,
                                 unit_weight_kg: wt,
                                 total_weight_kg: wt,
-                                weight_source: WeightSource::StandardTable { standard: std_label },
+                                weight_source: wt_src,
                                 outer_area_m2: att_props.outer_area_m2,
                                 inner_area_m2: 0.0,
                                 internal_volume_m3: 0.0,
