@@ -252,6 +252,9 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut visual_update: Option<(u64, PartVisual)> = None;
     let mut copy_req: Option<PartVisual> = None;
     let mut paste_req: Option<u64> = None;
+    let mut isolate_req: Option<u64> = None;
+    let mut show_all_req = false;
+    let mut std_update: Option<(u64, String)> = None;
     let mut open_edit = false;
     let has_copied = app.engine.copied_visual.is_some();
 
@@ -262,12 +265,20 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             let Some(tab) = app.engine.current() else {
                 return;
             };
+            let has_hidden = tab.doc.has_any_hidden();
             let Some(sel_id) = tab.selected_node else {
-                ui.label(
-                    RichText::new("当前选择")
-                        .size(10.5)
-                        .color(theme::TEXT_MUTED),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("当前选择")
+                            .size(10.5)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if has_hidden && ui.small_button("恢复全显").clicked() {
+                            show_all_req = true;
+                        }
+                    });
+                });
                 ui.label(
                     RichText::new(format!("PVStudio Document · {}", tab.doc.meta.equipment_tag))
                         .size(12.5)
@@ -282,19 +293,28 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                 return;
             };
 
-            let (name, spec, can_edit, mut vis) = if let Some(mc) = tab.doc.find_main(sel_id) {
-                (mc.name.clone(), mc.kind.spec_description(), true, mc.visual)
-            } else if let Some(att) = tab.doc.find_attachment(sel_id) {
-                let editable = crate::dialogs::ActiveDialog::from_attachment(att).is_some();
-                (
-                    att.name.clone(),
-                    att.kind.spec_description(),
-                    editable,
-                    att.visual,
-                )
-            } else {
-                return;
-            };
+            let (name, type_label, spec, can_edit, mut vis) =
+                if let Some(mc) = tab.doc.find_main(sel_id) {
+                    (
+                        mc.name.clone(),
+                        mc.kind.type_label().to_string(),
+                        mc.kind.spec_description(),
+                        true,
+                        mc.visual,
+                    )
+                } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                    let editable = crate::dialogs::ActiveDialog::from_attachment(att).is_some();
+                    (
+                        att.name.clone(),
+                        att.kind.type_label().to_string(),
+                        att.kind.spec_description(),
+                        editable,
+                        att.visual,
+                    )
+                } else {
+                    return;
+                };
+            let current_std = tab.doc.effective_standard(sel_id);
 
             ui.horizontal(|ui| {
                 ui.label(
@@ -307,6 +327,21 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     if can_edit && ui.small_button("详细参数").clicked() {
                         open_edit = true;
                     }
+                    if has_hidden
+                        && ui
+                            .small_button("全显")
+                            .on_hover_text("恢复全部构件及子零件显示")
+                            .clicked()
+                    {
+                        show_all_req = true;
+                    }
+                    if ui
+                        .small_button("独显")
+                        .on_hover_text("一键仅单独显示当前选中构件")
+                        .clicked()
+                    {
+                        isolate_req = Some(sel_id);
+                    }
                     if has_copied && ui.small_button("贴色").clicked() {
                         paste_req = Some(sel_id);
                     }
@@ -317,6 +352,53 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             });
             ui.label(RichText::new(spec).size(10.8).color(theme::TEXT_MUTED));
             ui.add_space(5.0);
+
+            // 全构件统一「执行标准」下拉选型 + 自定义编辑
+            let std_options = pv_standards::standard_options_for_component(&type_label);
+            let buf_id = egui::Id::NULL.with(("pv_std_edit_buf", sel_id));
+            let sync_id = egui::Id::NULL.with(("pv_std_edit_sync", sel_id));
+            let mut std_buf = ui.ctx().data_mut(|d| {
+                let last_synced = d.get_temp::<String>(sync_id).unwrap_or_default();
+                if last_synced != current_std {
+                    d.insert_temp(sync_id, current_std.clone());
+                    d.insert_temp(buf_id, current_std.clone());
+                    current_std.clone()
+                } else {
+                    d.get_temp::<String>(buf_id)
+                        .unwrap_or_else(|| current_std.clone())
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(
+                    RichText::new("执行标准")
+                        .size(11.2)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let te_resp = ui.add(
+                    egui::TextEdit::singleline(&mut std_buf)
+                        .desired_width((ui.available_width() - 62.0).max(88.0))
+                        .hint_text("输入或右侧选标准"),
+                );
+                if (te_resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    && std_buf.trim() != current_std.trim()
+                {
+                    std_update = Some((sel_id, std_buf.trim().to_string()));
+                }
+                egui::ComboBox::from_id_salt(("pv_std_combo", sel_id))
+                    .width(24.0)
+                    .selected_text("▾")
+                    .show_ui(ui, |ui| {
+                        for &opt in std_options {
+                            if ui.selectable_label(current_std == opt, opt).clicked() {
+                                std_buf = opt.to_string();
+                                std_update = Some((sel_id, opt.to_string()));
+                            }
+                        }
+                    });
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(buf_id, std_buf));
+            ui.add_space(4.0);
 
             let orig = vis;
             ui.horizontal(|ui| {
@@ -386,6 +468,18 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
         app.engine.dispatch(EngineCommand::SetPartVisual {
             node_id: id,
             visual: vis,
+        });
+    }
+    if let Some(id) = isolate_req {
+        app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+    }
+    if show_all_req {
+        app.engine.dispatch(EngineCommand::ShowAllParts);
+    }
+    if let Some((id, std_code)) = std_update {
+        app.engine.dispatch(EngineCommand::SetComponentStandard {
+            node_id: id,
+            standard: std_code,
         });
     }
     if let Some((id, vis)) = visual_update {

@@ -143,6 +143,8 @@ pub fn bolt_hole_angle_deg(n: u32, index: u32) -> f64 {
 pub struct RenderPart {
     /// 对应文档节点 ID
     pub node_id: NodeId,
+    /// 子零件唯一键（用于模型树子零件级独立开关显隐，如 `管法兰`/`垫片`/`垫板`）
+    pub sub_part_key: Option<String>,
     /// 构件名称（如 `筒体2`、`D1`）
     pub name: String,
     /// 类型中文名
@@ -267,6 +269,7 @@ pub fn build_reference_render_part(
     let tri_cnt = mesh.indices.len() / 3;
     RenderPart {
         node_id: REFERENCE_NODE_ID_BASE.saturating_add(slot as u64),
+        sub_part_key: None,
         name,
         type_label: "参考底模(只读)".to_string(),
         spec: format!("外部网格 ({tri_cnt} 三角面)"),
@@ -434,13 +437,23 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 mc.kind.spec_description()
             };
 
+            let main_sub_key: Option<String> = match &mc.kind {
+                MainComponentKind::EquipmentFlange { .. } => Some("法兰本体".to_string()),
+                MainComponentKind::Skirt { .. } => Some("裙座筒体".to_string()),
+                _ => None,
+            };
+            let mut main_visual = mc.visual;
+            if let Some(sk) = main_sub_key.as_deref() {
+                main_visual.visible = mc.visual.visible && doc.is_subpart_visible(mc.id, sk);
+            }
             scene.parts.push(RenderPart {
                 node_id: mc.id,
+                sub_part_key: main_sub_key,
                 name: mc.name.clone(),
                 type_label: mc.kind.type_label().to_string(),
                 spec: render_spec,
                 is_shell,
-                visual: mc.visual,
+                visual: main_visual,
                 mfg_stage: mc.mfg.stage,
                 explode_offset_mm,
                 bundle_pull_offset_mm: Vec3::ZERO,
@@ -449,6 +462,35 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 props,
                 nozzle_label: None,
             });
+
+            // 裙座基础环 + 螺栓座 + 筋板作为独立子零件输出，支持子零件级独立显隐
+            if let Some(chair_local) = build_skirt_chair_mesh(mc) {
+                let mut chair_world = CadMesh::default();
+                chair_world.append_transformed(&chair_local, local_to_world);
+                let chair_aabb = chair_world.compute_aabb();
+                scene.total_aabb.union(&chair_aabb);
+                scene.summary.triangle_count += chair_world.indices.len() / 3;
+                let chair_sub_key = "螺栓座（基础环/筋板/盖板）";
+                let mut chair_visual = mc.visual;
+                chair_visual.visible =
+                    mc.visual.visible && doc.is_subpart_visible(mc.id, chair_sub_key);
+                scene.parts.push(RenderPart {
+                    node_id: mc.id,
+                    sub_part_key: Some(chair_sub_key.to_string()),
+                    name: format!("{}-螺栓座", mc.name),
+                    type_label: "裙座螺栓座".to_string(),
+                    spec: mc.kind.spec_description(),
+                    is_shell: false,
+                    visual: chair_visual,
+                    mfg_stage: mc.mfg.stage,
+                    explode_offset_mm,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: chair_world,
+                    aabb: chair_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
 
             if clad.is_active()
                 && let Some(clad_local) = build_clad_inner_mesh(mc, clad.clad_thickness_mm)
@@ -459,6 +501,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 scene.summary.triangle_count += clad_world.indices.len() / 3;
                 scene.parts.push(RenderPart {
                     node_id: mc.id,
+                    sub_part_key: None,
                     name: format!("{}-复(覆)层", mc.name),
                     type_label: clad.process_kind.clone(),
                     spec: format!(
@@ -520,8 +563,10 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                     scene.summary.triangle_count += bolt_world.indices.len() / 3;
                     let world_radial = local_to_world.transform_vector3(local_dir).normalize_or_zero();
                     let (br, bg, bb) = bolt_palette[(bi as usize) % bolt_palette.len()];
+                    let bolt_sub_key = "螺柱/螺母组";
                     scene.parts.push(RenderPart {
                         node_id: mc.id,
+                        sub_part_key: Some(bolt_sub_key.to_string()),
                         name: format!("{}-螺栓{}", mc.name, bi + 1),
                         type_label: "法兰紧固件".to_string(),
                         spec: format!("M{:.0}×{n_bolts}", bolt_r * 2.0),
@@ -531,7 +576,8 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                             g: bg,
                             b: bb,
                             alpha: 255,
-                            visible: mc.visual.visible,
+                            visible: mc.visual.visible
+                                && doc.is_subpart_visible(mc.id, bolt_sub_key),
                         },
                         mfg_stage: mc.mfg.stage,
                         explode_offset_mm: explode_offset_mm + world_radial * radial_explode,
@@ -548,6 +594,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
             let parent_radius_mm = mc.kind.end_diameter_mm() * 0.5;
             for att in &mc.attachments {
                 build_attachment(
+                    doc,
                     att,
                     ap,
                     mc,
@@ -1045,7 +1092,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let r2 = (*top_diameter_mm * 0.5) as f32;
             let t = *thickness_mm as f32;
             let openings = collect_shell_openings(mc, 0.5 * (r1 + r2));
-            let mut mesh = make_hollow_frustum_with_openings(
+            let mesh = make_hollow_frustum_with_openings(
                 r1,
                 r1 + t,
                 r2,
@@ -1059,25 +1106,21 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let (mut solid_vol, _, mut outer_area, inner_area) =
                 formulas::cone_props(*bottom_diameter_mm, *top_diameter_mm, *thickness_mm, *height_mm);
 
-            // 基础环 + 地脚螺栓座 + 径向筋板（NB/T 47041-2014，由 SkirtChairSpec 驱动）
+            // 基础环 + 地脚螺栓座 + 径向筋板（NB/T 47041-2014，几何由 build_skirt_chair_mesh 独立输出以支持子件显隐，物理算量保持同源累加）
             let skirt_od = *bottom_diameter_mm + 2.0 * *thickness_mm;
             if *base_ring_od_mm > skirt_od && *base_ring_thickness_mm > 0.0 {
                 let br_ro = (*base_ring_od_mm * 0.5) as f32;
                 let radial_out = (br_ro - (r1 + t)).max(35.0);
                 let br_ri = (r1 - radial_out.clamp(40.0, 140.0)).max(r1 * 0.85);
                 let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
-                let base_ring = make_hollow_frustum(br_ri, br_ro, br_ri, br_ro, 0.0, br_t, 48, true);
-                mesh.append_transformed(&base_ring, Mat4::IDENTITY);
                 let br_area_m2 = PI
                     * ((f64::from(br_ro) / 1000.0).powi(2) - (f64::from(br_ri) / 1000.0).powi(2));
                 let br_side_m2 = 2.0 * PI
                     * ((f64::from(br_ro) + f64::from(br_ri)) / 1000.0)
                     * (f64::from(br_t) / 1000.0);
                 solid_vol += br_area_m2 * (f64::from(br_t) / 1000.0);
-                // 基础环顶底双面及内外周侧面均属涂装外露面
                 outer_area += br_area_m2 * 2.0 + br_side_m2;
 
-                // 派生尺寸与钢材量取自 skirt_chair_steel——与报价 BOM 拆行扣减同源
                 if let Some(chair) = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     skirt_od,
@@ -1087,71 +1130,6 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                     *anchor_bolt_circle_mm,
                     chair_spec,
                 ) {
-                    let n_bolts = chair.bolt_count;
-                    let bcd_r = chair.bolt_circle_radius_mm as f32;
-                    let chair_kind = chair_spec.chair_type.trim();
-                    let chair_h = chair.rib_height_mm as f32;
-                    let rib_w = chair.rib_width_mm as f32;
-                    let rib_t = chair.rib_thickness_mm as f32;
-                    let cap_t = chair.cap_thickness_mm as f32;
-                    let rib_span_y = chair.rib_half_span_mm as f32;
-                    let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
-                    let bolt_len = if chair_kind == "单环板" {
-                        br_t * 3.5
-                    } else {
-                        chair_h + cap_t + br_t * 2.0
-                    };
-                    let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 16);
-                    let rib_mesh = make_box(rib_w, rib_t, chair_h);
-                    let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
-                    if chair_kind == "圈座" {
-                        // 连续上盖环板（NB/T 47041 圈座）
-                        let cap_ring = make_hollow_frustum(
-                            r1 + t,
-                            br_ro,
-                            r1 + t,
-                            br_ro,
-                            br_t + chair_h,
-                            br_t + chair_h + cap_t,
-                            48,
-                            true,
-                        );
-                        mesh.append_transformed(&cap_ring, Mat4::IDENTITY);
-                    }
-                    for i in 0..n_bolts {
-                        // SEC-17：裙座基础环地脚螺栓孔严格跨对称轴均布（NB/T 47041）
-                        let ang = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                        let rot = Mat4::from_rotation_z(ang);
-                        let r_mid = r1 + t + rib_w * 0.5;
-                        if chair_kind != "单环板" {
-                            for dy in [-rib_span_y, rib_span_y] {
-                                mesh.append_transformed(
-                                    &rib_mesh,
-                                    rot * Mat4::from_translation(Vec3::new(
-                                        r_mid,
-                                        dy,
-                                        br_t + chair_h * 0.5,
-                                    )),
-                                );
-                            }
-                            if chair_kind != "圈座" {
-                                mesh.append_transformed(
-                                    &cap_mesh,
-                                    rot * Mat4::from_translation(Vec3::new(
-                                        r_mid,
-                                        0.0,
-                                        br_t + chair_h + cap_t * 0.5,
-                                    )),
-                                );
-                            }
-                        }
-                        mesh.append_transformed(
-                            &bolt_mesh,
-                            rot * Mat4::from_translation(Vec3::new(bcd_r, 0.0, 0.0)),
-                        );
-                    }
-                    // 计入螺栓座盖板（圈座环板 / 分体座盖板）与双筋板钢材体积及涂装表面积；
-                    // 单环板座无筋板与盖板，量为 0
                     solid_vol += chair.total_volume_m3();
                     outer_area += chair.coat_area_m2;
                 }
@@ -1424,9 +1402,106 @@ fn axial_head_outer_apex_mm(kind: &MainComponentKind) -> Option<(f32, f32, bool)
     }
 }
 
+/// 单独构建裙座基础环 + 螺栓座 + 筋板 + 地脚螺栓网格（用于子零件级独立显隐）
+fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
+    let MainComponentKind::Skirt {
+        bottom_diameter_mm,
+        thickness_mm,
+        base_ring_od_mm,
+        base_ring_thickness_mm,
+        anchor_bolt_count,
+        anchor_bolt_circle_mm,
+        chair_spec,
+        ..
+    } = &mc.kind
+    else {
+        return None;
+    };
+    let skirt_od = *bottom_diameter_mm + 2.0 * *thickness_mm;
+    if !(*base_ring_od_mm > skirt_od && *base_ring_thickness_mm > 0.0) {
+        return None;
+    }
+    let r1 = (*bottom_diameter_mm * 0.5) as f32;
+    let t = *thickness_mm as f32;
+    let br_ro = (*base_ring_od_mm * 0.5) as f32;
+    let radial_out = (br_ro - (r1 + t)).max(35.0);
+    let br_ri = (r1 - radial_out.clamp(40.0, 140.0)).max(r1 * 0.85);
+    let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
+    let mut mesh = make_hollow_frustum(br_ri, br_ro, br_ri, br_ro, 0.0, br_t, 48, true);
+    if let Some(chair) = pv_model::skirt_chair_steel(
+        *bottom_diameter_mm,
+        skirt_od,
+        *base_ring_od_mm,
+        *base_ring_thickness_mm,
+        *anchor_bolt_count,
+        *anchor_bolt_circle_mm,
+        chair_spec,
+    ) {
+        let n_bolts = chair.bolt_count;
+        let bcd_r = chair.bolt_circle_radius_mm as f32;
+        let chair_kind = chair_spec.chair_type.trim();
+        let chair_h = chair.rib_height_mm as f32;
+        let rib_w = chair.rib_width_mm as f32;
+        let rib_t = chair.rib_thickness_mm as f32;
+        let cap_t = chair.cap_thickness_mm as f32;
+        let rib_span_y = chair.rib_half_span_mm as f32;
+        let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
+        let bolt_len = if chair_kind == "单环板" {
+            br_t * 3.5
+        } else {
+            chair_h + cap_t + br_t * 2.0
+        };
+        let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 16);
+        let rib_mesh = make_box(rib_w, rib_t, chair_h);
+        let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
+        if chair_kind == "圈座" {
+            let cap_ring = make_hollow_frustum(
+                r1 + t,
+                br_ro,
+                r1 + t,
+                br_ro,
+                br_t + chair_h,
+                br_t + chair_h + cap_t,
+                48,
+                true,
+            );
+            mesh.append_transformed(&cap_ring, Mat4::IDENTITY);
+        }
+        for i in 0..n_bolts {
+            let ang = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+            let rot = Mat4::from_rotation_z(ang);
+            let r_mid = r1 + t + rib_w * 0.5;
+            if chair_kind != "单环板" {
+                for dy in [-rib_span_y, rib_span_y] {
+                    mesh.append_transformed(
+                        &rib_mesh,
+                        rot * Mat4::from_translation(Vec3::new(r_mid, dy, br_t + chair_h * 0.5)),
+                    );
+                }
+                if chair_kind != "圈座" {
+                    mesh.append_transformed(
+                        &cap_mesh,
+                        rot * Mat4::from_translation(Vec3::new(
+                            r_mid,
+                            0.0,
+                            br_t + chair_h + cap_t * 0.5,
+                        )),
+                    );
+                }
+            }
+            mesh.append_transformed(
+                &bolt_mesh,
+                rot * Mat4::from_translation(Vec3::new(bcd_r, 0.0, 0.0)),
+            );
+        }
+    }
+    Some(mesh)
+}
+
 /// 生成寄生附属件并汇入场景
 #[allow(clippy::too_many_arguments)]
 fn build_attachment(
+    doc: &PvDocument,
     att: &Attachment,
     ap: &AssemblyPoint,
     parent: &MainComponent,
@@ -1449,6 +1524,7 @@ fn build_attachment(
             has_repad,
             pn_mpa,
             flange_spec,
+            is_manhole,
             ..
         } => {
             let r_in = (*dn_mm * 0.5) as f32;
@@ -1590,7 +1666,7 @@ fn build_attachment(
             } else {
                 0.0
             };
-            let mut pipe_local = if l2_mm > 1.0 {
+            let pipe_local = if l2_mm > 1.0 {
                 let inner_start = (shell_r_in - l2_mm as f32).max(0.0);
                 make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, pipe_end, segs, true)
             } else if is_radial_cyl_shell {
@@ -1607,9 +1683,8 @@ fn build_attachment(
             } else {
                 make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, pipe_end, segs, true)
             };
-            // 若配对 90° 弯头（GB/T 12459-2017），按 LR(1.5D)/SR(1.0D) 与转向角 U 附加 90° 转向弯管段
-            let elbow_len_mm = if flange_spec.has_elbow {
-                // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 BOM 报价弧长、管口弹窗共用
+            // 若配对 90° 弯头（GB/T 12459-2017），拆分独立子件以支持子零件级独立显隐
+            let (elbow_local, elbow_len_mm) = if flange_spec.has_elbow {
                 let elbow_r = pv_standards::elbow_bend_radius_mm(
                     *dn_mm,
                     &flange_spec.elbow_radius_kind,
@@ -1618,12 +1693,13 @@ fn build_attachment(
                 let orient_rad = (flange_spec.elbow_orient_deg as f32).to_radians();
                 let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
                     * Mat4::from_rotation_z(orient_rad);
-                pipe_local.append_transformed(&elbow_seg, elbow_xform);
-                std::f64::consts::FRAC_PI_2 * f64::from(elbow_r)
+                let mut em = CadMesh::default();
+                em.append_transformed(&elbow_seg, elbow_xform);
+                (Some(em), std::f64::consts::FRAC_PI_2 * f64::from(elbow_r))
             } else {
-                0.0
+                (None, 0.0)
             };
-            let flange_local = if has_flange {
+            let (flange_local, gasket_local, blind_local, bolts_local) = if has_flange {
                 let n_bolts = std_flange.map(|r| r.bolt_count).filter(|&n| n >= 4).unwrap_or({
                     if *dn_mm >= 1200.0 {
                         36
@@ -1648,7 +1724,7 @@ fn build_attachment(
                     .map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi))
                     .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
                 // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于接管端 pipe_end，终止于 proj）
-                let mut flg = make_perforated_flange_ring(
+                let flg = make_perforated_flange_ring(
                     r_in,
                     flg_ro,
                     pipe_end,
@@ -1658,8 +1734,20 @@ fn build_attachment(
                     n_bolts,
                     true,
                 );
-                // 仅在配对盲板法兰盖 (BL) 时生成带孔盲板与穿孔紧固螺栓；敞口接管法兰保持真实通孔清晰可见
-                if flange_spec.has_blind_flange {
+                // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
+                let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
+                let gasket_mesh = make_hollow_frustum(
+                    r_in + 1.0,
+                    gasket_ro,
+                    r_in + 1.0,
+                    gasket_ro,
+                    proj + 0.15,
+                    proj + 2.85,
+                    segs,
+                    true,
+                );
+                // 盲板法兰盖 (BL) 与 穿孔紧固螺柱/螺母组分别拆分独立子件
+                let (blind_opt, bolts_opt) = if flange_spec.has_blind_flange {
                     let blind_mesh = make_perforated_blind_flange(
                         flg_ro,
                         proj + 3.0,
@@ -1669,24 +1757,26 @@ fn build_attachment(
                         n_bolts,
                         true,
                     );
-                    flg.append_transformed(&blind_mesh, Mat4::IDENTITY);
                     let stud_r = (hole_r * 0.78).max(4.5);
                     let stud_len = flg_thk * 2.45 + 3.0;
                     let bolt_mesh = make_solid_cylinder(stud_r, stud_len, 12);
+                    let mut bolts = CadMesh::default();
                     for i in 0..n_bolts {
-                        // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布
                         let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
                         let bxform = Mat4::from_translation(Vec3::new(
                             bcd * a.cos(),
                             bcd * a.sin(),
                             proj - flg_thk * 1.2,
                         ));
-                        flg.append_transformed(&bolt_mesh, bxform);
+                        bolts.append_transformed(&bolt_mesh, bxform);
                     }
-                }
-                Some(flg)
+                    (Some(blind_mesh), Some(bolts))
+                } else {
+                    (None, None)
+                };
+                (Some(flg), Some(gasket_mesh), blind_opt, bolts_opt)
             } else {
-                None
+                (None, None, None, None)
             };
             // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
             // 解决补强圈与接管/壳体串色（Z-fighting）：
@@ -1798,8 +1888,10 @@ fn build_attachment(
                 let flg_aabb = flg_world.compute_aabb();
                 aabb.union(&flg_aabb);
                 scene.summary.triangle_count += flg_world.indices.len() / 3;
+                let sk = "管法兰";
                 scene.parts.push(RenderPart {
                     node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
                     name: format!("{}-管法兰", att.name),
                     type_label: "接管法兰".to_string(),
                     spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
@@ -1809,7 +1901,7 @@ fn build_attachment(
                         g: 188,
                         b: 118,
                         alpha: att.visual.alpha,
-                        visible: att.visual.visible,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
                     },
                     mfg_stage: att.mfg.stage,
                     explode_offset_mm: parent_explode + radial_unit * 430.0,
@@ -1821,24 +1913,150 @@ fn build_attachment(
                 });
             }
 
+            if let Some(gasket) = gasket_local {
+                let mut gasket_world = CadMesh::default();
+                gasket_world.append_transformed(&gasket, xform);
+                let gasket_aabb = gasket_world.compute_aabb();
+                aabb.union(&gasket_aabb);
+                scene.summary.triangle_count += gasket_world.indices.len() / 3;
+                let sk = "垫片";
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
+                    name: format!("{}-垫片", att.name),
+                    type_label: "密封垫片".to_string(),
+                    spec: format!("DN{dn_mm:.0} 密封垫片"),
+                    is_shell: false,
+                    visual: PartVisual {
+                        r: 226,
+                        g: 174,
+                        b: 58,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 485.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: gasket_world,
+                    aabb: gasket_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
+            if let Some(blind) = blind_local {
+                let mut blind_world = CadMesh::default();
+                blind_world.append_transformed(&blind, xform);
+                let blind_aabb = blind_world.compute_aabb();
+                aabb.union(&blind_aabb);
+                scene.summary.triangle_count += blind_world.indices.len() / 3;
+                let sk = "法兰盖(BL)";
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
+                    name: format!("{}-法兰盖(BL)", att.name),
+                    type_label: "法兰盖".to_string(),
+                    spec: format!("BL DN{dn_mm:.0} PN{pn_mpa:.1}"),
+                    is_shell: false,
+                    visual: PartVisual {
+                        r: 96,
+                        g: 162,
+                        b: 204,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 540.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: blind_world,
+                    aabb: blind_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
+            if let Some(bolts) = bolts_local {
+                let mut bolts_world = CadMesh::default();
+                bolts_world.append_transformed(&bolts, xform);
+                let bolts_aabb = bolts_world.compute_aabb();
+                aabb.union(&bolts_aabb);
+                scene.summary.triangle_count += bolts_world.indices.len() / 3;
+                let sk = "螺柱/螺母组";
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
+                    name: format!("{}-螺柱/螺母组", att.name),
+                    type_label: "紧固件".to_string(),
+                    spec: format!("DN{dn_mm:.0} 紧固件"),
+                    is_shell: false,
+                    visual: PartVisual {
+                        r: 224,
+                        g: 196,
+                        b: 66,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 595.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: bolts_world,
+                    aabb: bolts_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
+            if let Some(elbow) = elbow_local {
+                let mut elbow_world = CadMesh::default();
+                elbow_world.append_transformed(&elbow, xform);
+                let elbow_aabb = elbow_world.compute_aabb();
+                aabb.union(&elbow_aabb);
+                scene.summary.triangle_count += elbow_world.indices.len() / 3;
+                let sk = "90°弯头";
+                scene.parts.push(RenderPart {
+                    node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
+                    name: format!("{}-90°弯头", att.name),
+                    type_label: "90°弯头".to_string(),
+                    spec: format!("DN{dn_mm:.0} {}", flange_spec.elbow_radius_kind),
+                    is_shell: false,
+                    visual: PartVisual {
+                        r: att.visual.r,
+                        g: att.visual.g,
+                        b: att.visual.b,
+                        alpha: att.visual.alpha,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                    },
+                    mfg_stage: att.mfg.stage,
+                    explode_offset_mm: parent_explode + radial_unit * 380.0,
+                    bundle_pull_offset_mm: Vec3::ZERO,
+                    mesh: elbow_world,
+                    aabb: elbow_aabb,
+                    props: PhysicalProps::default(),
+                    nozzle_label: None,
+                });
+            }
+
             if let Some(repad) = repad_local {
                 let mut repad_world = CadMesh::default();
                 repad_world.append_transformed(&repad, xform);
                 let repad_aabb = repad_world.compute_aabb();
                 aabb.union(&repad_aabb);
                 scene.summary.triangle_count += repad_world.indices.len() / 3;
+                let sk = "补强圈";
                 scene.parts.push(RenderPart {
                     node_id: att.id,
+                    sub_part_key: Some(sk.to_string()),
                     name: format!("{}-补强圈", att.name),
                     type_label: "补强圈".to_string(),
-                    spec: format!("JB/T 4736 DN{dn_mm:.0}"),
+                    spec: format!("NB/T 11025-2022 DN{dn_mm:.0}"),
                     is_shell: false,
                     visual: PartVisual {
                         r: 72,
                         g: 168,
                         b: 232,
                         alpha: att.visual.alpha,
-                        visible: att.visual.visible,
+                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
                     },
                     mfg_stage: att.mfg.stage,
                     explode_offset_mm: parent_explode + radial_unit * 135.0,
@@ -1851,13 +2069,17 @@ fn build_attachment(
             }
 
             scene.total_aabb.union(&aabb);
+            let pipe_sk = if *is_manhole { "人孔筒节" } else { "接管" };
+            let mut pipe_vis = att.visual;
+            pipe_vis.visible = att.visual.visible && doc.is_subpart_visible(att.id, pipe_sk);
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: Some(pipe_sk.to_string()),
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
                 is_shell: false,
-                visual: att.visual,
+                visual: pipe_vis,
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: explode_pipe,
                 bundle_pull_offset_mm: Vec3::ZERO,
@@ -1884,10 +2106,10 @@ fn build_attachment(
             let wrap_rad = (*wrap_angle_deg as f32).clamp(90.0, 150.0).to_radians();
 
             // 高惠 PV 风格：鞍座按「弧形包角垫板 / 腹板 / 4筋板 / 底板」四子件独立分色并分级向下爆炸
-            // 1. 弧形包角垫板（紫色，贴合筒体下弧面）
-            let mut pad_local = CadMesh::default();
-            let pad_segs = 12_usize;
+            // 1. 弧形包角垫板（紫色，连续光滑圆弧壳体贴合筒体下弧面）
+            let pad_segs = scale_radial_segs(28).clamp(24, 96);
             let pad_r = r + 10.0;
+            let mut pad_local = CadMesh::default();
             let seg_arc = (wrap_rad * pad_r / pad_segs as f32) * 1.06;
             let pad_seg_box = make_box(16.0, seg_arc, w * 1.15);
             for si in 0..pad_segs {
@@ -1991,6 +2213,7 @@ fn build_attachment(
             let down = parent_to_world.transform_vector3(-Vec3::X).normalize_or_zero();
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: Some("垫板".to_string()),
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2000,7 +2223,7 @@ fn build_attachment(
                     g: 74,
                     b: 152,
                     alpha: att.visual.alpha,
-                    visible: att.visual.visible,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, "垫板"),
                 },
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode + down * 170.0,
@@ -2012,6 +2235,7 @@ fn build_attachment(
             });
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: Some("腹板".to_string()),
                 name: format!("{}-腹板", att.name),
                 type_label: "鞍座腹板".to_string(),
                 spec: att.kind.spec_description(),
@@ -2021,7 +2245,7 @@ fn build_attachment(
                     g: 146,
                     b: 68,
                     alpha: att.visual.alpha,
-                    visible: att.visual.visible,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, "腹板"),
                 },
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode + down * 330.0,
@@ -2033,6 +2257,7 @@ fn build_attachment(
             });
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: Some("筋板".to_string()),
                 name: format!("{}-筋板", att.name),
                 type_label: "鞍座筋板".to_string(),
                 spec: att.kind.spec_description(),
@@ -2042,7 +2267,7 @@ fn build_attachment(
                     g: 192,
                     b: 148,
                     alpha: att.visual.alpha,
-                    visible: att.visual.visible,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, "筋板"),
                 },
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode + down * 390.0,
@@ -2054,6 +2279,7 @@ fn build_attachment(
             });
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: Some("底板".to_string()),
                 name: format!("{}-底板", att.name),
                 type_label: "鞍座底板".to_string(),
                 spec: att.kind.spec_description(),
@@ -2063,7 +2289,7 @@ fn build_attachment(
                     g: 212,
                     b: 78,
                     alpha: att.visual.alpha,
-                    visible: att.visual.visible,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, "底板"),
                 },
                 mfg_stage: att.mfg.stage,
                 explode_offset_mm: parent_explode + down * 510.0,
@@ -2137,6 +2363,7 @@ fn build_attachment(
 
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2207,6 +2434,7 @@ fn build_attachment(
 
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2310,6 +2538,7 @@ fn build_attachment(
             };
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: format!("{} ({count_tag})", att.name.split('(').next().unwrap_or(&att.name)),
                 type_label: att.kind.type_label().to_string(),
                 spec: format!(
@@ -2383,6 +2612,7 @@ fn build_attachment(
 
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2517,6 +2747,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2676,6 +2907,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2747,6 +2979,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2851,6 +3084,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -2975,6 +3209,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3082,6 +3317,7 @@ fn build_attachment(
                 xform.transform_vector3(Vec3::Z).normalize_or_zero() * 260.0 + parent_explode;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3160,6 +3396,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3234,6 +3471,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3325,6 +3563,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3428,6 +3667,7 @@ fn build_attachment(
                 xform.transform_vector3(Vec3::Z).normalize_or_zero() * 280.0 + parent_explode;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3488,6 +3728,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3592,6 +3833,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3757,6 +3999,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3841,6 +4084,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -3951,6 +4195,7 @@ fn build_attachment(
                 xform.transform_vector3(Vec3::Z).normalize_or_zero() * 260.0 + parent_explode;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -4041,6 +4286,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -4124,6 +4370,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -4192,6 +4439,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -4250,6 +4498,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),
@@ -4427,6 +4676,7 @@ fn build_attachment(
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
             scene.parts.push(RenderPart {
                 node_id: att.id,
+                sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
                 spec: att.kind.spec_description(),

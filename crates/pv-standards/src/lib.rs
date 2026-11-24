@@ -16,7 +16,7 @@ pub use accessories::{
     EXPANSION_JOINT_STANDARDS, EarLugSupportRecord, ExpansionJointStandardRecord,
     LEG_SUPPORT_STANDARDS, LIFTING_LUG_STANDARDS, LegSupportRecord, LiftingLugRecord,
     NBT47027_THREAD_SPECS, SIGHT_GLASS_STANDARDS, SightGlassRecord, StandardCitation,
-    StudBoltCalcResult, StudBoltThreadSpec,
+    StudBoltCalcResult, StudBoltThreadSpec, standard_options_for_component,
 };
 pub use catalog::StandardsCatalog;
 pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
