@@ -9,7 +9,8 @@
 
 use crate::error::StorageError;
 use pv_model::{
-    AssemblyPoint, Attachment, AttachmentKind, JacketKind, LegType, LiftingLugKind, LiningSpec,
+    AssemblyFrame, AssemblyPoint, Attachment, AttachmentKind, JacketKind, LegType,
+    LiftingLugKind, LiningSpec,
     MainComponent, MainComponentKind, MfgStatus, NodeId, NozzleFlangeSpec, Orientation, PartVisual,
     ProjectMeta, PvDocument, SkirtChairSpec, SphericalHeadKind, TankRoofKind, TubeBundleKind,
     TubeLayoutPattern, WorkMode,
@@ -167,6 +168,91 @@ fn parse_ap_origin_from_name(name: &str) -> Option<[f64; 3]> {
         }
     }
     found_any.then_some(coords)
+}
+
+/// 从高惠装配点名称与 `(ax3_Dir, ax3_XDir)` 解析语义姿态与可选自定义局部坐标系。
+///
+/// - 立式 (`|dir.z| > 0.7`): `zero_angle_dir = ax3_XDir`；标准 `(0,0,1)/(1,0,0)` 返回 `None`
+/// - 卧式 (`|dir.z| <= 0.7`): 高惠 0° 接管实测指向 `ax3_Dir × ax3_XDir`（标准卧式为 `+Z`），
+///   因此 `zero_angle_dir = ax3_Dir × ax3_XDir`；标准 `(1,0,0)/(0,1,0)` 返回 `None`
+fn resolve_ghpv_assembly_frame(
+    ap_name: &str,
+    ax3_dir: Option<[f64; 3]>,
+    ax3_x_dir: Option<[f64; 3]>,
+) -> (Orientation, Option<AssemblyFrame>) {
+    let normalize = |v: [f64; 3]| -> Option<[f64; 3]> {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if len > 1e-6 && len.is_finite() {
+            Some([v[0] / len, v[1] / len, v[2] / len])
+        } else {
+            None
+        }
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let approx_eq = |a: [f64; 3], b: [f64; 3]| -> bool {
+        (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3 && (a[2] - b[2]).abs() < 1e-3
+    };
+
+    let Some(axis_dir) = ax3_dir.and_then(normalize) else {
+        let orientation = if ap_name.contains('立') {
+            Orientation::Vertical
+        } else {
+            Orientation::Horizontal
+        };
+        return (orientation, None);
+    };
+
+    let is_vertical = axis_dir[2].abs() > 0.7;
+    let orientation = if is_vertical {
+        Orientation::Vertical
+    } else {
+        Orientation::Horizontal
+    };
+
+    let default_zero = if is_vertical {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+
+    let zero_angle_dir = match ax3_x_dir.and_then(normalize) {
+        Some(x_dir) => {
+            if is_vertical {
+                x_dir
+            } else {
+                normalize(cross(axis_dir, x_dir)).unwrap_or(default_zero)
+            }
+        }
+        None => default_zero,
+    };
+
+    let is_standard = match orientation {
+        Orientation::Vertical => {
+            approx_eq(axis_dir, [0.0, 0.0, 1.0]) && approx_eq(zero_angle_dir, [1.0, 0.0, 0.0])
+        }
+        Orientation::Horizontal => {
+            approx_eq(axis_dir, [1.0, 0.0, 0.0]) && approx_eq(zero_angle_dir, [0.0, 0.0, 1.0])
+        }
+        Orientation::Tilted { .. } => false,
+    };
+
+    if is_standard {
+        (orientation, None)
+    } else {
+        (
+            orientation,
+            Some(AssemblyFrame {
+                axis_dir,
+                zero_angle_dir,
+            }),
+        )
+    }
 }
 
 /// 辅助函数：从属性表中提取浮点数值
@@ -1684,27 +1770,19 @@ fn convert_ghpv_to_pvdoc(
     for ap_node in children {
         if ap_node.part_type == Some(1000) && ap_node.kind == Some(0) {
             let ap_name = ap_node.name.unwrap_or_else(|| "装配点1".to_string());
-            let orientation = if ap_name.contains('立') {
-                Orientation::Vertical
-            } else if ap_name.contains('卧') {
-                Orientation::Horizontal
-            } else if let Some(dir) = ap_node.ax3_dir {
-                let arr = dir.to_array();
-                if arr[2].abs() > 0.7 {
-                    Orientation::Vertical
-                } else {
-                    Orientation::Horizontal
-                }
-            } else {
-                Orientation::Horizontal
-            };
-            let origin_mm = ap_node
+            let (orientation, custom_frame) = resolve_ghpv_assembly_frame(
+                &ap_name,
+                ap_node.ax3_dir.map(GhpvPoint3::to_array),
+                ap_node.ax3_x_dir.map(GhpvPoint3::to_array),
+            );
+            let mut origin_mm = ap_node
                 .ax3_loc
                 .map(GhpvPoint3::to_array)
                 .or_else(|| parse_ap_origin_from_name(&ap_name))
                 .unwrap_or([0.0, 0.0, 0.0]);
 
             let mut main_chain = Vec::new();
+            let mut raw_main_locs: Vec<Option<[f64; 3]>> = Vec::new();
             let sub_nodes = ap_node.children.unwrap_or_default();
             let total_subs = sub_nodes.len();
 
@@ -1713,17 +1791,49 @@ fn convert_ghpv_to_pvdoc(
                 if let Some(main_comp) =
                     convert_component_node(comp_chain_node, idx, total_subs, &mut alloc_id)
                 {
+                    let raw_loc = comp_chain_node
+                        .children
+                        .as_deref()
+                        .and_then(|kids| kids.iter().find(|n| n.kind == Some(2)))
+                        .and_then(|m| m.ax3_loc)
+                        .map(GhpvPoint3::to_array);
+                    raw_main_locs.push(raw_loc);
                     main_chain.push(main_comp);
                 }
             }
 
-            assemblies.push(AssemblyPoint {
+            // 高惠切线基准对齐：若首件为左/下封头（flipped=true）且与紧邻第二件共享同一 ax3_Loc，
+            // 说明高惠原点定在封头切线（封头向 -axis_dir 凸出），将装配点起点沿 -axis_dir 回退一个封头总高
+            let mut ap = AssemblyPoint {
                 id: alloc_id(),
                 name: ap_name,
                 origin_mm,
                 orientation,
+                custom_frame,
                 main_chain,
-            });
+            };
+            if ap.main_chain.len() >= 2
+                && matches!(
+                    ap.main_chain[0].kind,
+                    MainComponentKind::EllipticalHead { flipped: true, .. }
+                        | MainComponentKind::SphericalDishedHead { flipped: true, .. }
+                )
+                && let (Some(loc0), Some(loc1)) = (raw_main_locs[0], raw_main_locs[1])
+            {
+                let dist_sq = (loc0[0] - loc1[0]).powi(2)
+                    + (loc0[1] - loc1[1]).powi(2)
+                    + (loc0[2] - loc1[2]).powi(2);
+                if dist_sq < 1.0 {
+                    let (_, _, axis) = ap.world_axes();
+                    let adv = ap.main_chain[0].kind.axial_advance_mm();
+                    origin_mm[0] -= axis[0] * adv;
+                    origin_mm[1] -= axis[1] * adv;
+                    origin_mm[2] -= axis[2] * adv;
+                    ap.origin_mm = origin_mm;
+                }
+            }
+
+            assemblies.push(ap);
         }
     }
 
@@ -1734,6 +1844,7 @@ fn convert_ghpv_to_pvdoc(
             name: "装配点1(X:0 Y:0 Z:0 卧)".to_string(),
             origin_mm: [0.0, 0.0, 0.0],
             orientation: Orientation::Horizontal,
+            custom_frame: None,
             main_chain: Vec::new(),
         });
     }
@@ -3511,16 +3622,9 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
     let mut ap_nodes = Vec::with_capacity(doc.assemblies.len());
     for (ap_idx, ap) in doc.assemblies.iter().enumerate() {
         let is_vertical = matches!(ap.orientation, Orientation::Vertical);
-        let dir = if is_vertical {
-            GhpvPoint3::xyz(0.0, 0.0, 1.0)
-        } else {
-            GhpvPoint3::xyz(1.0, 0.0, 0.0)
-        };
-        let x_dir = if is_vertical {
-            GhpvPoint3::xyz(1.0, 0.0, 0.0)
-        } else {
-            GhpvPoint3::xyz(0.0, 1.0, 0.0)
-        };
+        let (dir_arr, x_dir_arr) = ap.ghpv_ax3_vectors();
+        let dir = GhpvPoint3::xyz(dir_arr[0], dir_arr[1], dir_arr[2]);
+        let x_dir = GhpvPoint3::xyz(x_dir_arr[0], x_dir_arr[1], x_dir_arr[2]);
         let ap_name = if ap.name.contains('立') || ap.name.contains('卧') {
             ap.name.clone()
         } else {
@@ -3542,19 +3646,11 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
             } else {
                 axial_cursor
             };
-            let loc = if is_vertical {
-                GhpvPoint3::xyz(
-                    ap.origin_mm[0],
-                    ap.origin_mm[1],
-                    ap.origin_mm[2] + seg_cursor,
-                )
-            } else {
-                GhpvPoint3::xyz(
-                    ap.origin_mm[0] + seg_cursor,
-                    ap.origin_mm[1],
-                    ap.origin_mm[2],
-                )
-            };
+            let loc = GhpvPoint3::xyz(
+                ap.origin_mm[0] + dir_arr[0] * seg_cursor,
+                ap.origin_mm[1] + dir_arr[1] * seg_cursor,
+                ap.origin_mm[2] + dir_arr[2] * seg_cursor,
+            );
             if !nested_in_skirt {
                 axial_cursor += adv;
             }
@@ -4809,5 +4905,158 @@ mod ghpv_import_tests {
         assert_eq!(split_flange_type_and_face("PL+MFM"), Some(("PL".to_string(), "MFM".to_string())));
         assert_eq!(split_flange_type_and_face("WN"), None);
         assert_eq!(split_flange_type_and_face("+RF"), None);
+    }
+
+    /// P0 回归：倒立立式 `(0,0,-1)` 与水平面旋转卧式 `(0.4983,-0.867,0)` 装配点须完整保留并无损往返
+    #[test]
+    fn ghpv_custom_assembly_frames_roundtrip_losslessly() -> Result<(), StorageError> {
+        let root_json = serde_json::json!({
+            "root": {
+                "name": "GHPV Document",
+                "partType": 1000,
+                "kind": 0,
+                "children": [
+                    {
+                        "name": "装配点1(X:0 Y:0 Z:0 卧)",
+                        "partType": 1000,
+                        "kind": 0,
+                        "ax3_Loc": { "x": 0.0, "y": 0.0, "z": 0.0 },
+                        "ax3_Dir": { "x": 1.0, "y": 0.0, "z": 0.0 },
+                        "ax3_XDir": { "x": 0.0, "y": 1.0, "z": 0.0 },
+                        "children": [chain("筒体1", node(1070, 2, "筒体1", "Shell", &[("f_shelldiameter", "1000"), ("g_shellthickness", "10"), ("h_shelllength", "2000")], &[], vec![]), vec![])]
+                    },
+                    {
+                        "name": "装配点2(X:1000 Y:0 Z:0 立)",
+                        "partType": 1000,
+                        "kind": 0,
+                        "ax3_Loc": { "x": 1000.0, "y": 0.0, "z": 0.0 },
+                        "ax3_Dir": { "x": 0.0, "y": 0.0, "z": -1.0 },
+                        "ax3_XDir": { "x": 1.0, "y": 0.0, "z": 0.0 },
+                        "children": [chain("液包筒体", node(1070, 2, "液包筒体", "Shell", &[("f_shelldiameter", "400"), ("g_shellthickness", "8"), ("h_shelllength", "800")], &[], vec![]), vec![])]
+                    },
+                    {
+                        "name": "装配点3(X:-325 Y:563 Z:13160 卧)",
+                        "partType": 1000,
+                        "kind": 0,
+                        "ax3_Loc": { "x": -325.0, "y": 563.0, "z": 13160.0 },
+                        "ax3_Dir": { "x": 0.4983, "y": -0.867, "z": 0.0 },
+                        "ax3_XDir": { "x": 0.867, "y": 0.4983, "z": 0.0 },
+                        "children": [chain("斜向接管筒", node(1070, 2, "斜向接管筒", "Shell", &[("f_shelldiameter", "500"), ("g_shellthickness", "12"), ("h_shelllength", "1200")], &[], vec![]), vec![])]
+                    }
+                ]
+            }
+        });
+
+        let bytes = fixture_zip(root_json)?;
+        let (doc, _) = parse_ghpv_bytes(&bytes, "FRAME-TEST")?;
+        assert_eq!(doc.assemblies.len(), 3);
+
+        // AP0: 标准卧式 → custom_frame = None
+        assert_eq!(doc.assemblies[0].orientation, Orientation::Horizontal);
+        assert!(doc.assemblies[0].custom_frame.is_none());
+
+        // AP1: 倒立立式 → axis_dir = (0,0,-1), zero_angle_dir = (1,0,0)
+        assert_eq!(doc.assemblies[1].orientation, Orientation::Vertical);
+        let f1 = doc.assemblies[1]
+            .custom_frame
+            .ok_or_else(|| StorageError::Ghpv("倒立立式应保留 custom_frame".into()))?;
+        assert!((f1.axis_dir[2] + 1.0).abs() < 1e-4);
+        assert!((f1.zero_angle_dir[0] - 1.0).abs() < 1e-4);
+
+        // AP2: 旋转卧式 → axis_dir ≈ (0.4983,-0.867,0), zero_angle_dir ≈ (0,0,1)
+        assert_eq!(doc.assemblies[2].orientation, Orientation::Horizontal);
+        let f2 = doc.assemblies[2]
+            .custom_frame
+            .ok_or_else(|| StorageError::Ghpv("水平旋转卧式应保留 custom_frame".into()))?;
+        assert!((f2.axis_dir[0] - 0.4983).abs() < 1e-3);
+        assert!((f2.axis_dir[1] + 0.867).abs() < 1e-3);
+        assert!((f2.zero_angle_dir[2] - 1.0).abs() < 1e-3, "卧式 0° 必须指向 +Z");
+
+        // 导出后再导入：ax3_Dir / ax3_XDir 与 custom_frame 均无损保留
+        let exported = export_ghpv_bytes(&doc)?;
+        let (back, _) = parse_ghpv_bytes(&exported, "FRAME-TEST")?;
+        assert!(back.assemblies[0].custom_frame.is_none());
+        let b1 = back.assemblies[1]
+            .custom_frame
+            .ok_or_else(|| StorageError::Ghpv("倒立立式往返后丢失 custom_frame".into()))?;
+        assert!((b1.axis_dir[2] + 1.0).abs() < 1e-4);
+        let b2 = back.assemblies[2]
+            .custom_frame
+            .ok_or_else(|| StorageError::Ghpv("旋转卧式往返后丢失 custom_frame".into()))?;
+        assert!((b2.axis_dir[0] - 0.4983).abs() < 1e-3);
+        assert!((b2.axis_dir[1] + 0.867).abs() < 1e-3);
+        assert!((b2.zero_angle_dir[2] - 1.0).abs() < 1e-3);
+        let (dir2, xdir2) = back.assemblies[2].ghpv_ax3_vectors();
+        assert!((dir2[0] - 0.4983).abs() < 1e-3);
+        assert!((xdir2[0] - 0.867).abs() < 1e-3);
+        assert!((xdir2[1] - 0.4983).abs() < 1e-3);
+        Ok(())
+    }
+
+    /// P0 回归：高惠首件外翻封头与相邻筒体共享切线 ax3_Loc=(0,0,0) 时，导入自动回退 origin_mm 且往返幂等不双偏移
+    #[test]
+    fn ghpv_leading_flipped_head_tangent_alignment_is_idempotent() -> Result<(), StorageError> {
+        let mut head = node(
+            1020,
+            2,
+            "椭圆封头1",
+            "EllipHead",
+            &[("head_diameter", "1000"), ("head_nominal_thk", "10"), ("ellipskirtlen", "25")],
+            &[("isOverturn", "1")],
+            vec![],
+        );
+        head["ax3_Loc"] = serde_json::json!({ "x": 0.0, "y": 0.0, "z": 0.0 });
+        let mut shell = node(
+            1070,
+            2,
+            "筒体1",
+            "Shell",
+            &[("f_shelldiameter", "1000"), ("g_shellthickness", "10"), ("h_shelllength", "3000")],
+            &[],
+            vec![],
+        );
+        shell["ax3_Loc"] = serde_json::json!({ "x": 0.0, "y": 0.0, "z": 0.0 });
+
+        let root_json = serde_json::json!({
+            "root": {
+                "name": "GHPV Document",
+                "partType": 1000,
+                "kind": 0,
+                "children": [{
+                    "name": "装配点1(X:0 Y:0 Z:0 卧)",
+                    "partType": 1000,
+                    "kind": 0,
+                    "ax3_Loc": { "x": 0.0, "y": 0.0, "z": 0.0 },
+                    "ax3_Dir": { "x": 1.0, "y": 0.0, "z": 0.0 },
+                    "ax3_XDir": { "x": 0.0, "y": 1.0, "z": 0.0 },
+                    "children": [
+                        chain("椭圆封头1", head, vec![]),
+                        chain("筒体1", shell, vec![])
+                    ]
+                }]
+            }
+        });
+
+        let bytes = fixture_zip(root_json)?;
+        let (doc, _) = parse_ghpv_bytes(&bytes, "TANGENT-TEST")?;
+        let ap = &doc.assemblies[0];
+        let head_adv = ap.main_chain[0].kind.axial_advance_mm();
+        assert!((head_adv - 275.0).abs() < 1e-6);
+        assert!(
+            (ap.origin_mm[0] + head_adv).abs() < 1e-6,
+            "首件外翻封头切线在 X=0，origin_mm.x 应回退至 -{head_adv}，实际 {}",
+            ap.origin_mm[0]
+        );
+
+        // 导出后再导入：不得二次回退 origin_mm
+        let exported = export_ghpv_bytes(&doc)?;
+        let (back, _) = parse_ghpv_bytes(&exported, "TANGENT-TEST")?;
+        assert!(
+            (back.assemblies[0].origin_mm[0] - ap.origin_mm[0]).abs() < 1e-6,
+            "再导入不应二次偏移 origin_mm：初次={}，二次={}",
+            ap.origin_mm[0],
+            back.assemblies[0].origin_mm[0]
+        );
+        Ok(())
     }
 }

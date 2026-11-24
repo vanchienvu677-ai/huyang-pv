@@ -254,7 +254,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
     let mut total_inner = 0.0_f64;
 
     for ap in &doc.assemblies {
-        let base_rot = orientation_quat(ap.orientation);
+        let base_rot = assembly_frame_quat(ap);
         let origin = Vec3::new(
             ap.origin_mm[0] as f32,
             ap.origin_mm[1] as f32,
@@ -552,30 +552,16 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
 }
 
 
-/// 计算装配点局部 +Z 轴到世界空间的旋转四元数
-///
-/// 约定世界坐标系：+X 向右、+Y 向里/前、+Z 竖直向上。
-/// - 立式：局部 +Z = 世界 +Z（容器竖直站立）
-/// - 卧式：局部 +Z = 世界 +X（容器水平左右摆放，局部 +X = 世界 +Z 顶部，局部 +Y = 世界 -Y 前侧）
-fn orientation_quat(orientation: Orientation) -> Quat {
-    match orientation {
-        Orientation::Vertical => Quat::IDENTITY,
-        Orientation::Horizontal => {
-            // 令局部 +Z -> 世界 +X，局部 +X -> 世界 +Z，局部 +Y -> 世界 -Y（右手系）
-            let mat = Mat4::from_cols(
-                glam::Vec4::new(0.0, 0.0, 1.0, 0.0),  // local X -> +Z (上方 0°)
-                glam::Vec4::new(0.0, -1.0, 0.0, 0.0), // local Y -> -Y (观察者前侧 90°)
-                glam::Vec4::new(1.0, 0.0, 0.0, 0.0),  // local Z -> +X (设备轴向)
-                glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
-            );
-            Quat::from_mat4(&mat)
-        }
-        Orientation::Tilted { yaw_deg, pitch_deg } => {
-            let yaw = (yaw_deg as f32).to_radians();
-            let pitch = (pitch_deg as f32).to_radians();
-            Quat::from_rotation_z(yaw) * Quat::from_rotation_y(pitch)
-        }
-    }
+/// 计算装配点局部坐标系到世界空间的旋转四元数（统一承接标准立/卧/斜及自定义 `AssemblyFrame`）
+fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
+    let (x, y, z) = ap.world_axes();
+    let mat = Mat4::from_cols(
+        glam::Vec4::new(x[0] as f32, x[1] as f32, x[2] as f32, 0.0),
+        glam::Vec4::new(y[0] as f32, y[1] as f32, y[2] as f32, 0.0),
+        glam::Vec4::new(z[0] as f32, z[1] as f32, z[2] as f32, 0.0),
+        glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
+    );
+    Quat::from_mat4(&mat)
 }
 
 /// 为启用复合板/堆焊的主承压壳体生成内表面复层实体网格（局部坐标）
@@ -2092,7 +2078,7 @@ fn build_attachment(
             scene.summary.instance_count += tube_count;
             scene.summary.triangle_count += built.hardware_world_mesh.indices.len() / 3;
 
-            let pull_dir = orientation_quat(ap.orientation) * Vec3::Z;
+            let pull_dir = assembly_frame_quat(ap) * Vec3::Z;
             let bundle_explode = pull_dir * 1650.0;
             // 独立抽芯距离：沿轴向平滑抽出约 92% 管束长，便于完整检查折流板、拉杆与 U 形弯管
             let bundle_pull = pull_dir * ((*length_mm as f32) * 0.92).max(1650.0);
@@ -5522,6 +5508,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![
                     MainComponent {
                         id: 2,
@@ -5629,6 +5616,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![MainComponent {
                     id: 2,
                     name: "锥壳1".to_string(),
@@ -5717,5 +5705,118 @@ mod tests {
             [Some((center.x - 10.0, false)), Some((center.y, true)), None],
         );
         assert!(hit_combined.is_none());
+    }
+
+    #[test]
+    fn custom_assembly_frame_evaluates_reverse_vertical_and_rotated_horizontal() {
+        use pv_model::AssemblyFrame;
+
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "CUSTOM-FRAME.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![
+                // 倒立立式液包：起点 (1000,0,0) 沿 -Z 向下生长 800mm
+                AssemblyPoint {
+                    id: 1,
+                    name: "倒立液包".to_string(),
+                    origin_mm: [1000.0, 0.0, 0.0],
+                    orientation: Orientation::Vertical,
+                    custom_frame: Some(AssemblyFrame {
+                        axis_dir: [0.0, 0.0, -1.0],
+                        zero_angle_dir: [1.0, 0.0, 0.0],
+                    }),
+                    main_chain: vec![MainComponent {
+                        id: 2,
+                        name: "倒立筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::Cylinder {
+                            inner_diameter_mm: 400.0,
+                            thickness_mm: 10.0,
+                            length_mm: 800.0,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                        attachments: vec![],
+                    }],
+                },
+                // 水平面旋转卧式：起点 (-325,563,13160)，轴向 (0.4983,-0.867,0)，0° 接管指向 +Z
+                AssemblyPoint {
+                    id: 3,
+                    name: "旋转卧式".to_string(),
+                    origin_mm: [-325.0, 563.0, 13160.0],
+                    orientation: Orientation::Horizontal,
+                    custom_frame: Some(AssemblyFrame {
+                        axis_dir: [0.4983, -0.867, 0.0],
+                        zero_angle_dir: [0.0, 0.0, 1.0],
+                    }),
+                    main_chain: vec![MainComponent {
+                        id: 4,
+                        name: "斜向筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: MainComponentKind::Cylinder {
+                            inner_diameter_mm: 500.0,
+                            thickness_mm: 10.0,
+                            length_mm: 1000.0,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                        attachments: vec![Attachment {
+                            id: 5,
+                            name: "N_TOP".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 600.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 500.0,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        }],
+                    }],
+                },
+            ],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 20,
+        };
+
+        let scene = evaluate_document(&doc);
+        let rev_cyl = scene.parts.iter().find(|p| p.name == "倒立筒体");
+        assert!(rev_cyl.is_some());
+        if let Some(p) = rev_cyl {
+            assert!(
+                p.aabb.min[2] < -790.0 && p.aabb.max[2] < 10.0,
+                "倒立筒体应沿 -Z 生长至 [-800, 0]，实际 z=({}, {})",
+                p.aabb.min[2],
+                p.aabb.max[2]
+            );
+        }
+
+        let rot_cyl = scene.parts.iter().find(|p| p.name == "斜向筒体");
+        let top_noz = scene.parts.iter().find(|p| p.name == "N_TOP");
+        assert!(rot_cyl.is_some() && top_noz.is_some());
+        if let (Some(c), Some(n)) = (rot_cyl, top_noz) {
+            // 沿 (0.4983, -0.867, 0) 生长 1000mm，终点约 (+173, -304, 13160)
+            assert!(c.aabb.max[0] > 150.0 && c.aabb.min[1] < -280.0);
+            // 0° 接管应向 +Z 伸出 600mm（超出筒体顶面 13160+260=13420）
+            assert!(
+                n.aabb.max[2] > 13700.0,
+                "旋转卧式 0° 接管应指向 +Z，实际 max.z={}",
+                n.aabb.max[2]
+            );
+        }
     }
 }

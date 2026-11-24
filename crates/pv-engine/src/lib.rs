@@ -2270,6 +2270,7 @@ impl PvEngine {
                         name: format!("装配点{idx}"),
                         origin_mm,
                         orientation,
+                        custom_frame: None,
                         main_chain: Vec::new(),
                     });
                     tab.doc.dirty = true;
@@ -2286,6 +2287,7 @@ impl PvEngine {
                             Orientation::Horizontal => Orientation::Vertical,
                             Orientation::Tilted { .. } => Orientation::Horizontal,
                         };
+                        ap.custom_frame = None;
                         tab.doc.dirty = true;
                     }
                     tab.rebuild_scene();
@@ -2311,6 +2313,7 @@ impl PvEngine {
                             name: "装配点1".to_string(),
                             origin_mm: [0.0; 3],
                             orientation: Orientation::Vertical,
+                            custom_frame: None,
                             main_chain: Vec::new(),
                         });
                     }
@@ -3338,6 +3341,7 @@ impl PvEngine {
                             name: "装配点1".to_string(),
                             origin_mm: [0.0; 3],
                             orientation: Orientation::Vertical,
+                            custom_frame: None,
                             main_chain: Vec::new(),
                         });
                     }
@@ -3504,6 +3508,9 @@ impl PvEngine {
                     if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
                         ap.name = name.clone();
                         ap.origin_mm = origin_mm;
+                        if ap.orientation != orientation {
+                            ap.custom_frame = None;
+                        }
                         ap.orientation = orientation;
                         tab.doc.dirty = true;
                     }
@@ -3777,6 +3784,7 @@ impl PvEngine {
                                     name: "装配点1".to_string(),
                                     origin_mm: [0.0; 3],
                                     orientation: Orientation::Vertical,
+                                    custom_frame: None,
                                     main_chain: Vec::new(),
                                 });
                             }
@@ -4317,6 +4325,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation,
+        custom_frame: None,
         main_chain: chain,
     });
     doc

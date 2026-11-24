@@ -3110,6 +3110,20 @@ pub struct MainComponent {
     pub attachments: Vec<Attachment>,
 }
 
+/// 装配点自定义右手局部坐标基（1:1 承接高惠 GHPV `ax3_Dir` / `ax3_XDir` 等任意空间方向）
+///
+/// 约定：
+/// - `axis_dir` 为主构件链生长方向（局部 `+Z`）；
+/// - `zero_angle_dir` 为接管/附件 0° 基准方向（局部 `+X`，与 `axis_dir` 正交）；
+/// - 局部 `+Y`（90° 方向）由右手定则 `axis_dir × zero_angle_dir` 确定。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AssemblyFrame {
+    /// 主轴延伸方向向量（局部 +Z）
+    pub axis_dir: [f64; 3],
+    /// 周向 0° 基准方向向量（局部 +X）
+    pub zero_angle_dir: [f64; 3],
+}
+
 /// 装配点节点（对应 GHPV 树 `装配点1(X:0 Y:0 Z:0 卧)`）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AssemblyPoint {
@@ -3121,8 +3135,32 @@ pub struct AssemblyPoint {
     pub origin_mm: [f64; 3],
     /// 姿态（立/卧/斜）
     pub orientation: Orientation,
+    /// 可选自定义右手局部坐标基（非标准立/卧姿态如反向立式 -Z、水平偏角卧式等）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_frame: Option<AssemblyFrame>,
     /// 首尾顺接的主构件链
     pub main_chain: Vec<MainComponent>,
+}
+
+fn vec3_normalize(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len.is_finite() && len > 1e-9 {
+        Some([v[0] / len, v[1] / len, v[2] / len])
+    } else {
+        None
+    }
+}
+
+fn vec3_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn vec3_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 impl AssemblyPoint {
@@ -3137,6 +3175,69 @@ impl AssemblyPoint {
             self.origin_mm[2],
             self.orientation.label()
         )
+    }
+
+    /// 计算装配点在世界坐标系下的右手正交基 `(local_x_0deg, local_y_90deg, local_z_axis)`
+    ///
+    /// - 标准立式：`X=(1,0,0), Y=(0,1,0), Z=(0,0,1)`
+    /// - 标准卧式：`X=(0,0,1)[正上方0°], Y=(0,-1,0)[前侧90°], Z=(1,0,0)[向右轴向]`
+    /// - 若存在有效 `custom_frame`，按 Gram-Schmidt 正交化并由右手定则 `Y = Z × X` 构成严格正交基。
+    #[must_use]
+    pub fn world_axes(&self) -> ([f64; 3], [f64; 3], [f64; 3]) {
+        if let Some(frame) = self.custom_frame
+            && let Some(z) = vec3_normalize(frame.axis_dir)
+        {
+            let proj = vec3_dot(frame.zero_angle_dir, z);
+            let x_orth = [
+                frame.zero_angle_dir[0] - proj * z[0],
+                frame.zero_angle_dir[1] - proj * z[1],
+                frame.zero_angle_dir[2] - proj * z[2],
+            ];
+            let x = vec3_normalize(x_orth).unwrap_or_else(|| {
+                let fallback = if z[2].abs() < 0.9 {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                let p = vec3_dot(fallback, z);
+                vec3_normalize([
+                    fallback[0] - p * z[0],
+                    fallback[1] - p * z[1],
+                    fallback[2] - p * z[2],
+                ])
+                .unwrap_or([1.0, 0.0, 0.0])
+            });
+            let y = vec3_cross(z, x);
+            return (x, y, z);
+        }
+        match self.orientation {
+            Orientation::Vertical => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            Orientation::Horizontal => ([0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+            Orientation::Tilted { yaw_deg, pitch_deg } => {
+                let (sy, cy) = yaw_deg.to_radians().sin_cos();
+                let (sp, cp) = pitch_deg.to_radians().sin_cos();
+                // 等价于 Rz(yaw) * Ry(pitch) 的三列
+                let x = [cy * cp, sy * cp, -sp];
+                let y = [-sy, cy, 0.0];
+                let z = [cy * sp, sy * sp, cp];
+                (x, y, z)
+            }
+        }
+    }
+
+    /// 导出至高惠 GHPV `document.json` 所需的 `(ax3_Dir, ax3_XDir)` 向量对
+    ///
+    /// 对齐高惠实测约定：
+    /// - 立式（`|dir.z| > 0.7`）：`ax3_Dir = local_z`，`ax3_XDir = local_x`（0° 方向）
+    /// - 卧式/水平面（`|dir.z| <= 0.7`）：`ax3_Dir = local_z`，`ax3_XDir = -local_y`（270°/+Y，使得 `ax3_Dir × ax3_XDir = local_x` 指向正上方 0°）
+    #[must_use]
+    pub fn ghpv_ax3_vectors(&self) -> ([f64; 3], [f64; 3]) {
+        let (x, y, z) = self.world_axes();
+        if z[2].abs() > 0.7 {
+            (z, x)
+        } else {
+            (z, [-y[0], -y[1], -y[2]])
+        }
     }
 }
 

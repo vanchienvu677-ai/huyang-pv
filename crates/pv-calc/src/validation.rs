@@ -1107,6 +1107,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![MainComponent {
                     id: 2,
                     name: "半球顶封头".to_string(),
@@ -1219,6 +1220,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![MainComponent {
                     id: 2,
                     name: "变径锥壳".to_string(),
