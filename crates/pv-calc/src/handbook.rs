@@ -351,6 +351,10 @@ pub struct MaterialPropertyQueryResult {
     pub max_temp_c: f64,
     /// 是否精确命中牌号库（false 表示回退到 Q345R）
     pub exact_match: bool,
+    /// 查表越界说明：设计温度超出本库许用应力表覆盖上限、或名义厚度超出最后一档厚度分组时给出原因。
+    /// `Some` 时 `sigma_t_mpa` 仅为边界钳位值，不得作为合格判定依据（审核 P0-2）。
+    #[serde(default)]
+    pub range_violation: Option<String>,
 }
 
 fn interp_temp_grid(values: &[f64; 8], temp_c: f64) -> f64 {
@@ -378,6 +382,63 @@ pub fn list_gb150_materials() -> Vec<&'static str> {
     GB150_MATERIALS.iter().map(|m| m.grade).collect()
 }
 
+/// 牌号别名（简写/俗称 → 库内标准牌号）。第三项为 `true` 时要求输入整串完全相等。
+///
+/// 仅在库内标准牌号一个都未命中时启用，沿用重构前的映射口径（316→S31603 偏保守取 316L 值）。
+const GB150_GRADE_ALIASES: &[(&str, &str, bool)] = &[
+    ("16MNR", "Q345R", false),
+    ("20R", "Q245R", false),
+    ("316L", "S31603", false),
+    ("316", "S31603", false),
+    ("321", "S32168", false),
+    ("304L", "S30403", false),
+    ("304", "S30408", false),
+    ("16MN", "16MnII", false),
+    ("20", "20#", true),
+];
+
+/// 牌号边界：前后字符不得为 ASCII 字母/数字（中文、空格、`+`、`/`、`-`、括号等均视为边界）
+fn is_grade_boundary(c: Option<char>) -> bool {
+    c.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+}
+
+/// `haystack` 中是否以完整牌号形式出现 `token`（两端均为边界），防止 `16MnII` 误命中 `16MnIII`
+fn contains_grade_token(haystack: &str, token: &str) -> bool {
+    haystack.match_indices(token).any(|(i, _)| {
+        is_grade_boundary(haystack[..i].chars().next_back())
+            && is_grade_boundary(haystack[i + token.len()..].chars().next())
+    })
+}
+
+/// 审核 P0-1：按「完整牌号 + 最长匹配」解析材料牌号，返回库内标准牌号。
+///
+/// 重构前按表顺序取首个子串命中，`16MnIII` 会被排在前面的 `16MnII` 截获且 `exact_match = true`，
+/// III 级锻件静默拿到 II 级许用应力。现改为：先在库内牌号中取边界完整且最长的命中，
+/// 全未命中再查别名表；仍未命中返回 `None`（由调用方按未命中 fail-safe 处理）。
+fn match_gb150_grade(material: &str) -> Option<&'static str> {
+    let up = material.trim().to_uppercase();
+    let mut best: Option<(usize, &'static str)> = None;
+    for spec in GB150_MATERIALS {
+        let token = spec.grade.to_uppercase();
+        if contains_grade_token(&up, &token) && best.is_none_or(|(len, _)| token.len() > len) {
+            best = Some((token.len(), spec.grade));
+        }
+    }
+    if best.is_none() {
+        for &(alias, grade, exact_only) in GB150_GRADE_ALIASES {
+            let hit = if exact_only {
+                up == alias
+            } else {
+                contains_grade_token(&up, alias)
+            };
+            if hit && best.is_none_or(|(len, _)| alias.len() > len) {
+                best = Some((alias.len(), grade));
+            }
+        }
+    }
+    best.map(|(_, grade)| grade)
+}
+
 /// 按牌号 + 名义厚度(mm) + 设计温度(℃) 查表并线性插值 GB/T 150.2-2024 许用应力、弹模与线膨胀系数
 #[must_use]
 pub fn lookup_gb150_material(
@@ -385,28 +446,8 @@ pub fn lookup_gb150_material(
     thickness_mm: f64,
     temp_c: f64,
 ) -> MaterialPropertyQueryResult {
-    let up = material.trim().to_uppercase();
-    let matched = GB150_MATERIALS
-        .iter()
-        .find(|m| up.contains(&m.grade.to_uppercase()))
-        .or_else(|| {
-            // 处理常见别名，如 304L / 304 / 316L / 321 / 16Mn（必须先判 304L 再判 304）
-            if up.contains("316") {
-                GB150_MATERIALS.iter().find(|m| m.grade == "S31603")
-            } else if up.contains("321") {
-                GB150_MATERIALS.iter().find(|m| m.grade == "S32168")
-            } else if up.contains("304L") {
-                GB150_MATERIALS.iter().find(|m| m.grade == "S30403")
-            } else if up.contains("304") {
-                GB150_MATERIALS.iter().find(|m| m.grade == "S30408")
-            } else if up.contains("16MN") {
-                GB150_MATERIALS.iter().find(|m| m.grade == "16MnII")
-            } else if up == "20" {
-                GB150_MATERIALS.iter().find(|m| m.grade == "20#")
-            } else {
-                None
-            }
-        });
+    let matched = match_gb150_grade(material)
+        .and_then(|grade| GB150_MATERIALS.iter().find(|m| m.grade == grade));
     let (spec, exact_match) = match matched {
         Some(s) => (s, true),
         None => (&GB150_MATERIALS[0], false),
@@ -423,6 +464,33 @@ pub fn lookup_gb150_material(
     let e_t = interp_temp_grid(&spec.elastic_modulus_mpa, temp_c).round();
     let alpha_t = (interp_temp_grid(&spec.thermal_expansion_1e6, temp_c) * 100.0).round() / 100.0;
 
+    // 审核 P0-2：越界不外推。温度上限取「材料推荐上限」与「本库温度表末节点」两者较小值；
+    // 厚度超出最后一档分组同样视为未覆盖（上方 band 仅为钳位展示值）。低于 20℃ 按 20℃ 取值属规范常规口径，不计越界。
+    let table_temp_top = TEMP_GRID[TEMP_GRID.len() - 1];
+    let temp_limit_c = spec.max_temp_c.min(table_temp_top);
+    let table_max_thk = spec
+        .bands
+        .last()
+        .map_or(f64::INFINITY, |b| b.max_thickness_mm);
+    let mut violations: Vec<String> = Vec::new();
+    if temp_c > temp_limit_c + 1e-9 {
+        violations.push(format!(
+            "设计温度 {temp_c:.0}℃ 超出 {} 许用应力表覆盖上限 {temp_limit_c:.0}℃（材料推荐上限 {:.0}℃，本库温度表至 {table_temp_top:.0}℃），[σ]^t 不得外推",
+            spec.grade, spec.max_temp_c
+        ));
+    }
+    if thk > table_max_thk + 1e-9 {
+        violations.push(format!(
+            "名义厚度 {thk:.1} mm 超出 {} 许用应力表厚度分组上限 {table_max_thk:.0} mm，不得套用最后一档",
+            spec.grade
+        ));
+    }
+    let range_violation = if violations.is_empty() {
+        None
+    } else {
+        Some(violations.join("；"))
+    };
+
     MaterialPropertyQueryResult {
         grade: spec.grade.to_string(),
         standard_full: spec.standard_full.to_string(),
@@ -435,6 +503,7 @@ pub fn lookup_gb150_material(
         density_kg_m3: spec.density_kg_m3,
         max_temp_c: spec.max_temp_c,
         exact_match,
+        range_violation,
     }
 }
 
@@ -663,6 +732,80 @@ mod tests {
         assert!(thin.sigma_t_mpa > thick.sigma_t_mpa);
         assert_eq!(thin.thickness_range_label, "≤16 mm");
         assert_eq!(thick.thickness_range_label, ">36~60 mm");
+    }
+
+    /// 审核 P0-1 回归：库内每个牌号都必须命中自身，且不被前缀相同的其他牌号截获
+    #[test]
+    fn every_gb150_grade_matches_itself_exactly() {
+        for grade in list_gb150_materials() {
+            let q = lookup_gb150_material(grade, 12.0, 100.0);
+            assert!(q.exact_match, "{grade} 应精确命中");
+            assert_eq!(q.grade, grade, "{grade} 被误匹配为 {}", q.grade);
+        }
+    }
+
+    /// 审核 P0-1 回归：前缀/子串相近牌号、带后缀写法与别名的解析结果
+    #[test]
+    fn gb150_grade_matching_respects_token_boundaries() {
+        let cases: &[(&str, &str)] = &[
+            ("16MnIII", "16MnIII"),
+            ("16MnIII 锻件", "16MnIII"),
+            ("16MnII", "16MnII"),
+            ("16MnDR", "16MnDR"),
+            ("16Mn", "16MnII"),
+            ("Q345R+PTFE", "Q345R"),
+            ("Q345R GB/T 713", "Q345R"),
+            ("20#+PTFE", "20#"),
+            ("20", "20#"),
+            ("304L", "S30403"),
+            ("304", "S30408"),
+            ("316L", "S31603"),
+            ("321", "S32168"),
+            // GB 713-2008 旧牌号对照
+            ("16MnR", "Q345R"),
+            ("16MnR+PTFE", "Q345R"),
+            ("20R", "Q245R"),
+            // 既有口径保持不变：复合写法取库内最长完整牌号
+            ("Q235B/S30408", "S30408"),
+        ];
+        for (input, expected) in cases {
+            let q = lookup_gb150_material(input, 12.0, 100.0);
+            assert!(q.exact_match, "{input} 应命中 {expected}");
+            assert_eq!(&q.grade, expected, "{input} 应命中 {expected}，实际 {}", q.grade);
+        }
+    }
+
+    /// 审核 P0-1 回归：不在库内的牌号必须 `exact_match = false`，不得被子串误认
+    #[test]
+    fn unknown_or_ambiguous_grades_are_not_matched() {
+        for input in ["UNLISTED_EXOTIC_ALLOY_999", "S30408H", "316H", "DN20", "DN20R", "Q345"] {
+            let q = lookup_gb150_material(input, 12.0, 100.0);
+            assert!(!q.exact_match, "{input} 不应命中任何库内牌号，实际命中 {}", q.grade);
+        }
+    }
+
+    /// 审核 P0-2 回归：超出材料温度上限 / 本库温度表上限时给出越界说明
+    #[test]
+    fn over_temperature_lookup_reports_range_violation() {
+        // Q345R 推荐上限 475℃，但本库温度表仅至 400℃ → 450℃ 越界
+        let hot = lookup_gb150_material("Q345R", 12.0, 450.0);
+        assert!(hot.exact_match);
+        assert!(hot.range_violation.as_deref().is_some_and(|r| r.contains("450")));
+        // 16MnDR 推荐上限 350℃ → 380℃ 越界，即使温度表有 400℃ 节点
+        let dr = lookup_gb150_material("16MnDR", 12.0, 380.0);
+        assert!(dr.range_violation.is_some());
+        // 表内温度与 20℃ 以下均不算越界
+        assert!(lookup_gb150_material("Q345R", 12.0, 400.0).range_violation.is_none());
+        assert!(lookup_gb150_material("Q345R", 12.0, -10.0).range_violation.is_none());
+    }
+
+    /// 审核 P0-2 回归：名义厚度超出最后一档厚度分组时给出越界说明
+    #[test]
+    fn over_thickness_lookup_reports_range_violation() {
+        // Q245R 最后一档至 60 mm
+        let thick = lookup_gb150_material("Q245R", 80.0, 100.0);
+        assert!(thick.range_violation.as_deref().is_some_and(|r| r.contains("厚度")));
+        assert!(lookup_gb150_material("Q245R", 60.0, 100.0).range_violation.is_none());
     }
 
     #[test]

@@ -1427,7 +1427,13 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 rep.tsg21.min_license_level,
                                 if rep.tsg21.requires_gov_inspection { "需要" } else { "免监检" },
                                 rep.tsg21.recommended_ndt_ratio_pct,
-                                if rep.all_passed { "全部合格" } else { "存在不合格项" },
+                                if !rep.all_passed {
+                                    "存在不合格项".to_string()
+                                } else if rep.unchecked_components.is_empty() {
+                                    "全部合格".to_string()
+                                } else {
+                                    format!("已校核项合格，{} 个受压元件未校核", rep.unchecked_components.len())
+                                },
                             ))
                             .size(11.5)
                             .strong()
