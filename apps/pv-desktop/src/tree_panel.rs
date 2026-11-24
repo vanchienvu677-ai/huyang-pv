@@ -904,67 +904,41 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .body(|ui| {
                                         let all_keys: Vec<String> = mc_sub_parts
                                             .iter()
+                                            .filter(|(k, _)| {
+                                                tab.scene.parts.iter().any(|p| {
+                                                    p.node_id == mc.id
+                                                        && p.sub_part_key.as_deref() == Some(*k)
+                                                })
+                                            })
                                             .map(|(k, _)| (*k).to_string())
                                             .collect();
                                         for (sub_name, sub_spec) in &mc_sub_parts {
+                                            let has_3d_subpart = all_keys.iter().any(|k| k == sub_name);
                                             let sub_vis = mc.visual.visible
-                                                && tab.doc.is_subpart_visible(mc.id, sub_name);
+                                                && (!has_3d_subpart
+                                                    || tab.doc.is_subpart_visible(mc.id, sub_name));
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                                let (sw_r, sw_resp) = ui.allocate_exact_size(
-                                                    egui::vec2(8.0, 8.0),
-                                                    egui::Sense::click(),
-                                                );
-                                                if sub_vis {
-                                                    ui.painter().circle_filled(
-                                                        sw_r.center(),
-                                                        3.2,
-                                                        theme::ACCENT_BLUE,
+                                                if has_3d_subpart {
+                                                    let (sw_r, sw_resp) = ui.allocate_exact_size(
+                                                        egui::vec2(8.0, 8.0),
+                                                        egui::Sense::click(),
                                                     );
-                                                } else {
-                                                    ui.painter().circle_stroke(
-                                                        sw_r.center(),
-                                                        3.0,
-                                                        Stroke::new(1.0, theme::TEXT_MUTED),
-                                                    );
-                                                }
-                                                if sw_resp
-                                                    .on_hover_text("点击切换此子零件显示/隐藏")
-                                                    .clicked()
-                                                {
-                                                    pending_cmds.push(
-                                                        EngineCommand::ToggleSubPartVisible {
-                                                            node_id: mc.id,
-                                                            sub_key: (*sub_name).to_string(),
-                                                        },
-                                                    );
-                                                }
-                                                let sresp = ui
-                                                    .selectable_label(
-                                                        false,
-                                                        RichText::new(format!("{sub_name}  {sub_spec}"))
-                                                            .size(10.6)
-                                                            .color(if sub_vis {
-                                                                theme::TEXT_SECONDARY
-                                                            } else {
-                                                                theme::TEXT_MUTED
-                                                            }),
-                                                    )
-                                                    .on_hover_text("左键选中 | 双击编辑 | 右键单独显示此子件");
-                                                if sresp.clicked() {
-                                                    pending_select = Some(mc.id);
-                                                }
-                                                if sresp.double_clicked() {
-                                                    pending_select = Some(mc.id);
-                                                    open_edit_node = Some(mc.id);
-                                                }
-                                                sresp.context_menu(|ui| {
-                                                    if ui
-                                                        .button(if sub_vis {
-                                                            "隐藏此子零件"
-                                                        } else {
-                                                            "显示此子零件"
-                                                        })
+                                                    if sub_vis {
+                                                        ui.painter().circle_filled(
+                                                            sw_r.center(),
+                                                            3.2,
+                                                            theme::ACCENT_BLUE,
+                                                        );
+                                                    } else {
+                                                        ui.painter().circle_stroke(
+                                                            sw_r.center(),
+                                                            3.0,
+                                                            Stroke::new(1.0, theme::TEXT_MUTED),
+                                                        );
+                                                    }
+                                                    if sw_resp
+                                                        .on_hover_text("点击切换此子零件显示/隐藏")
                                                         .clicked()
                                                     {
                                                         pending_cmds.push(
@@ -973,23 +947,70 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                                 sub_key: (*sub_name).to_string(),
                                                             },
                                                         );
-                                                        ui.close();
                                                     }
-                                                    if ui.button("单独显示此子零件").clicked() {
-                                                        pending_cmds.push(
-                                                            EngineCommand::IsolateSubPart {
-                                                                node_id: mc.id,
-                                                                sub_key: (*sub_name).to_string(),
-                                                                all_sub_keys: all_keys.clone(),
-                                                            },
-                                                        );
-                                                        ui.close();
-                                                    }
-                                                    if ui.button("恢复全部显示").clicked() {
-                                                        pending_cmds.push(EngineCommand::ShowAllParts);
-                                                        ui.close();
-                                                    }
-                                                });
+                                                }
+                                                let lbl_text = if has_3d_subpart {
+                                                    format!("{sub_name}  {sub_spec}")
+                                                } else {
+                                                    format!("· {sub_name}  {sub_spec}")
+                                                };
+                                                let sresp = ui
+                                                    .selectable_label(
+                                                        false,
+                                                        RichText::new(lbl_text)
+                                                            .size(10.6)
+                                                            .color(if sub_vis {
+                                                                theme::TEXT_SECONDARY
+                                                            } else {
+                                                                theme::TEXT_MUTED
+                                                            }),
+                                                    )
+                                                    .on_hover_text(if has_3d_subpart {
+                                                        "左键选中 | 双击编辑 | 右键单独显示此子件"
+                                                    } else {
+                                                        "与父构件共用整体验算网格，请通过父构件开关显隐 | 双击编辑参数"
+                                                    });
+                                                if sresp.clicked() {
+                                                    pending_select = Some(mc.id);
+                                                }
+                                                if sresp.double_clicked() {
+                                                    pending_select = Some(mc.id);
+                                                    open_edit_node = Some(mc.id);
+                                                }
+                                                if has_3d_subpart {
+                                                    sresp.context_menu(|ui| {
+                                                        if ui
+                                                            .button(if sub_vis {
+                                                                "隐藏此子零件"
+                                                            } else {
+                                                                "显示此子零件"
+                                                            })
+                                                            .clicked()
+                                                        {
+                                                            pending_cmds.push(
+                                                                EngineCommand::ToggleSubPartVisible {
+                                                                    node_id: mc.id,
+                                                                    sub_key: (*sub_name).to_string(),
+                                                                },
+                                                            );
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("单独显示此子零件").clicked() {
+                                                            pending_cmds.push(
+                                                                EngineCommand::IsolateSubPart {
+                                                                    node_id: mc.id,
+                                                                    sub_key: (*sub_name).to_string(),
+                                                                    all_sub_keys: all_keys.clone(),
+                                                                },
+                                                            );
+                                                            ui.close();
+                                                        }
+                                                        if ui.button("恢复全部显示").clicked() {
+                                                            pending_cmds.push(EngineCommand::ShowAllParts);
+                                                            ui.close();
+                                                        }
+                                                    });
+                                                }
                                             });
                                         }
                                     });
@@ -1174,67 +1195,41 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                     .body(|ui| {
                                                         let all_keys: Vec<String> = sub_parts
                                                             .iter()
+                                                            .filter(|(k, _)| {
+                                                                tab.scene.parts.iter().any(|p| {
+                                                                    p.node_id == att.id
+                                                                        && p.sub_part_key.as_deref() == Some(*k)
+                                                                })
+                                                            })
                                                             .map(|(k, _)| (*k).to_string())
                                                             .collect();
                                                         for (sub_name, sub_spec) in &sub_parts {
+                                                            let has_3d_subpart = all_keys.iter().any(|k| k == sub_name);
                                                             let sub_vis = att.visual.visible
-                                                                && tab.doc.is_subpart_visible(att.id, sub_name);
+                                                                && (!has_3d_subpart
+                                                                    || tab.doc.is_subpart_visible(att.id, sub_name));
                                                             ui.horizontal(|ui| {
                                                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                                                let (sw_r, sw_resp) = ui.allocate_exact_size(
-                                                                    egui::vec2(8.0, 8.0),
-                                                                    egui::Sense::click(),
-                                                                );
-                                                                if sub_vis {
-                                                                    ui.painter().circle_filled(
-                                                                        sw_r.center(),
-                                                                        3.2,
-                                                                        theme::ACCENT_BLUE,
+                                                                if has_3d_subpart {
+                                                                    let (sw_r, sw_resp) = ui.allocate_exact_size(
+                                                                        egui::vec2(8.0, 8.0),
+                                                                        egui::Sense::click(),
                                                                     );
-                                                                } else {
-                                                                    ui.painter().circle_stroke(
-                                                                        sw_r.center(),
-                                                                        3.0,
-                                                                        Stroke::new(1.0, theme::TEXT_MUTED),
-                                                                    );
-                                                                }
-                                                                if sw_resp
-                                                                    .on_hover_text("点击切换此子零件显示/隐藏")
-                                                                    .clicked()
-                                                                {
-                                                                    pending_cmds.push(
-                                                                        EngineCommand::ToggleSubPartVisible {
-                                                                            node_id: att.id,
-                                                                            sub_key: (*sub_name).to_string(),
-                                                                        },
-                                                                    );
-                                                                }
-                                                                let sresp = ui
-                                                                    .selectable_label(
-                                                                        false,
-                                                                        RichText::new(format!("{sub_name}  {sub_spec}"))
-                                                                            .size(10.6)
-                                                                            .color(if sub_vis {
-                                                                                theme::TEXT_SECONDARY
-                                                                            } else {
-                                                                                theme::TEXT_MUTED
-                                                                            }),
-                                                                    )
-                                                                    .on_hover_text("左键选中 | 双击编辑 | 右键单独显示此子件");
-                                                                if sresp.clicked() {
-                                                                    pending_select = Some(att.id);
-                                                                }
-                                                                if sresp.double_clicked() {
-                                                                    pending_select = Some(att.id);
-                                                                    open_edit_node = Some(att.id);
-                                                                }
-                                                                sresp.context_menu(|ui| {
-                                                                    if ui
-                                                                        .button(if sub_vis {
-                                                                            "隐藏此子零件"
-                                                                        } else {
-                                                                            "显示此子零件"
-                                                                        })
+                                                                    if sub_vis {
+                                                                        ui.painter().circle_filled(
+                                                                            sw_r.center(),
+                                                                            3.2,
+                                                                            theme::ACCENT_BLUE,
+                                                                        );
+                                                                    } else {
+                                                                        ui.painter().circle_stroke(
+                                                                            sw_r.center(),
+                                                                            3.0,
+                                                                            Stroke::new(1.0, theme::TEXT_MUTED),
+                                                                        );
+                                                                    }
+                                                                    if sw_resp
+                                                                        .on_hover_text("点击切换此子零件显示/隐藏")
                                                                         .clicked()
                                                                     {
                                                                         pending_cmds.push(
@@ -1243,23 +1238,70 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                                                 sub_key: (*sub_name).to_string(),
                                                                             },
                                                                         );
-                                                                        ui.close();
                                                                     }
-                                                                    if ui.button("单独显示此子零件").clicked() {
-                                                                        pending_cmds.push(
-                                                                            EngineCommand::IsolateSubPart {
-                                                                                node_id: att.id,
-                                                                                sub_key: (*sub_name).to_string(),
-                                                                                all_sub_keys: all_keys.clone(),
-                                                                            },
-                                                                        );
-                                                                        ui.close();
-                                                                    }
-                                                                    if ui.button("恢复全部显示").clicked() {
-                                                                        pending_cmds.push(EngineCommand::ShowAllParts);
-                                                                        ui.close();
-                                                                    }
-                                                                });
+                                                                }
+                                                                let lbl_text = if has_3d_subpart {
+                                                                    format!("{sub_name}  {sub_spec}")
+                                                                } else {
+                                                                    format!("· {sub_name}  {sub_spec}")
+                                                                };
+                                                                let sresp = ui
+                                                                    .selectable_label(
+                                                                        false,
+                                                                        RichText::new(lbl_text)
+                                                                            .size(10.6)
+                                                                            .color(if sub_vis {
+                                                                                theme::TEXT_SECONDARY
+                                                                            } else {
+                                                                                theme::TEXT_MUTED
+                                                                            }),
+                                                                    )
+                                                                    .on_hover_text(if has_3d_subpart {
+                                                                        "左键选中 | 双击编辑 | 右键单独显示此子件"
+                                                                    } else {
+                                                                        "与父构件共用整体验算网格，请通过父构件开关显隐 | 双击编辑参数"
+                                                                    });
+                                                                if sresp.clicked() {
+                                                                    pending_select = Some(att.id);
+                                                                }
+                                                                if sresp.double_clicked() {
+                                                                    pending_select = Some(att.id);
+                                                                    open_edit_node = Some(att.id);
+                                                                }
+                                                                if has_3d_subpart {
+                                                                    sresp.context_menu(|ui| {
+                                                                        if ui
+                                                                            .button(if sub_vis {
+                                                                                "隐藏此子零件"
+                                                                            } else {
+                                                                                "显示此子零件"
+                                                                            })
+                                                                            .clicked()
+                                                                        {
+                                                                            pending_cmds.push(
+                                                                                EngineCommand::ToggleSubPartVisible {
+                                                                                    node_id: att.id,
+                                                                                    sub_key: (*sub_name).to_string(),
+                                                                                },
+                                                                            );
+                                                                            ui.close();
+                                                                        }
+                                                                        if ui.button("单独显示此子零件").clicked() {
+                                                                            pending_cmds.push(
+                                                                                EngineCommand::IsolateSubPart {
+                                                                                    node_id: att.id,
+                                                                                    sub_key: (*sub_name).to_string(),
+                                                                                    all_sub_keys: all_keys.clone(),
+                                                                                },
+                                                                            );
+                                                                            ui.close();
+                                                                        }
+                                                                        if ui.button("恢复全部显示").clicked() {
+                                                                            pending_cmds.push(EngineCommand::ShowAllParts);
+                                                                            ui.close();
+                                                                        }
+                                                                    });
+                                                                }
                                                             });
                                                         }
                                                     });

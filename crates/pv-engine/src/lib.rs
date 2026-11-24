@@ -2775,7 +2775,18 @@ impl PvEngine {
             }
             EngineCommand::ToggleSubPartVisible { node_id, sub_key } => {
                 if let Some(tab) = self.current_mut() {
-                    let next_vis = tab.doc.toggle_subpart_visible(node_id, &sub_key);
+                    let parent_visible = tab
+                        .doc
+                        .find_main(node_id)
+                        .map(|m| m.visual.visible)
+                        .or_else(|| tab.doc.find_attachment(node_id).map(|a| a.visual.visible))
+                        .unwrap_or(true);
+                    let next_vis = if !parent_visible {
+                        tab.doc.set_subpart_visible(node_id, &sub_key, true);
+                        true
+                    } else {
+                        tab.doc.toggle_subpart_visible(node_id, &sub_key)
+                    };
                     if next_vis {
                         for ap in &mut tab.doc.assemblies {
                             for mc in &mut ap.main_chain {
@@ -2824,8 +2835,13 @@ impl PvEngine {
             }
             EngineCommand::SetComponentStandard { node_id, standard } => {
                 if let Some(tab) = self.current_mut() {
-                    tab.push_undo();
+                    let prev_doc = tab.doc.clone();
                     if tab.doc.set_component_standard(node_id, &standard) {
+                        if tab.undo_stack.len() >= 64 {
+                            tab.undo_stack.remove(0);
+                        }
+                        tab.undo_stack.push(prev_doc);
+                        tab.redo_stack.clear();
                         tab.doc.dirty = true;
                         tab.rebuild_scene();
                         self.status_message = format!("已更新执行标准：{standard}");
