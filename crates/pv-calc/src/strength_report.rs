@@ -2571,22 +2571,45 @@ fn evaluate_tower_wind_if_applicable(
         buf.parse::<f64>().ok()
     };
 
+    let normalize_wind_pressure_pa = |raw: f64| -> f64 {
+        // 兼容以 kN/m² 输入的风压（如 0.55 kN/m² -> 550 Pa）
+        if raw > 0.0 && raw < 10.0 {
+            raw * 1000.0
+        } else {
+            raw
+        }
+    };
+
     let basic_wind_pressure_pa = doc
         .meta
         .extra_params
         .get("基本风压Po(Pa)")
         .and_then(|s| parse_first_f64(s))
+        .or_else(|| {
+            doc.meta
+                .extra_params
+                .get("BASEWINDPRESSURE")
+                .and_then(|s| parse_first_f64(s))
+        })
+        .map(normalize_wind_pressure_pa)
         .unwrap_or(550.0);
     let insulation_thickness_mm = doc
         .meta
         .extra_params
         .get("保温层厚度(mm)")
         .and_then(|s| parse_first_f64(s))
+        .or_else(|| {
+            doc.meta
+                .extra_params
+                .get("InsulationLayerA")
+                .and_then(|s| parse_first_f64(s))
+        })
         .unwrap_or(0.0);
     let (seismic_intensity_deg, seismic_accel_g) = doc
         .meta
         .extra_params
         .get("抗震设防烈度")
+        .or_else(|| doc.meta.extra_params.get("SEISMICINTENSITY"))
         .map(|s| {
             let deg = parse_first_f64(s).map_or(7, |v| (v.round() as u8).clamp(6, 9));
             let accel = if s.contains("0.30") || s.contains("0.3g") {
@@ -3119,5 +3142,90 @@ mod tests {
                 .any(|st| st.symbol_lhs == "MAWP" && st.status_ok == Some(false))),
             "超温未校核元件的 MAWP 公式步骤不得显示绿勾"
         );
+    }
+
+    #[test]
+    fn tower_wind_seismic_supports_ghpv_native_and_bridged_extra_params() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        // 加一个裙座，触发塔器风震评估
+        if let Some(ap) = doc.assemblies.first_mut() {
+            ap.main_chain.insert(
+                0,
+                pv_model::MainComponent {
+                    id: 9001,
+                    name: "裙座1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Skirt {
+                        top_diameter_mm: 1600.0,
+                        bottom_diameter_mm: 1600.0,
+                        thickness_mm: 14.0,
+                        height_mm: 3500.0,
+                        overlap_bottom_head: true,
+                        base_ring_od_mm: 1860.0,
+                        base_ring_thickness_mm: 24.0,
+                        anchor_bolt_count: 16,
+                        anchor_bolt_size: "M36".to_string(),
+                        anchor_bolt_circle_mm: 1760.0,
+                        chair_spec: Default::default(),
+                    },
+                    visual: pv_model::PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: Vec::new(),
+                },
+            );
+        }
+        // 使用默认参数基线
+        let rep_base = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        // 切换为高惠原生英文键 + kN/m² 风压写法（0.85 kN/m² -> 850 Pa，保温 80mm，抗震 8 度）
+        doc.meta.extra_params.clear();
+        doc.meta
+            .extra_params
+            .insert("BASEWINDPRESSURE".to_string(), "0.85".to_string());
+        doc.meta
+            .extra_params
+            .insert("InsulationLayerA".to_string(), "80".to_string());
+        doc.meta
+            .extra_params
+            .insert("SEISMICINTENSITY".to_string(), "8度(0.20g)".to_string());
+        let rep_ghpv = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+
+        // 再使用规范中文标准键验证二者等效
+        doc.meta.extra_params.clear();
+        doc.meta
+            .extra_params
+            .insert("基本风压Po(Pa)".to_string(), "850".to_string());
+        doc.meta
+            .extra_params
+            .insert("保温层厚度(mm)".to_string(), "80".to_string());
+        doc.meta
+            .extra_params
+            .insert("抗震设防烈度".to_string(), "8度(0.20g)".to_string());
+        let rep_cn = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+
+        assert!(rep_ghpv.tower_wind.is_some(), "带裙座塔器应产出风震评估");
+        if let (Some(base), Some(gh), Some(cn)) = (
+            rep_base.tower_wind.as_ref(),
+            rep_ghpv.tower_wind.as_ref(),
+            rep_cn.tower_wind.as_ref(),
+        ) {
+            assert!(
+                gh.wind_base_moment_knm > base.wind_base_moment_knm,
+                "850Pa+80mm保温风弯矩应大于 550Pa+0mm 基线"
+            );
+            assert!(
+                gh.effective_wind_diameter_m > base.effective_wind_diameter_m,
+                "InsulationLayerA=80 应计入迎风直径"
+            );
+            assert!(
+                gh.seismic_alpha_max > base.seismic_alpha_max,
+                "SEISMICINTENSITY=8度(0.20g) 应提升地震影响系数"
+            );
+            assert!(
+                (gh.wind_base_moment_knm - cn.wind_base_moment_knm).abs() < 1e-6
+                    && (gh.seismic_base_moment_knm - cn.seismic_base_moment_knm).abs() < 1e-6,
+                "高惠原生英文键与中文标准键计算结果必须严格一致"
+            );
+        }
     }
 }

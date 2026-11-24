@@ -503,7 +503,55 @@ impl Default for ProjectMeta {
             medium: "水/工艺介质".to_string(),
             weld_joint_efficiency: 0.85,
             material_preset: MaterialPreset::default(),
-            extra_params: BTreeMap::new(),
+            extra_params: Self::default_engineering_extra_params(),
+        }
+    }
+}
+
+impl ProjectMeta {
+    /// 返回吸收自高惠 V2.1 行业实践的标准制造检验与环境载荷默认参数（标准中文键）
+    #[must_use]
+    pub fn default_engineering_extra_params() -> BTreeMap<String, String> {
+        let mut map = BTreeMap::new();
+        map.insert("基本风压Po(Pa)".to_string(), "550".to_string());
+        map.insert("地面粗糙度类别".to_string(), "B类".to_string());
+        map.insert("抗震设防烈度".to_string(), "7度(0.10g)".to_string());
+        map.insert("保温层厚度(mm)".to_string(), "0".to_string());
+        map.insert("焊接规程".to_string(), "NB/T 47015-2023".to_string());
+        map.insert("焊材标准".to_string(), "NB/T 47018".to_string());
+        map.insert(
+            "无损检测要求".to_string(),
+            "RT 20% | NB/T 47013.2-2015 AB级 III级合格".to_string(),
+        );
+        map.insert("油漆包装运输".to_string(), "NB/T 10558-2021".to_string());
+        map
+    }
+
+    /// 一键套用高惠 V2.1 工业项目高频推荐工程规范（C=3mm / φ=1.0 / 100% RT II级合格）
+    pub fn apply_ghpv_industry_defaults(&mut self) {
+        self.design_code = "GB/T 150.1~150.4-2024 《压力容器》".to_string();
+        self.design_life_years = 20;
+        self.corr_allow_a_mm = 3.0;
+        self.weld_joint_efficiency = 1.0;
+        self.extra_params
+            .insert("焊接规程".to_string(), "NB/T 47015-2023".to_string());
+        self.extra_params
+            .insert("焊材标准".to_string(), "NB/T 47018".to_string());
+        self.extra_params.insert(
+            "无损检测要求".to_string(),
+            "RT 100% | NB/T 47013.2-2015 AB级 II级合格".to_string(),
+        );
+        self.extra_params
+            .insert("油漆包装运输".to_string(), "NB/T 10558-2021".to_string());
+        for (k, v) in [
+            ("基本风压Po(Pa)", "550"),
+            ("地面粗糙度类别", "B类"),
+            ("抗震设防烈度", "7度(0.10g)"),
+            ("保温层厚度(mm)", "0"),
+        ] {
+            self.extra_params
+                .entry(k.to_string())
+                .or_insert_with(|| v.to_string());
         }
     }
 }
@@ -4030,5 +4078,32 @@ mod tests {
             assert_eq!(tube_wall_thickness_mm, 0.0);
             assert!((effective_tube_wall_thickness_mm(tube_od_mm, tube_wall_thickness_mm) - 2.0).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn project_meta_default_and_ghpv_industry_defaults_populate_standards() {
+        let mut meta = ProjectMeta::default();
+        assert_eq!(
+            meta.extra_params.get("焊接规程").map(String::as_str),
+            Some("NB/T 47015-2023")
+        );
+        assert_eq!(
+            meta.extra_params.get("油漆包装运输").map(String::as_str),
+            Some("NB/T 10558-2021")
+        );
+        meta.extra_params
+            .insert("基本风压Po(Pa)".to_string(), "850".to_string());
+        meta.apply_ghpv_industry_defaults();
+        assert_eq!(meta.corr_allow_a_mm, 3.0);
+        assert_eq!(meta.weld_joint_efficiency, 1.0);
+        assert_eq!(
+            meta.extra_params.get("无损检测要求").map(String::as_str),
+            Some("RT 100% | NB/T 47013.2-2015 AB级 II级合格")
+        );
+        // 既有风压设定不被覆盖
+        assert_eq!(
+            meta.extra_params.get("基本风压Po(Pa)").map(String::as_str),
+            Some("850")
+        );
     }
 }
