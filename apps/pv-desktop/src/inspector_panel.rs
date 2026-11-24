@@ -894,6 +894,41 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     } else {
                         None
                     };
+                    let drc_coil_fix = if issue.title.contains("[DRC-COIL]")
+                        && let Some(nid) = matched_id
+                        && let Some(suggested_axial) = parse_suggested_coil_axial_mm(&issue.message)
+                        && let Some(att) = tab.doc.find_attachment(nid)
+                        && let AttachmentKind::Nozzle {
+                            dn_mm,
+                            projection_mm,
+                            wall_thickness_mm,
+                            angle_deg,
+                            has_repad,
+                            pn_mpa,
+                            is_manhole,
+                            flange_spec,
+                            ..
+                        } = &att.kind
+                    {
+                        Some((
+                            nid,
+                            att.name.clone(),
+                            att.material.clone(),
+                            AttachmentKind::Nozzle {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                wall_thickness_mm: *wall_thickness_mm,
+                                axial_offset_mm: suggested_axial,
+                                angle_deg: *angle_deg,
+                                has_repad: *has_repad,
+                                pn_mpa: *pn_mpa,
+                                is_manhole: *is_manhole,
+                                flange_spec: flange_spec.clone(),
+                            },
+                        ))
+                    } else {
+                        None
+                    };
 
                     Frame::new()
                         .fill(bg)
@@ -915,7 +950,7 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .size(10.5)
                                     .color(theme::TEXT_SECONDARY),
                             );
-                            if matched_id.is_some() || drc3_fix.is_some() {
+                            if matched_id.is_some() || drc3_fix.is_some() || drc_coil_fix.is_some() {
                                 ui.horizontal(|ui| {
                                     if let Some(nid) = matched_id
                                         && ui
@@ -929,6 +964,20 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         && ui
                                             .small_button("一键修复外伸")
                                             .on_hover_text("按 SEC-15 动态建议值更新管口外伸高度")
+                                            .clicked()
+                                    {
+                                        focus_drc_node = Some(nid);
+                                        fix_drc_cmd = Some(EngineCommand::UpdateAttachment {
+                                            node_id: nid,
+                                            name,
+                                            material,
+                                            kind,
+                                        });
+                                    }
+                                    if let Some((nid, name, material, kind)) = drc_coil_fix
+                                        && ui
+                                            .small_button("一键避让盘管")
+                                            .on_hover_text("将管口轴向偏移移至相邻盘管正中避让位")
                                             .clicked()
                                     {
                                         focus_drc_node = Some(nid);
@@ -965,7 +1014,12 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
 
 fn find_issue_node_id(doc: &PvDocument, component_tag: &str) -> Option<NodeId> {
     let raw = component_tag.strip_prefix("管口 ").unwrap_or(component_tag).trim();
-    let first = raw.split(" / ").next().map(str::trim).unwrap_or(raw);
+    let first = raw
+        .split(" / ")
+        .next()
+        .and_then(|s| s.split(" ↔ ").next())
+        .map(str::trim)
+        .unwrap_or(raw);
     if first.is_empty() {
         return None;
     }
@@ -1011,6 +1065,17 @@ fn parse_recommended_projection_mm(msg: &str) -> Option<f64> {
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
     num_str.parse::<f64>().ok().filter(|v| *v > 0.0)
+}
+
+fn parse_suggested_coil_axial_mm(msg: &str) -> Option<f64> {
+    let key = "调整至 L=";
+    let idx = msg.find(key)?;
+    let rest = &msg[idx + key.len()..];
+    let num_str: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num_str.parse::<f64>().ok().filter(|v| *v >= 0.0)
 }
 
 /// 湖阳工业 8 大特种防腐内衬配方 + 14 列实时联动报价
