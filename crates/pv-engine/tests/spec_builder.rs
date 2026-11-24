@@ -188,3 +188,84 @@ fn meta_merge_preserves_wizard_design_code() -> Result<(), String> {
     assert!((doc.meta.design_pressure_a_mpa - 1.0).abs() < 1e-9);
     Ok(())
 }
+
+/// 换热器管口必须挂在主壳体上。向导链序是 左封头→前管箱筒体→管板→主壳体…，且管箱筒体与主壳体同径——
+/// 第 1 代按"首个最大内径圆筒"定位，管口全挂到了管箱上；反提对全部主构件扫附件，查不出父构件错位，
+/// 所以这里直接断言父构件名。
+#[test]
+fn heat_exchanger_nozzles_attach_to_main_shell() -> Result<(), String> {
+    for kind in [EquipmentKind::FixedHeatExchanger, EquipmentKind::UTubeHeatExchanger] {
+        let spec = full_spec(kind);
+        let plan = plan_spec(&spec).map_err(|e| format!("计划失败: {e:?}"))?;
+        let mut engine = pv_engine::PvEngine::new();
+        let (tab_idx, _) =
+            run_plan(&mut engine, &plan, &spec).map_err(|e| format!("构建失败: {e:?}"))?;
+        let parents: Vec<String> = engine.tabs[tab_idx]
+            .doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .filter(|mc| {
+                mc.attachments
+                    .iter()
+                    .any(|a| matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. }))
+            })
+            .map(|mc| mc.name.clone())
+            .collect();
+        assert!(!parents.is_empty(), "{kind:?} 应有管口");
+        assert!(
+            parents.iter().all(|n| n == "主壳体筒体"),
+            "{kind:?} 管口父构件应为主壳体，实际 {parents:?}"
+        );
+    }
+    Ok(())
+}
+
+/// 回灌循环的上限与清理：规划器改不动时最多回灌 3 轮即停，且每轮失败构建的标签页都被关闭、不累积
+#[test]
+fn refine_loop_caps_at_three_rounds_and_cleans_tabs() -> Result<(), String> {
+    let mut spec = full_spec(EquipmentKind::VerticalVessel);
+    // 负外伸会触发 DRC Error（SEC-25），使构建成功但自检不收敛
+    spec.nozzles[0].projection_mm = Some(u(-50.0));
+    let mut engine = pv_engine::PvEngine::new();
+    let before = engine.tabs.len();
+    let refinements = std::cell::Cell::new(0);
+    let never_fixes = |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
+        refinements.set(refinements.get() + 1);
+        Some(s.clone())
+    };
+    let final_report = pv_engine::selfcheck::build_with_refine(&mut engine, &spec, &never_fixes)
+        .map_err(|e| format!("构建失败: {e:?}"))?;
+    assert_eq!(refinements.get(), pv_engine::selfcheck::MAX_REFINE_ROUNDS, "回灌次数应恰为上限 3");
+    assert!(!final_report.converged);
+    assert_eq!(engine.tabs.len(), before + 1, "只应留下最后一次构建的标签页");
+    Ok(())
+}
+
+/// 回灌一轮即收敛：修正被采纳后第二次构建通过，回灌只调用一次
+#[test]
+fn refine_loop_converges_when_fix_is_effective() -> Result<(), String> {
+    let mut spec = full_spec(EquipmentKind::VerticalVessel);
+    spec.nozzles[0].projection_mm = Some(u(-50.0));
+    let mut engine = pv_engine::PvEngine::new();
+    let before = engine.tabs.len();
+    let refinements = std::cell::Cell::new(0);
+    let fixes = |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
+        refinements.set(refinements.get() + 1);
+        let mut next = s.clone();
+        for n in &mut next.nozzles {
+            if let Some(p) = n.projection_mm.as_mut()
+                && p.value < 0.0
+            {
+                p.value = 150.0;
+            }
+        }
+        Some(next)
+    };
+    let report = pv_engine::selfcheck::build_with_refine(&mut engine, &spec, &fixes)
+        .map_err(|e| format!("构建失败: {e:?}"))?;
+    assert_eq!(refinements.get(), 1);
+    assert!(report.converged, "修正后应收敛");
+    assert_eq!(engine.tabs.len(), before + 1);
+    Ok(())
+}

@@ -8,11 +8,10 @@
 //! - `UpdateProjectMeta` 采用读-改-写合并，保住向导已写入的 design_code 等字段。
 
 use crate::{
-    AttachmentKind, BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind,
-    PartVisual, PvEngine, WizardEquipmentType,
+    BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind, PartVisual, PvEngine,
+    WizardEquipmentType,
 };
 use pv_model::spec::{self, DesignSpec, EquipmentKind, SpecIssue};
-use pv_model::{Attachment, MainComponent, MfgStatus};
 
 /// 构建计划步骤
 #[derive(Debug, Clone)]
@@ -28,7 +27,6 @@ pub enum BuildStep {
     /// 对齐第 N 个封头的厚度与材料（index 在执行时绑定已定位的封头清单）
     AlignHeadThickness {
         /// 规格侧封头序号
-        index: usize,
         /// 名义厚度（mm）
         thickness_mm: f64,
         /// 材料牌号
@@ -168,7 +166,6 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
         steps.push(BuildStep::LocateHeads);
         for head in &spec.heads {
             steps.push(BuildStep::AlignHeadThickness {
-                index: 0,
                 thickness_mm: head.thickness_mm.value,
                 material: head.material.value.clone(),
             });
@@ -331,11 +328,9 @@ pub fn run_plan(
                     });
                 }
                 BuildStep::AlignHeadThickness {
-                    index,
                     thickness_mm,
                     material,
                 } => {
-                    let _ = index;
                     let Some(tab) = engine.current() else {
                         return Err(BuildFailure::DispatchStalled {
                             step: i,
@@ -366,7 +361,9 @@ pub fn run_plan(
                     let Some(tab) = engine.current() else {
                         return Err(BuildFailure::LocateFailed { step: i });
                     };
-                    let id = locate_shell_id(&tab.doc, spec.kind)
+                    // 主壳体定位委托 pv_model::spec::primary_shell_id（与反提同一约定：换热器取内径最大、同径取最长）
+                    // 主壳体定位委托 pv_model::spec::primary_shell_id（与反提同一约定）
+                    let id = spec::primary_shell_id(&tab.doc, spec.kind)
                         .ok_or(BuildFailure::LocateFailed { step: i })?;
                     shell_id = Some(id);
                     receipts.push(BuildReceipt {
@@ -408,35 +405,6 @@ pub fn run_plan(
 }
 
 /// 定位主壳体圆筒（与 extract_spec 同一约定：换热器取最大内径，其余首个）
-fn locate_shell_id(doc: &pv_model::PvDocument, kind: EquipmentKind) -> Option<pv_model::NodeId> {
-    let ap = doc.assemblies.first()?;
-    let is_hx = matches!(
-        kind,
-        EquipmentKind::FixedHeatExchanger | EquipmentKind::UTubeHeatExchanger
-    );
-    let mut best: Option<(pv_model::NodeId, f64)> = None;
-    for mc in &ap.main_chain {
-        if let MainComponentKind::Cylinder {
-            inner_diameter_mm, ..
-        } = &mc.kind
-        {
-            let key = if is_hx { *inner_diameter_mm } else { f64::MAX };
-            if best
-                .as_ref()
-                .map(|(_, k)| key > *k || (!is_hx && best.is_none()))
-                .unwrap_or(true)
-                || best.is_none()
-            {
-                best = Some((mc.id, if is_hx { *inner_diameter_mm } else { f64::MAX }));
-            }
-            if !is_hx {
-                return Some(mc.id);
-            }
-        }
-    }
-    best.map(|(id, _)| id)
-}
-
 /// 读-改-写合并：只覆盖规格断言的字段（design_code/company 未断言时保留现值）
 fn apply_meta_overrides(meta: &mut pv_model::ProjectMeta, spec: &DesignSpec) {
     meta.equipment_tag = spec.identity.equipment_tag.clone();
@@ -532,9 +500,3 @@ fn to_wizard_type(kind: EquipmentKind) -> WizardEquipmentType {
         }
     }
 }
-
-// 防未用导入告警（Attachment/MainComponent/MfgStatus 供后续扩展切片使用）
-#[allow(dead_code)]
-fn _type_witness(_: Option<Attachment>, _: Option<MainComponent>, _: MfgStatus) {}
-#[allow(dead_code)]
-fn _kind_witness(_: Option<AttachmentKind>) {}

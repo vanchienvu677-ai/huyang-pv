@@ -17,8 +17,8 @@ pub const MAX_REFINE_ROUNDS: usize = 3;
 pub struct SelfcheckReport {
     /// 规格 vs 反提的字段差异（期望侧断言的路径）
     pub diffs: Vec<SpecDiffItem>,
-    /// DRC/工程门禁问题（severity+component+message 摘要）
-    pub drc_issues: Vec<String>,
+    /// DRC/工程门禁问题（结构化，供规划器 `refine` 按位号/标题/建议值做规则修正）
+    pub drc: Vec<pv_calc::validation::ValidationIssue>,
     /// 不变量失败项
     pub invariant_failures: Vec<String>,
     /// 是否全部通过
@@ -44,7 +44,7 @@ pub fn run_selfcheck_on_tab(
     tab_index: usize,
 ) -> SelfcheckReport {
     let mut diffs = Vec::new();
-    let mut drc_issues = Vec::new();
+    let mut drc = Vec::new();
     let mut invariant_failures = Vec::new();
     let mut blocking_drc = 0usize;
     if let Some(tab) = engine.tabs.get(tab_index) {
@@ -52,15 +52,12 @@ pub fn run_selfcheck_on_tab(
             Ok(actual) => diffs = diff_specs(spec, &actual),
             Err(e) => invariant_failures.push(format!("反提失败: {e:?}")),
         }
-        for issue in tab.validate_engineering_gates() {
-            if matches!(issue.severity, pv_calc::validation::IssueSeverity::Error) {
-                blocking_drc += 1;
-            }
-            drc_issues.push(format!(
-                "[{:?}] {}: {}",
-                issue.severity, issue.component_tag, issue.message
-            ));
-        }
+        let issues = tab.validate_engineering_gates();
+        blocking_drc = issues
+            .iter()
+            .filter(|i| matches!(i.severity, pv_calc::validation::IssueSeverity::Error))
+            .count();
+        drc = issues;
         let s = &tab.scene.summary;
         if !s.dry_weight_kg.is_finite() || s.dry_weight_kg <= 0.0 {
             invariant_failures.push(format!("净重非法: {} kg", s.dry_weight_kg));
@@ -110,12 +107,23 @@ pub fn run_selfcheck_on_tab(
     let converged = diffs.is_empty() && invariant_failures.is_empty() && blocking_drc == 0;
     SelfcheckReport {
         diffs,
-        drc_issues,
+        drc,
         invariant_failures,
         converged,
         tab_index,
     }
 
+}
+
+impl SelfcheckReport {
+    /// DRC 问题的人读摘要（`[级别] 位号: 说明`）
+    #[must_use]
+    pub fn drc_summaries(&self) -> Vec<String> {
+        self.drc
+            .iter()
+            .map(|i| format!("[{:?}] {}: {}", i.severity, i.component_tag, i.message))
+            .collect()
+    }
 }
 
 /// 带回灌的完整闭环：`refine` 由调用方提供（确定性模板规划器或宿主 Agent 侧循环）。
