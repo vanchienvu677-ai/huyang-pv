@@ -1,0 +1,18 @@
+{
+  "id": "bench-016",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": "立式容器 V-403，内径1200，长3200，壁厚10，设计压力1.6MPa，设计温度200℃，材质304",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "VerticalVessel",
+    "shell.material": "S30408",
+    "shell.di_mm": 1200.0,
+    "conditions.design_pressure_a_mpa": 1.6
+  },
+  "invariants": {
+    "node_count_min": 4
+  },
+  "tbd_expected": false
+}
