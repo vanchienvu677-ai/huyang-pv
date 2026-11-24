@@ -267,7 +267,7 @@ pub fn estimate_bolt_dia_mm(dn_mm: f64, pn_mpa: f64) -> u32 {
     ((m + extra * 3.0).round()).clamp(12.0, 80.0) as u32
 }
 
-/// 按 DN/PN 解析接管法兰记录（优先 HG/T 20592 带颈对焊，其次 NB/T 47023 长颈对焊）。
+/// 按 DN/PN 解析接管法兰记录（优先 HG/T 20592 带颈对焊，其次 NB/T 47023/47022/47021 容器设备法兰）。
 #[must_use]
 pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRecord> {
     if !dn_mm.is_finite() || dn_mm <= 0.0 || !pn_mpa.is_finite() || pn_mpa <= 0.0 {
@@ -278,15 +278,32 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
         return Some(rec.clone());
     }
     let pn_bar_u = pn_bar.round().clamp(2.0, 420.0) as u32;
-    if let Some(rec) =
-        StandardsCatalog::find_vessel_flange(pv_standards::VesselFlangeType::LongWeldNeck, pn_bar_u, dn_mm.round() as u32)
-    {
+    let dn_u = dn_mm.round() as u32;
+    if let Some(rec) = StandardsCatalog::find_vessel_flange(
+        pv_standards::VesselFlangeType::LongWeldNeck,
+        pn_bar_u,
+        dn_u,
+    )
+    .or_else(|| {
+        StandardsCatalog::find_vessel_flange(
+            pv_standards::VesselFlangeType::TypeBFlatWeld,
+            pn_bar_u,
+            dn_u,
+        )
+    })
+    .or_else(|| {
+        StandardsCatalog::find_vessel_flange(
+            pv_standards::VesselFlangeType::TypeAFlatWeld,
+            pn_bar_u,
+            dn_u,
+        )
+    }) {
         // 容器设备法兰表无螺栓规格字段，按螺栓孔直径反推 M 规格（L ≈ 1.1d）
         let bolt_dia = (rec.bolt_hole_dia / 1.1).round().clamp(12.0, 80.0) as u32;
         return Some(UnifiedFlangeRecord {
             standard: pv_standards::FlangeStandard::Hgt20592_2009,
             flange_type: pv_standards::FlangeType::WeldNeck,
-            pressure_str: "NB/T 47023-2012".to_string(),
+            pressure_str: format!("{} {}", rec.standard, rec.pn_label()),
             pressure_value: f64::from(pn_bar_u),
             dn_mm: f64::from(rec.dn_mm),
             nps_inch: None,
@@ -302,7 +319,7 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
             neck_diameter: None,
             rf_diameter: Some(rec.rf_dia_d),
             rf_height: Some(rec.rf_height_f1),
-            mass_kg: None,
+            mass_kg: Some(rec.estimated_mass_kg()),
         });
     }
     None

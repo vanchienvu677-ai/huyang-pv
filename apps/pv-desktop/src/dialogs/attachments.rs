@@ -900,10 +900,19 @@ pub(super) fn try_show_attachment_dialog(
                         diagrams::draw_generic_part_diagram(ui.painter(), rect, "TSG 21 铭牌座", &lines);
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "TSG 21 合规摘要", &[
+                    let np_std = StandardsCatalog::find_small_accessory("NAMEPLATE_BRACKET");
+                    let gl_std = StandardsCatalog::find_small_accessory("GROUND_LUG");
+                    let total_acc_kg = np_std.map_or(2.6, |r| r.unit_weight_kg)
+                        + if *has_ground_lug {
+                            gl_std.map_or(0.45, |r| r.unit_weight_kg)
+                        } else {
+                            0.0
+                        };
+                    let std_ref = np_std.map_or("HG/T 20583-2020", |r| r.standard);
+                    gh_bottom_summary_bar(ui, &format!("TSG 21 / {std_ref} 合规摘要"), &[
                         ("铭牌幅面", "210×140 mm".to_string(), false),
                         ("支架外伸", format!("{outreach_mm:.0} mm"), true),
-                        ("安装方位", format!("{angle_deg:.0}°"), false),
+                        ("成套参考重", format!("{total_acc_kg:.2} kg"), false),
                         ("接地端子", if *has_ground_lug { "M10 成套".to_string() } else { "未配置".to_string() }, *has_ground_lug),
                     ]);
                     let mut errors = Vec::new();
@@ -962,7 +971,12 @@ pub(super) fn try_show_attachment_dialog(
                 .as_ref()
                 .is_some_and(|p| p.parent_length_mm > 1.0 && upper_axial > p.parent_length_mm);
             let std_flg = StandardsCatalog::find_flange_20592_wn(*pn_mpa * 10.0, *dn_mm);
-            egui::Window::new("磁翻板 / 玻璃板液位计 — HG/T 21584-2016 《磁性液位计》")
+            let std_lg = StandardsCatalog::find_level_gauge(
+                *is_magnetic,
+                (*pn_mpa * 10.0).round().max(10.0) as u32,
+                *center_distance_mm,
+            );
+            egui::Window::new("磁翻板 / 玻璃板液位计 — HG/T 21584 / 21588-2016")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
@@ -1050,6 +1064,27 @@ pub(super) fn try_show_attachment_dialog(
                         diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21584 液位计", &lines);
                     });
                     ui.add_space(4.0);
+                    if let Some(lg) = std_lg {
+                        Frame::new()
+                            .fill(theme::SURFACE_TOP)
+                            .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    gh_kv_chip(ui, "标准", &format!("{} ({})", lg.standard, lg.gauge_kind), true);
+                                    gh_kv_chip(ui, "引出/PN", &format!("DN{} PN{}", lg.flange_dn_mm, lg.pn_bar), false);
+                                    gh_kv_chip(ui, "中心距", &format!("{:.0} mm", lg.center_distance_mm), false);
+                                    gh_kv_chip(ui, "整套重", &format!("{:.1} kg", lg.assembly_weight_kg), true);
+                                    if ui.small_button("按国标同步").clicked() {
+                                        *dn_mm = f64::from(lg.flange_dn_mm);
+                                        *pn_mpa = f64::from(lg.pn_bar) / 10.0;
+                                        *center_distance_mm = lg.center_distance_mm;
+                                    }
+                                });
+                            });
+                        ui.add_space(3.0);
+                    }
                     if let Some(f) = std_flg {
                         gh_bottom_summary_bar(ui, "配套法兰 HG/T 20592", &[
                             ("规格", format!("WN {} DN{:.0} RF", f.pressure_str, f.dn_mm), true),
@@ -1129,7 +1164,7 @@ pub(super) fn try_show_attachment_dialog(
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let parent_r_out = pctx.as_ref().map(|p| p.parent_di_mm * 0.5).unwrap_or(0.0);
-            egui::Window::new("手孔 / 回转盖快开手孔 — HG/T 21527~21528-2005 《钢制人孔和手孔》")
+            egui::Window::new("手孔 / 回转盖快开手孔 — HG/T 21528~21535-2014 《钢制人孔和手孔》")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
@@ -1197,7 +1232,7 @@ pub(super) fn try_show_attachment_dialog(
                             format!("外伸 H = {projection_mm:.0} mm"),
                             format!("方位: {angle_deg:.0}°"),
                         ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21527~21528 手孔", &lines);
+                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 21528~21535 手孔", &lines);
                     });
                     ui.add_space(4.0);
                     if let Some(hh) = find_manhole_handhole(true, dn_mm.round() as u32, *pn_mpa) {
@@ -1692,6 +1727,10 @@ pub(super) fn try_show_attachment_dialog(
                 100.0
             };
             let std_flg = StandardsCatalog::find_flange_20592_wn(rec_pn_bar, *dn_mm);
+            let dn_u = dn_mm.round().max(20.0) as u32;
+            let pn_bar_u = rec_pn_bar.round().max(16.0) as u32;
+            let std_sv = StandardsCatalog::find_safety_valve(dn_u, pn_bar_u);
+            let std_rd = StandardsCatalog::find_rupture_disc(dn_u, pn_bar_u);
             egui::Window::new("安全阀 / 爆破片 — GB/T 12243-2021 / GB/T 567-2012")
                 .open(&mut keep_open)
                 .collapsible(false)
@@ -1761,6 +1800,39 @@ pub(super) fn try_show_attachment_dialog(
                         diagrams::draw_generic_part_diagram(ui.painter(), rect, "超压安全泄放装置", &lines);
                     });
                     ui.add_space(4.0);
+                    match device_kind {
+                        SafetyReliefKind::SafetyValve => {
+                            if let Some(sv) = std_sv {
+                                gh_bottom_summary_bar(ui, &format!("安全阀标准选型 {}", sv.standard), &[
+                                    ("进/出口", format!("DN{} × DN{} PN{}", sv.inlet_dn_mm, sv.outlet_dn_mm, sv.pn_bar), true),
+                                    ("喉径 d0", format!("Φ{:.0} mm", sv.orifice_dia_mm), false),
+                                    ("中心高", format!("{:.0}×{:.0} mm", sv.inlet_to_center_mm, sv.outlet_to_center_mm), false),
+                                    ("参考单重", format!("{:.1} kg", sv.unit_weight_kg), true),
+                                ]);
+                                ui.add_space(3.0);
+                            }
+                        }
+                        SafetyReliefKind::RuptureDisc => {
+                            if let Some(rd) = std_rd {
+                                gh_bottom_summary_bar(ui, &format!("爆破片夹持器 {}", rd.standard), &[
+                                    ("规格", format!("DN{} PN{}", rd.dn_mm, rd.pn_bar), true),
+                                    ("夹持器高", format!("H={:.0} mm", rd.holder_height_mm), false),
+                                    ("总成单重", format!("{:.1} kg", rd.assembly_weight_kg), true),
+                                ]);
+                                ui.add_space(3.0);
+                            }
+                        }
+                        SafetyReliefKind::ValveAndDisc => {
+                            if let (Some(sv), Some(rd)) = (std_sv, std_rd) {
+                                gh_bottom_summary_bar(ui, "安全阀 + 爆破片串联总成", &[
+                                    ("安全阀", format!("DN{}×{} d0=Φ{:.0}", sv.inlet_dn_mm, sv.outlet_dn_mm, sv.orifice_dia_mm), true),
+                                    ("夹持器高", format!("H={:.0} mm", rd.holder_height_mm), false),
+                                    ("串联总重", format!("{:.1} kg", sv.unit_weight_kg + rd.assembly_weight_kg), true),
+                                ]);
+                                ui.add_space(3.0);
+                            }
+                        }
+                    }
                     if let Some(f) = std_flg {
                         gh_bottom_summary_bar(ui, "推荐进口配对法兰 HG/T 20592", &[
                             ("规格", format!("WN {} DN{:.0} RF", f.pressure_str, f.dn_mm), true),
@@ -2097,6 +2169,10 @@ pub(super) fn try_show_attachment_dialog(
                     ui.add_space(4.0);
                     let std_flg = pv_standards::FlangeCatalog::find_20592_wn(10.0, *dn_mm)
                         .or_else(|| pv_standards::FlangeCatalog::find_20592_pl(10.0, *dn_mm));
+                    let std_ba = StandardsCatalog::find_breather_arrestor(
+                        if *has_flame_arrestor { "COMBINED" } else { "BREATHER" },
+                        dn_mm.round().max(50.0) as u32,
+                    );
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(405.0);
@@ -2148,6 +2224,14 @@ pub(super) fn try_show_attachment_dialog(
                         diagrams::draw_generic_part_diagram(ui.painter(), rect, "呼吸阀/阻火器", &lines);
                     });
                     ui.add_space(4.0);
+                    if let Some(ba) = std_ba {
+                        gh_bottom_summary_bar(ui, &format!("标准成套选型 {}", ba.standard), &[
+                            ("规格", format!("DN{} ({})", ba.dn_mm, if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }), true),
+                            ("外形尺寸", format!("Φ{:.0}×H{:.0} mm", ba.outer_dia_mm, ba.total_height_mm), false),
+                            ("参考单重", format!("{:.1} kg", ba.unit_weight_kg), true),
+                        ]);
+                        ui.add_space(3.0);
+                    }
                     if let Some(f) = std_flg {
                         gh_bottom_summary_bar(ui, "配对法兰 HG/T 20592 PN10", &[
                             ("外径/中心圆", format!("D={:.0} K={:.0}", f.flange_od, f.bolt_circle), true),

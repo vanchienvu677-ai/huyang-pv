@@ -1345,6 +1345,31 @@ fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.end_row();
         });
 
+    let vent_code = match lining.kind {
+        LiningKind::None => None,
+        LiningKind::Ptfe => Some("PTFE"),
+        LiningKind::Pfa => Some("PFA"),
+        LiningKind::Fep => Some("FEP"),
+        LiningKind::Po | LiningKind::PpPe => Some("PO"),
+        LiningKind::Rubber | LiningKind::ButylRubber => Some("RUBBER"),
+        LiningKind::GlassFlake => Some("GLASS_FLAKE"),
+    };
+    if let Some(code) = vent_code
+        && let Some(vb) = pv_standards::StandardsCatalog::find_vent_hole_boss(code)
+    {
+        ui.add_space(3.0);
+        let tip_color = if vb.vent_hole_allowed {
+            theme::WORKSHOP_GREEN
+        } else {
+            Color32::from_rgb(198, 52, 52)
+        };
+        ui.label(
+            RichText::new(format!("检漏孔标准：{} | {}", vb.boss_spec, vb.spacing_rule))
+                .size(10.3)
+                .color(tip_color),
+        );
+    }
+
     if lining != orig {
         app.engine.dispatch(EngineCommand::UpdateLining { lining });
     }

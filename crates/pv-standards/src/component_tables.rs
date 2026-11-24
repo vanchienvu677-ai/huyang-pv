@@ -1,7 +1,7 @@
 //! 压力容器常用标准件原表（第二批）：
-//! - 人孔 / 手孔（HG/T 21515-2014、HG/T 21528-2014）
+//! - 人孔 / 手孔（HG/T 21515~21535-2014）
 //! - 支承式支座（NB/T 47065.4-2018，原 JB/T 4712.4）
-//! - 补强圈（NB/T 47036 / JB/T 4736-2002）
+//! - 补强圈（NB/T 11025-2022，替代 JB/T 4736-2002）
 //! - 金属缠绕垫片与非金属平垫片（HG/T 20610-2009、HG/T 20606-2009）
 
 use serde::{Deserialize, Serialize};
@@ -157,7 +157,85 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         total_height_mm: 380.0,
         mass_kg: 368.0,
     },
+    ManholeHandholeRecord {
+        standard: "HG/T 21520-2014",
+        kind_label: "垂直吊盖带颈平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 1.6,
+        neck_od_mm: 478.0,
+        neck_thk_mm: 12.0,
+        flange_od_mm: 640.0,
+        bolt_spec: "M24×20",
+        total_height_mm: 320.0,
+        mass_kg: 178.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21520-2014",
+        kind_label: "垂直吊盖带颈平焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 500,
+        pn_mpa: 1.6,
+        neck_od_mm: 530.0,
+        neck_thk_mm: 12.0,
+        flange_od_mm: 715.0,
+        bolt_spec: "M27×20",
+        total_height_mm: 330.0,
+        mass_kg: 228.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21521-2014",
+        kind_label: "水平吊盖带颈对焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 2.5,
+        neck_od_mm: 478.0,
+        neck_thk_mm: 14.0,
+        flange_od_mm: 670.0,
+        bolt_spec: "M27×20",
+        total_height_mm: 350.0,
+        mass_kg: 252.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21521-2014",
+        kind_label: "水平吊盖带颈对焊法兰人孔",
+        is_handhole: false,
+        dn_mm: 600,
+        pn_mpa: 1.6,
+        neck_od_mm: 630.0,
+        neck_thk_mm: 14.0,
+        flange_od_mm: 840.0,
+        bolt_spec: "M30×20",
+        total_height_mm: 355.0,
+        mass_kg: 335.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21526-2014",
+        kind_label: "长圆形回转盖快开人孔 (450×350)",
+        is_handhole: false,
+        dn_mm: 450,
+        pn_mpa: 0.6,
+        neck_od_mm: 466.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 580.0,
+        bolt_spec: "M20×16",
+        total_height_mm: 270.0,
+        mass_kg: 96.0,
+    },
     // --- 手孔 ---
+    ManholeHandholeRecord {
+        standard: "HG/T 21528-2014",
+        kind_label: "板式平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 100,
+        pn_mpa: 1.6,
+        neck_od_mm: 114.3,
+        neck_thk_mm: 6.0,
+        flange_od_mm: 220.0,
+        bolt_spec: "M16×8",
+        total_height_mm: 170.0,
+        mass_kg: 14.2,
+    },
     ManholeHandholeRecord {
         standard: "HG/T 21528-2014",
         kind_label: "板式平焊法兰手孔",
@@ -222,6 +300,32 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         bolt_spec: "M24×12",
         total_height_mm: 240.0,
         mass_kg: 58.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21531-2014",
+        kind_label: "垂直吊盖带颈平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 200,
+        pn_mpa: 1.6,
+        neck_od_mm: 219.0,
+        neck_thk_mm: 8.0,
+        flange_od_mm: 340.0,
+        bolt_spec: "M20×12",
+        total_height_mm: 220.0,
+        mass_kg: 41.0,
+    },
+    ManholeHandholeRecord {
+        standard: "HG/T 21528-2014",
+        kind_label: "板式平焊法兰手孔",
+        is_handhole: true,
+        dn_mm: 300,
+        pn_mpa: 1.0,
+        neck_od_mm: 325.0,
+        neck_thk_mm: 10.0,
+        flange_od_mm: 445.0,
+        bolt_spec: "M20×12",
+        total_height_mm: 230.0,
+        mass_kg: 64.0,
     },
 ];
 
@@ -431,7 +535,7 @@ pub fn find_bracket_support(
 }
 
 // ============================================================================
-// 3. 补强圈标准原表（JB/T 4736-2002 / NB/T 47036）
+// 3. 补强圈标准原表（NB/T 11025-2022，替代 JB/T 4736-2002）
 // ============================================================================
 
 /// 补强圈标准规格记录
@@ -455,22 +559,27 @@ pub struct ReinforcingPadRecord {
     pub mass_kg: f64,
 }
 
-/// JB/T 4736-2002 补强圈标准原表（常用 DN50~DN600）
+/// NB/T 11025-2022 补强圈标准原表（覆盖 DN50~DN1200，替代 JB/T 4736-2002）
 pub const REINFORCING_PAD_STANDARDS: &[ReinforcingPadRecord] = &[
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 50,  nozzle_od_mm: 60.3,  pad_id_mm: 62.0,  pad_od_mm: 120.0, typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.40 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 65,  nozzle_od_mm: 76.1,  pad_id_mm: 78.0,  pad_od_mm: 145.0, typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.56 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 80,  nozzle_od_mm: 88.9,  pad_id_mm: 91.0,  pad_od_mm: 165.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 0.94 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 100, nozzle_od_mm: 114.3, pad_id_mm: 116.0, pad_od_mm: 200.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.31 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 125, nozzle_od_mm: 139.7, pad_id_mm: 142.0, pad_od_mm: 240.0, typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.85 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 150, nozzle_od_mm: 168.3, pad_id_mm: 171.0, pad_od_mm: 280.0, typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 3.03 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 200, nozzle_od_mm: 219.1, pad_id_mm: 222.0, pad_od_mm: 360.0, typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 4.95 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 250, nozzle_od_mm: 273.0, pad_id_mm: 276.0, pad_od_mm: 440.0, typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 8.68 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 300, nozzle_od_mm: 323.9, pad_id_mm: 327.0, pad_od_mm: 520.0, typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 12.10 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 350, nozzle_od_mm: 355.6, pad_id_mm: 359.0, pad_od_mm: 570.0, typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 16.90 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 400, nozzle_od_mm: 406.4, pad_id_mm: 410.0, pad_od_mm: 650.0, typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 21.90 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 450, nozzle_od_mm: 457.0, pad_id_mm: 461.0, pad_od_mm: 720.0, typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 30.20 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 500, nozzle_od_mm: 508.0, pad_id_mm: 512.0, pad_od_mm: 800.0, typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 37.30 },
-    ReinforcingPadRecord { standard: "JB/T 4736-2002", dn_mm: 600, nozzle_od_mm: 610.0, pad_id_mm: 614.0, pad_od_mm: 950.0, typical_thk_mm: 18.0, telltale_hole: "M10×1", mass_kg: 58.30 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 50,   nozzle_od_mm: 60.3,   pad_id_mm: 62.0,   pad_od_mm: 120.0,  typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.40 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 65,   nozzle_od_mm: 76.1,   pad_id_mm: 78.0,   pad_od_mm: 145.0,  typical_thk_mm: 6.0,  telltale_hole: "M10×1", mass_kg: 0.56 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 80,   nozzle_od_mm: 88.9,   pad_id_mm: 91.0,   pad_od_mm: 165.0,  typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 0.94 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 100,  nozzle_od_mm: 114.3,  pad_id_mm: 116.0,  pad_od_mm: 200.0,  typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.31 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 125,  nozzle_od_mm: 139.7,  pad_id_mm: 142.0,  pad_od_mm: 240.0,  typical_thk_mm: 8.0,  telltale_hole: "M10×1", mass_kg: 1.85 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 150,  nozzle_od_mm: 168.3,  pad_id_mm: 171.0,  pad_od_mm: 280.0,  typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 3.03 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 200,  nozzle_od_mm: 219.1,  pad_id_mm: 222.0,  pad_od_mm: 360.0,  typical_thk_mm: 10.0, telltale_hole: "M10×1", mass_kg: 4.95 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 250,  nozzle_od_mm: 273.0,  pad_id_mm: 276.0,  pad_od_mm: 440.0,  typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 8.68 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 300,  nozzle_od_mm: 323.9,  pad_id_mm: 327.0,  pad_od_mm: 520.0,  typical_thk_mm: 12.0, telltale_hole: "M10×1", mass_kg: 12.10 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 350,  nozzle_od_mm: 355.6,  pad_id_mm: 359.0,  pad_od_mm: 570.0,  typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 16.90 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 400,  nozzle_od_mm: 406.4,  pad_id_mm: 410.0,  pad_od_mm: 650.0,  typical_thk_mm: 14.0, telltale_hole: "M10×1", mass_kg: 21.90 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 450,  nozzle_od_mm: 457.0,  pad_id_mm: 461.0,  pad_od_mm: 720.0,  typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 30.20 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 500,  nozzle_od_mm: 508.0,  pad_id_mm: 512.0,  pad_od_mm: 800.0,  typical_thk_mm: 16.0, telltale_hole: "M10×1", mass_kg: 37.30 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 600,  nozzle_od_mm: 610.0,  pad_id_mm: 614.0,  pad_od_mm: 950.0,  typical_thk_mm: 18.0, telltale_hole: "M10×1", mass_kg: 58.30 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 700,  nozzle_od_mm: 711.0,  pad_id_mm: 716.0,  pad_od_mm: 1080.0, typical_thk_mm: 20.0, telltale_hole: "M10×1", mass_kg: 80.60 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 800,  nozzle_od_mm: 813.0,  pad_id_mm: 818.0,  pad_od_mm: 1220.0, typical_thk_mm: 22.0, telltale_hole: "M10×1", mass_kg: 111.00 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 900,  nozzle_od_mm: 914.0,  pad_id_mm: 919.0,  pad_od_mm: 1360.0, typical_thk_mm: 24.0, telltale_hole: "M10×1", mass_kg: 148.50 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 1000, nozzle_od_mm: 1016.0, pad_id_mm: 1022.0, pad_od_mm: 1500.0, typical_thk_mm: 26.0, telltale_hole: "M10×1", mass_kg: 193.20 },
+    ReinforcingPadRecord { standard: "NB/T 11025-2022", dn_mm: 1200, nozzle_od_mm: 1220.0, pad_id_mm: 1226.0, pad_od_mm: 1780.0, typical_thk_mm: 28.0, telltale_hole: "M10×1", mass_kg: 287.40 },
 ];
 
 /// 按接管公称通径 DN 查询补强圈标准原表

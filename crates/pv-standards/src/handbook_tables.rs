@@ -549,7 +549,7 @@ pub const DESIGN_QA_TABLE: &[DesignQaRecord] = &[
         code: "Q08",
         category: "开孔与人手孔",
         question: "什么情况下开孔可以免除另行补强？补强圈上为什么必须开 M10×1 孔？",
-        standard_basis: "GB/T 150.3-2024 / JB/T 4736-2002",
+        standard_basis: "GB/T 150.3-2024 / NB/T 11025-2022（替代 JB/T 4736）",
         answer: "当满足设计压力 ≤ 2.5 MPa、相邻开孔中心距不小于两孔径之和的 2 倍且接管公称直径 ≤ 89mm（具体按壁厚查表）时可免补强；采用补强圈时，必须在非主受力方位钻至少 1 个 M10×1 检漏信号孔，用于 0.4~0.5 MPa 压缩空气检漏并防止焊后封闭空腔鼓包。",
     },
     DesignQaRecord {

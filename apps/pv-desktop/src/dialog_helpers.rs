@@ -13,7 +13,9 @@ use pv_model::{
     AttachmentKind, MainComponentKind, NodeId, PartVisual, is_skirt_nested_bottom_head,
 };
 use pv_standards::{
-    EAR_LUG_SUPPORT_STANDARDS, GASKET_STANDARDS, StandardsCatalog, find_gasket_standard,
+    CLASS_SPIRAL_GASKET_STANDARDS, EAR_LUG_SUPPORT_STANDARDS, GASKET_STANDARDS,
+    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardsCatalog,
+    VESSEL_GASKET_STANDARDS, VesselGasketKind, find_gasket_standard,
 };
 use pv_ui_kit::{diagrams, theme};
 
@@ -901,6 +903,17 @@ pub fn show_skirt_dialog(
                                         });
                                         ui.end_row();
                                     });
+                                if let Some(ab) = StandardsCatalog::find_anchor_bolt(anchor_bolt_size) {
+                                    let total_ab_kg = ab.unit_weight_kg * f64::from(*anchor_bolt_count);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "✓ {} {}：推荐埋深 L={:.0}mm | 应力面积 As={:.0}mm² | 底板孔 Φ{:.0} | 共 {:.1}kg",
+                                            ab.standard, ab.bolt_size, ab.recommended_length_mm, ab.stress_area_mm2, ab.base_hole_dia_mm, total_ab_kg
+                                        ))
+                                        .size(10.2)
+                                        .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
                             });
                             ui.add_space(4.0);
                             gh_group_box(ui, "筋板 / 盖板 / 垫板细部（VCAD qzlsz.dat）", |ui| {
@@ -1252,8 +1265,19 @@ pub fn show_gasket_dialog(
         .resizable(false)
         .fixed_size(gh_window_clamp_size(ctx, 600.0, 365.0))
         .show(ctx, |ui| {
+            let dn_u = inner_diameter_mm.round().max(0.0) as u32;
             let is_spiral = material.contains("缠绕");
-            let std_gasket = find_gasket_standard(inner_diameter_mm.round() as u32, is_spiral);
+            let vg_kind = if is_spiral {
+                VesselGasketKind::SpiralWound
+            } else if material.contains("金属包") {
+                VesselGasketKind::MetalJacketed
+            } else {
+                VesselGasketKind::NonMetallicSoft
+            };
+            let std_vessel_gasket = (dn_u >= 300)
+                .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
+                .flatten();
+            let std_gasket = find_gasket_standard(dn_u, is_spiral);
             let area_m2 = std::f64::consts::FRAC_PI_4
                 * ((*outer_diameter_mm / 1000.0).powi(2) - (*inner_diameter_mm / 1000.0).powi(2))
                     .max(0.0);
@@ -1267,14 +1291,37 @@ pub fn show_gasket_dialog(
                         ui.text_edit_singleline(name);
                         ui.end_row();
                         ui.label("标准垫片快选:");
+                        let selected_lbl = if let Some(vg) = std_vessel_gasket {
+                            format!("{} DN{} (≤PN{})", vg.standard, vg.dn_mm, vg.max_pn_bar)
+                        } else if let Some(g) = std_gasket {
+                            format!("{} DN{} (PN{})", g.standard, g.dn_mm, g.pn_bar)
+                        } else {
+                            "选择标准垫片规格".to_string()
+                        };
                         egui::ComboBox::from_id_salt("gasket_std_picker")
-                            .selected_text(
-                                std_gasket
-                                    .map(|g| format!("{} DN{} (PN{})", g.standard, g.dn_mm, g.pn_bar))
-                                    .unwrap_or_else(|| "选择标准垫片规格".to_string()),
-                            )
+                            .selected_text(selected_lbl)
                             .width(215.0)
                             .show_ui(ui, |ui| {
+                                ui.label(RichText::new("— 设备法兰垫片 (NB/T 47024~47026) —").size(10.5).strong());
+                                for vg in VESSEL_GASKET_STANDARDS {
+                                    let kind_zh = match vg.kind {
+                                        VesselGasketKind::NonMetallicSoft => "非金属软垫",
+                                        VesselGasketKind::SpiralWound => "金属缠绕垫",
+                                        VesselGasketKind::MetalJacketed => "金属包垫片",
+                                    };
+                                    let lbl = format!(
+                                        "{} DN{} — {} ({:.0}/{:.0}×{:.1})",
+                                        vg.standard, vg.dn_mm, kind_zh, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = vg.inner_dia_mm;
+                                        *outer_diameter_mm = vg.outer_dia_mm;
+                                        *thickness_mm = vg.thickness_mm;
+                                        *material = kind_zh.to_string();
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(RichText::new("— 管法兰垫片 (HG/T 20610/20606) —").size(10.5).strong());
                                 for g in GASKET_STANDARDS {
                                     let lbl = format!(
                                         "{} DN{} PN{} — {} ({:.0}/{:.0}×{:.1})",
@@ -1297,13 +1344,55 @@ pub fn show_gasket_dialog(
                                         };
                                     }
                                 }
+                                ui.separator();
+                                ui.label(RichText::new("— 美标 Class 缠绕垫 (HG/T 20631) —").size(10.5).strong());
+                                for cg in CLASS_SPIRAL_GASKET_STANDARDS {
+                                    let lbl = format!(
+                                        "{} CL{} DN{} ({:.1}/{:.1}×{:.1})",
+                                        cg.standard, cg.class_rating, cg.dn_mm, cg.inner_ring_id_mm, cg.outer_ring_od_mm, cg.thickness_mm
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = cg.inner_ring_id_mm;
+                                        *outer_diameter_mm = cg.outer_ring_od_mm;
+                                        *thickness_mm = cg.thickness_mm;
+                                        *material = "金属缠绕垫(Class)".to_string();
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(RichText::new("— 金属齿形垫 / RTJ 环垫 (HG/T 20611/20612) —").size(10.5).strong());
+                                for kp in KAMMPROFILE_GASKET_STANDARDS {
+                                    let lbl = format!(
+                                        "{} DN{} PN{} 齿形垫 ({:.0}/{:.0}×{:.1})",
+                                        kp.standard, kp.dn_mm, kp.pn_bar, kp.inner_dia_mm, kp.outer_ring_od_mm, kp.core_thickness_mm + 1.0
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = kp.inner_dia_mm;
+                                        *outer_diameter_mm = kp.outer_ring_od_mm;
+                                        *thickness_mm = kp.core_thickness_mm + 1.0;
+                                        *material = "金属齿形垫".to_string();
+                                    }
+                                }
+                                for rtj in RING_JOINT_GASKET_STANDARDS {
+                                    let r_id = (rtj.pitch_dia_mm - rtj.width_a_mm).max(20.0);
+                                    let r_od = rtj.pitch_dia_mm + rtj.width_a_mm;
+                                    let lbl = format!(
+                                        "{} {} DN{} {} (P={:.1}×H{:.1})",
+                                        rtj.standard, rtj.ring_number, rtj.dn_mm, rtj.class_scope, rtj.pitch_dia_mm, rtj.height_h_mm
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = r_id;
+                                        *outer_diameter_mm = r_od;
+                                        *thickness_mm = rtj.height_h_mm;
+                                        *material = format!("RTJ八角金属环垫({})", rtj.ring_number);
+                                    }
+                                }
                             });
                         ui.end_row();
                         ui.label("垫片材质:");
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(material).desired_width(120.0));
                             ui.menu_button("…", |ui| {
-                                for m in ["金属缠绕垫", "PTFE包覆垫", "柔性石墨复合垫", "金属齿形垫", "石棉橡胶垫"] {
+                                for m in ["金属缠绕垫", "金属包垫片", "PTFE包覆垫", "柔性石墨复合垫", "金属齿形垫", "RTJ八角金属环垫", "石棉橡胶垫"] {
                                     if ui.button(m).clicked() {
                                         *material = m.to_string();
                                         ui.close();
@@ -1342,7 +1431,23 @@ pub fn show_gasket_dialog(
                 ];
                 diagrams::draw_generic_part_diagram(ui.painter(), rect, "密封垫片参数", &lines);
             });
-            if let Some(g) = std_gasket {
+            if let Some(vg) = std_vessel_gasket {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "✓ 推荐设备法兰垫片 {}: DN{} (≤PN{}) d1={:.0} d2={:.0} δ={:.1} ({:.2}kg)",
+                            vg.standard, vg.dn_mm, vg.max_pn_bar, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm, vg.unit_weight_kg,
+                        ))
+                        .size(10.8)
+                        .color(theme::WORKSHOP_GREEN),
+                    );
+                    if ui.small_button("按标准同步").clicked() {
+                        *inner_diameter_mm = vg.inner_dia_mm;
+                        *outer_diameter_mm = vg.outer_dia_mm;
+                        *thickness_mm = vg.thickness_mm;
+                    }
+                });
+            } else if let Some(g) = std_gasket {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
@@ -1983,6 +2088,35 @@ pub fn show_stiffening_ring_dialog(
                                         });
                                 }
                                 ui.end_row();
+                                if section.profile_kind != "扁钢" && !section.profile_kind.trim().is_empty() {
+                                    let skind = match section.profile_kind.as_str() {
+                                        "等边角钢" => pv_standards::StructuralSectionKind::EqualAngle,
+                                        "槽钢" => pv_standards::StructuralSectionKind::Channel,
+                                        _ => pv_standards::StructuralSectionKind::IBeam,
+                                    };
+                                    if let Some(rec) = StandardsCatalog::select_stiffening_section_by_ix(skind, inertia_cm4.max(10.0)) {
+                                        ui.label("国标 Ix 选型:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} {} (Ix={:.0}cm⁴, {:.2}kg/m)",
+                                                    rec.standard, rec.designation, rec.ix_cm4, rec.weight_kg_m
+                                                ))
+                                                .size(10.2)
+                                                .color(theme::WORKSHOP_GREEN),
+                                            );
+                                            if ui.small_button("同步").clicked() {
+                                                *height_mm = rec.height_h_mm;
+                                                *thickness_mm = rec.web_thk_mm;
+                                                section.section_model = rec.designation.to_string();
+                                                section.flange_width_mm = rec.width_b_mm;
+                                                section.flange_thickness_mm = rec.flange_thk_mm;
+                                                section.kg_per_m = rec.weight_kg_m;
+                                            }
+                                        });
+                                        ui.end_row();
+                                    }
+                                }
                                 ui.label("名称 / 材料:");
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(name).desired_width(110.0));
