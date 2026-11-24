@@ -635,4 +635,142 @@ mod tests {
         assert!(iso_dxf.contains("可见构件 1 件"));
         Ok(())
     }
+
+    #[test]
+    fn test_format_pipe_spec_manhole_and_standards() {
+        use super::layout::format_pipe_spec;
+
+        // 1. 公制 (Series B) 人孔大通径规格精确匹配（消除死代码检验）
+        // DN500 -> Φ530×8
+        let spec_500 = format_pipe_spec(500.0, 0.0, false);
+        assert_eq!(spec_500, "Φ530×8", "DN500 公制人孔外径应为 Φ530×8，实际输出为: {spec_500}");
+
+        // DN600 -> Φ630×8
+        let spec_600 = format_pipe_spec(600.0, 0.0, false);
+        assert_eq!(spec_600, "Φ630×8", "DN600 公制人孔外径应为 Φ630×8，实际输出为: {spec_600}");
+
+        // DN800 -> 800 + 30 = Φ830×8
+        let spec_800 = format_pipe_spec(800.0, 0.0, false);
+        assert_eq!(spec_800, "Φ830×8", "DN800 公制人孔外径应为 Φ830×8，实际输出为: {spec_800}");
+
+        // 2. 显式壁厚覆盖测试
+        let spec_500_custom_thk = format_pipe_spec(500.0, 10.0, false);
+        assert_eq!(spec_500_custom_thk, "Φ530×10", "显式指定壁厚 10mm 应生效");
+
+        // 3. 常规 Series B 无缝钢管查表测试 (DN100 -> Φ108×5 依据 GB/T 8163-2018)
+        let spec_100 = format_pipe_spec(100.0, 0.0, false);
+        assert_eq!(spec_100, "Φ108×5", "DN100 Series B 应匹配无缝钢管标准尺寸 Φ108×5");
+
+        // 4. Series A (美标/Class 系列) 查表测试 (DN100 -> Φ114 系列)
+        let spec_100_a = format_pipe_spec(100.0, 0.0, true);
+        assert!(spec_100_a.starts_with("Φ114"), "DN100 Series A 外径应为 Φ114 系列");
+    }
+
+    #[test]
+    fn dxf_r12_nozzle_schedule_12_columns_all_languages_and_elevation_spec() -> Result<(), ExportError> {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        let man_id = doc.alloc_id();
+        // 在主链首个主筒体上动态装配一个 DN500 标准公制人孔
+        if let Some(ap) = doc.assemblies.first_mut()
+            && let Some(mc) = ap.main_chain.first_mut()
+        {
+            mc.attachments.push(pv_model::Attachment {
+                    id: man_id,
+                    name: "MAN1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: pv_model::AttachmentKind::Nozzle {
+                        dn_mm: 500.0,
+                        projection_mm: 350.0,
+                        wall_thickness_mm: 0.0,
+                        axial_offset_mm: 500.0,
+                        angle_deg: 0.0,
+                        has_repad: true,
+                        pn_mpa: 1.6,
+                        is_manhole: true,
+                        flange_spec: pv_model::NozzleFlangeSpec {
+                            flange_type: "WN".to_string(),
+                            facing: "RF".to_string(),
+                            standard: "HG/T 20592-2009".to_string(),
+                            service_purpose: "公称通径人孔".to_string(),
+                            ..Default::default()
+                        },
+                    },
+                    visual: pv_model::PartVisual::rgb(200, 100, 50),
+                    mfg: pv_model::MfgStatus::default(),
+                });
+        }
+        let scene = evaluate_document(&doc);
+
+        // 1. 中文模式 (Chinese)：断言包含新增的 12 列表头与真实数据
+        let (dxf_cn, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                language: DrawingLanguage::Chinese,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf_cn);
+        let cn_headers = [
+            "符号", "DN", "PN", "连接标准", "法兰型式", "密封面", "接管规格", "材质", "用途/名称",
+            "外伸", "标高", "方位",
+        ];
+        for hdr in &cn_headers {
+            assert!(dxf_cn.contains(hdr), "中文管口表缺少列头: {hdr}");
+        }
+        // 断言接管规格包含标准 Φ 格式与材质
+        assert!(dxf_cn.contains("Φ"), "管口表应包含接管规格 Φ 前缀");
+        // 核心死代码消灭断言：DN500 人孔应包含 Φ530×8
+        assert!(dxf_cn.contains("Φ530×8"), "管口表中 DN500 人孔外径规格必须输出为 Φ530×8");
+        assert!(dxf_cn.contains("标高自基准面算起"), "底部注记应说明标高基准");
+        assert!(dxf_cn.contains("HG/T21515"), "人孔标准应标注 HG/T21515");
+
+        // 2. 英文模式 (English)：断言包含 12 列英文列头与英文注记
+        let (dxf_en, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                language: DrawingLanguage::English,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf_en);
+        let en_headers = [
+            "Mark", "DN", "PN", "Standard", "Type", "Face", "Pipe Size", "Material", "Service",
+            "Proj.", "Elev.", "Angle",
+        ];
+        for hdr in &en_headers {
+            assert!(dxf_en.contains(hdr), "英文管口表缺少列头: {hdr}");
+        }
+        assert!(dxf_en.contains("elev. from datum"), "英文底部注记应包含标高说明");
+        assert!(dxf_en.contains("Note: Flanges comply with"), "英文底部注记应符合规范格式");
+
+        // 3. 双语模式 (Bilingual)：断言包含 12 列双语列头
+        let (dxf_bi, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                language: DrawingLanguage::Bilingual,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf_bi);
+        let bi_headers = [
+            "符号/Mk", "DN", "PN", "标准/Std", "型式/Typ", "面/Face", "接管/Pipe", "材质/Mat",
+            "用途/Use", "外伸/H", "标高/EL", "方位/Ang",
+        ];
+        for hdr in &bi_headers {
+            assert!(dxf_bi.contains(hdr), "双语管口表缺少列头: {hdr}");
+        }
+
+        Ok(())
+    }
+
 }
