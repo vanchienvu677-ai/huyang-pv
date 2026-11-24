@@ -13,7 +13,8 @@ pub mod planner;
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
     FormulaSection, FormulaStep, InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput,
-    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, MAX_SLING_ANGLE_DEG,
+    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
+    MAX_SLING_ANGLE_DEG,
     MaterialPropertyQueryResult,
     MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
     PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
