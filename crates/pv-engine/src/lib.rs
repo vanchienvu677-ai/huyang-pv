@@ -127,6 +127,13 @@ pub struct RegisteredCommand {
     pub shortcut: &'static str,
     /// 简短说明
     pub description: &'static str,
+    /// 是否出现在桌面命令面板。`false` = 仅供 API/MCP 消费的引擎级命令（面板未接线，进去就是死条目）
+    #[serde(default = "palette_visible_default")]
+    pub palette_visible: bool,
+}
+
+fn palette_visible_default() -> bool {
+    true
 }
 
 /// 向导式建模设备类型（1:1 对齐高惠说明书 4.6 节）
@@ -1486,6 +1493,7 @@ impl PvEngine {
                 category: "文件",
                 shortcut: "Ctrl+N",
                 description: "新建未命名 .pvdoc 多文档标签页",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.add_cylinder",
@@ -1493,6 +1501,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开三段式筒体参数弹窗并顺接至当前装配点",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.add_elliptical_head",
@@ -1500,6 +1509,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开三段式椭圆封头弹窗，实时计算减薄量与最小成形厚度",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.add_cone",
@@ -1507,6 +1517,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开锥壳参数弹窗",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.add_flange",
@@ -1514,6 +1525,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开设备法兰参数弹窗（自动配螺栓圈）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "attach.add_nozzle",
@@ -1521,6 +1533,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "挂载至选中主构件，自动生成补强圈与 3D 位号标注",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "attach.add_saddle",
@@ -1528,6 +1541,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "按 NB/T 47065.1 挂载双腹板筋板鞍座",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "hx.stress_20k_tubes",
@@ -1535,6 +1549,7 @@ impl PvEngine {
                 category: "换热器",
                 shortcut: "",
                 description: "验证万管级 60fps 实例化渲染与抽芯爆炸",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "lining.configure",
@@ -1542,6 +1557,7 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "配置 PTFE/PFA/FEP/PO/衬胶/玻璃鳞片工艺并联动重算报价",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "view.fit",
@@ -1549,6 +1565,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "F",
                 description: "自动调整相机居中显示全部构件",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "view.xray",
@@ -1556,6 +1573,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "X",
                 description: "一键将主壳体切换为半透明观察内部管束/内件",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "view.config_bg",
@@ -1563,6 +1581,7 @@ impl PvEngine {
                 category: "设置",
                 shortcut: "",
                 description: "调整原版青蓝渐变或纯色背景",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "mode.toggle_workshop",
@@ -1570,6 +1589,7 @@ impl PvEngine {
                 category: "制造看板",
                 shortcut: "W",
                 description: "切换至制造报工模式，完工构件变翠绿并统计完工率",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "edit.checkpoint",
@@ -1577,6 +1597,7 @@ impl PvEngine {
                 category: "版本",
                 shortcut: "",
                 description: "借鉴 SolidCraft Checkpoint，随时一键回退对比方案",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "edit.undo",
@@ -1584,6 +1605,7 @@ impl PvEngine {
                 category: "编辑",
                 shortcut: "Ctrl+Z",
                 description: "回退一步命令事务",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "edit.redo",
@@ -1591,6 +1613,7 @@ impl PvEngine {
                 category: "编辑",
                 shortcut: "Ctrl+Y",
                 description: "重做已撤销的命令事务",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "inspect.clash",
@@ -1598,6 +1621,7 @@ impl PvEngine {
                 category: "检验",
                 shortcut: "",
                 description: "检查管口与鞍座硬碰撞及安全净距告警",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "quote.compute",
@@ -1605,6 +1629,7 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "提取 BOM、焊缝与 NDT/PWHT 指标，核算 14 列报价并刷新状态栏",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "quote.update_profile",
@@ -1612,6 +1637,7 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "更新 PricingProfile（支持 JSON 导入厂内单价与熔敷定额）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "quote.inspect_welds",
@@ -1619,6 +1645,7 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "按 GB/T 150.4 分类汇总整机焊缝总长、焊材消耗与燃弧工时",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.step",
@@ -1626,6 +1653,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "导出 ISO 10303-21 AP214 模型（支持万管原型复用与配管提资精简模式）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.dxf",
@@ -1633,6 +1661,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成含主视图、管口方位图、展开排板与四大工程表的 R12 DXF 图纸",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.fabrication_dxf",
@@ -1640,6 +1669,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成筒体/裙座按板宽分幅排板、纵环缝错缝、马鞍开孔曲线与封头/环板下料图",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "file.save",
@@ -1647,6 +1677,7 @@ impl PvEngine {
                 category: "文件",
                 shortcut: "Ctrl+S",
                 description: "将当前激活文档原子写入磁盘 .pvdoc 文件",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "file.open",
@@ -1654,6 +1685,7 @@ impl PvEngine {
                 category: "文件",
                 shortcut: "Ctrl+O",
                 description: "从磁盘加载 .pvdoc 文档并在新标签页打开",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "sphere.calc",
@@ -1661,6 +1693,7 @@ impl PvEngine {
                 category: "球罐",
                 shortcut: "",
                 description: "计算球壳壁厚、容积、各带瓜瓣弧长与单瓣重",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "silo.calc",
@@ -1668,6 +1701,7 @@ impl PvEngine {
                 category: "料仓",
                 shortcut: "",
                 description: "计算深仓水平侧压力、总容积与推荐仓壁厚度",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "fea.export_inp",
@@ -1675,6 +1709,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "沿壳体中面自动抽取 S4R 四节点薄壳网格与截面定义",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "pdms.export_mac",
@@ -1682,6 +1717,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "导出设备主实体与全部工艺接管 NOZZ 坐标至 PDMS/E3D",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.html_delivery",
@@ -1689,6 +1725,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成零依赖单文件浏览器 3D 交互看图包（含元件树、管口黄牌、BOM与车间进度）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.delivery_bundle",
@@ -1696,6 +1733,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "单次导出 DXF、STEP、强度计算书、14列报价、BOM明细表、CAPP工艺卡、离线3D看图包与 .pvdoc",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "capp.generate",
@@ -1703,6 +1741,7 @@ impl PvEngine {
                 category: "工艺/输出",
                 shortcut: "",
                 description: "融合焊缝/NDT/PWHT/特种防腐内衬生成全流程 H/W/R 质控工艺卡",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "hx.wound_calc",
@@ -1710,6 +1749,7 @@ impl PvEngine {
                 category: "换热器",
                 shortcut: "",
                 description: "计算多层交替螺旋绕管层数、总管数、传热面积与管束净重",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.wizard",
@@ -1717,6 +1757,7 @@ impl PvEngine {
                 category: "开始/向导",
                 shortcut: "",
                 description: "输入直径/筒长/温压一键生成完整带支座设备模型",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "attach.batch_nozzles",
@@ -1724,6 +1765,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "批量编辑或粘贴管口表一次性挂载全部工艺管口",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "assembly.duplicate",
@@ -1731,6 +1773,7 @@ impl PvEngine {
                 category: "组合件",
                 shortcut: "",
                 description: "复制整条装配点链并沿空间偏移，快速搭建组合设备",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "project.edit_meta",
@@ -1738,6 +1781,7 @@ impl PvEngine {
                 category: "项目/规范",
                 shortcut: "",
                 description: "在线修改温压/腐蚀裕量/介质并从 GB/T 150 材料库一键换材",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "project.material_preset",
@@ -1745,6 +1789,7 @@ impl PvEngine {
                 category: "项目/规范",
                 shortcut: "",
                 description: "预先设定设备主材体系，后续新建元件弹窗自动向下继承",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "project.enterprise_profile",
@@ -1752,6 +1797,7 @@ impl PvEngine {
                 category: "设置",
                 shortcut: "",
                 description: "配置公司名称、资质号、项目/装置/合同号、四级签审与默认设计规范",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "calc.code_handbook",
@@ -1759,6 +1805,7 @@ impl PvEngine {
                 category: "项目/规范",
                 shortcut: "",
                 description: "一键查询按厚度分组的 GB/T 150.2 材料特性、管子壁厚、管法兰 MAWP 与保温油漆工程量",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "quote.open_dialog",
@@ -1766,6 +1813,7 @@ impl PvEngine {
                 category: "内衬/报价",
                 shortcut: "",
                 description: "可视化查看 14 列成本明细、在线配置厂内单价并导出 CSV",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "bom.open_dialog",
@@ -1773,6 +1821,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "核对每件材料、官标/实体重溯源与螺栓统计并导出 CSV",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "capp.open_dialog",
@@ -1780,6 +1829,7 @@ impl PvEngine {
                 category: "工艺/输出",
                 shortcut: "",
                 description: "查看全流程 H/W/R 质控工艺路线、A~E 焊缝长度并导出 MD/CSV",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "calc.strength_report",
@@ -1787,6 +1837,7 @@ impl PvEngine {
                 category: "项目/规范",
                 shortcut: "",
                 description: "逐件校核壁厚、开孔补强与 MAWP、TSG 21 划类并导出计算书 MD/CSV",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.config_dialog",
@@ -1794,6 +1845,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "在线配置图幅/比例/展开排板/配管提资精简模式并导出文件",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "export.dxf_preview",
@@ -1801,6 +1853,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "所见即所得预览主视图、管口方位图、展开排板与四大工程表，支持滚轮缩放与平移",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "hx.floating_head",
@@ -1808,6 +1861,7 @@ impl PvEngine {
                 category: "换热器",
                 shortcut: "",
                 description: "打开 E-208 AES 浮头式换热器（含平盖/固定管板/可抽芯浮头管束/外头盖）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "model.add_skirt",
@@ -1815,6 +1869,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开 5 页签裙座参数弹窗（含螺栓座查表、检查孔、引出管与排气孔）",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "attach.nozzle_schedule",
@@ -1822,6 +1877,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "从当前 3D 模型提取全部管口在线批量修改并按位号回写模型",
+                palette_visible: true,
             },
             RegisteredCommand {
                 id: "file.open_preset",
@@ -1829,6 +1885,7 @@ impl PvEngine {
                 category: "文件",
                 shortcut: "",
                 description: "按 3e128/e205/aes/y101/v1101/tank/sphere/silo/wound 键加载内置设备文档",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "assembly.add",
@@ -1836,6 +1893,7 @@ impl PvEngine {
                 category: "装配",
                 shortcut: "",
                 description: "在指定原点与姿态追加装配点（多机组合/重叠换热器）",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "assembly.update",
@@ -1843,6 +1901,7 @@ impl PvEngine {
                 category: "装配",
                 shortcut: "",
                 description: "更新装配点名称/原点/姿态",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "assembly.delete",
@@ -1850,6 +1909,7 @@ impl PvEngine {
                 category: "装配",
                 shortcut: "",
                 description: "移除装配点及其全部主构件链与附件",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "assembly.toggle_orientation",
@@ -1857,6 +1917,7 @@ impl PvEngine {
                 category: "装配",
                 shortcut: "",
                 description: "翻转装配点生长方向",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.append_main",
@@ -1864,6 +1925,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "在装配点主链末尾顺接筒体/封头/锥壳/法兰等主构件",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.insert_main",
@@ -1871,6 +1933,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "在主链指定位置插入主构件并推移后段",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.move_main",
@@ -1878,6 +1941,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "调整主构件在链中的次序",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.update_main",
@@ -1885,6 +1949,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "打开三段式弹窗修改主构件几何与材质",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.flip_head",
@@ -1892,6 +1957,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "封头凹凸朝向翻转",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.insert_reusable",
@@ -1899,6 +1965,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "从自定义元件库插入成组构件",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.apply_material_node",
@@ -1906,6 +1973,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "对选中节点应用牌号并更新密度",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.apply_material_all",
@@ -1913,6 +1981,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "对全部承压壳体统一应用牌号",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "model.set_clad_cond",
@@ -1920,6 +1989,7 @@ impl PvEngine {
                 category: "主构件",
                 shortcut: "",
                 description: "设定节点复层/设计条件分组",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "edit.delete_node",
@@ -1927,6 +1997,7 @@ impl PvEngine {
                 category: "编辑",
                 shortcut: "",
                 description: "删除主构件或附件节点（可撤销）",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "edit.duplicate_node",
@@ -1934,6 +2005,7 @@ impl PvEngine {
                 category: "编辑",
                 shortcut: "",
                 description: "复制选中节点并顺接",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "edit.restore_checkpoint",
@@ -1941,6 +2013,7 @@ impl PvEngine {
                 category: "编辑",
                 shortcut: "",
                 description: "回滚到已保存检查点",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "attach.attach_to_main",
@@ -1948,6 +2021,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "在指定父主构件上挂接鞍座/耳座/管束等附件",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "attach.update",
@@ -1955,6 +2029,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "打开三段式弹窗修改附件几何与材质",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "attach.batch_platforms",
@@ -1962,6 +2037,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "按标高批量生成平台与梯子",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "attach.platform_detail",
@@ -1969,6 +2045,7 @@ impl PvEngine {
                 category: "附属件",
                 shortcut: "",
                 description: "设定平台格栅/扶梯细部",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "view.set_visual",
@@ -1976,6 +2053,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "颜色/透明度/显隐",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "view.show_all",
@@ -1983,6 +2061,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "解除隔离与隐藏",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "view.isolate_part",
@@ -1990,6 +2069,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "仅显示选中构件",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "view.auto_colors",
@@ -1997,6 +2077,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "按构件类型自动分配配色",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "reference.load_mesh",
@@ -2004,6 +2085,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "载入 STEP/STL 参考底模比对",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "reference.toggle_visible",
@@ -2011,6 +2093,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "显隐参考底模",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "reference.clear",
@@ -2018,6 +2101,7 @@ impl PvEngine {
                 category: "视图",
                 shortcut: "",
                 description: "移除全部参考底模",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "review.add_note",
@@ -2025,6 +2109,7 @@ impl PvEngine {
                 category: "批注",
                 shortcut: "",
                 description: "在节点上挂技术审阅意见",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "review.toggle_resolved",
@@ -2032,6 +2117,7 @@ impl PvEngine {
                 category: "批注",
                 shortcut: "",
                 description: "切换批注解决状态",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "storage.calc",
@@ -2039,6 +2125,7 @@ impl PvEngine {
                 category: "计算",
                 shortcut: "",
                 description: "立式常压拱顶储罐排版与核算",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "calc.sw6_crosscheck",
@@ -2046,6 +2133,7 @@ impl PvEngine {
                 category: "计算",
                 shortcut: "",
                 description: "对照 SW6-2011 输出交叉核对壁厚",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "export.nozzle_csv",
@@ -2053,13 +2141,15 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "导出接管/人孔规格表",
+                palette_visible: false,
             },
             RegisteredCommand {
-                id: "export.ghpv",
-                title: "导出 .ghpv",
+                id: "export.compatible_package",
+                title: "导出兼容工程包",
                 category: "输出",
                 shortcut: "",
-                description: "导出高惠格式工程包",
+                description: "导出供第三方压力容器建模软件打开的兼容工程包",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "export.sw6",
@@ -2067,6 +2157,7 @@ impl PvEngine {
                 category: "输出",
                 shortcut: "",
                 description: "生成 SW6 输入数据",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "mfg.set_stage",
@@ -2074,6 +2165,7 @@ impl PvEngine {
                 category: "报工",
                 shortcut: "",
                 description: "节点制造阶段推进",
+                palette_visible: false,
             },
             RegisteredCommand {
                 id: "mfg.update_status",
@@ -2081,6 +2173,7 @@ impl PvEngine {
                 category: "报工",
                 shortcut: "",
                 description: "更新班组/炉批号/备注",
+                palette_visible: false,
             },
         ]
     }
