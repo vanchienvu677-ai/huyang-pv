@@ -73,6 +73,12 @@ pub enum EquipmentKind {
 }
 
 impl EquipmentKind {
+    /// 是否换热器型式（主壳体定位规则与不变量选取与容器不同）
+    #[must_use]
+    pub fn is_heat_exchanger(self) -> bool {
+        matches!(self, Self::FixedHeatExchanger | Self::UTubeHeatExchanger)
+    }
+
     /// 是否经 `GenerateFromWizard` 构建（受向导几何域约束）
     #[must_use]
     pub fn uses_wizard(self) -> bool {
@@ -277,6 +283,29 @@ impl Default for DesignSpec {
     }
 }
 
+impl DesignSpec {
+    /// 由 `Provenance::Tbd` 自动派生的待澄清问题（逐项点名，保序去重）
+    #[must_use]
+    pub fn derived_open_questions(&self) -> Vec<String> {
+        tbd_paths(self)
+            .into_iter()
+            .map(|p| format!("{p} 缺少依据（TBD）：请补充数值与来源，或确认采用工程默认"))
+            .collect()
+    }
+
+    /// 同步 `open_questions` = 派生问题 ∪ 人工补充（去重、保序）。
+    /// 调用后"每个 TBD 都被逐项罗列"由构造保证，`validate_spec` 随即不再报 TbdUnlisted。
+    pub fn sync_open_questions(&mut self) {
+        let mut merged = self.derived_open_questions();
+        for q in std::mem::take(&mut self.open_questions) {
+            if !merged.contains(&q) {
+                merged.push(q);
+            }
+        }
+        self.open_questions = merged;
+    }
+}
+
 /// 静态校验问题
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SpecIssue {
@@ -380,24 +409,20 @@ pub fn validate_spec(spec: &DesignSpec) -> Vec<SpecIssue> {
         wizard,
     );
 
-    // TBD 必须罗列
-    let check_tbd = |issues: &mut Vec<SpecIssue>, path: &str, prov: &Provenance| {
-        if matches!(prov, Provenance::Tbd) && spec.open_questions.is_empty() {
+    // TBD 必须逐项列入 open_questions（硬规则：拿不到依据就写 Tbd 并列入待澄清，严禁静默猜值）。
+    // 路径全集由来源标注自动求得——新增字段自动纳入，不靠手工清单。
+    for path in tbd_paths(spec) {
+        if !spec.open_questions.iter().any(|q| q.contains(&path)) {
             push(
-                issues,
-                path,
+                &mut issues,
+                &path,
                 SpecIssueCategory::TbdUnlisted,
-                format!("{path} 为 TBD，必须列入 open_questions（严禁静默猜值）"),
+                format!(
+                    "{path} 为 TBD，必须在 open_questions 中逐项点名（可调用 sync_open_questions 自动补齐）"
+                ),
             );
         }
-    };
-    check_tbd(&mut issues, "shell.di_mm", &spec.shell.di_mm.provenance);
-    check_tbd(&mut issues, "shell.thickness_mm", &spec.shell.thickness_mm.provenance);
-    check_tbd(
-        &mut issues,
-        "conditions.design_pressure_a_mpa",
-        &spec.conditions.design_pressure_a_mpa.provenance,
-    );
+    }
 
     // 封头数量
     if spec.heads.len() > 2 {
@@ -459,11 +484,16 @@ pub fn parse_spec_json(text: &str) -> Result<DesignSpec, String> {
             probe.spec_version, CURRENT_SPEC_VERSION
         ));
     }
-    serde_json::from_str(text).map_err(|e| format!("DesignSpec 反序列化失败: {e}"))
+    let mut spec: DesignSpec =
+        serde_json::from_str(text).map_err(|e| format!("DesignSpec 反序列化失败: {e}"))?;
+    spec.sync_open_questions();
+    Ok(spec)
 }
 
 pub mod extract;
-pub use extract::{ExtractError, diff_specs, extract_spec, spec_score_map, value_matches};
+pub use extract::{
+    ExtractError, diff_specs, extract_spec, primary_shell_id, spec_score_map, tbd_paths, value_matches,
+};
 
 /// 反提/比对产生的单条字段差异
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

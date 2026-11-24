@@ -44,42 +44,39 @@ pub fn extract_spec(
     let kind = hint.or_else(|| infer_kind(doc));
     let kind = kind.ok_or(ExtractError::UnsupportedKind)?;
 
-    // 收集圆筒段（保持链序）
-    let cylinders: Vec<(f64, f64, f64)> = ap
+    // 主壳体定位与构建器共用同一约定（primary_shell_id）：管口父构件、反提参数不许两处各算
+    let primary_id = primary_shell_id(doc, kind).ok_or(ExtractError::NoCylinder)?;
+    let primary = ap
         .main_chain
         .iter()
-        .filter_map(|mc| match &mc.kind {
-            MainComponentKind::Cylinder {
-                inner_diameter_mm,
-                thickness_mm,
-                length_mm,
-            } => Some((*inner_diameter_mm, *thickness_mm, *length_mm)),
-            _ => None,
-        })
-        .collect();
-    if cylinders.is_empty() {
-        return Err(ExtractError::NoCylinder);
-    }
-
-    // 型式感知主壳体：换热器取最大内径；其余合并全部段（Di 取首段、长度求和）
-    let (di, thk, len) = if kind == EquipmentKind::FixedHeatExchanger
-        || kind == EquipmentKind::UTubeHeatExchanger
-    {
-        // 同径多筒（管箱+主壳体）时取最长者为主壳体，不需求和（通道筒会污染长度）
-        let &(d, t, l) = cylinders
-            .iter()
-            .max_by(|a, b| {
-                a.0.partial_cmp(&b.0)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-                    .then(a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            })
-            .ok_or(ExtractError::NoCylinder)?;
-        (d, t, l)
-    } else {
-        let di = cylinders[0].0;
-        let thk = cylinders[0].1;
-        let len = cylinders.iter().map(|c| c.2).sum::<f64>();
-        (di, thk, len)
+        .find(|mc| mc.id == primary_id)
+        .ok_or(ExtractError::NoCylinder)?;
+    let (di, thk, len, shell_material) = match &primary.kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            // 换热器取主壳体自身长度（管箱筒体会污染求和）；其余合并全部圆筒段（长度求和）
+            let len = if kind.is_heat_exchanger() {
+                *length_mm
+            } else {
+                ap.main_chain
+                    .iter()
+                    .filter_map(|mc| match &mc.kind {
+                        MainComponentKind::Cylinder { length_mm, .. } => Some(*length_mm),
+                        _ => None,
+                    })
+                    .sum::<f64>()
+            };
+            (
+                *inner_diameter_mm,
+                *thickness_mm,
+                len,
+                primary.material.clone(),
+            )
+        }
+        _ => return Err(ExtractError::NoCylinder),
     };
 
     // 端部封头
@@ -210,13 +207,7 @@ pub fn extract_spec(
             di_mm: doc_sourced(di),
             straight_length_mm: doc_sourced(len),
             thickness_mm: doc_sourced(thk),
-            material: doc_sourced(
-                ap.main_chain
-                    .iter()
-                    .find(|mc| matches!(mc.kind, MainComponentKind::Cylinder { .. }))
-                    .map(|mc| mc.material.clone())
-                    .unwrap_or_default(),
-            ),
+            material: doc_sourced(shell_material),
         },
         heads,
         nozzles,
@@ -258,6 +249,88 @@ fn infer_kind(doc: &PvDocument) -> Option<EquipmentKind> {
         Orientation::Vertical => Some(EquipmentKind::VerticalVessel),
         Orientation::Horizontal => Some(EquipmentKind::HorizontalVessel),
         Orientation::Tilted { .. } => Some(EquipmentKind::HorizontalVessel),
+    }
+}
+
+/// 主壳体圆筒定位（反提与构建共用的单一约定）：
+/// 换热器取内径最大者（同径取最长——向导换热器的管箱筒体与主壳体同径，首个不是主壳体）；其余取链上首个圆筒。
+#[must_use]
+pub fn primary_shell_id(doc: &PvDocument, kind: EquipmentKind) -> Option<crate::NodeId> {
+    let ap = doc.assemblies.first()?;
+    let is_hx = kind.is_heat_exchanger();
+    let mut best: Option<(crate::NodeId, (f64, f64))> = None;
+    for mc in &ap.main_chain {
+        if let MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            length_mm,
+            ..
+        } = &mc.kind
+        {
+            if !is_hx {
+                return Some(mc.id);
+            }
+            let key = (*inner_diameter_mm, *length_mm);
+            if best.as_ref().is_none_or(|(_, k)| key > *k) {
+                best = Some((mc.id, key));
+            }
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
+/// 全部 `Provenance::Tbd` 字段的点路径（管口按位号键控，与 diff_specs 键空间一致）。
+/// 校验用全集来自来源标注本身——新增字段自动纳入，不靠手工清单。
+#[must_use]
+pub fn tbd_paths(spec: &DesignSpec) -> Vec<String> {
+    let mut out = Vec::new();
+    walk_tbd(
+        &serde_json::to_value(spec).unwrap_or(serde_json::Value::Null),
+        String::new(),
+        &mut out,
+    );
+    out.sort();
+    out
+}
+
+fn walk_tbd(v: &serde_json::Value, path: String, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(map) => {
+            if map.contains_key("value")
+                && map.get("provenance").and_then(|p| p.get("kind")).and_then(|k| k.as_str())
+                    == Some("Tbd")
+            {
+                out.push(path);
+                return;
+            }
+            for (k, val) in map {
+                if k == "provenance" {
+                    continue;
+                }
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                walk_tbd(val, p, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            let keyed = path.ends_with("nozzles")
+                && arr.iter().all(|it| {
+                    it.get("name")
+                        .and_then(|n| n.as_str())
+                        .is_some_and(|n| !n.is_empty())
+                });
+            for (i, val) in arr.iter().enumerate() {
+                let key = if keyed {
+                    format!("{{{}}}", val["name"].as_str().unwrap_or_default())
+                } else {
+                    format!("[{i}]")
+                };
+                walk_tbd(val, format!("{path}.{key}"), out);
+            }
+        }
+        _ => {}
     }
 }
 

@@ -86,7 +86,7 @@ fn non_wizard_kind_only_requires_positive() {
 }
 
 #[test]
-fn tbd_value_must_appear_in_open_questions() {
+fn tbd_value_must_be_listed_by_path() {
     let mut spec = minimal_valid_spec();
     spec.shell.thickness_mm = Sourced {
         value: 0.0,
@@ -94,11 +94,59 @@ fn tbd_value_must_appear_in_open_questions() {
     };
     let issues = validate_spec(&spec);
     assert!(
-        issues.iter().any(|i| i.field_path().contains("thickness_mm") && i.is_tbd_unlisted()),
-        "TBD 值未列入 open_questions 必须报问题：{issues:?}"
+        issues.iter().any(|i| i.field_path() == "shell.thickness_mm" && i.is_tbd_unlisted()),
+        "TBD 值未列入 open_questions 必须按字段路径报问题：{issues:?}"
     );
+    // 泛泛一句不指名字段的待澄清，不算罗列（硬规则：拿不到依据就 Tbd 并列入待澄清，严禁静默猜值）
     spec.open_questions.push("壁厚待用户提供".to_string());
+    assert!(
+        validate_spec(&spec).iter().any(|i| i.is_tbd_unlisted()),
+        "未指明字段路径的待澄清不能满足硬规则"
+    );
+    spec.sync_open_questions();
     assert!(!validate_spec(&spec).iter().any(|i| i.is_tbd_unlisted()));
+    assert!(
+        spec.open_questions.iter().any(|q| q.contains("shell.thickness_mm")),
+        "同步后应逐项点名：{:?}",
+        spec.open_questions
+    );
+}
+
+/// 每个 Tbd 字段（含管口与设计条件）都被逐项点名——路径全集来自来源标注，新增字段不漏
+#[test]
+fn sync_lists_every_tbd_path_exactly() {
+    let mut spec = minimal_valid_spec();
+    spec.conditions.design_temp_a_c = Sourced {
+        value: 0.0,
+        provenance: Provenance::Tbd,
+    };
+    spec.nozzles[0].dn_mm = Sourced {
+        value: 0.0,
+        provenance: Provenance::Tbd,
+    };
+    spec.nozzles[0].pn_mpa = Some(Sourced {
+        value: 1.0,
+        provenance: Provenance::Tbd,
+    });
+    spec.open_questions.push("介质毒性分级待工艺确认".to_string());
+    spec.sync_open_questions();
+    let tbd = pv_model::spec::tbd_paths(&spec);
+    let mut expected = vec![
+        "conditions.design_temp_a_c",
+        "nozzles.{N1}.dn_mm",
+        "nozzles.{N1}.pn_mpa",
+    ];
+    expected.sort();
+    assert_eq!(tbd, expected, "TBD 路径全集应恰为三处");
+    for p in &tbd {
+        assert!(
+            spec.open_questions.iter().any(|q| q.contains(p)),
+            "{p} 未被点名"
+        );
+    }
+    // 人工补充的问题保留，不被派生问题挤掉
+    assert!(spec.open_questions.iter().any(|q| q.contains("毒性分级")));
+    assert!(validate_spec(&spec).iter().all(|i| !i.is_tbd_unlisted()));
 }
 
 #[test]

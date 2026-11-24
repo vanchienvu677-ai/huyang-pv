@@ -94,3 +94,33 @@ fn validate_quiet(spec: &DesignSpec) -> Vec<String> {
         .map(|i| i.message)
         .collect()
 }
+
+/// 主壳体定位是反提与构建共用的单一约定：换热器取内径最大圆筒（3E-128 为筒体2 Di=2100），
+/// 容器取链上首个圆筒——管口父构件、反提主壳体参数都据此，不允许两处各算各的
+#[test]
+fn primary_shell_id_single_source_of_truth() -> Result<(), String> {
+    let doc = presets::preset_3e_128_kettle_exchanger();
+    let id_hx = pv_model::spec::primary_shell_id(&doc, EquipmentKind::FixedHeatExchanger)
+        .ok_or("换热器应能定位主壳体")?;
+    let name = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|mc| mc.id == id_hx)
+        .ok_or("定位结果不在主链")?
+        .name
+        .clone();
+    assert_eq!(name, "筒体2", "换热器主壳体应取内径最大圆筒，实际 {name}");
+
+    let id_vessel = pv_model::spec::primary_shell_id(&doc, EquipmentKind::HorizontalVessel)
+        .ok_or("容器应能定位首个圆筒")?;
+    let first = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|mc| matches!(mc.kind, pv_model::MainComponentKind::Cylinder { .. }))
+        .ok_or("应有圆筒")?
+        .id;
+    assert_eq!(id_vessel, first);
+    Ok(())
+}
