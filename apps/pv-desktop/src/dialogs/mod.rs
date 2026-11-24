@@ -152,6 +152,8 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         start_angle_deg: f64,
         projection_mm: f64,
+        /// 吊索与铅垂线夹角 θ（度，默认 0° 垂直起吊）
+        sling_angle_deg: f64,
     },
     /// 圆形 / 长圆形视镜参数对话框（HG/T 21619~21620）
     SightGlass {

@@ -269,6 +269,7 @@ impl ActiveDialog {
             axial_offset_mm: 1200.0,
             start_angle_deg: 90.0,
             projection_mm: 220.0,
+            sling_angle_deg: 0.0,
         }
     }
 
@@ -965,6 +966,7 @@ impl ActiveDialog {
                 axial_offset_mm: *axial_offset_mm,
                 start_angle_deg: *start_angle_deg,
                 projection_mm: *projection_mm,
+                sling_angle_deg: 0.0,
             }),
             AttachmentKind::SightGlass {
                 glass_kind,

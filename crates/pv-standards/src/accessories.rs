@@ -257,6 +257,79 @@ pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 30.0, projection_mm: 330.0, thickness_or_dia_mm: 44.0, pin_hole_dia_mm: 86.0, unit_weight_kg: 76.2 },
 ];
 
+/// HG/T 21574-2018 侧壁板式吊耳（SP）细部几何记录
+///
+/// 数据真源：VCAD 工程数据库 `lug/splug.dat`（`data/lug/splug.dat`），
+/// 与 HG/T 21574-2018《化工设备吊耳设计选用规范》附录 A.2 侧壁式吊耳计算
+/// 所用几何一一对应。各字段含义：
+/// - `plate_s_mm`：吊耳板厚 S
+/// - `pin_hole_dia_mm`：吊耳销孔直径 D
+/// - `boss_dia_mm`：加强环外径 D1
+/// - `boss_thk_mm`：加强环厚度 S2
+/// - `edge_f_mm`：耳板边缘至销孔中心的水平距离 F
+/// - `edge_g_mm`：耳板边缘至销孔中心的竖直距离 G
+/// - `plate_h_mm`：吊耳板总高 H
+/// - `pad_len_mm`：垫板长 Hsp
+/// - `arm_l1_mm`：销孔中心至耳板根部（壳体外壁）的距离 L1
+/// - `arm_l3_mm`：销孔中心至垫板上边缘的距离 L3（**标准 B-B 截面弯曲力臂**）
+/// - `pad_lsp_mm`：垫板宽 Lsp
+/// - `weld_leg_mm`：连接角焊缝焊脚高 r
+/// - `pad_thk_mm`：垫板厚 S1
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SpLugDetailRecord {
+    /// 系列代号（"SP-3" ~ "SP-200"）
+    pub code: &'static str,
+    /// 公称起重量（t）
+    pub rated_load_ton: f64,
+    /// 吊耳板厚 S（mm）
+    pub plate_s_mm: f64,
+    /// 销孔直径 D（mm）
+    pub pin_hole_dia_mm: f64,
+    /// 加强环外径 D1（mm）
+    pub boss_dia_mm: f64,
+    /// 加强环厚度 S2（mm）
+    pub boss_thk_mm: f64,
+    /// 耳板边缘至销孔中心水平距离 F（mm）
+    pub edge_f_mm: f64,
+    /// 耳板边缘至销孔中心竖直距离 G（mm）
+    pub edge_g_mm: f64,
+    /// 吊耳板总高 H（mm）
+    pub plate_h_mm: f64,
+    /// 垫板长 Hsp（mm）
+    pub pad_len_mm: f64,
+    /// 销孔中心至耳板根部距离 L1（mm）
+    pub arm_l1_mm: f64,
+    /// 销孔中心至垫板上边缘距离 L3（mm，标准弯曲力臂）
+    pub arm_l3_mm: f64,
+    /// 垫板宽 Lsp（mm）
+    pub pad_lsp_mm: f64,
+    /// 连接角焊缝焊脚高 r（mm）
+    pub weld_leg_mm: f64,
+    /// 垫板厚 S1（mm）
+    pub pad_thk_mm: f64,
+    /// 单件理论质量（kg，含垫板）
+    pub unit_weight_kg: f64,
+}
+
+/// HG/T 21574-2018 侧壁板式吊耳（SP）细部几何标准系列表
+///
+/// 真源：VCAD `lug/splug.dat`（原始列序 S D D1 S2 F G H Hsp L1 L3 Lsp r S1 u W1）
+pub const SP_LUG_DETAIL_STANDARDS: &[SpLugDetailRecord] = &[
+    SpLugDetailRecord { code: "SP-3", rated_load_ton: 3.0, plate_s_mm: 8.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 6.0, edge_f_mm: 40.0, edge_g_mm: 15.0, plate_h_mm: 100.0, pad_len_mm: 130.0, arm_l1_mm: 60.0, arm_l3_mm: 80.0, pad_lsp_mm: 110.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 3.04 },
+    SpLugDetailRecord { code: "SP-5", rated_load_ton: 5.0, plate_s_mm: 10.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 6.0, edge_f_mm: 40.0, edge_g_mm: 15.0, plate_h_mm: 120.0, pad_len_mm: 150.0, arm_l1_mm: 60.0, arm_l3_mm: 80.0, pad_lsp_mm: 110.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 4.31 },
+    SpLugDetailRecord { code: "SP-8", rated_load_ton: 8.0, plate_s_mm: 10.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 8.0, edge_f_mm: 50.0, edge_g_mm: 15.0, plate_h_mm: 150.0, pad_len_mm: 180.0, arm_l1_mm: 80.0, arm_l3_mm: 80.0, pad_lsp_mm: 135.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 6.30 },
+    SpLugDetailRecord { code: "SP-10", rated_load_ton: 10.0, plate_s_mm: 12.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 8.0, edge_f_mm: 70.0, edge_g_mm: 25.0, plate_h_mm: 200.0, pad_len_mm: 250.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 225.0, weld_leg_mm: 20.0, pad_thk_mm: 10.0, unit_weight_kg: 14.22 },
+    SpLugDetailRecord { code: "SP-15", rated_load_ton: 15.0, plate_s_mm: 16.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 25.0, plate_h_mm: 220.0, pad_len_mm: 270.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 230.0, weld_leg_mm: 20.0, pad_thk_mm: 12.0, unit_weight_kg: 20.65 },
+    SpLugDetailRecord { code: "SP-20", rated_load_ton: 20.0, plate_s_mm: 20.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 30.0, plate_h_mm: 230.0, pad_len_mm: 290.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 240.0, weld_leg_mm: 20.0, pad_thk_mm: 16.0, unit_weight_kg: 28.21 },
+    SpLugDetailRecord { code: "SP-25", rated_load_ton: 25.0, plate_s_mm: 24.0, pin_hole_dia_mm: 90.0, boss_dia_mm: 180.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 35.0, plate_h_mm: 240.0, pad_len_mm: 310.0, arm_l1_mm: 140.0, arm_l3_mm: 120.0, pad_lsp_mm: 250.0, weld_leg_mm: 20.0, pad_thk_mm: 20.0, unit_weight_kg: 37.06 },
+    SpLugDetailRecord { code: "SP-35", rated_load_ton: 35.0, plate_s_mm: 30.0, pin_hole_dia_mm: 100.0, boss_dia_mm: 200.0, boss_thk_mm: 12.0, edge_f_mm: 90.0, edge_g_mm: 40.0, plate_h_mm: 260.0, pad_len_mm: 340.0, arm_l1_mm: 160.0, arm_l3_mm: 145.0, pad_lsp_mm: 285.0, weld_leg_mm: 20.0, pad_thk_mm: 24.0, unit_weight_kg: 55.50 },
+    SpLugDetailRecord { code: "SP-50", rated_load_ton: 50.0, plate_s_mm: 40.0, pin_hole_dia_mm: 110.0, boss_dia_mm: 220.0, boss_thk_mm: 16.0, edge_f_mm: 100.0, edge_g_mm: 50.0, plate_h_mm: 280.0, pad_len_mm: 380.0, arm_l1_mm: 160.0, arm_l3_mm: 200.0, pad_lsp_mm: 310.0, weld_leg_mm: 30.0, pad_thk_mm: 30.0, unit_weight_kg: 88.80 },
+    SpLugDetailRecord { code: "SP-75", rated_load_ton: 75.0, plate_s_mm: 60.0, pin_hole_dia_mm: 120.0, boss_dia_mm: 240.0, boss_thk_mm: 16.0, edge_f_mm: 100.0, edge_g_mm: 60.0, plate_h_mm: 320.0, pad_len_mm: 440.0, arm_l1_mm: 160.0, arm_l3_mm: 280.0, pad_lsp_mm: 330.0, weld_leg_mm: 30.0, pad_thk_mm: 40.0, unit_weight_kg: 168.31 },
+    SpLugDetailRecord { code: "SP-100", rated_load_ton: 100.0, plate_s_mm: 70.0, pin_hole_dia_mm: 140.0, boss_dia_mm: 280.0, boss_thk_mm: 28.0, edge_f_mm: 130.0, edge_g_mm: 65.0, plate_h_mm: 350.0, pad_len_mm: 480.0, arm_l1_mm: 180.0, arm_l3_mm: 320.0, pad_lsp_mm: 365.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 229.78 },
+    SpLugDetailRecord { code: "SP-150", rated_load_ton: 150.0, plate_s_mm: 95.0, pin_hole_dia_mm: 160.0, boss_dia_mm: 320.0, boss_thk_mm: 30.0, edge_f_mm: 150.0, edge_g_mm: 65.0, plate_h_mm: 400.0, pad_len_mm: 530.0, arm_l1_mm: 220.0, arm_l3_mm: 380.0, pad_lsp_mm: 410.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 373.62 },
+    SpLugDetailRecord { code: "SP-200", rated_load_ton: 200.0, plate_s_mm: 120.0, pin_hole_dia_mm: 180.0, boss_dia_mm: 360.0, boss_thk_mm: 36.0, edge_f_mm: 150.0, edge_g_mm: 75.0, plate_h_mm: 450.0, pad_len_mm: 600.0, arm_l1_mm: 250.0, arm_l3_mm: 450.0, pad_lsp_mm: 480.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 596.06 },
+];
+
 /// HG/T 21619~21620-1986 视镜标准记录
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SightGlassRecord {
@@ -439,6 +512,16 @@ pub fn find_lifting_lug(lug_code: &str, rated_load_ton: f64) -> Option<&'static 
         .filter(|r| r.lug_code == code)
         .find(|r| r.rated_load_ton >= rated_load_ton)
         .or_else(|| LIFTING_LUG_STANDARDS.iter().rev().find(|r| r.lug_code == code))
+}
+
+/// 按额定起重量（t）查找 HG/T 21574-2018 侧壁板式吊耳（SP）细部几何记录
+///
+/// 超表上限时返回 `None`（不静默降级到更小规格），由调用方显式披露。
+#[must_use]
+pub fn find_sp_lug_detail(rated_load_ton: f64) -> Option<&'static SpLugDetailRecord> {
+    SP_LUG_DETAIL_STANDARDS
+        .iter()
+        .find(|r| r.rated_load_ton >= rated_load_ton)
 }
 
 /// 按型式（圆形/长圆形）、公称通径 DN 与公称压力 PN(bar) 查找 HG/T 21619~21620 视镜记录
