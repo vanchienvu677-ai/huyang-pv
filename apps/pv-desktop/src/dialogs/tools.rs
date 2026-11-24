@@ -1269,6 +1269,7 @@ pub(super) fn try_show_tool_dialog(
                                             | MainComponentKind::SphericalDishedHead { .. }
                                             | MainComponentKind::Cone { .. }
                                             | MainComponentKind::SphereShell { .. }
+                                            | MainComponentKind::ExpansionJoint { .. }
                                             | MainComponentKind::TankBottom { .. }
                                             | MainComponentKind::TankRoof { .. }
                                     ),
@@ -1476,6 +1477,14 @@ pub(super) fn try_show_tool_dialog(
             unit,
             vars,
         } => {
+            let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
+            let (shell_st, shell_s20) = app
+                .engine
+                .current()
+                .map(|t| t.primary_shell_stresses())
+                .unwrap_or((0.0, 0.0));
+            let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
+            let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
             egui::Window::new("自定义工程计算器 — 自定义公式求值与 Word/PDF 计算书生成")
                 .open(&mut keep_open)
                 .collapsible(false)
@@ -1492,7 +1501,7 @@ pub(super) fn try_show_tool_dialog(
                                 *vars = vec![
                                     ("P".to_string(), design_p.max(0.6)),
                                     ("D".to_string(), app.suggested_diameter_mm()),
-                                    ("S".to_string(), 170.0),
+                                    ("S".to_string(), s_t),
                                     ("phi".to_string(), weld_phi),
                                     ("C".to_string(), corr_a + 0.8),
                                 ];
@@ -1504,7 +1513,7 @@ pub(super) fn try_show_tool_dialog(
                                 *vars = vec![
                                     ("P".to_string(), design_p.max(1.6)),
                                     ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
-                                    ("S".to_string(), 189.0),
+                                    ("S".to_string(), s_t),
                                     ("phi".to_string(), 1.0),
                                     ("C".to_string(), corr_a + 0.8),
                                 ];
@@ -1515,8 +1524,8 @@ pub(super) fn try_show_tool_dialog(
                                 *unit = "MPa".to_string();
                                 *vars = vec![
                                     ("P".to_string(), design_p.max(1.0)),
-                                    ("S20".to_string(), 189.0),
-                                    ("St".to_string(), 170.0),
+                                    ("S20".to_string(), s_20),
+                                    ("St".to_string(), s_t),
                                 ];
                             }
                             if ui.small_button("热膨胀伸长量").clicked() {
@@ -1585,29 +1594,23 @@ pub(super) fn try_show_tool_dialog(
                                     .clicked()
                                 {
                                     let sub = substitute_identifier_tokens(formula_expr, vars);
-                                    app.active_dialog = Some(ActiveDialog::FormulaCalcView {
-                                        report: pv_engine::FormulaReport {
-                                            title: format!("自定义工程计算书 — {title}"),
-                                            standard_ref: "用户自定义工程公式计算".to_string(),
-                                            summary_line: format!("{title} = {val:.4} {unit}"),
-                                            sections: vec![pv_engine::FormulaSection {
-                                                heading: "一、自定义参数代入与计算结果".to_string(),
-                                                steps: vec![pv_engine::FormulaStep {
-                                                    title: title.clone(),
-                                                    symbol_lhs: "Result".to_string(),
-                                                    symbol_rhs: formula_expr.clone(),
-                                                    substituted_rhs: sub,
-                                                    result_value: val,
-                                                    unit: unit.clone(),
-                                                    status_ok: None,
-                                                }],
+                                    open_formula_report = Some(pv_engine::FormulaReport {
+                                        title: format!("自定义工程计算书 — {title}"),
+                                        standard_ref: "用户自定义工程公式计算".to_string(),
+                                        summary_line: format!("{title} = {val:.4} {unit}"),
+                                        sections: vec![pv_engine::FormulaSection {
+                                            heading: "一、自定义参数代入与计算结果".to_string(),
+                                            steps: vec![pv_engine::FormulaStep {
+                                                title: title.clone(),
+                                                symbol_lhs: "Result".to_string(),
+                                                symbol_rhs: formula_expr.clone(),
+                                                substituted_rhs: sub,
+                                                result_value: val,
+                                                unit: unit.clone(),
+                                                status_ok: None,
                                             }],
-                                        },
-                                        math_mode: true,
-                                        decimals: 3,
-                                        export_hint: String::new(),
+                                        }],
                                     });
-                                    close_clicked = true;
                                 }
                             });
                         }
@@ -1625,6 +1628,16 @@ pub(super) fn try_show_tool_dialog(
                         close_clicked = true;
                     }
                 });
+            if let Some(report) = open_formula_report {
+                *dlg = ActiveDialog::FormulaCalcView {
+                    report,
+                    math_mode: true,
+                    decimals: 3,
+                    export_hint: String::new(),
+                };
+                keep_open = true;
+                close_clicked = false;
+            }
         }
         _ => {
             handled = false;
