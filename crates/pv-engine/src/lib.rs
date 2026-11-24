@@ -1436,6 +1436,13 @@ pub struct DeliveryBundleSummary {
     pub total_bytes: usize,
 }
 
+/// 多步顺序修改的原子撤销事务令牌（由 `PvEngine::begin_undo_transaction` 创建并交由 `commit_undo_transaction` 提交）
+pub struct UndoTransactionToken {
+    tab_index: usize,
+    pre_doc: PvDocument,
+    saved_undo: Vec<PvDocument>,
+}
+
 /// 全局应用引擎状态（多文档 + 外观刷剪贴板 + 通知流）
 pub struct PvEngine {
     /// 打开的多文档标签页列表
@@ -1916,6 +1923,39 @@ impl PvEngine {
             } else {
                 "已恢复实体边线着色模式".to_string()
             };
+        }
+    }
+
+    /// 开启多步顺序修改的原子撤销事务（供多行 AI 指令等需逐行读取最新模型状态的场景使用）
+    #[must_use]
+    pub fn begin_undo_transaction(&mut self) -> Option<UndoTransactionToken> {
+        let tab_index = self.active_tab;
+        let tab = self.tabs.get_mut(tab_index)?;
+        let pre_doc = tab.doc.clone();
+        let saved_undo = std::mem::take(&mut tab.undo_stack);
+        Some(UndoTransactionToken {
+            tab_index,
+            pre_doc,
+            saved_undo,
+        })
+    }
+
+    /// 提交原子撤销事务：仅在 `mutated == true` 时将事务前快照入栈 1 次，否则原样恢复历史撤销栈
+    pub fn commit_undo_transaction(&mut self, token: UndoTransactionToken, mutated: bool) {
+        let UndoTransactionToken {
+            tab_index,
+            pre_doc,
+            mut saved_undo,
+        } = token;
+        if let Some(tab) = self.tabs.get_mut(tab_index) {
+            if mutated {
+                if saved_undo.len() >= 64 {
+                    saved_undo.remove(0);
+                }
+                saved_undo.push(pre_doc);
+                tab.redo_stack.clear();
+            }
+            tab.undo_stack = saved_undo;
         }
     }
 
@@ -3172,9 +3212,11 @@ impl PvEngine {
             } => {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
+                    let mat_density = lookup_gb150_material(&material, 12.0, 20.0).density_kg_m3;
                     if let Some(att) = tab.doc.find_attachment_mut(node_id) {
                         att.name = name.clone();
                         att.material = material;
+                        att.density_kg_m3 = mat_density;
                         att.kind = kind;
                         tab.doc.dirty = true;
                         tab.rebuild_scene();
@@ -4441,6 +4483,78 @@ mod tests {
             mawp_mpa: 0.0,
             hydro_test_mpa: 0.0,
         };
+        Ok(())
+    }
+
+    #[test]
+    fn batch_transaction_and_undo_token_collapse_into_single_undo_step() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        let tab = engine.current().ok_or("no active tab")?;
+        let main_ids: Vec<(NodeId, String, MainComponentKind, String)> = tab.doc.assemblies[0]
+            .main_chain
+            .iter()
+            .take(3)
+            .map(|m| (m.id, m.name.clone(), m.kind.clone(), m.material.clone()))
+            .collect();
+        assert!(main_ids.len() >= 2, "默认模板应至少有 2 个主构件");
+        let undo_before = tab.undo_stack.len();
+
+        // 1. BatchTransaction 合并多条更新为单次撤销
+        let cmds: Vec<EngineCommand> = main_ids
+            .iter()
+            .map(|(id, name, kind, _)| EngineCommand::UpdateMainComponent {
+                node_id: *id,
+                name: name.clone(),
+                material: "S31603".to_string(),
+                kind: kind.clone(),
+            })
+            .collect();
+        engine.dispatch(EngineCommand::BatchTransaction {
+            label: "测试批量换材".to_string(),
+            commands: cmds,
+        });
+        let tab_after = engine.current().ok_or("no tab")?;
+        assert_eq!(tab_after.undo_stack.len(), undo_before + 1, "批量事务应只增加 1 步撤销");
+        for (id, _, _, _) in &main_ids {
+            assert_eq!(
+                tab_after.doc.find_main(*id).map(|m| m.material.as_str()),
+                Some("S31603")
+            );
+        }
+
+        // 单次 Undo 全部还原
+        engine.dispatch(EngineCommand::Undo);
+        let tab_undone = engine.current().ok_or("no tab")?;
+        for (id, _, _, orig_mat) in &main_ids {
+            assert_eq!(
+                tab_undone.doc.find_main(*id).map(|m| m.material.as_str()),
+                Some(orig_mat.as_str())
+            );
+        }
+
+        // 2. begin_undo_transaction / commit_undo_transaction 在 mutated=false 时不污染撤销栈
+        let depth_pre = tab_undone.undo_stack.len();
+        if let Some(tok) = engine.begin_undo_transaction() {
+            engine.commit_undo_transaction(tok, false);
+        }
+        assert_eq!(
+            engine.current().map(|t| t.undo_stack.len()),
+            Some(depth_pre),
+            "无变更事务不得新增撤销栈条目"
+        );
+
+        // 3. SetWorkMode 不得覆写用户的管口标牌偏好
+        if let Some(t) = engine.current_mut() {
+            t.viewport.nozzle_label_pill = false;
+        }
+        engine.dispatch(EngineCommand::SetWorkMode {
+            mode: WorkMode::Workshop,
+        });
+        assert_eq!(
+            engine.current().map(|t| t.viewport.nozzle_label_pill),
+            Some(false),
+            "切换车间模式应保留用户管口标牌设置"
+        );
         Ok(())
     }
 }

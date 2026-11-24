@@ -1805,3 +1805,30 @@ fn parse_primary(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f6
     }
     Err(format!("无法识别的字符 '{}'", b[*pos] as char))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substitute_identifier_tokens_preserves_similar_prefixes() {
+        let vars = vec![("P".to_string(), 1.6), ("PT".to_string(), 2.0)];
+        let res = substitute_identifier_tokens("P * PI + PT", &vars);
+        assert_eq!(res, "1.600 * PI + 2.000");
+    }
+
+    #[test]
+    fn eval_custom_expr_evaluates_pressure_vessel_formula_and_catches_div_zero() -> Result<(), String> {
+        let vars = vec![
+            ("P".to_string(), 1.6),
+            ("D".to_string(), 1200.0),
+            ("S".to_string(), 170.0),
+            ("phi".to_string(), 1.0),
+            ("C".to_string(), 2.8),
+        ];
+        let val = eval_custom_expr("P * D / (2 * S * phi - P) + C", &vars)?;
+        assert!((val - 8.4737).abs() < 0.01, "计算厚度偏差过大: {val}");
+        assert!(eval_custom_expr("10 / (2 - 2)", &[]).is_err());
+        Ok(())
+    }
+}

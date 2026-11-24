@@ -8,7 +8,7 @@
 
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
-use pv_engine::{BatchNozzleSpec, EngineCommand};
+use pv_engine::EngineCommand;
 use pv_model::{
     AttachmentKind, MainComponentKind, NozzleFlangeSpec, PartVisual, SaddleDetailSpec,
 };
@@ -428,7 +428,7 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
     }
 }
 
-/// 从 CSV 条件表读取管口行并直接批量派发挂载命令
+/// 从 CSV / TSV 条件表读取管口行并复用引擎解析器批量挂载（兼容 UTF-8 BOM、6~13 列与法兰规格）
 fn import_csv_into_ai_chat(app: &mut PvStudioApp, path: &str) {
     app.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
@@ -443,54 +443,22 @@ fn import_csv_into_ai_chat(app: &mut PvStudioApp, path: &str) {
                 is_user: false,
                 summary: format!("读取条件表失败：{e}"),
                 executed_steps: Vec::new(),
-                review_items: vec!["请确认文件路径存在且为 UTF-8 编码 CSV（列顺序：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料）".to_string()],
+                review_items: vec!["请确认文件路径存在且为 UTF-8 编码 CSV/TSV（列顺序：位号,DN,外伸H,壁厚,轴向距,方位角[,补强1/0,PN,材料,法兰标准,型式,密封面]）".to_string()],
             });
             return;
         }
     };
-    let mut specs = Vec::new();
-    for (line_idx, line) in raw.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || (line_idx == 0 && (trimmed.contains("位号") || trimmed.contains("DN"))) {
-            continue;
-        }
-        let cols: Vec<&str> = trimmed.split(',').map(str::trim).collect();
-        if cols.len() < 6 {
-            continue;
-        }
-        let dn: f64 = cols[1].parse().unwrap_or(100.0);
-        let proj: f64 = cols[2].parse().unwrap_or(900.0);
-        let wall: f64 = cols[3].parse().unwrap_or(8.0);
-        let axial: f64 = cols[4].parse().unwrap_or(500.0);
-        let angle: f64 = cols[5].parse().unwrap_or(0.0);
-        let repad = cols.get(6).is_some_and(|v| *v == "1" || v.eq_ignore_ascii_case("true"));
-        let pn: f64 = cols.get(7).and_then(|v| v.parse().ok()).unwrap_or(1.6);
-        let mat = cols
-            .get(8)
-            .filter(|s| !s.is_empty())
-            .copied()
-            .unwrap_or("Q345R")
-            .to_string();
-        specs.push(BatchNozzleSpec {
-            name: cols[0].to_string(),
-            dn_mm: dn,
-            projection_mm: proj,
-            wall_thickness_mm: wall,
-            axial_offset_mm: axial,
-            angle_deg: angle,
-            has_repad: repad,
-            pn_mpa: pn,
-            is_manhole: dn >= 400.0,
-            material: mat,
-            flange_spec: NozzleFlangeSpec::default(),
-        });
-    }
+    let default_mat = crate::dialog_helpers::primary_shell_material(app)
+        .unwrap_or_else(|| "Q345R".to_string());
+    let default_proj = app.suggested_diameter_mm() * 0.5
+        + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
+    let specs = pv_engine::parse_nozzle_csv_text(&raw, &default_mat, default_proj);
     if specs.is_empty() {
         app.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "未从文件中解析出有效管口行。".to_string(),
             executed_steps: Vec::new(),
-            review_items: vec!["CSV 至少需包含 6 列：位号,DN,外伸H,壁厚,轴向距,方位角".to_string()],
+            review_items: vec!["请至少提供「位号, DN」两列（支持逗号/制表符/分号分隔与自动跳过表头）".to_string()],
         });
         return;
     }
@@ -516,7 +484,7 @@ fn import_csv_into_ai_chat(app: &mut PvStudioApp, path: &str) {
     });
 }
 
-/// 本地确定性自然语言工程指令解析与事务执行引擎
+/// 本地确定性自然语言工程指令解析与事务执行引擎（整段多行指令合并为单次 Ctrl+Z 撤销）
 fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
     app.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
@@ -525,6 +493,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         review_items: Vec::new(),
     });
 
+    let undo_tx = app.engine.begin_undo_transaction();
+    let mut mutated_model = false;
     let mut executed = Vec::new();
     let mut review = Vec::new();
 
@@ -579,10 +549,12 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     deleted += 1;
                 }
                 dispatch_atomic_batch(app, "AI 批量删除附属件", cmds);
+                mutated_model = true;
             } else if let Some(sel_id) = app.engine.current().and_then(|t| t.selected_node) {
                 app.engine.dispatch(EngineCommand::DeleteNode { node_id: sel_id });
                 executed.push(format!("已删除当前选中构件 #{sel_id}（可 Ctrl+Z 撤销）"));
                 deleted += 1;
+                mutated_model = true;
             }
             if deleted == 0 {
                 review.push(format!("「{line}」未匹配到待删除构件，请先选中或写明位号"));
@@ -613,7 +585,10 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                         review.push(format!("{att_name} 不支持方位角旋转"));
                     }
                 }
-                dispatch_atomic_batch(app, "AI 批量调整方位角", cmds);
+                if !cmds.is_empty() {
+                    dispatch_atomic_batch(app, "AI 批量调整方位角", cmds);
+                    mutated_model = true;
+                }
             }
             continue;
         }
@@ -626,6 +601,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             let updated = apply_dimension_change_from_ai(app, line, val, &mut executed);
             if updated == 0 {
                 review.push(format!("「{line}」未找到匹配的构件，请选中目标或指明「筒体/封头/位号」"));
+            } else {
+                mutated_model = true;
             }
             continue;
         }
@@ -660,7 +637,10 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                         review.push(format!("{att_name} 当前类型不支持轴向平移"));
                     }
                 }
-                dispatch_atomic_batch(app, "AI 批量平移附属件", cmds);
+                if !cmds.is_empty() {
+                    dispatch_atomic_batch(app, "AI 批量平移附属件", cmds);
+                    mutated_model = true;
+                }
             }
             continue;
         }
@@ -684,6 +664,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     },
                     visual: PartVisual::rgb(138, 184, 62),
                 });
+                mutated_model = true;
                 executed.push(format!(
                     "已新增 {name}（距前鞍座 +{offset_delta:.0}mm，L={new_off:.0}mm，Di≈{di:.0}）"
                 ));
@@ -694,7 +675,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             continue;
         }
 
-        // 8. 增加接管 / 人孔
+        // 8. 增加接管 / 人孔（外伸高度采用 SEC-15 动态螺柱/扳手净空推荐值）
         if (line.contains("增加") || line.contains("添加") || line.contains("新建"))
             && (line.contains("接管") || line.contains("管口") || line.contains("人孔"))
         {
@@ -710,6 +691,9 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 .unwrap_or_else(|| crate::dialog_helpers::suggest_next_nozzle_tag(app, is_manhole));
             if let Some(pid) = crate::dialogs::resolve_target_main_id(app) {
                 let di = app.suggested_diameter_mm();
+                let rec_proj = (di * 0.5
+                    + pv_engine::recommend_nozzle_projection_mm(dn, 1.6, 0.0))
+                .max(400.0);
                 app.engine.dispatch(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: tag.clone(),
@@ -717,7 +701,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                         .unwrap_or_else(|| "Q345R".to_string()),
                     kind: AttachmentKind::Nozzle {
                         dn_mm: dn,
-                        projection_mm: (di * 0.5 + 260.0).max(500.0),
+                        projection_mm: rec_proj,
                         wall_thickness_mm: if is_manhole { 12.0 } else { 8.0 },
                         axial_offset_mm: axial,
                         angle_deg: angle,
@@ -728,7 +712,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     },
                     visual: PartVisual::rgb(78, 178, 186),
                 });
-                executed.push(format!("已挂载管口 {tag}（DN{dn:.0}, L={axial:.0}mm, {angle:.0}°）"));
+                mutated_model = true;
+                executed.push(format!("已挂载管口 {tag}（DN{dn:.0}, H={rec_proj:.0}mm, L={axial:.0}mm, {angle:.0}°）"));
                 review.push(format!("待复核：{tag} 接管壁厚与配对法兰压力等级当前按默认值 1.6 MPa 填充"));
             } else {
                 review.push("未找到可挂载管口的主壳体".to_string());
@@ -741,6 +726,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             if let Some(new_mat) = extract_material_token(line) {
                 let updated = apply_material_change_from_ai(app, line, &new_mat);
                 if updated > 0 {
+                    mutated_model = true;
                     executed.push(format!("已将 {updated} 个构件材料更新为 {new_mat}"));
                 } else {
                     review.push(format!("未找到需要改为 {new_mat} 的目标构件，请先选中构件或写明「全部」"));
@@ -754,6 +740,10 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         review.push(format!(
             "暂未识别指令「{line}」（支持：平移/旋转管口、改壁厚/口径/长度、增删鞍座/接管、换材、设液位、门禁自检）"
         ));
+    }
+
+    if let Some(tx) = undo_tx {
+        app.engine.commit_undo_transaction(tx, mutated_model);
     }
 
     let summary = if executed.is_empty() {
@@ -1094,13 +1084,24 @@ fn find_first_saddle_context(
 
 fn apply_material_change_from_ai(app: &mut PvStudioApp, line: &str, new_mat: &str) -> usize {
     let apply_all = line.contains("全部") || line.contains("整机");
+    let hit_cyl = line.contains("筒体") || line.contains("筒节");
+    let hit_head = line.contains("封头");
+    let upper = line.to_ascii_uppercase();
     let mut main_cmds = Vec::new();
     let mut att_cmds = Vec::new();
     if let Some(tab) = app.engine.current() {
         let sel = tab.selected_node;
         for ap in &tab.doc.assemblies {
             for mc in &ap.main_chain {
-                if apply_all || sel == Some(mc.id) {
+                let named_mc = !apply_all
+                    && ((hit_cyl && matches!(mc.kind, MainComponentKind::Cylinder { .. }))
+                        || (hit_head
+                            && matches!(
+                                mc.kind,
+                                MainComponentKind::EllipticalHead { .. }
+                                    | MainComponentKind::SphericalDishedHead { .. }
+                            )));
+                if apply_all || named_mc {
                     main_cmds.push(EngineCommand::UpdateMainComponent {
                         node_id: mc.id,
                         name: mc.name.clone(),
@@ -1109,7 +1110,15 @@ fn apply_material_change_from_ai(app: &mut PvStudioApp, line: &str, new_mat: &st
                     });
                 }
                 for att in &mc.attachments {
-                    if apply_all || sel == Some(att.id) {
+                    let core = att
+                        .name
+                        .split('(')
+                        .next()
+                        .unwrap_or(&att.name)
+                        .trim()
+                        .to_ascii_uppercase();
+                    let named_att = !apply_all && !core.is_empty() && contains_tag_token(&upper, &core);
+                    if apply_all || named_att {
                         att_cmds.push(EngineCommand::UpdateAttachment {
                             node_id: att.id,
                             name: att.name.clone(),
@@ -1120,6 +1129,27 @@ fn apply_material_change_from_ai(app: &mut PvStudioApp, line: &str, new_mat: &st
                 }
             }
         }
+        // 若未在指令中指定全局/类别/具体位号，则回退作用于当前选中构件
+        if main_cmds.is_empty()
+            && att_cmds.is_empty()
+            && let Some(sid) = sel
+        {
+            if let Some(mc) = tab.doc.find_main(sid) {
+                main_cmds.push(EngineCommand::UpdateMainComponent {
+                    node_id: mc.id,
+                    name: mc.name.clone(),
+                    material: new_mat.to_string(),
+                    kind: mc.kind.clone(),
+                });
+            } else if let Some(att) = tab.doc.find_attachment(sid) {
+                att_cmds.push(EngineCommand::UpdateAttachment {
+                    node_id: att.id,
+                    name: att.name.clone(),
+                    material: new_mat.to_string(),
+                    kind: att.kind.clone(),
+                });
+            }
+        }
     }
     let count = main_cmds.len() + att_cmds.len();
     let mut cmds = Vec::with_capacity(count);
@@ -1127,4 +1157,26 @@ fn apply_material_change_from_ai(app: &mut PvStudioApp, line: &str, new_mat: &st
     cmds.extend(att_cmds);
     dispatch_atomic_batch(app, &format!("AI 批量换材为 {new_mat}"), cmds);
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_tag_token_respects_ascii_word_boundaries_and_utf8() {
+        assert!(!contains_tag_token("N10 往右移动 300", "N1"));
+        assert!(contains_tag_token("N1,N2 往右移动 300", "N1"));
+        assert!(contains_tag_token("N1,N2 往右移动 300", "N2"));
+        assert!(contains_tag_token("把N1往左移300", "N1"));
+        assert!(contains_tag_token("鞍座1 往右移 200", "鞍座1"));
+        assert!(!contains_tag_token("鞍座10 往右移 200", "鞍座1"));
+    }
+
+    #[test]
+    fn extract_move_distance_prefers_number_after_move_verb() {
+        assert_eq!(extract_move_distance("N1,N2 往右移动 300"), Some(300.0));
+        assert_eq!(extract_move_distance("N1 左移 400 给 N2 腾空"), Some(400.0));
+        assert_eq!(extract_move_distance("N1 往左移动 250mm"), Some(250.0));
+    }
 }
