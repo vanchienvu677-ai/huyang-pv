@@ -5,6 +5,9 @@
 
 pub mod enterprise_db;
 pub mod presets;
+pub mod skirt_chair;
+
+pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
 
 pub use enterprise_db::{
     ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,

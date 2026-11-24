@@ -850,6 +850,25 @@ impl StrengthReportEngine {
                 if tw.base_ring_passed { "合格" } else { "偏薄" }
             );
             let _ = writeln!(out, "- 校核结论：{}\n", tw.note);
+            if let Some(chk) = &tw.chair_check {
+                let _ = writeln!(
+                    out,
+                    "- 地脚螺栓座筋板压应力（NB/T 47041-2014 式 (93)~(95)）：σ_G = {:.1} / [σ]_c = {:.1} MPa（λ = {:.1}，λ_c = {:.1}），{}",
+                    chk.rib_stress_mpa,
+                    chk.rib_allowable_mpa,
+                    chk.rib_slenderness,
+                    chk.rib_critical_slenderness,
+                    if chk.rib_passed { "合格" } else { "超限" }
+                );
+                let _ = writeln!(
+                    out,
+                    "- 地脚螺栓座盖板最大应力（式 (96)~(99)，{}盖板）：σ_z = {:.1} / {:.1} MPa，{}",
+                    if chk.is_ring_cap { "环形" } else { "分块" },
+                    chk.cap_stress_mpa,
+                    chk.cap_allowable_mpa,
+                    if chk.cap_passed { "合格" } else { "超限" }
+                );
+            }
         }
 
         let _ = writeln!(out, "## 四、受压主构件壁厚与 MAWP 逐件校核明细\n");
@@ -1032,6 +1051,27 @@ impl StrengthReportEngine {
                 tw.base_ring_min_thickness_mm,
                 if tw.passed { "合格" } else { "不合格" },
             );
+            if let Some(chk) = &tw.chair_check {
+                let _ = writeln!(
+                    csv,
+                    "\n螺栓座校核（NB/T 47041-2014 7.13.3/7.13.4）,F1(N),筋板σ_G(MPa),筋板[σ]_c(MPa),筋板λ,筋板λ_c,筋板结论,盖板型式,盖板σ_z(MPa),盖板许用(MPa),盖板结论"
+                );
+                let _ = writeln!(
+                    csv,
+                    "{},{:.0},{:.1},{:.1},{:.1},{:.1},{},{},{:.1},{:.1},{}",
+                    csv_escape(&tw.standard),
+                    chk.bolt_tension_n,
+                    chk.rib_stress_mpa,
+                    chk.rib_allowable_mpa,
+                    chk.rib_slenderness,
+                    chk.rib_critical_slenderness,
+                    if chk.rib_passed { "合格" } else { "超限" },
+                    if chk.is_ring_cap { "环形" } else { "分块" },
+                    chk.cap_stress_mpa,
+                    chk.cap_allowable_mpa,
+                    if chk.cap_passed { "合格" } else { "超限" },
+                );
+            }
         }
         csv
     }
@@ -1315,6 +1355,22 @@ impl StrengthReportEngine {
                 br_min = tw.base_ring_min_thickness_mm,
                 note = html_escape(&tw.note),
             );
+            if let Some(chk) = &tw.chair_check {
+                let _ = writeln!(
+                    h,
+                    r#"  <div class="note-box">地脚螺栓座校核（NB/T 47041-2014 7.13.3 / 7.13.4）：筋板压应力 σ_G = <strong>{sg:.1} / [σ]_c {sga:.1} MPa</strong>（λ = {lam:.1}，λ_c = {lamc:.1}），{rl}；{cap}盖板最大应力 σ_z = <strong>{sz:.1} / {sza:.1} MPa</strong>，{cl}。</div>
+"#,
+                    sg = chk.rib_stress_mpa,
+                    sga = chk.rib_allowable_mpa,
+                    lam = chk.rib_slenderness,
+                    lamc = chk.rib_critical_slenderness,
+                    rl = if chk.rib_passed { "合格" } else { "超限" },
+                    cap = if chk.is_ring_cap { "环形" } else { "分块" },
+                    sz = chk.cap_stress_mpa,
+                    sza = chk.cap_allowable_mpa,
+                    cl = if chk.cap_passed { "合格" } else { "超限" },
+                );
+            }
         }
 
         h.push_str(
@@ -1671,9 +1727,7 @@ impl StrengthReportEngine {
 
         // 5. 塔器风载荷与抗震校核
         if let Some(tw) = &rep.tower_wind {
-            sections.push(FormulaSection {
-                heading: format!("5 塔式容器风载与抗震校核（{}）", tw.standard),
-                steps: vec![
+            let mut tower_steps = vec![
                     FormulaStep {
                         title: format!("底部控制组合弯矩（{}）", tw.governing_case),
                         symbol_lhs: "M_max".to_string(),
@@ -1724,7 +1778,38 @@ impl StrengthReportEngine {
                         unit: "mm".to_string(),
                         status_ok: Some(tw.base_ring_passed && tw.foundation_passed),
                     },
-                ],
+            ];
+            // 地脚螺栓座筋板 / 盖板校核（NB/T 47041-2014 7.13.3 / 7.13.4）
+            if let Some(chk) = &tw.chair_check {
+                tower_steps.push(FormulaStep {
+                    title: "地脚螺栓座筋板压应力（NB/T 47041-2014 式 (93)~(95)）".to_string(),
+                    symbol_lhs: "σ_G".to_string(),
+                    symbol_rhs: "F1 / (n1·δ_G·l2')".to_string(),
+                    substituted_rhs: format!(
+                        "λ = {:.1}，λ_c = {:.1}，[σ]_c = {:.1} MPa",
+                        chk.rib_slenderness, chk.rib_critical_slenderness, chk.rib_allowable_mpa
+                    ),
+                    result_value: chk.rib_stress_mpa,
+                    unit: "MPa".to_string(),
+                    status_ok: Some(chk.rib_passed),
+                });
+                tower_steps.push(FormulaStep {
+                    title: "地脚螺栓座盖板最大应力（式 (96)~(99)）".to_string(),
+                    symbol_lhs: "σ_z".to_string(),
+                    symbol_rhs: "k·F1·l3' / [(l2' − d3)·δ_c² (+ (l4' − d2)·δ_z²)]".to_string(),
+                    substituted_rhs: format!(
+                        "{}盖板，[σ]_cap = {:.1} MPa",
+                        if chk.is_ring_cap { "环形（k=3/4）" } else { "分块（k=1）" },
+                        chk.cap_allowable_mpa
+                    ),
+                    result_value: chk.cap_stress_mpa,
+                    unit: "MPa".to_string(),
+                    status_ok: Some(chk.cap_passed),
+                });
+            }
+            sections.push(FormulaSection {
+                heading: format!("5 塔式容器风载与抗震校核（{}）", tw.standard),
+                steps: tower_steps,
             });
         }
 
@@ -1743,6 +1828,67 @@ impl StrengthReportEngine {
             sections,
         }
     }
+}
+
+/// 构造螺栓座校输入所需的裙座几何（避免入参超过 clippy 上限）
+struct SkirtDimsForChair {
+    bottom_diameter_mm: f64,
+    thickness_mm: f64,
+    base_ring_od_mm: f64,
+    base_ring_thickness_mm: f64,
+    anchor_bolt_count: u32,
+    anchor_bolt_circle_mm: f64,
+    bolt_d_mm: f64,
+}
+
+/// 螺栓座材料属性（设计温度下）
+struct ChairMaterialProps {
+    allowable_stress_mpa: f64,
+    elastic_modulus_mpa: f64,
+}
+
+/// 由裙座螺栓座配置构造 NB/T 47041-2014 图 21 的几何与材料输入。
+///
+/// 派生尺寸（筋板径向宽度、筋板切向间距）取自 `pv_model::skirt_chair_steel`——与 3D 内核
+/// 同一真源；筋板长度 lk 取筋板高度（与 3D 建模一致）；单螺栓筋板数 n1 取 2（与内核每螺栓
+/// 两块筋板一致）。材料许用应力与弹性模量取自裙座材料（螺栓座通常同材质）。
+fn build_chair_geometry_input(
+    skirt: &SkirtDimsForChair,
+    chair_spec: &pv_model::SkirtChairSpec,
+    material: &ChairMaterialProps,
+) -> Option<crate::tower_wind::ChairGeometryInput> {
+    use crate::tower_wind::ChairGeometryInput;
+    let kind = chair_spec.chair_type.trim();
+    if kind.is_empty() || kind == "单环板" || material.allowable_stress_mpa <= 0.0 {
+        return None;
+    }
+    let skirt_od_mm = skirt.bottom_diameter_mm + 2.0 * skirt.thickness_mm;
+    let steel = pv_model::skirt_chair_steel(
+        skirt.bottom_diameter_mm,
+        skirt_od_mm,
+        skirt.base_ring_od_mm,
+        skirt.base_ring_thickness_mm,
+        skirt.anchor_bolt_count,
+        skirt.anchor_bolt_circle_mm,
+        chair_spec,
+    )?;
+    Some(ChairGeometryInput {
+        rib_length_mm: steel.rib_height_mm,
+        rib_width_mm: steel.rib_width_mm,
+        rib_thickness_mm: steel.rib_thickness_mm,
+        rib_inner_spacing_mm: (2.0 * steel.rib_half_span_mm - steel.rib_thickness_mm).max(10.0),
+        // 垫板宽度与 BOM 行同一估算口径（螺栓直径 ×2.4，最小 75），3D 未建垫板
+        pad_width_mm: (skirt.bolt_d_mm * 2.4).max(75.0),
+        pad_thickness_mm: chair_spec.pad_thickness_mm.clamp(8.0, 50.0),
+        cap_thickness_mm: steel.cap_thickness_mm,
+        ribs_per_bolt: 2,
+        is_ring_cap: steel.is_ring_cap,
+        has_pad: true,
+        rib_allowable_stress_mpa: material.allowable_stress_mpa,
+        cap_allowable_stress_mpa: material.allowable_stress_mpa,
+        elastic_modulus_mpa: material.elastic_modulus_mpa,
+        bolt_nominal_d_mm: skirt.bolt_d_mm,
+    })
 }
 
 /// 对带裙座的立式塔式容器自动组装 NB/T 47041-2014 风载与抗震输入并执行校核
@@ -1771,6 +1917,7 @@ fn evaluate_tower_wind_if_applicable(
         anchor_bolt_count,
         anchor_bolt_size,
         anchor_bolt_circle_mm,
+        chair_spec,
         ..
     } = &skirt_mc.kind
     else {
@@ -2111,7 +2258,7 @@ fn evaluate_tower_wind_if_applicable(
     let operating_weight_kg = empty_weight_kg + insulation_mass_kg + operating_fluid_kg;
 
     let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
-    let (_, skirt_st, _, _, _, skirt_exact) =
+    let (_, skirt_st, skirt_e_mpa, _, _, skirt_exact) =
         lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
 
     let input = TowerWindSeismicInput {
@@ -2140,6 +2287,22 @@ fn evaluate_tower_wind_if_applicable(
         base_ring_od_mm: *base_ring_od_mm,
         base_ring_thickness_mm: *base_ring_thickness_mm,
         concrete_allowable_bearing_mpa: 10.0,
+        chair: build_chair_geometry_input(
+            &SkirtDimsForChair {
+                bottom_diameter_mm: *bottom_diameter_mm,
+                thickness_mm: *skirt_thk,
+                base_ring_od_mm: *base_ring_od_mm,
+                base_ring_thickness_mm: *base_ring_thickness_mm,
+                anchor_bolt_count: *anchor_bolt_count,
+                anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
+                bolt_d_mm: bolt_d,
+            },
+            chair_spec,
+            &ChairMaterialProps {
+                allowable_stress_mpa: skirt_st,
+                elastic_modulus_mpa: skirt_e_mpa,
+            },
+        ),
     };
     let mut res = TowerWindSeismicEngine::evaluate(&input);
     if !skirt_exact {
@@ -2269,6 +2432,41 @@ mod tests {
             .first()
             .map(|r| r.name.clone())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn chair_rib_cap_check_reaches_all_four_exports() {
+        // Y-101 塔器（圈座螺栓座）应产出筋板/盖板校核，且四种输出都能看到
+        let doc = presets::preset_y101_spray_tower();
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let Some(tw) = &rep.tower_wind else {
+            return;
+        };
+        assert!(tw.chair_check.is_some(), "Y-101 带圈座螺栓座，应有筋板/盖板校核");
+        let Some(chk) = &tw.chair_check else {
+            return;
+        };
+        assert!(chk.bolt_tension_n > 0.0);
+        assert!(chk.rib_stress_mpa > 0.0 && chk.cap_stress_mpa > 0.0);
+        assert!(chk.is_ring_cap, "Y-101 默认圈座");
+        // 与内核派生尺寸一致：筋板截面积 = n1·δ_G·l2' = 2×16×150
+        assert!((chk.rib_stress_mpa - chk.bolt_tension_n / 4800.0).abs() < 1e-6);
+
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("地脚螺栓座筋板压应力"));
+        assert!(md.contains("地脚螺栓座盖板最大应力"));
+        let csv = StrengthReportEngine::to_csv(&rep);
+        assert!(csv.contains("螺栓座校核（NB/T 47041-2014 7.13.3/7.13.4）"));
+        assert!(csv.contains("筋板σ_G(MPa)"));
+        let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
+        assert!(html.contains("地脚螺栓座校核"));
+        let fr = StrengthReportEngine::to_formula_report(&rep);
+        assert!(fr.sections.iter().any(|sec| sec.heading.contains("塔式容器风载")));
+        let Some(tower) = fr.sections.iter().find(|sec| sec.heading.contains("塔式容器风载")) else {
+            return;
+        };
+        assert!(tower.steps.iter().any(|st| st.symbol_lhs == "σ_G"), "公式视图应有筋板步");
+        assert!(tower.steps.iter().any(|st| st.symbol_lhs == "σ_z"), "公式视图应有盖板步");
     }
 
     #[test]

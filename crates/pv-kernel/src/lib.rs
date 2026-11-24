@@ -9,8 +9,8 @@
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
 pub mod heat_exchanger;
-pub mod skirt_chair;
-pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
+#[cfg(test)]
+mod skirt_chair;
 
 use glam::{Mat4, Quat, Vec3};
 use heat_exchanger::{
@@ -952,7 +952,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 outer_area += br_area_m2 * 2.0 + br_side_m2;
 
                 // 派生尺寸与钢材量取自 skirt_chair_steel——与报价 BOM 拆行扣减同源
-                if let Some(chair) = skirt_chair_steel(
+                if let Some(chair) = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     skirt_od,
                     *base_ring_od_mm,

@@ -923,7 +923,7 @@ impl BomBuilder {
                     let chair_kind = chair_spec.chair_type.trim();
                     let skirt_od = bottom_diameter_mm + 2.0 * thickness_mm;
                     if !chair_kind.is_empty()
-                        && let Some(chair) = pv_kernel::skirt_chair_steel(
+                        && let Some(chair) = pv_model::skirt_chair_steel(
                             *bottom_diameter_mm,
                             skirt_od,
                             *base_ring_od_mm,
@@ -2598,7 +2598,7 @@ mod tests {
                 } = &skirt_mc.kind
                 && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
             {
-                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                let steel_volume_m3 = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     *bottom_diameter_mm + 2.0 * *thickness_mm,
                     *base_ring_od_mm,
@@ -2705,7 +2705,7 @@ mod tests {
                 && let Ok(bom) = BomBuilder::build(&doc, &scene, false)
             {
                 checked += 1;
-                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                let steel_volume_m3 = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     *bottom_diameter_mm + 2.0 * *thickness_mm,
                     *base_ring_od_mm,
