@@ -571,7 +571,14 @@ pub(super) fn try_show_tool_dialog(
                         });
                         ui.end_row();
                         ui.label("模型显示精度 (默认 3):");
-                        ui.add(egui::Slider::new(&mut scheme.display_precision, 1..=5).suffix(" 档"));
+                        if ui
+                            .add(egui::Slider::new(&mut scheme.display_precision, 1..=5).suffix(" 档"))
+                            .changed()
+                            && pv_engine::set_mesh_precision(scheme.display_precision)
+                            && let Some(tab) = app.engine.current_mut()
+                        {
+                            tab.rebuild_scene();
+                        }
                         ui.end_row();
                     });
                     ui.label(
@@ -635,6 +642,11 @@ pub(super) fn try_show_tool_dialog(
                                 Ok(raw) => match serde_json::from_str::<ViewportColorScheme>(&raw) {
                                     Ok(loaded) => {
                                         *scheme = loaded;
+                                        if pv_engine::set_mesh_precision(scheme.display_precision)
+                                            && let Some(tab) = app.engine.current_mut()
+                                        {
+                                            tab.rebuild_scene();
+                                        }
                                         app.engine.status_message = format!("已加载配色与显示方案：{scheme_path}");
                                     }
                                     Err(e) => app.engine.status_message = format!("解析配色方案失败：{e}"),
@@ -648,6 +660,11 @@ pub(super) fn try_show_tool_dialog(
                     ui.horizontal(|ui| {
                         if ui.button("恢复原版默认").clicked() {
                             *scheme = ViewportColorScheme::default();
+                            if pv_engine::set_mesh_precision(scheme.display_precision)
+                                && let Some(tab) = app.engine.current_mut()
+                            {
+                                tab.rebuild_scene();
+                            }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(egui::Button::new(RichText::new("确定并应用").color(Color32::WHITE)).fill(theme::ACCENT_BLUE)).clicked() {

@@ -234,12 +234,17 @@ pub fn show_material_preset_window(
                     .clicked()
                 {
                     let info = lookup_gb150_material(&preset.shell_plate, 16.0, 20.0);
-                    cmds.push(EngineCommand::UpdateMaterialPreset {
-                        preset: preset.clone(),
-                    });
-                    cmds.push(EngineCommand::ApplyMaterialToAllShells {
-                        material: preset.shell_plate.clone(),
-                        density_kg_m3: info.density_kg_m3,
+                    cmds.push(EngineCommand::BatchTransaction {
+                        label: format!("保存主材预设并统一替换主壳体为 {}", preset.shell_plate),
+                        commands: vec![
+                            EngineCommand::UpdateMaterialPreset {
+                                preset: preset.clone(),
+                            },
+                            EngineCommand::ApplyMaterialToAllShells {
+                                material: preset.shell_plate.clone(),
+                                density_kg_m3: info.density_kg_m3,
+                            },
+                        ],
                     });
                     close_clicked = true;
                 }
@@ -682,13 +687,30 @@ fn render_insulation_liquid_tab(
             .strong()
             .color(theme::ACCENT_DARK),
     );
-    ui.horizontal(|ui| {
+    let max_h = tab.max_liquid_level_mm();
+    let slider_max = if max_h > 0.0 { max_h } else { 35000.0 };
+    if max_h > 0.0 {
+        state.liquid_level_mm = state.liquid_level_mm.clamp(0.0, max_h);
+    }
+    ui.horizontal_wrapped(|ui| {
         ui.label("设定液位高度 H(mm):");
         ui.add(
             egui::DragValue::new(&mut state.liquid_level_mm)
-                .range(0.0..=35000.0)
+                .range(0.0..=slider_max)
                 .speed(50.0),
         );
+        if max_h > 0.0 {
+            ui.label(
+                RichText::new(format!("/ {max_h:.0} mm"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            for (lbl, ratio) in [("空", 0.0), ("50%", 0.5), ("80%", 0.8), ("满", 1.0)] {
+                if ui.small_button(lbl).clicked() {
+                    state.liquid_level_mm = (max_h * ratio).round();
+                }
+            }
+        }
         ui.label(format!("介质密度: {:.0} kg/m³", tab.doc.meta.fluid_density_kg_m3));
     });
     let liq = tab.compute_liquid_level(state.liquid_level_mm);

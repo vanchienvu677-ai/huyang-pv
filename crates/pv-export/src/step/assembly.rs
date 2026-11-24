@@ -3,7 +3,7 @@
 use crate::dto::{ExportStats, ExportTechSummary};
 use crate::error::ExportError;
 use crate::step::analytic_brep::{
-    try_write_main_component_brep, write_analytic_solid_cylinder, write_placement_from_mat4,
+    try_write_main_component_brep, write_analytic_hollow_cylinder, write_placement_from_mat4,
 };
 use crate::step::encoding::quote_step_string;
 use crate::step::mesh_clean::{clean_cad_mesh, write_faceted_brep};
@@ -323,6 +323,13 @@ fn export_tube_bundle(
         );
     }
 
+    let configured_wall_t = match &att.kind {
+        AttachmentKind::TubeBundle {
+            tube_wall_thickness_mm,
+            ..
+        } => *tube_wall_thickness_mm,
+        _ => 0.0,
+    };
     let total_tubes = batch.instances.len();
     if options.mode == StepExportMode::FullExpanded && total_tubes > 2000 {
         warnings.push(format!(
@@ -345,8 +352,10 @@ fn export_tube_bundle(
                 let key = ((r * 10.0).round() as i64, (len * 10.0).round() as i64);
 
                 let (proto_pd, proto_sr) = *proto_map.entry(key).or_insert_with(|| {
-                    let pname = format!("换热管原型_Φ{:.1}×L{:.0}", r * 2.0, len);
-                    let solid = write_analytic_solid_cylinder(writer, &pname, r, len, Mat4::IDENTITY);
+                    let wall_t = pv_model::effective_tube_wall_thickness_mm(r * 2.0, configured_wall_t);
+                    let ri = (r - wall_t).max(r * 0.20);
+                    let pname = format!("换热管原型_Φ{:.1}×{:.1}×L{:.0}", r * 2.0, wall_t, len);
+                    let solid = write_analytic_hollow_cylinder(writer, &pname, ri, r, len, Mat4::IDENTITY);
                     let rgb = resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
                     write_styled_item(writer, solid, rgb);
                     let (pd, _, sr) = create_product_node(writer, ctx, &pname, "tube_proto", &[solid]);
@@ -369,7 +378,9 @@ fn export_tube_bundle(
                 let len = f64::from(scale.z.abs().max(10.0));
                 let rigid_m = Mat4::from_rotation_translation(rot, trans);
                 let tname = format!("换热管_{}", idx + 1);
-                let solid = write_analytic_solid_cylinder(writer, &tname, r, len, rigid_m);
+                let wall_t = pv_model::effective_tube_wall_thickness_mm(r * 2.0, configured_wall_t);
+                let ri = (r - wall_t).max(r * 0.20);
+                let solid = write_analytic_hollow_cylinder(writer, &tname, ri, r, len, rigid_m);
                 let (pd, _, sr) = create_product_node(writer, ctx, &tname, "tube", &[solid]);
                 link_assembly_child(
                     writer,

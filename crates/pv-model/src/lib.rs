@@ -2055,6 +2055,9 @@ pub enum AttachmentKind {
         layout_pattern: TubeLayoutPattern,
         /// 换热管外径（mm，如 19 / 25）
         tube_od_mm: f64,
+        /// 换热管壁厚（mm，如 2.0 / 2.5；<= 0 时按 GB/T 151 自动推导默认壁厚）
+        #[serde(default)]
+        tube_wall_thickness_mm: f64,
         /// 管心距（mm，如 25 / 32）
         pitch_mm: f64,
         /// 直管段长度（mm）
@@ -2641,6 +2644,24 @@ const fn default_tie_rod_dia_mm() -> f64 {
     12.0
 }
 
+/// 按 GB/T 151-2014 推导换热管有效壁厚（mm）
+///
+/// 当 `wall_thickness_mm > 0.0` 时采用用户指定壁厚并限制在 `[0.5, tube_od_mm * 0.4]`；
+/// 当 `wall_thickness_mm <= 0.0`（如旧版 `.pvdoc` 未记录该字段）时自动回退默认壁厚：
+/// Φ19 及以上常用规格默认 2.0 mm（如 Φ19×2、Φ25×2），细径管按 ~10% 外径缩放并保底 0.8 mm。
+#[must_use]
+pub fn effective_tube_wall_thickness_mm(tube_od_mm: f64, wall_thickness_mm: f64) -> f64 {
+    let od = tube_od_mm.max(2.0);
+    let max_wall = (od * 0.4).max(0.5);
+    if wall_thickness_mm > 0.0 && wall_thickness_mm.is_finite() {
+        wall_thickness_mm.clamp(0.5, max_wall)
+    } else if od >= 19.0 {
+        2.0_f64.min(max_wall)
+    } else {
+        (od * 0.1).clamp(0.8, 2.0).min(max_wall)
+    }
+}
+
 /// 换热器管束结构形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum TubeBundleKind {
@@ -2806,16 +2827,20 @@ impl AttachmentKind {
                 bundle_kind,
                 layout_pattern,
                 tube_od_mm,
+                tube_wall_thickness_mm,
                 pitch_mm,
                 length_mm,
                 baffle_count,
                 tie_rod_count,
                 ..
-            } => format!(
-                "{}({}) Φ{tube_od_mm:.0}×L{length_mm:.0} P={pitch_mm:.0} {baffle_count}折流板 {tie_rod_count}拉杆",
-                bundle_kind.label(),
-                layout_pattern.label()
-            ),
+            } => {
+                let wt = effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
+                format!(
+                    "{}({}) Φ{tube_od_mm:.0}×{wt:.1}×L{length_mm:.0} P={pitch_mm:.0} {baffle_count}折流板 {tie_rod_count}拉杆",
+                    bundle_kind.label(),
+                    layout_pattern.label()
+                )
+            }
             Self::SphereColumns {
                 count,
                 column_od_mm,
@@ -3730,5 +3755,21 @@ mod tests {
             flipped,
             Some(MainComponentKind::SphericalDishedHead { flipped: true, .. })
         ));
+    }
+
+    #[test]
+    fn tube_wall_thickness_effective_and_serde_default() {
+        assert!((effective_tube_wall_thickness_mm(25.0, 0.0) - 2.0).abs() < 1e-9);
+        assert!((effective_tube_wall_thickness_mm(14.0, 0.0) - 1.4).abs() < 1e-9);
+        assert!((effective_tube_wall_thickness_mm(25.0, 3.0) - 3.0).abs() < 1e-9);
+        assert!((effective_tube_wall_thickness_mm(25.0, 20.0) - 10.0).abs() < 1e-9);
+
+        let legacy_json = r#"{"TubeBundle":{"tube_od_mm":25.0,"pitch_mm":32.0,"length_mm":4000.0,"outer_limit_dia_mm":900.0,"baffle_count":6,"axial_start_mm":0.0}}"#;
+        let parsed: Result<AttachmentKind, _> = serde_json::from_str(legacy_json);
+        assert!(parsed.is_ok());
+        if let Ok(AttachmentKind::TubeBundle { tube_od_mm, tube_wall_thickness_mm, .. }) = parsed {
+            assert_eq!(tube_wall_thickness_mm, 0.0);
+            assert!((effective_tube_wall_thickness_mm(tube_od_mm, tube_wall_thickness_mm) - 2.0).abs() < 1e-9);
+        }
     }
 }

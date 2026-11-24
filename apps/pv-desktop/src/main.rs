@@ -113,8 +113,12 @@ impl PvStudioApp {
         if let Ok(raw) = std::fs::read_to_string("config/viewport_scheme.json")
             && let Ok(scheme) = serde_json::from_str::<pv_viewport::ViewportColorScheme>(&raw)
         {
+            let precision_changed = pv_engine::set_mesh_precision(scheme.display_precision);
             for tab in &mut app.engine.tabs {
                 tab.viewport.apply_color_scheme(&scheme);
+                if precision_changed {
+                    tab.rebuild_scene();
+                }
             }
         }
 
@@ -777,6 +781,7 @@ impl PvStudioApp {
             }
             "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
             "lining.configure" => {
+                self.show_inspector_panel = true;
                 self.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.status_message = "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
             }
@@ -820,12 +825,14 @@ impl PvStudioApp {
                 self.active_dialog = Some(ActiveDialog::ClashReport);
             }
             "quote.compute" => {
+                self.show_inspector_panel = true;
                 self.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.dispatch(EngineCommand::ComputeQuote {
                     profile_override: None,
                 });
             }
             "quote.update_profile" => {
+                self.show_inspector_panel = true;
                 self.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.status_message =
                     "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
@@ -879,10 +886,12 @@ impl PvStudioApp {
                 });
             }
             "silo.calc" => {
-                self.engine.dispatch(EngineCommand::RunSiloCalc {
-                    diameter_mm: di.max(3000.0),
-                    cylinder_height_mm: 9000.0,
-                    hopper_height_mm: 3600.0,
+                let mut inp = pv_engine::SiloDetailedInput::default();
+                inp.base.diameter_mm = di.max(3000.0);
+                self.open_new_dialog(ActiveDialog::SiloCalc {
+                    tab: 0,
+                    input: inp,
+                    synced_from_model: false,
                 });
             }
             "pdms.export_mac" => {
@@ -1026,17 +1035,20 @@ impl PvStudioApp {
                 });
             }
             "calc.custom_formula" => {
-                let (p, c, phi) = self
+                let (p, c, phi, shell_st) = self
                     .engine
                     .current()
                     .map(|t| {
+                        let (st, _) = t.primary_shell_stresses();
                         (
                             t.doc.meta.design_pressure_a_mpa.max(0.6),
                             t.doc.meta.corr_allow_a_mm + 0.8,
                             t.doc.meta.weld_joint_efficiency,
+                            st,
                         )
                     })
-                    .unwrap_or((1.6, 2.8, 0.85));
+                    .unwrap_or((1.6, 2.8, 0.85, 0.0));
+                let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
                 let di = self.suggested_diameter_mm();
                 self.active_dialog = Some(ActiveDialog::CustomCalc {
                     title: "圆筒内压计算厚度".to_string(),
@@ -1045,7 +1057,7 @@ impl PvStudioApp {
                     vars: vec![
                         ("P".to_string(), p),
                         ("D".to_string(), di),
-                        ("S".to_string(), 170.0),
+                        ("S".to_string(), s_t),
                         ("phi".to_string(), phi),
                         ("C".to_string(), c),
                     ],

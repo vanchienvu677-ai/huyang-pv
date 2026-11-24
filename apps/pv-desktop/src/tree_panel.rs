@@ -130,16 +130,29 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
         ],
         AttachmentKind::TubeBundle {
             tube_od_mm,
+            tube_wall_thickness_mm,
             pitch_mm,
             length_mm,
             baffle_count,
             tie_rod_count,
             ..
-        } => vec![
-            ("换热管组", format!("Φ{tube_od_mm:.1} 管距{pitch_mm:.0} L={length_mm:.0} {}", att.material)),
-            ("折流板组", format!("×{baffle_count} 块弓形折流板")),
-            ("拉杆/定距管", format!("×{tie_rod_count} 组拉杆+定距管+螺母")),
-        ],
+        } => {
+            let wt = pv_model::effective_tube_wall_thickness_mm(
+                *tube_od_mm,
+                *tube_wall_thickness_mm,
+            );
+            vec![
+                (
+                    "换热管组",
+                    format!(
+                        "Φ{tube_od_mm:.1}×{wt:.1} 管距{pitch_mm:.0} L={length_mm:.0} {}",
+                        att.material
+                    ),
+                ),
+                ("折流板组", format!("×{baffle_count} 块弓形折流板")),
+                ("拉杆/定距管", format!("×{tie_rod_count} 组拉杆+定距管+螺母")),
+            ]
+        }
         AttachmentKind::Platform {
             width_mm,
             sweep_angle_deg,
@@ -626,20 +639,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             .body(|ui| {
                         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
                             let mc_sub_parts = main_component_sub_parts(mc);
-                            let mc_matches = query.is_empty()
-                                || mc.name.to_lowercase().contains(&query)
-                                || mc.material.to_lowercase().contains(&query)
-                                || mc.kind.spec_description().to_lowercase().contains(&query)
-                                || mc_sub_parts.iter().any(|(k, v)| {
-                                    k.to_lowercase().contains(&query)
-                                        || v.to_lowercase().contains(&query)
-                                })
-                                || mc.attachments.iter().any(|a| {
-                                    a.name.to_lowercase().contains(&query)
-                                        || a.material.to_lowercase().contains(&query)
-                                        || a.kind.spec_description().to_lowercase().contains(&query)
-                                });
-                            if !mc_matches {
+                            if !main_component_matches_query(mc, &mc_sub_parts, &query) {
                                 continue;
                             }
 
@@ -1029,13 +1029,20 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             if sub_parts.is_empty() {
                                                 render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node, &mut copy_visual_node, &mut paste_visual_node);
                                             } else {
+                                                let sub_hit = !query.is_empty()
+                                                    && sub_parts.iter().any(|(k, v)| {
+                                                        k.to_lowercase().contains(&query)
+                                                            || v.to_lowercase().contains(&query)
+                                                    });
                                                 let mut sub_state = egui::collapsing_header::CollapsingState::load_with_default_open(
                                                     ui.ctx(),
                                                     ui.make_persistent_id(("att_sub", att.id)),
-                                                    false,
+                                                    sub_hit,
                                                 );
                                                 if let Some(open) = expand_override {
                                                     sub_state.set_open(open);
+                                                } else if sub_hit {
+                                                    sub_state.set_open(true);
                                                 }
                                                 sub_state
                                                     .show_header(ui, |ui| {
@@ -1169,4 +1176,64 @@ fn small_svg_btn(ui: &mut Ui, icon: CadIcon, tooltip: &str) -> egui::Response {
         paint_icon(ui.painter(), rect.shrink(2.5), icon, false);
     }
     resp.on_hover_text(tooltip)
+}
+
+/// 判断主构件节点在左侧元件树搜索过滤中是否应保留（含主构件子件与附属件 4 级细粒度子零件）
+fn main_component_matches_query(
+    mc: &MainComponent,
+    mc_sub_parts: &[(&'static str, String)],
+    query_lower: &str,
+) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    mc.name.to_lowercase().contains(query_lower)
+        || mc.material.to_lowercase().contains(query_lower)
+        || mc.kind.spec_description().to_lowercase().contains(query_lower)
+        || mc_sub_parts.iter().any(|(k, v)| {
+            k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
+        })
+        || mc.attachments.iter().any(|a| {
+            a.name.to_lowercase().contains(query_lower)
+                || a.material.to_lowercase().contains(query_lower)
+                || a.kind.spec_description().to_lowercase().contains(query_lower)
+                || attachment_sub_parts(a).iter().any(|(k, v)| {
+                    k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
+                })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_search_matches_attachment_sub_parts() -> Result<(), &'static str> {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let shell_with_att = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .find(|mc| {
+                mc.attachments
+                    .iter()
+                    .any(|a| matches!(a.kind, AttachmentKind::Saddle { .. }))
+            })
+            .ok_or("preset 3E-128 should have a main component with saddles")?;
+        let mc_subs = main_component_sub_parts(shell_with_att);
+
+        assert!(
+            main_component_matches_query(shell_with_att, &mc_subs, "垫板"),
+            "搜索鞍座子零件「垫板」应命中父主构件"
+        );
+        assert!(
+            main_component_matches_query(shell_with_att, &mc_subs, "腹板"),
+            "搜索鞍座子零件「腹板」应命中父主构件"
+        );
+        assert!(
+            !main_component_matches_query(shell_with_att, &mc_subs, "__不存在的关键字__"),
+            "不相关关键字不应误命中"
+        );
+        Ok(())
+    }
 }

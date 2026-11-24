@@ -57,6 +57,7 @@ pub struct TubeBundleSpec {
     pub bundle_kind: TubeBundleKind,
     pub layout_pattern: TubeLayoutPattern,
     pub tube_od_mm: f64,
+    pub tube_wall_thickness_mm: f64,
     pub pitch_mm: f64,
     pub length_mm: f64,
     pub outer_limit_dia_mm: f64,
@@ -393,19 +394,29 @@ pub fn make_segmental_baffle(
     mesh
 }
 
-/// 生成单根 180° U 形弯管网格（在 `z = z_end` 处连接 `(x, +r_bend)` 与 `(x, -r_bend)`）
+/// 按 GB/T 151-2014 常用换热管规格推导默认管壁厚（mm）
+///
+/// Φ19 及以上常用规格默认 2.0 mm（如 Φ19×2、Φ25×2），细径管按 ~10% 外径缩放并保底 0.8 mm。
 #[must_use]
-pub fn make_u_bend_tube(
+pub fn default_tube_wall_thickness_mm(tube_od_mm: f64) -> f64 {
+    pv_model::effective_tube_wall_thickness_mm(tube_od_mm, 0.0)
+}
+
+/// 生成单根 180° U 形弯管空心网格（外管壁 + 内管壁，在 `z = z_end` 处连接 `(x, +r_bend)` 与 `(x, -r_bend)`）
+#[must_use]
+pub fn make_hollow_u_bend_tube(
     x_mm: f32,
     bend_radius_mm: f32,
-    tube_radius_mm: f32,
+    inner_radius_mm: f32,
+    outer_radius_mm: f32,
     z_end_mm: f32,
     arc_segs: usize,
     ring_segs: usize,
 ) -> CadMesh {
     let mut mesh = CadMesh::default();
-    let r_b = bend_radius_mm.max(tube_radius_mm * 1.5);
-    let r_t = tube_radius_mm.max(1.0);
+    let r_out = outer_radius_mm.max(1.0);
+    let r_in = inner_radius_mm.clamp(r_out * 0.35, (r_out - 0.2).max(r_out * 0.35));
+    let r_b = bend_radius_mm.max(r_out * 1.5);
     let na = arc_segs.max(6);
     let nr = ring_segs.max(6);
 
@@ -431,20 +442,56 @@ pub fn make_u_bend_tube(
             let n11 = (Vec3::X * phi1.cos() + rad1 * phi1.sin()).normalize_or_zero();
             let n10 = (Vec3::X * phi0.cos() + rad1 * phi0.sin()).normalize_or_zero();
 
+            // 外管壁（外法向）
             push_quad(
                 &mut mesh,
-                c0 + n00 * r_t,
-                c0 + n01 * r_t,
-                c1 + n11 * r_t,
-                c1 + n10 * r_t,
+                c0 + n00 * r_out,
+                c0 + n01 * r_out,
+                c1 + n11 * r_out,
+                c1 + n10 * r_out,
                 n00,
                 n01,
                 n11,
                 n10,
             );
+            // 内管壁（内法向，保证剖切视图可见真实空心内壁）
+            push_quad(
+                &mut mesh,
+                c0 + n00 * r_in,
+                c1 + n10 * r_in,
+                c1 + n11 * r_in,
+                c0 + n01 * r_in,
+                -n00,
+                -n10,
+                -n11,
+                -n01,
+            );
         }
     }
     mesh
+}
+
+/// 生成单根 180° U 形弯管网格（按默认管壁厚自动生成空心双壁网格）
+#[must_use]
+pub fn make_u_bend_tube(
+    x_mm: f32,
+    bend_radius_mm: f32,
+    tube_radius_mm: f32,
+    z_end_mm: f32,
+    arc_segs: usize,
+    ring_segs: usize,
+) -> CadMesh {
+    let wall_t = default_tube_wall_thickness_mm(f64::from(tube_radius_mm) * 2.0) as f32;
+    let r_in = (tube_radius_mm - wall_t).max(tube_radius_mm * 0.45);
+    make_hollow_u_bend_tube(
+        x_mm,
+        bend_radius_mm,
+        r_in,
+        tube_radius_mm,
+        z_end_mm,
+        arc_segs,
+        ring_segs,
+    )
 }
 
 /// 完整生成换热管束 GPU 实例矩阵、弓形折流板、拉杆与定距管、U 形弯管网格及物理属性
@@ -692,11 +739,29 @@ pub fn build_tube_bundle_assembly_with_overrides(
         }
     }
 
-    // 3. U 形管 180° 弯管段（常规模数 <= 2000 根时输出光滑弯管几何，2 万管压测自动跳过保 60fps）
+    let wall_t = pv_model::effective_tube_wall_thickness_mm(spec.tube_od_mm, spec.tube_wall_thickness_mm);
+    let tube_r_in = (tube_r - wall_t as f32).max(tube_r * 0.35);
+
+    // 3. U 形管 180° 空心弯管段（常规模数 <= 2000 根时输出光滑双壁弯管几何，2 万管压测自动跳过保 60fps）
     if spec.bundle_kind == TubeBundleKind::UTube && layout.u_bends.len() <= 2000 {
         let z_end = z_start + len;
+        let (u_arc_segs, u_ring_segs) = match crate::mesh_precision() {
+            1 => (12, 8),
+            2 => (16, 10),
+            3 => (24, 12),
+            4 => (32, 16),
+            _ => (40, 20),
+        };
         for bend in &layout.u_bends {
-            let ub = make_u_bend_tube(bend.x_mm, bend.bend_radius_mm, tube_r, z_end, 8, 6);
+            let ub = make_hollow_u_bend_tube(
+                bend.x_mm,
+                bend.bend_radius_mm,
+                tube_r_in,
+                tube_r,
+                z_end,
+                u_arc_segs,
+                u_ring_segs,
+            );
             hardware_local.append_transformed(&ub, Mat4::IDENTITY);
         }
     }
@@ -707,7 +772,6 @@ pub fn build_tube_bundle_assembly_with_overrides(
     batch_aabb.union(&hardware_aabb);
 
     // 精确物理量汇总（直管 + U弯管 + 折流板 + 拉杆定距管）
-    let wall_t = 2.0_f64;
     let tube_di = (spec.tube_od_mm - 2.0 * wall_t).max(1.0);
     let straight_vol =
         formulas::cylinder_solid_volume_m3(tube_di, wall_t, spec.length_mm) * (layout.straight_leg_count as f64);
@@ -792,6 +856,7 @@ mod tests {
             bundle_kind: kind,
             layout_pattern: pattern,
             tube_od_mm: 25.0,
+            tube_wall_thickness_mm: 2.0,
             pitch_mm: 32.0,
             length_mm: 4500.0,
             outer_limit_dia_mm: 920.0,
@@ -840,9 +905,26 @@ mod tests {
         assert!(!baffle.indices.is_empty());
         assert!(!baffle.edge_positions.is_empty());
 
-        let ub = make_u_bend_tube(100.0, 64.0, 12.5, 4500.0, 8, 6);
+        let ub = make_u_bend_tube(100.0, 64.0, 12.5, 4500.0, 8, 8);
         assert!(!ub.vertices.is_empty());
         assert!(!ub.indices.is_empty());
+        // 双壁空心 U 形弯管应同时包含外管壁（12.5mm）与内管壁（10.5mm）顶点
+        let mut has_inner = false;
+        let mut has_outer = false;
+        for v in &ub.vertices {
+            let dx = v.position[0] - 100.0;
+            let dy = v.position[1];
+            let dz = v.position[2] - 4500.0;
+            let r_center = (dy * dy + dz * dz).sqrt();
+            let d_tube = (dx * dx + (r_center - 64.0).powi(2)).sqrt();
+            if (d_tube - 10.5).abs() < 0.2 {
+                has_inner = true;
+            }
+            if (d_tube - 12.5).abs() < 0.2 {
+                has_outer = true;
+            }
+        }
+        assert!(has_inner && has_outer, "U形弯管应具备真实内外双壁");
     }
 
     fn dummy_cyl(_r: f32, _h: f32, _segs: usize) -> CadMesh {
@@ -891,5 +973,17 @@ mod tests {
         // 折流板切口弦线 E1 统一使用 baffle_r = r_limit * 1.02
         let e1 = baffle_cut_y_mm(1000.0, 0.25);
         assert!((e1 - 500.0 * 1.02 * 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn custom_tube_wall_thickness_affects_weight_and_u_bend_inner_wall() {
+        let mut thin = base_spec(TubeBundleKind::UTube, TubeLayoutPattern::Triangular30);
+        thin.tube_wall_thickness_mm = 2.0;
+        let mut thick = thin;
+        thick.tube_wall_thickness_mm = 3.0;
+
+        let built_thin = build_tube_bundle_assembly(&thin, Mat4::IDENTITY, 7930.0, dummy_cyl);
+        let built_thick = build_tube_bundle_assembly(&thick, Mat4::IDENTITY, 7930.0, dummy_cyl);
+        assert!(built_thick.props.weight_kg > built_thin.props.weight_kg * 1.35);
     }
 }

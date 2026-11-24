@@ -90,6 +90,96 @@ pub fn write_analytic_solid_cylinder(
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
 }
 
+/// 生成空心圆管实体（如换热管原型）的解析 `MANIFOLD_SOLID_BREP`（外圆柱面 + 内圆柱面 + 两端环形端面）
+pub fn write_analytic_hollow_cylinder(
+    writer: &mut StepWriter,
+    name: &str,
+    inner_radius_mm: f64,
+    outer_radius_mm: f64,
+    length_mm: f64,
+    transform: Mat4,
+) -> StepId {
+    let ro = outer_radius_mm.max(0.5);
+    let ri = inner_radius_mm;
+    if ri <= 0.1 || ri >= ro - 0.1 {
+        return write_analytic_solid_cylinder(writer, name, ro, length_mm, transform);
+    }
+    let len = length_mm.max(1.0);
+    let base_pl = write_placement_from_mat4(writer, "", transform);
+    let top_m = transform * Mat4::from_translation(Vec3::new(0.0, 0.0, len as f32));
+    let top_pl = write_placement_from_mat4(writer, "", top_m);
+
+    let cyl_out = writer.push(&format!("CYLINDRICAL_SURFACE('',#{base_pl},{ro:.6})"));
+    let cyl_in = writer.push(&format!("CYLINDRICAL_SURFACE('',#{base_pl},{ri:.6})"));
+    let bot_plane = writer.push(&format!("PLANE('',#{base_pl})"));
+    let top_plane = writer.push(&format!("PLANE('',#{top_pl})"));
+
+    let bot_out_c = writer.push(&format!("CIRCLE('',#{base_pl},{ro:.6})"));
+    let top_out_c = writer.push(&format!("CIRCLE('',#{top_pl},{ro:.6})"));
+    let bot_in_c = writer.push(&format!("CIRCLE('',#{base_pl},{ri:.6})"));
+    let top_in_c = writer.push(&format!("CIRCLE('',#{top_pl},{ri:.6})"));
+
+    let p_bo = transform.transform_point3(Vec3::new(ro as f32, 0.0, 0.0));
+    let p_to = top_m.transform_point3(Vec3::new(ro as f32, 0.0, 0.0));
+    let p_bi = transform.transform_point3(Vec3::new(ri as f32, 0.0, 0.0));
+    let p_ti = top_m.transform_point3(Vec3::new(ri as f32, 0.0, 0.0));
+    let v_bo = writer.point("", [f64::from(p_bo.x), f64::from(p_bo.y), f64::from(p_bo.z)]);
+    let v_to = writer.point("", [f64::from(p_to.x), f64::from(p_to.y), f64::from(p_to.z)]);
+    let v_bi = writer.point("", [f64::from(p_bi.x), f64::from(p_bi.y), f64::from(p_bi.z)]);
+    let v_ti = writer.point("", [f64::from(p_ti.x), f64::from(p_ti.y), f64::from(p_ti.z)]);
+    let vp_bo = writer.push(&format!("VERTEX_POINT('',#{v_bo})"));
+    let vp_to = writer.push(&format!("VERTEX_POINT('',#{v_to})"));
+    let vp_bi = writer.push(&format!("VERTEX_POINT('',#{v_bi})"));
+    let vp_ti = writer.push(&format!("VERTEX_POINT('',#{v_ti})"));
+
+    let ec_bo = writer.push(&format!("EDGE_CURVE('',#{vp_bo},#{vp_bo},#{bot_out_c},.T.)"));
+    let ec_to = writer.push(&format!("EDGE_CURVE('',#{vp_to},#{vp_to},#{top_out_c},.T.)"));
+    let ec_bi = writer.push(&format!("EDGE_CURVE('',#{vp_bi},#{vp_bi},#{bot_in_c},.T.)"));
+    let ec_ti = writer.push(&format!("EDGE_CURVE('',#{vp_ti},#{vp_ti},#{top_in_c},.T.)"));
+
+    let oe_bo_t = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bo},.T.)"));
+    let oe_bo_f = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bo},.F.)"));
+    let oe_to_t = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_to},.T.)"));
+    let oe_to_f = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_to},.F.)"));
+    let oe_bi_t = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bi},.T.)"));
+    let oe_bi_f = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bi},.F.)"));
+    let oe_ti_t = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_ti},.T.)"));
+    let oe_ti_f = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_ti},.F.)"));
+
+    let lp_bo_t = writer.push(&format!("EDGE_LOOP('',(#{oe_bo_t}))"));
+    let lp_bo_f = writer.push(&format!("EDGE_LOOP('',(#{oe_bo_f}))"));
+    let lp_to_t = writer.push(&format!("EDGE_LOOP('',(#{oe_to_t}))"));
+    let lp_to_f = writer.push(&format!("EDGE_LOOP('',(#{oe_to_f}))"));
+    let lp_bi_t = writer.push(&format!("EDGE_LOOP('',(#{oe_bi_t}))"));
+    let lp_bi_f = writer.push(&format!("EDGE_LOOP('',(#{oe_bi_f}))"));
+    let lp_ti_t = writer.push(&format!("EDGE_LOOP('',(#{oe_ti_t}))"));
+    let lp_ti_f = writer.push(&format!("EDGE_LOOP('',(#{oe_ti_f}))"));
+
+    // 外圆柱面（外法向）
+    let fb_co_1 = writer.push(&format!("FACE_BOUND('',#{lp_bo_t},.T.)"));
+    let fb_co_2 = writer.push(&format!("FACE_BOUND('',#{lp_to_f},.T.)"));
+    let f_out = writer.push(&format!("ADVANCED_FACE('',(#{fb_co_1},#{fb_co_2}),#{cyl_out},.T.)"));
+
+    // 内圆柱面（内法向指向轴心）
+    let fb_ci_1 = writer.push(&format!("FACE_BOUND('',#{lp_bi_f},.T.)"));
+    let fb_ci_2 = writer.push(&format!("FACE_BOUND('',#{lp_ti_t},.T.)"));
+    let f_in = writer.push(&format!("ADVANCED_FACE('',(#{fb_ci_1},#{fb_ci_2}),#{cyl_in},.F.)"));
+
+    // 底端环形平面（-Z 法向，外环 + 内孔）
+    let fb_bot_out = writer.push(&format!("FACE_OUTER_BOUND('',#{lp_bo_f},.T.)"));
+    let fb_bot_in = writer.push(&format!("FACE_BOUND('',#{lp_bi_t},.T.)"));
+    let f_bot = writer.push(&format!("ADVANCED_FACE('',(#{fb_bot_out},#{fb_bot_in}),#{bot_plane},.F.)"));
+
+    // 顶端环形平面（+Z 法向，外环 + 内孔）
+    let fb_top_out = writer.push(&format!("FACE_OUTER_BOUND('',#{lp_to_t},.T.)"));
+    let fb_top_in = writer.push(&format!("FACE_BOUND('',#{lp_ti_f},.T.)"));
+    let f_top = writer.push(&format!("ADVANCED_FACE('',(#{fb_top_out},#{fb_top_in}),#{top_plane},.T.)"));
+
+    let q_name = quote_step_string(name);
+    let shell = writer.push(&format!("CLOSED_SHELL({q_name},(#{f_out},#{f_in},#{f_bot},#{f_top}))"));
+    writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
+}
+
 /// 尝试为标准主构件生成解析 `MANIFOLD_SOLID_BREP`；复杂件返回 `None` 交由网格兜底
 pub fn try_write_main_component_brep(
     writer: &mut StepWriter,
@@ -442,5 +532,16 @@ mod tests {
         let text = writer.finish("tori.stp", "test", "pvstudio");
         assert!(text.contains("SURFACE_OF_REVOLUTION"));
         assert!(text.contains("CYLINDRICAL_SURFACE"));
+    }
+
+    #[test]
+    fn hollow_cylinder_brep_emits_inner_and_outer_cylindrical_surfaces() {
+        let mut writer = StepWriter::new();
+        let _id = write_analytic_hollow_cylinder(&mut writer, "换热管原型", 10.5, 12.5, 4500.0, Mat4::IDENTITY);
+        let text = writer.finish("tube.stp", "test", "pvstudio");
+        assert_eq!(text.matches("CYLINDRICAL_SURFACE(").count(), 2);
+        assert_eq!(text.matches("PLANE(").count(), 2);
+        assert!(text.contains("12.500000"));
+        assert!(text.contains("10.500000"));
     }
 }
