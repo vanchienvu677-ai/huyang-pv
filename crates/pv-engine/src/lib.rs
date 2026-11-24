@@ -4621,10 +4621,15 @@ fn render_delivery_bundle_index_html(
     } else {
         format!("¥{total_cny:.2}（含 {} 项待录单价 TBD）", quote.missing_tbd_fields.len())
     };
-    let strength_badge = if strength.all_passed {
-        "<span class=\"badge ok\">全部合格</span>"
+    let strength_badge = if !strength.all_passed {
+        "<span class=\"badge warn\">存在不合格项</span>".to_string()
+    } else if strength.unchecked_components.is_empty() {
+        "<span class=\"badge ok\">全部合格</span>".to_string()
     } else {
-        "<span class=\"badge warn\">存在不合格项</span>"
+        format!(
+            "<span class=\"badge warn\">已校核项合格，{} 个受压元件未校核</span>",
+            strength.unchecked_components.len()
+        )
     };
 
     let mut out = String::with_capacity(6144);

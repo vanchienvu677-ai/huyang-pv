@@ -207,7 +207,22 @@ impl WorkspaceStore {
         let mut logs = if path.exists() {
             let text = fs::read_to_string(&path)
                 .map_err(|e| StorageError::Io(format!("读取报工流水失败: {e}")))?;
-            serde_json::from_str::<Vec<WorkshopProgressLog>>(&text).unwrap_or_default()
+            // 审核 P0-3：报工流水是制造追溯记录，解析失败绝不能按空列表继续追加后原子覆盖
+            // （否则整台设备的历史报工被静默清空）。先原样备份损坏文件，再拒绝本次写入。
+            match serde_json::from_str::<Vec<WorkshopProgressLog>>(&text) {
+                Ok(v) => v,
+                Err(parse_err) => {
+                    let backup = path.with_extension(format!("json.corrupt-{}", now_unix_secs()));
+                    let backup_note = match fs::copy(&path, &backup) {
+                        Ok(_) => format!("原文件已备份至 {}", backup.display()),
+                        Err(e) => format!("备份原文件失败（{e}），原文件未改动"),
+                    };
+                    return Err(StorageError::Deserialize(format!(
+                        "报工流水 {} 解析失败，已拒绝追加以免覆盖历史记录（{backup_note}）: {parse_err}",
+                        path.display()
+                    )));
+                }
+            }
         } else {
             Vec::new()
         };
@@ -298,4 +313,66 @@ fn now_unix_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("pvstudio_repo_{tag}_{nanos}"))
+    }
+
+    fn io(e: std::io::Error) -> StorageError {
+        StorageError::Io(e.to_string())
+    }
+
+    /// 正常追加：序号自增、可回读
+    #[test]
+    fn workshop_log_append_increments_seq() -> Result<(), StorageError> {
+        let root = unique_dir("log_ok");
+        let store = WorkspaceStore::open(&root)?;
+        let a = store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "")?;
+        let b = store.append_workshop_log("E-101", 2, "封头", MfgStage::Welded, "李四", "H002", "")?;
+        assert_eq!((a.seq, b.seq), (1, 2));
+        assert_eq!(store.list_workshop_logs("E-101")?.len(), 2);
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    /// 审核 P0-3 回归：损坏的报工流水必须报错、原文件原样保留并生成备份，绝不被空列表覆盖
+    #[test]
+    fn corrupt_workshop_log_is_preserved_not_overwritten() -> Result<(), StorageError> {
+        let root = unique_dir("log_corrupt");
+        let store = WorkspaceStore::open(&root)?;
+        store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "")?;
+
+        let log_path = root.join("workshop_logs").join("E-101.json");
+        let corrupt = "[{\"seq\":1, \"equipment_tag\": 半截写入";
+        fs::write(&log_path, corrupt).map_err(io)?;
+
+        let result =
+            store.append_workshop_log("E-101", 2, "封头", MfgStage::Welded, "李四", "H002", "");
+        assert!(
+            matches!(result, Err(StorageError::Deserialize(_))),
+            "损坏的报工流水必须拒绝追加: {result:?}"
+        );
+
+        let after = fs::read_to_string(&log_path).map_err(io)?;
+        assert_eq!(after, corrupt, "原报工流水文件不得被改写");
+
+        let backups = fs::read_dir(root.join("workshop_logs"))
+            .map_err(io)?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".json.corrupt-"))
+            .count();
+        assert_eq!(backups, 1, "必须生成一份损坏文件备份");
+
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
 }

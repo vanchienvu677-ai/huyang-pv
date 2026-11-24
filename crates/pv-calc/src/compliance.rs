@@ -357,6 +357,9 @@ pub struct ThicknessEstimationResult {
     pub design_thickness_mm: f64,
     /// 圆整后推荐名义厚度 δn（mm）
     pub recommended_nominal_mm: f64,
+    /// 公式适用范围说明：`Some` 表示输入超出本公式适用条件，计算厚度仅供参考、不得据此判合格（审核 P0-4）
+    #[serde(default)]
+    pub applicability_note: Option<String>,
 }
 
 /// 全负压 / 外压失稳初算结果
@@ -398,7 +401,23 @@ impl StrengthEstimator {
         corrosion_allowance_mm: f64,
         mill_tolerance_mm: f64,
     ) -> ThicknessEstimationResult {
-        let denom = (2.0 * allowable_stress_mpa * joint_efficiency - design_pressure_mpa).max(1.0);
+        let raw_denom = 2.0 * allowable_stress_mpa * joint_efficiency - design_pressure_mpa;
+        // 审核 P0-4：GB/T 150.3 内压圆筒公式适用于 pc ≤ 0.4[σ]^tφ；超出时须按厚壁圆筒另行计算，
+        // 原 `.max(1.0)` 兜底会把超限工况算成一个"看似正常"的厚度，现保留数值但显式标注不适用
+        let limit = 0.4 * allowable_stress_mpa * joint_efficiency;
+        let applicability_note = if raw_denom <= 0.0 {
+            Some(format!(
+                "pc={design_pressure_mpa:.3} MPa ≥ 2[σ]^tφ={:.3} MPa，内压圆筒公式无解，须另行设计",
+                2.0 * allowable_stress_mpa * joint_efficiency
+            ))
+        } else if design_pressure_mpa > limit + 1e-9 {
+            Some(format!(
+                "pc={design_pressure_mpa:.3} MPa > 0.4[σ]^tφ={limit:.3} MPa，超出 GB/T 150.3 内压圆筒公式适用范围，须按厚壁圆筒另行计算"
+            ))
+        } else {
+            None
+        };
+        let denom = raw_denom.max(1.0);
         let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
         let design = calc + corrosion_allowance_mm.max(0.0);
         let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
@@ -406,6 +425,7 @@ impl StrengthEstimator {
             calculated_thickness_mm: calc,
             design_thickness_mm: design,
             recommended_nominal_mm: nominal,
+            applicability_note,
         }
     }
 
@@ -419,8 +439,15 @@ impl StrengthEstimator {
         corrosion_allowance_mm: f64,
         mill_tolerance_mm: f64,
     ) -> ThicknessEstimationResult {
-        let denom =
-            (2.0 * allowable_stress_mpa * joint_efficiency - 0.5 * design_pressure_mpa).max(1.0);
+        let raw_denom = 2.0 * allowable_stress_mpa * joint_efficiency - 0.5 * design_pressure_mpa;
+        // 审核 P0-4：分母 ≤ 0 时公式无解，不再以 `.max(1.0)` 兜底掩盖
+        // （封头另有适用条件以标准原文为准，未核实前不在此臆造限值）
+        let applicability_note = (raw_denom <= 0.0).then(|| {
+            format!(
+                "pc={design_pressure_mpa:.3} MPa 使 2[σ]^tφ-0.5pc ≤ 0，椭圆封头公式无解，须另行设计"
+            )
+        });
+        let denom = raw_denom.max(1.0);
         let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
         let design = calc + corrosion_allowance_mm.max(0.0);
         let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
@@ -428,6 +455,7 @@ impl StrengthEstimator {
             calculated_thickness_mm: calc,
             design_thickness_mm: design,
             recommended_nominal_mm: nominal,
+            applicability_note,
         }
     }
 
@@ -829,10 +857,33 @@ mod tests {
         let thk = StrengthEstimator::estimate_cylinder_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
         assert!(thk.calculated_thickness_mm > 7.5 && thk.calculated_thickness_mm < 8.5);
         assert_eq!(thk.recommended_nominal_mm, 12.0);
+        assert!(thk.applicability_note.is_none(), "常规工况应在公式适用范围内");
 
         let vac = StrengthEstimator::check_vacuum_external_pressure(
             1420.0, 9.2, 2650.0, 0.1, 190_000.0,
         );
         assert!(vac.is_stable);
+    }
+
+    /// 审核 P0-4 回归：内压圆筒 pc > 0.4[σ]^tφ 时必须标注超出适用范围；分母 ≤ 0 时标注无解
+    #[test]
+    fn cylinder_formula_flags_out_of_applicability() {
+        // 0.4 × 170 × 0.85 = 57.8 MPa
+        let ok = StrengthEstimator::estimate_cylinder_thickness(57.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(ok.applicability_note.is_none());
+        let thick_wall = StrengthEstimator::estimate_cylinder_thickness(60.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(thick_wall.applicability_note.as_deref().is_some_and(|n| n.contains("0.4")));
+        // 2 × 170 × 0.85 = 289 MPa → 300 MPa 无解
+        let no_solution = StrengthEstimator::estimate_cylinder_thickness(300.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(no_solution.applicability_note.as_deref().is_some_and(|n| n.contains("无解")));
+    }
+
+    /// 审核 P0-4 回归：椭圆封头分母 ≤ 0 时标注无解，常规工况不标注
+    #[test]
+    fn elliptical_head_formula_flags_no_solution() {
+        let ok = StrengthEstimator::estimate_elliptical_head_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        assert!(ok.applicability_note.is_none());
+        let bad = StrengthEstimator::estimate_elliptical_head_thickness(600.0, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        assert!(bad.applicability_note.is_some());
     }
 }

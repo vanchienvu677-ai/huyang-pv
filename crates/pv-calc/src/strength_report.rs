@@ -60,6 +60,17 @@ fn lookup_material_stress(
     )
 }
 
+/// 审核 P0-2：查询材料许用应力是否越出本库表覆盖范围（超温 / 超厚），越界时返回原因。
+///
+/// 越界时 `lookup_material_stress` 给出的 `[σ]^t` 只是边界钳位值，调用方必须判不合格并如实说明。
+fn material_range_violation(material: &str, thickness_mm: f64, temp_c: f64) -> Option<String> {
+    let q = crate::handbook::lookup_gb150_material(material, thickness_mm, temp_c);
+    if !q.exact_match {
+        return None; // 牌号未命中另有专门处理
+    }
+    q.range_violation
+}
+
 /// 单个受压元件强度校核结果
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ComponentStrengthCheck {
@@ -205,6 +216,10 @@ pub struct StrengthCalcReport {
     pub validation_issues: Vec<ValidationIssue>,
     /// 整机强度校核是否全部通过
     pub all_passed: bool,
+    /// 审核 P0-4：本计算书未覆盖强度校核的受压元件（管板/平盖/设备法兰/膨胀节等），
+    /// `all_passed` 仅代表已校核项合格，这些元件须另行校核（如 SW6），结论中必须如实披露
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked_components: Vec<String>,
 }
 
 /// 耐压试验应力比 [σ]/[σ]^t 的取值与覆盖情况。
@@ -233,7 +248,7 @@ impl TestRatioTracker {
     fn consider(&mut self, name: &str, material: &str, s20: f64, st: f64, exact: bool) {
         if !exact || !s20.is_finite() || !st.is_finite() || st <= 1.0 {
             self.uncovered
-                .push(format!("{name}（材料 {material} 未命中许用应力表）"));
+                .push(format!("{name}（材料 {material} 未命中许用应力表或超出表覆盖温度/厚度范围）"));
             return;
         }
         if self.min.is_none_or(|(b, a)| s20 / st < b / a) {
@@ -257,6 +272,17 @@ fn counts_in_test_ratio(kind: &MainComponentKind) -> bool {
             | MainComponentKind::EquipmentFlange { .. }
             | MainComponentKind::ExpansionJoint { .. }
     )
+}
+
+/// 本计算书尚无强度公式覆盖的受压元件类型名称（用于未校核清单）
+fn unchecked_kind_label(kind: &MainComponentKind) -> &'static str {
+    match kind {
+        MainComponentKind::FlatCover { .. } => "平盖",
+        MainComponentKind::Tubesheet { .. } => "管板",
+        MainComponentKind::EquipmentFlange { .. } => "设备法兰",
+        MainComponentKind::ExpansionJoint { .. } => "膨胀节",
+        _ => "受压元件",
+    }
 }
 
 /// GB/T 150-2024 / NB/T 47003.1-2022 强度校核与设计计算书生成引擎
@@ -288,6 +314,7 @@ impl StrengthReportEngine {
         let mut components = Vec::new();
         let mut nozzle_checks = Vec::new();
         let mut stiffening_rings: Vec<StiffeningRingInertiaItem> = Vec::new();
+        let mut unchecked_components: Vec<String> = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
         // GB 150.1 4.7.2.2 注 2：试验压力应力比 [σ]/[σ]^t 取各受压元件材料比值的最小者（覆盖情况如实记录）
@@ -337,8 +364,15 @@ impl StrengthReportEngine {
                 };
                 let (s20, st, e_mpa, c1, mat_std, mat_exact) =
                     lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
+                let mat_range = material_range_violation(&mc.material, mc_nom_thk, temp_c);
                 if counts_in_test_ratio(&mc.kind) {
-                    ratio_tracker.consider(&mc.name, &mc.material, s20, st, mat_exact);
+                    ratio_tracker.consider(
+                        &mc.name,
+                        &mc.material,
+                        s20,
+                        st,
+                        mat_exact && mat_range.is_none(),
+                    );
                 }
                 let prev_components_len = components.len();
                 match &mc.kind {
@@ -363,7 +397,8 @@ impl StrengthReportEngine {
                         } else {
                             0.0
                         };
-                        let passed = eff + 1e-6 >= est.calculated_thickness_mm;
+                        let passed = est.applicability_note.is_none()
+                            && eff + 1e-6 >= est.calculated_thickness_mm;
 
                         let od = inner_diameter_mm + 2.0 * thickness_mm;
                         vacuum_shell_candidates.push((od, eff, *length_mm, e_mpa, mc.name.as_str()));
@@ -373,10 +408,14 @@ impl StrengthReportEngine {
                         } else {
                             "GB/T 150.3-2024 《压力容器 第3部分：设计》 第3章 内压圆筒"
                         };
-                        let fnote = if p_hydro_mpa > 1e-4 {
+                        let base_note = if p_hydro_mpa > 1e-4 {
                             format!("δ = pc·Di/(2[σ]^tφ-pc), pc={p:.3}MPa(含静液柱{p_hydro_mpa:.3})")
                         } else {
                             "δ = p·Di / (2·[σ]^t·φ - p)".to_string()
+                        };
+                        let fnote = match &est.applicability_note {
+                            Some(n) => format!("⚠ {n}；{base_note}"),
+                            None => base_note,
                         };
                         components.push(ComponentStrengthCheck {
                             name: mc.name.clone(),
@@ -422,7 +461,8 @@ impl StrengthReportEngine {
                         } else {
                             0.0
                         };
-                        let passed = eff + 1e-6 >= est.calculated_thickness_mm;
+                        let passed = est.applicability_note.is_none()
+                            && eff + 1e-6 >= est.calculated_thickness_mm;
                         let std_basis = if is_atmospheric {
                             "NB/T 47003.1-2022 《钢制焊接常压容器》 / GB/T 25198-2023 《压力容器封头》"
                         } else {
@@ -445,7 +485,12 @@ impl StrengthReportEngine {
                             recommended_nominal_mm: est.recommended_nominal_mm,
                             mawp_mpa: (mawp * 1000.0).round() / 1000.0,
                             passed,
-                            formula_note: format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"),
+                            formula_note: match &est.applicability_note {
+                                Some(n) => format!(
+                                    "⚠ {n}；K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"
+                                ),
+                                None => format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"),
+                            },
                         });
                     }
                     MainComponentKind::SphericalDishedHead {
@@ -590,6 +635,16 @@ impl StrengthReportEngine {
                     _ => {}
                 }
 
+                // 审核 P0-4：受压元件未被任何强度公式覆盖时如实记入未校核清单，不得让结论读作"全部合格"
+                if components.len() == prev_components_len && counts_in_test_ratio(&mc.kind) {
+                    unchecked_components.push(format!(
+                        "{}（{}，材料 {}）",
+                        mc.name,
+                        unchecked_kind_label(&mc.kind),
+                        mc.material
+                    ));
+                }
+
                 // 若主构件材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认 Q345R 放行
                 let pushed_shell_idx = (components.len() > prev_components_len)
                     .then(|| components.len().saturating_sub(1));
@@ -599,6 +654,14 @@ impl StrengthReportEngine {
                     chk.passed = false;
                     chk.formula_note = format!(
                         "⚠ 材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）；{}",
+                        chk.formula_note
+                    );
+                } else if let Some(reason) = &mat_range
+                    && let Some(chk) = pushed_shell_idx.and_then(|i| components.get_mut(i))
+                {
+                    chk.passed = false;
+                    chk.formula_note = format!(
+                        "⚠ {reason}，本元件未校核（不按边界值放行）；{}",
                         chk.formula_note
                     );
                 }
@@ -651,7 +714,15 @@ impl StrengthReportEngine {
                         {
                             let (noz_s20, noz_st, _, noz_c1, _, noz_exact) =
                                 lookup_material_stress(&att.material, wall_thickness_mm, temp_c);
-                            ratio_tracker.consider(&att.name, &att.material, noz_s20, noz_st, noz_exact);
+                            let noz_range =
+                                material_range_violation(&att.material, wall_thickness_mm, temp_c);
+                            ratio_tracker.consider(
+                                &att.name,
+                                &att.material,
+                                noz_s20,
+                                noz_st,
+                                noz_exact && noz_range.is_none(),
+                            );
                             let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
                             // GB/T 150.3-2024 第 6 章：开孔有效直径 d = 接管内径 + 2*C2
                             let d_op = dn_mm.max(15.0) + 2.0 * c2;
@@ -685,6 +756,8 @@ impl StrengthReportEngine {
                             let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
                             let passed = mat_exact
                                 && noz_exact
+                                && mat_range.is_none()
+                                && noz_range.is_none()
                                 && !is_oversized_opening
                                 && (total_avail + 1e-6 >= req_a);
                             let std_basis = if is_oversized_opening {
@@ -698,6 +771,10 @@ impl StrengthReportEngine {
                                 "⚠ 接管材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
                             } else if !mat_exact {
                                 "⚠ 所属壳体材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
+                            } else if let Some(reason) = &noz_range {
+                                format!("⚠ 接管材料：{reason}，开孔补强未校核")
+                            } else if let Some(reason) = &mat_range {
+                                format!("⚠ 所属壳体材料：{reason}，开孔补强未校核")
                             } else if is_oversized_opening {
                                 format!(
                                     "大开孔预警：开孔比 d/Di = {opening_ratio:.2} > 0.50，超出 GB/T 150.3-2024 第6章等面积法适用范围，须按 JB 4732-1995 或有限元应力分析（FEA）进行大开孔专项加强校核。"
@@ -818,6 +895,7 @@ impl StrengthReportEngine {
             stiffening_rings,
             validation_issues,
             all_passed,
+            unchecked_components,
         }
     }
 
@@ -853,14 +931,29 @@ impl StrengthReportEngine {
             rep.corrosion_allowance_mm, rep.weld_joint_efficiency
         );
         let has_oversized_nozzle = rep.nozzle_checks.iter().any(|n| !n.passed);
-        let conclusion = if !rep.all_passed {
-            "存在壁厚不足、外压失稳或风震超限项，请核查下表"
-        } else if is_atm && has_oversized_nozzle {
-            "受压/承重主件校核合格（另存在 d/Di > 0.50 大开孔专项加强待复核项，详见管口开孔补强表）"
+        let unchecked_n = rep.unchecked_components.len();
+        let unchecked_suffix = if unchecked_n > 0 {
+            format!("；另有 {unchecked_n} 个受压元件未纳入本计算书强度校核，须另行校核（见下方清单）")
         } else {
-            "全部受压/承重主件校核合格"
+            String::new()
+        };
+        let conclusion = if !rep.all_passed {
+            format!("存在壁厚不足、外压失稳、风震超限或未能校核项，请核查下表{unchecked_suffix}")
+        } else if is_atm && has_oversized_nozzle {
+            format!("已校核受压/承重主件合格（另存在 d/Di > 0.50 大开孔专项加强待复核项，详见管口开孔补强表）{unchecked_suffix}")
+        } else if unchecked_n > 0 {
+            format!("已校核受压/承重主件合格{unchecked_suffix}")
+        } else {
+            "全部受压/承重主件校核合格".to_string()
         };
         let _ = writeln!(out, "- **整机校核结论**：{conclusion}\n");
+        if unchecked_n > 0 {
+            let _ = writeln!(out, "- **未纳入本计算书强度校核的受压元件**（须另行校核，如 SW6）：");
+            for item in &rep.unchecked_components {
+                let _ = writeln!(out, "  - {item}");
+            }
+            let _ = writeln!(out);
+        }
 
         let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
 
@@ -1212,13 +1305,22 @@ impl StrengthReportEngine {
             company_name.trim()
         };
         let has_atm_oversized = rep.design_pressure_mpa <= 0.0 && rep.nozzle_checks.iter().any(|n| !n.passed);
-        let status_cls = if rep.all_passed { "ok" } else { "fail" };
-        let status_txt = if !rep.all_passed {
-            "存在不合格项（请复核）"
-        } else if has_atm_oversized {
-            "主件合格（含大开孔待专项复核）"
+        let unchecked_n = rep.unchecked_components.len();
+        let status_cls = if !rep.all_passed {
+            "fail"
+        } else if unchecked_n > 0 {
+            "warn"
         } else {
-            "整机强度校核合格"
+            "ok"
+        };
+        let status_txt = if !rep.all_passed {
+            "存在不合格项（请复核）".to_string()
+        } else if has_atm_oversized {
+            "主件合格（含大开孔待专项复核）".to_string()
+        } else if unchecked_n > 0 {
+            format!("已校核项合格（{unchecked_n} 个受压元件未校核）")
+        } else {
+            "整机强度校核合格".to_string()
         };
 
         let _ = write!(
@@ -1294,6 +1396,7 @@ impl StrengthReportEngine {
   }}
   .badge.ok {{ background: #e6f6ec; color: #137333; border: 1px solid #a8dab5; }}
   .badge.fail {{ background: #fdecea; color: #b3261e; border: 1px solid #f2b8b5; }}
+  .badge.warn {{ background: #fef7e0; color: #8a5300; border: 1px solid #f5d48a; }}
   h2 {{
     font-size: 14px;
     color: #0d4a5e;
@@ -1967,7 +2070,13 @@ impl StrengthReportEngine {
                 rep.design_temp_c,
                 rep.corrosion_allowance_mm,
                 rep.weld_joint_efficiency,
-                if rep.all_passed { "全部合格" } else { "存在不合格项" }
+                if !rep.all_passed {
+                    "存在不合格项".to_string()
+                } else if rep.unchecked_components.is_empty() {
+                    "全部合格".to_string()
+                } else {
+                    format!("已校核项合格，{} 个受压元件未校核", rep.unchecked_components.len())
+                }
             ),
             sections,
         }
@@ -2404,6 +2513,7 @@ fn evaluate_tower_wind_if_applicable(
     let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
     let (_, skirt_st, skirt_e_mpa, _, _, skirt_exact) =
         lookup_material_stress(&skirt_mc.material, *skirt_thk, temp_c);
+    let skirt_range = material_range_violation(&skirt_mc.material, *skirt_thk, temp_c);
 
     let input = TowerWindSeismicInput {
         shell_id_mm,
@@ -2455,6 +2565,14 @@ fn evaluate_tower_wind_if_applicable(
         res.passed = false;
         res.note = format!(
             "⚠ 裙座材料牌号「{}」未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）；{}",
+            skirt_mc.material, res.note
+        );
+    } else if let Some(reason) = &skirt_range {
+        res.skirt_passed = false;
+        res.skirt_top_passed = false;
+        res.passed = false;
+        res.note = format!(
+            "⚠ 裙座材料「{}」：{reason}，风震校核结论不成立；{}",
             skirt_mc.material, res.note
         );
     }
@@ -2671,6 +2789,61 @@ mod tests {
         assert!(
             rep.components.iter().any(|c| c.calculated_thickness_mm > 0.0),
             "卧式常压容器必须计入液柱静压，不得得出零计算壁厚"
+        );
+    }
+
+    /// 审核 P0-2 回归：设计温度超出许用应力表覆盖上限时，壳体必须判不合格并说明原因，不得按 400℃ 值放行
+    #[test]
+    fn over_temperature_design_is_not_passed() {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.design_temp_a_c = 450.0;
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rep.all_passed, "450℃ 超出本库温度表，整机不得判合格");
+        assert!(
+            rep.components
+                .iter()
+                .any(|c| !c.passed && c.formula_note.contains("不得外推")),
+            "应在元件备注中说明超温原因"
+        );
+    }
+
+    /// 审核 P0-4 回归：内压圆筒超出 pc ≤ 0.4[σ]^tφ 适用范围时判不合格
+    #[test]
+    fn cylinder_beyond_formula_applicability_is_not_passed() {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.design_pressure_a_mpa = 80.0;
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rep.all_passed);
+        assert!(
+            rep.components
+                .iter()
+                .any(|c| c.component_type == "圆筒体" && !c.passed && c.formula_note.contains("适用范围")),
+            "超出适用范围的圆筒必须标注并判不合格"
+        );
+    }
+
+    /// 审核 P0-4 回归：管板等无强度公式覆盖的受压元件必须列入未校核清单，并在计算书结论中披露
+    #[test]
+    fn unchecked_pressure_parts_are_disclosed() {
+        let doc = presets::preset_3e_128_kettle_exchanger();
+        let has_tubesheet = doc
+            .assemblies
+            .iter()
+            .flat_map(|a| a.main_chain.iter())
+            .any(|m| matches!(m.kind, MainComponentKind::Tubesheet { .. }));
+        assert!(has_tubesheet, "夹具前提：3E-128 应含管板");
+
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(
+            rep.unchecked_components.iter().any(|s| s.contains("管板")),
+            "管板未被强度公式覆盖，必须列入未校核清单: {:?}",
+            rep.unchecked_components
+        );
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("未纳入本计算书强度校核"), "Markdown 结论必须披露未校核元件");
+        assert!(
+            !md.contains("全部受压/承重主件校核合格"),
+            "存在未校核受压元件时不得声称全部合格"
         );
     }
 }
