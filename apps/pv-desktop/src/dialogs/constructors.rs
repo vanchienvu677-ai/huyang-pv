@@ -58,7 +58,7 @@ impl ActiveDialog {
         }
     }
 
-    /// 从当前文档回填构件复层与单构件设计条件（编辑态读持久值，新建态继承项目总工况）
+    /// 从当前文档回填构件复层与单构件设计条件（编辑态读持久值，新建态继承项目总工况并自动生成防重名顺序编号）
     pub fn hydrate_from_doc(&mut self, doc: &pv_model::PvDocument) {
         match self {
             Self::EllipticalHead { edit_id, clad, design_cond, .. }
@@ -71,6 +71,80 @@ impl ActiveDialog {
                 }
             }
             _ => {}
+        }
+
+        // 新建态自动按高惠 PV 风格生成唯一递增名称（如 筒体1/筒体2、SG1/SG2、鞍座1/鞍座2）
+        let target_name: Option<&mut String> = match self {
+            Self::EllipticalHead { edit_id: None, name, .. }
+            | Self::Cylinder { edit_id: None, name, .. }
+            | Self::Cone { edit_id: None, name, .. }
+            | Self::EquipmentFlange { edit_id: None, name, .. }
+            | Self::SphericalDishedHead { edit_id: None, name, .. }
+            | Self::ExpansionJoint { edit_id: None, name, .. }
+            | Self::Gasket { edit_id: None, name, .. }
+            | Self::Tubesheet { edit_id: None, name, .. }
+            | Self::FlatCover { edit_id: None, name, .. }
+            | Self::Skirt { edit_id: None, name, .. }
+            | Self::Saddle { edit_id: None, name, .. }
+            | Self::SupportLug { edit_id: None, name, .. }
+            | Self::SupportLeg { edit_id: None, name, .. }
+            | Self::BracketSupport { edit_id: None, name, .. }
+            | Self::StiffeningRing { edit_id: None, name, .. }
+            | Self::LiftingLug { edit_id: None, name, .. }
+            | Self::SightGlass { edit_id: None, name, .. }
+            | Self::TowerInternal { edit_id: None, name, .. }
+            | Self::NameplateAndGround { edit_id: None, name, .. }
+            | Self::LevelGauge { edit_id: None, name, .. }
+            | Self::Handhole { edit_id: None, name, .. }
+            | Self::InsulationSupportRing { edit_id: None, name, .. }
+            | Self::InternalBaffleOrPipe { edit_id: None, name, .. }
+            | Self::SafetyReliefDevice { edit_id: None, name, .. }
+            | Self::ExternalJacketOrCoil { edit_id: None, name, .. }
+            | Self::AgitatorAssembly { edit_id: None, name, .. }
+            | Self::BreatherAndArrestor { edit_id: None, name, .. }
+            | Self::CathodicAnode { edit_id: None, name, .. }
+            | Self::DrainAndVentSet { edit_id: None, name, .. }
+            | Self::Platform { edit_id: None, name, .. }
+            | Self::Ladder { edit_id: None, name, .. } => Some(name),
+            _ => None,
+        };
+
+        if let Some(name_ref) = target_name {
+            let mut existing = std::collections::HashSet::new();
+            for ap in &doc.assemblies {
+                for mc in &ap.main_chain {
+                    existing.insert(mc.name.as_str());
+                    for att in &mc.attachments {
+                        existing.insert(att.name.as_str());
+                    }
+                }
+            }
+            let base_raw = name_ref.trim().to_string();
+            // 若名称末尾已带数字（如 SG1、LG1），保持前缀递增；若含 ×N，则仅当重名时加序号；否则默认从 1 开始编号
+            let has_mult = base_raw.contains('×');
+            let prefix = base_raw.trim_end_matches(|c: char| c.is_ascii_digit());
+            if !has_mult && !prefix.is_empty() {
+                let start_idx: u32 = base_raw[prefix.len()..].parse().unwrap_or(1);
+                let mut idx = start_idx;
+                loop {
+                    let cand = format!("{prefix}{idx}");
+                    if !existing.contains(cand.as_str()) {
+                        *name_ref = cand;
+                        break;
+                    }
+                    idx += 1;
+                }
+            } else if existing.contains(base_raw.as_str()) {
+                let mut idx = 2_u32;
+                loop {
+                    let cand = format!("{base_raw}#{idx}");
+                    if !existing.contains(cand.as_str()) {
+                        *name_ref = cand;
+                        break;
+                    }
+                    idx += 1;
+                }
+            }
         }
     }
 
@@ -429,6 +503,7 @@ impl ActiveDialog {
             projection_mm: 1100.0,
             wall_thickness_mm: if is_manhole { 12.0 } else { 8.0 },
             axial_offset_mm: 600.0,
+            from_end: false,
             angle_deg: 0.0,
             has_repad: is_manhole,
             pn_mpa: 1.6,
@@ -467,6 +542,7 @@ impl ActiveDialog {
             projection_mm: proj,
             wall_thickness_mm: if is_manhole { 12.0 } else { 8.0 },
             axial_offset_mm: 600.0,
+            from_end: false,
             angle_deg: 0.0,
             has_repad: is_manhole,
             pn_mpa: 1.6,
@@ -808,6 +884,7 @@ impl ActiveDialog {
                 projection_mm: *projection_mm,
                 wall_thickness_mm: *wall_thickness_mm,
                 axial_offset_mm: *axial_offset_mm,
+                from_end: false,
                 angle_deg: *angle_deg,
                 has_repad: *has_repad,
                 pn_mpa: *pn_mpa,

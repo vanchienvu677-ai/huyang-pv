@@ -153,7 +153,7 @@ impl TriClipConfig {
     }
 }
 
-/// 视口背景配置（1:1 对齐 GHPV `Dlg_Config`：默认 `#FFFFFF` -> `#38C8CD` 青蓝渐变）
+/// 视口背景配置（对齐 GHPV V2.1 实机默认柔和浅青白渐变 `#F8FCFE` -> `#C2EEF2`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundConfig {
     /// 是否渐变（false 时使用底部纯色）
@@ -168,8 +168,8 @@ impl Default for BackgroundConfig {
     fn default() -> Self {
         Self {
             gradient: true,
-            top_rgb: [255, 255, 255],    // #FFFFFF
-            bottom_rgb: [56, 200, 205],  // #38C8CD（原版手册第 7 页实录色值）
+            top_rgb: [248, 252, 254],    // #F8FCFE（对标 GHPV V2.1 柔和浅青白顶色）
+            bottom_rgb: [194, 238, 242], // #C2EEF2（对标 GHPV V2.1 清透浅青底色）
         }
     }
 }
@@ -221,10 +221,10 @@ const fn default_part_palette() -> [[u8; 3]; 7] {
 impl Default for ViewportColorScheme {
     fn default() -> Self {
         Self {
-            scheme_name: "GHPV 经典青蓝".to_string(),
+            scheme_name: "GHPV V2.1 柔和青白".to_string(),
             background: BackgroundConfig::default(),
             nozzle_label_font_size: default_nozzle_font_size(),
-            nozzle_label_pill: false,
+            nozzle_label_pill: true,
             display_precision: default_display_precision(),
             part_palette: DEFAULT_PART_PALETTE,
         }
@@ -696,7 +696,7 @@ impl Default for ViewportState {
             show_origin_axis: true,
             show_world_axes: true,
             show_review_notes: false,
-            nozzle_label_pill: false,
+            nozzle_label_pill: true,
             nozzle_label_font_size: 13.0,
             display_precision: 3,
             part_palette: DEFAULT_PART_PALETTE,

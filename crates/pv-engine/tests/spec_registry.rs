@@ -70,6 +70,7 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
         EngineCommand::ExportGhpv { .. } => "export.compatible_package",
         EngineCommand::ExportSw6Transfer { .. } => "export.sw6",
         EngineCommand::CrossCheckSw6 { .. } => "calc.sw6_crosscheck",
+        EngineCommand::BatchTransaction { .. } => "edit.batch_transaction",
         EngineCommand::GenerateCappCard { .. } => "capp.generate",
         EngineCommand::SetMfgStage { .. } => "mfg.set_stage",
         EngineCommand::UpdateMfgStatus { .. } => "mfg.update_status",
@@ -141,7 +142,7 @@ const ALL_MAPPED_IDS: &[&str] = &[
     "export.step", "export.dxf", "export.fabrication_dxf", "export.dxf_preview", "fea.export_inp",
     "pdms.export_mac", "export.nozzle_csv", "export.html_delivery", "export.delivery_bundle",
     "export.compatible_package", "export.sw6", "calc.sw6_crosscheck", "capp.generate", "mfg.set_stage",
-    "mfg.update_status",
+    "mfg.update_status", "edit.batch_transaction",
 ];
 
 /// 仅供 API/MCP 消费的引擎级命令（桌面面板未接线）。新增变体入册时若面板无动作，必须归入此集合并标
@@ -156,7 +157,7 @@ const API_ONLY_IDS: &[&str] = &[
     "view.auto_colors", "reference.load_mesh", "reference.toggle_visible", "reference.clear",
     "review.add_note", "review.toggle_resolved", "storage.calc", "calc.sw6_crosscheck",
     "export.nozzle_csv", "export.compatible_package", "export.sw6", "mfg.set_stage",
-    "mfg.update_status",
+    "mfg.update_status", "edit.batch_transaction",
 ];
 
 /// 面板动作与 API-only 二分：API-only 不得出现在面板，其余保持可见（面板内容与补注册前一致）

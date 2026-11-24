@@ -416,6 +416,7 @@ pub struct CoilNozzleConflict {
 pub fn check_coil_nozzle_avoidance(
     nozzle_name: &str,
     nozzle_axial_mm: f64,
+    nozzle_angle_deg: f64,
     nozzle_dn_mm: f64,
     has_repad: bool,
     coil_name: &str,
@@ -460,13 +461,14 @@ pub fn check_coil_nozzle_avoidance(
         return None;
     }
 
-    // 外半管盘管：逐圈扫描
+    // 外半管盘管：计入接管方位角 θ 的 3D 螺旋相位偏移 z_k(θ) = z_0 + (k + θ/360) · P
     let pipe_half_w = (pipe_dn_mm * 0.55).max(20.0);
+    let phase_offset_mm = (nozzle_angle_deg.rem_euclid(360.0) / 360.0) * coil_pitch_mm;
     let turns = ((coil_length_mm / coil_pitch_mm).floor() as u32).saturating_add(1).min(500);
     let mut worst: Option<CoilNozzleConflict> = None;
 
     for idx in 0..turns {
-        let center = coil_start_mm + f64::from(idx) * coil_pitch_mm;
+        let center = coil_start_mm + phase_offset_mm + f64::from(idx) * coil_pitch_mm;
         if center > coil_end + 1.0 {
             break;
         }
@@ -741,5 +743,34 @@ mod tests {
             let m = estimate_bolt_dia_mm(dn, 0.1);
             assert!((12..=80).contains(&m), "DN{dn} 估算 {m} 越界");
         }
+    }
+
+    /// 盘管 3D 螺旋方位角相位偏移与整体夹套避让回归测试
+    #[test]
+    fn coil_avoidance_accounts_for_helical_azimuth_phase_and_jacket() -> Result<(), &'static str> {
+        // 盘管起于 L=400mm，螺距 P=300mm，管径 DN50（半宽 27.5mm）；接管 DN50 无补强圈（半宽 27.5mm）
+        // 在 θ=0° 处第 1 圈中心在 400mm，第 2 圈在 700mm，两圈正中在 550mm：
+        // - L=550mm, θ=0° 距上下圈各 150mm，净距 = 150 - 27.5 - 27.5 = 95mm ≥ 25mm → 无冲突
+        let ok_zero = check_coil_nozzle_avoidance(
+            "N1", 550.0, 0.0, 50.0, false, "半管盘管1", 400.0, 1800.0, 50.0, 300.0, true, 25.0,
+        );
+        assert!(ok_zero.is_none(), "θ=0° 落于两圈正中 550mm 不应报错");
+
+        // - 同一轴向 L=550mm，但方位角改为 θ=180°：螺旋相位偏移 +0.5*300 = +150mm → 第 1 圈正好位于 550mm！
+        let hit_180 = check_coil_nozzle_avoidance(
+            "N1", 550.0, 180.0, 50.0, false, "半管盘管1", 400.0, 1800.0, 50.0, 300.0, true, 25.0,
+        )
+        .ok_or("θ=180° 在 L=550mm 应命中第 1 圈螺旋盘管中心")?;
+        assert_eq!(hit_180.turn_index, 1);
+        assert!((hit_180.coil_center_mm - 550.0).abs() < 1e-6);
+        assert!(hit_180.actual_clearance_mm < 0.0, "正中重合净距应为负");
+
+        // - 整体夹套（is_half_pipe_coil=false）：落入 [400, 2200] 区间应报告 turn_index=0
+        let jacket_hit = check_coil_nozzle_avoidance(
+            "N2", 1000.0, 90.0, 100.0, false, "整体夹套1", 400.0, 1800.0, 50.0, 0.0, false, 25.0,
+        )
+        .ok_or("整体夹套覆罩段内接管应报告冲突")?;
+        assert_eq!(jacket_hit.turn_index, 0);
+        Ok(())
     }
 }

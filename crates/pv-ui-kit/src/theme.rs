@@ -10,10 +10,10 @@ pub const SURFACE_TOP: Color32 = Color32::from_rgb(245, 247, 250);
 pub const SURFACE_QAT: Color32 = Color32::from_rgb(250, 252, 254);
 /// Ribbon 主面板洁白底
 pub const SURFACE_WHITE: Color32 = Color32::from_rgb(255, 255, 255);
-/// 9 大 Ribbon 页签条与三栏标题栏微灰蓝底
-pub const SURFACE_SUBHEADER: Color32 = Color32::from_rgb(236, 241, 247);
+/// 9 大 Ribbon 页签条与三栏标题栏轻盈浅灰底（对齐 GHPV V2.1 实机清爽质感）
+pub const SURFACE_SUBHEADER: Color32 = Color32::from_rgb(243, 246, 250);
 /// 细工业边框色
-pub const BORDER_LIGHT: Color32 = Color32::from_rgb(211, 220, 230);
+pub const BORDER_LIGHT: Color32 = Color32::from_rgb(221, 228, 238);
 /// 次级柔和边框色
 pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(225, 232, 240);
 /// 按钮悬停填充（淡天蓝）
@@ -36,10 +36,10 @@ pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(30, 41, 59);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(71, 85, 105);
 /// 弱提示色
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(122, 136, 154);
-/// GHPV View 管口淡黄圆角标牌底色
-pub const NOZZLE_PILL_FILL: Color32 = Color32::from_rgba_premultiplied(255, 250, 214, 240);
-/// GHPV View 管口淡黄标牌边框色
-pub const NOZZLE_PILL_BORDER: Color32 = Color32::from_rgb(198, 174, 96);
+/// GHPV View 管口浅白半透明圆角标牌底色（premultiplied: 255×232/255 = 232）
+pub const NOZZLE_PILL_FILL: Color32 = Color32::from_rgba_premultiplied(232, 232, 232, 232);
+/// GHPV View 管口圆角标牌细描边色
+pub const NOZZLE_PILL_BORDER: Color32 = Color32::from_rgb(168, 184, 202);
 
 /// 应用 1:1 GHPV 亮色浅蓝主题并加载系统中文字体
 pub fn apply_ghpv_light_theme(ctx: &Context) {
@@ -60,17 +60,17 @@ pub fn apply_ghpv_light_theme(ctx: &Context) {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_LIGHT);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(246, 249, 252);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(246, 249, 252);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_LIGHT);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(248, 250, 252);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(248, 250, 252);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(0.9, BORDER_LIGHT);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(3);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.hovered.bg_fill = HOVER_FILL;
     visuals.widgets.hovered.weak_bg_fill = HOVER_FILL;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, HOVER_BORDER);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, ACCENT_DARK);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(3);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.active.bg_fill = ACCENT_FILL;
     visuals.widgets.active.weak_bg_fill = ACCENT_FILL;

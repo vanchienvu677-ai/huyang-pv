@@ -362,8 +362,7 @@ pub fn run_plan(
                         return Err(BuildFailure::LocateFailed { step: i });
                     };
                     // 主壳体定位委托 pv_model::spec::primary_shell_id（与反提同一约定：换热器取内径最大、同径取最长）
-                    // 主壳体定位委托 pv_model::spec::primary_shell_id（与反提同一约定）
-                    let id = spec::primary_shell_id(&tab.doc, spec.kind)
+                    let id = locate_shell_id(&tab.doc, spec.kind)
                         .ok_or(BuildFailure::LocateFailed { step: i })?;
                     shell_id = Some(id);
                     receipts.push(BuildReceipt {
@@ -404,7 +403,11 @@ pub fn run_plan(
     }
 }
 
-/// 定位主壳体圆筒（与 extract_spec 同一约定：换热器取最大内径，其余首个）
+/// 定位主壳体圆筒（与 extract_spec 共用 `spec::primary_shell_id` 单一真源）
+fn locate_shell_id(doc: &pv_model::PvDocument, kind: EquipmentKind) -> Option<pv_model::NodeId> {
+    spec::primary_shell_id(doc, kind)
+}
+
 /// 读-改-写合并：只覆盖规格断言的字段（design_code/company 未断言时保留现值）
 fn apply_meta_overrides(meta: &mut pv_model::ProjectMeta, spec: &DesignSpec) {
     meta.equipment_tag = spec.identity.equipment_tag.clone();

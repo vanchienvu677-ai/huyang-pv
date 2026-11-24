@@ -301,6 +301,7 @@ impl DocumentValidator {
                                         if let Some(conf) = nozzle_drc::check_coil_nozzle_avoidance(
                                             &att.name,
                                             axial_offset_mm,
+                                            angle_deg,
                                             dn_mm,
                                             has_repad,
                                             &other.name,
@@ -325,9 +326,10 @@ impl DocumentValidator {
                                                 component_tag: format!("管口 {} ↔ {}", att.name, other.name),
                                                 title: "[DRC-COIL] 接管与外半管盘管/夹套存在避让冲突".to_string(),
                                                 message: format!(
-                                                    "管口 {} (L={:.0}mm) 与 {} 的{}净距仅 {:.1}mm（要求 ≥ {:.0}mm）。建议将管口轴向偏移调整至 L={:.0}mm 以落入相邻盘管正中避让，或按穿夹套短节结构出图",
+                                                    "管口 {} (L={:.0}mm, θ={:.0}°) 与 {} 的{}净距仅 {:.1}mm（要求 ≥ {:.0}mm）。建议将管口轴向偏移调整至 L={:.0}mm 以落入相邻盘管正中避让，或按穿夹套短节结构出图",
                                                     att.name,
                                                     conf.nozzle_axial_mm,
+                                                    angle_deg.rem_euclid(360.0),
                                                     other.name,
                                                     turn_desc,
                                                     conf.actual_clearance_mm,

@@ -17,8 +17,8 @@
 | worktree 脚本 clean 两处缺陷修复 + 基准改 origin/main | ZCode | PR #13（a75696d） | 已合 | — |
 | 合并门禁脚本 pr-merge-when-green + clean 目录校验 + clean-all 路径修复 | ZCode | PR #14（07448c8 / a505b8f） | 已合 | 由该脚本自己等 CI 绿后合并（自举验证），自测 26 例通过 |
 | 弯头弯曲半径单一真源（标准表下沉 L0 pv-standards，内核 / BOM / 弹窗同源） | ZCode | PR #18（e7d685a） | 已合 | 36 行已对照 GB/T 12459-2017 表 2 / 表 5（公开转载全文，非官方发行渠道）；去掉 [60,450] 钳位；由门禁脚本等 CI 绿后合并 |
-| 闲时任务第1代：P0/P1对账收尾 + AI建模闭环(DesignSpec/编译器/基准) + 进化账本 | ZCode 闲时 | feat/idle-gen1（工位 huyang-pv-idle-gen1） | 待审 | 30+提交未推送；四件套绿274测试；第2代勘误+基准区分度详见账本第2代章节；证据链 docs/evolution/LEDGER.md |
-| 裙座螺栓座扣减口径一致化（筋板盖板钢材量下沉 pv-kernel 单一真源，BOM 按内核实际计入量扣减） | ZCode | feat/skirt-chair-deduct（工位 huyang-pv-skirt-chair-deduct） | 待审 | 本 PR；3D 几何不变；垫板仍为 BOM 估算并在备注注明；由门禁脚本等 CI 绿后合并 |
+| 闲时任务第1代：P0/P1对账收尾 + AI建模闭环(DesignSpec/编译器/基准) + 进化账本 | ZCode 闲时 | PR #21（feat/idle-gen1） | 已合 | 20+提交；四件套绿255测试；证据链 docs/evolution/LEDGER.md |
+| 闲时任务第1.5/2代：第1代交付物勘误(E1~E8) + 基准区分度(18例)+规划器隐含知识 + 白名单/面板接线门禁 | ZCode 闲时 | feat/idle-gen1（工位 huyang-pv-idle-gen1） | 待审 | 9+提交未推送；四件套绿274测试（sync main 后复验）；勘误与斜率见账本第2代章节 |
 
 ## 历史认领（已合入，留存备查）
 

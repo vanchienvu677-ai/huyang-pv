@@ -21,14 +21,17 @@ pub enum InspectorTab {
     WorkshopMfg,
     /// SolidCraft 3D 审图批注与命名检查点（Checkpoint）
     NotesCheckpoints,
+    /// 对标 GHPV 2.1：右侧停靠 AI 工艺建模（自然语言增量改模 + 条件表导入）
+    AiModeling,
 }
 
 impl InspectorTab {
-    const ALL: [(Self, &'static str); 4] = [
-        (Self::Properties, "工程属性"),
-        (Self::LiningQuote, "内衬/报价"),
-        (Self::WorkshopMfg, "制造报工"),
-        (Self::NotesCheckpoints, "批注/快照"),
+    const ALL: [(Self, &'static str); 5] = [
+        (Self::Properties, "属性"),
+        (Self::AiModeling, "AI建模"),
+        (Self::LiningQuote, "报价"),
+        (Self::WorkshopMfg, "制造"),
+        (Self::NotesCheckpoints, "批注"),
     ];
 }
 
@@ -71,23 +74,25 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
 
-    // 1. 当前选择构件头区（颜色拾取 + 独立行长滑杆，对齐 GHPV View）
-    show_selection_header(app, ui);
+    // 1. 当前选择构件头区（AI 建模页签下隐藏以留出最大对话区）
+    if app.inspector_tab != InspectorTab::AiModeling {
+        show_selection_header(app, ui);
+    }
 
-    // 2. 四联页签切换条（通栏洁白底 + 2px 蓝色下划线风格）
+    // 2. 五联页签切换条（通栏洁白底 + 2px 蓝色下划线风格）
     let tab_frame = Frame::new()
         .fill(theme::SURFACE_WHITE)
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 for (tab, label) in InspectorTab::ALL {
                     let active = app.inspector_tab == tab;
                     let txt = if active {
-                        RichText::new(label).size(11.8).strong().color(theme::ACCENT_BLUE)
+                        RichText::new(label).size(11.6).strong().color(theme::ACCENT_BLUE)
                     } else {
-                        RichText::new(label).size(11.8).color(theme::TEXT_SECONDARY)
+                        RichText::new(label).size(11.6).color(theme::TEXT_SECONDARY)
                     };
                     let resp = ui.add(egui::Button::new(txt).frame(false));
                     if active {
@@ -111,21 +116,136 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
 
-    // 3. 页签主体滚动内容
-    ScrollArea::vertical()
-        .id_salt("ghpv_inspector_scroll")
-        .auto_shrink([false, false])
+    // 3. 页签主体内容（底部为常驻剖视图停靠区预留高度；AI 建模页签自带对话滚动区，避免双重嵌套滚动）
+    let clip_open_id = egui::Id::NULL.with("pv_docked_clip_open");
+    let clip_open = ui.ctx().data_mut(|d| d.get_temp::<bool>(clip_open_id)).unwrap_or(false);
+    let dock_reserve = if clip_open { 188.0 } else { 28.0 };
+    let body_max_h = (ui.available_height() - dock_reserve).max(140.0);
+    if app.inspector_tab == InspectorTab::AiModeling {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), body_max_h),
+            egui::Layout::top_down(egui::Align::LEFT),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = prev_item_y;
+                Frame::new()
+                    .inner_margin(Margin::symmetric(9, 7))
+                    .show(ui, |ui| {
+                        crate::ai_modeling_panel::render_ai_modeling_tab(app, ui);
+                    });
+            },
+        );
+    } else {
+        ScrollArea::vertical()
+            .id_salt("ghpv_inspector_scroll")
+            .max_height(body_max_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = prev_item_y;
+                Frame::new()
+                    .inner_margin(Margin::symmetric(9, 7))
+                    .show(ui, |ui| match app.inspector_tab {
+                        InspectorTab::Properties => render_properties_tab(app, ui),
+                        InspectorTab::AiModeling => {}
+                        InspectorTab::LiningQuote => render_lining_quote_tab(app, ui),
+                        InspectorTab::WorkshopMfg => render_workshop_tab(app, ui),
+                        InspectorTab::NotesCheckpoints => render_notes_checkpoints_tab(app, ui),
+                    });
+            });
+    }
+
+    // 4. 对标 GHPV 2.1 右下角常驻可折叠「剖视图」停靠区（双行布局，适配 256px 窄栏不截断）
+    show_docked_clip_panel(app, ui, clip_open_id);
+}
+
+fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id) {
+    let mut is_open = ui.ctx().data_mut(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let Some(tab) = app.engine.current_mut() else {
+        return;
+    };
+    let active_cnt = tab.viewport.tri_clip.enabled_count();
+    let hdr = Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = prev_item_y;
-            Frame::new()
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| match app.inspector_tab {
-                    InspectorTab::Properties => render_properties_tab(app, ui),
-                    InspectorTab::LiningQuote => render_lining_quote_tab(app, ui),
-                    InspectorTab::WorkshopMfg => render_workshop_tab(app, ui),
-                    InspectorTab::NotesCheckpoints => render_notes_checkpoints_tab(app, ui),
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let arrow = if is_open { "▾" } else { "▸" };
+                let title = if active_cnt > 0 {
+                    format!("{arrow} 剖视图 (已启用 {active_cnt} 轴)")
+                } else {
+                    format!("{arrow} 剖视图 (X/Y/Z 实时停靠)")
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(title).size(11.2).strong().color(theme::TEXT_PRIMARY)).frame(false))
+                    .clicked()
+                {
+                    is_open = !is_open;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if active_cnt > 0 && ui.small_button("重置").clicked() {
+                        tab.viewport.tri_clip.reset();
+                        tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                    }
                 });
+            });
         });
+    ui.painter().line_segment(
+        [hdr.response.rect.left_top(), hdr.response.rect.right_top()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
+
+    if is_open {
+        Frame::new()
+            .fill(theme::SURFACE_WHITE)
+            .inner_margin(Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                let axes: [(&str, &mut pv_viewport::AxisClipPlane); 3] = [
+                    ("X 平面", &mut tab.viewport.tri_clip.x),
+                    ("Y 平面", &mut tab.viewport.tri_clip.y),
+                    ("Z 平面", &mut tab.viewport.tri_clip.z),
+                ];
+                for (lbl, plane) in axes {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui.checkbox(&mut plane.enabled, RichText::new(lbl).size(10.8)).changed() && plane.enabled {
+                            tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    plane.enabled,
+                                    egui::Button::new(RichText::new(if plane.invert { "反" } else { "正" }).size(10.0)),
+                                )
+                                .on_hover_text("翻转剖切保留侧")
+                                .clicked()
+                            {
+                                plane.invert = !plane.invert;
+                            }
+                            ui.add_enabled(
+                                plane.enabled,
+                                egui::DragValue::new(&mut plane.ratio)
+                                    .range(0.02..=0.98)
+                                    .speed(0.01)
+                                    .fixed_decimals(2),
+                            );
+                        });
+                    });
+                    let prev_sw = ui.spacing().slider_width;
+                    ui.spacing_mut().slider_width = (ui.available_width() - 6.0).max(80.0);
+                    ui.add_enabled(
+                        plane.enabled,
+                        egui::Slider::new(&mut plane.ratio, 0.02..=0.98).show_value(false),
+                    );
+                    ui.spacing_mut().slider_width = prev_sw;
+                    ui.add_space(2.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut tab.viewport.show_clip_planes, RichText::new("显示剖切参考面").size(10.5));
+                });
+            });
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(open_id, is_open));
 }
 
 fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
@@ -144,8 +264,19 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             };
             let Some(sel_id) = tab.selected_node else {
                 ui.label(
-                    RichText::new("当前选择：整机文档（点击元件树或 3D 模型拾取单体）")
-                        .size(11.5)
+                    RichText::new("当前选择")
+                        .size(10.5)
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.label(
+                    RichText::new(format!("PVStudio Document · {}", tab.doc.meta.equipment_tag))
+                        .size(12.5)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.label(
+                    RichText::new("工程 / 元件节点 · 点击元件树或 3D 模型拾取单体")
+                        .size(10.5)
                         .color(theme::TEXT_MUTED),
                 );
                 return;
@@ -173,7 +304,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         .color(theme::ACCENT_DARK),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if can_edit && ui.small_button("详细参数设置").clicked() {
+                    if can_edit && ui.small_button("详细参数").clicked() {
                         open_edit = true;
                     }
                     if has_copied && ui.small_button("贴色").clicked() {
@@ -184,36 +315,59 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     }
                 });
             });
-            ui.label(RichText::new(spec).size(11.0).color(theme::TEXT_MUTED));
-            ui.add_space(4.0);
+            ui.label(RichText::new(spec).size(10.8).color(theme::TEXT_MUTED));
+            ui.add_space(5.0);
 
             let orig = vis;
             ui.horizontal(|ui| {
-                ui.label(RichText::new("颜色:").size(11.5).color(theme::TEXT_SECONDARY));
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new("颜色").size(11.2).color(theme::TEXT_SECONDARY));
                 let mut rgb = [vis.r, vis.g, vis.b];
                 if ui.color_edit_button_srgb(&mut rgb).changed() {
                     vis.r = rgb[0];
                     vis.g = rgb[1];
                     vis.b = rgb[2];
                 }
-                ui.label(
-                    RichText::new(format!("#{:02X}{:02X}{:02X}", vis.r, vis.g, vis.b))
-                        .size(11.0)
-                        .monospace()
-                        .color(theme::TEXT_MUTED),
-                );
+                for swatch in pv_viewport::DEFAULT_PART_PALETTE {
+                    let c = Color32::from_rgb(swatch[0], swatch[1], swatch[2]);
+                    let (sr, sresp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                    let selected_sw = vis.r == swatch[0] && vis.g == swatch[1] && vis.b == swatch[2];
+                    ui.painter().rect(
+                        sr,
+                        CornerRadius::same(3),
+                        c,
+                        Stroke::new(
+                            if selected_sw { 1.6 } else { 0.7 },
+                            if selected_sw { theme::TEXT_PRIMARY } else { theme::BORDER_LIGHT },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                    if sresp.clicked() {
+                        vis.r = swatch[0];
+                        vis.g = swatch[1];
+                        vis.b = swatch[2];
+                    }
+                }
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("不透明度:").size(11.5).color(theme::TEXT_SECONDARY));
-                let mut alpha = vis.alpha;
+                ui.label(RichText::new("透明度").size(11.2).color(theme::TEXT_SECONDARY));
+                let mut transparency_pct =
+                    ((1.0 - f32::from(vis.alpha) / 255.0) * 100.0).round().clamp(0.0, 85.0) as u8;
                 let prev_slider = ui.spacing().slider_width;
-                ui.spacing_mut().slider_width = (ui.available_width() - 62.0).clamp(80.0, 180.0);
+                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).clamp(80.0, 185.0);
                 if ui
-                    .add(egui::Slider::new(&mut alpha, 35..=255).show_value(true))
+                    .add(
+                        egui::Slider::new(&mut transparency_pct, 0..=85)
+                            .suffix("%")
+                            .show_value(true),
+                    )
+                    .on_hover_text("0% 为实心不透明，数值越大越透明")
                     .changed()
                 {
-                    vis.alpha = alpha;
+                    vis.alpha = ((1.0 - f32::from(transparency_pct) / 100.0) * 255.0)
+                        .round()
+                        .clamp(35.0, 255.0) as u8;
                 }
                 ui.spacing_mut().slider_width = prev_slider;
             });
@@ -365,8 +519,25 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
                         prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
-                        prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
-                        prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
+                        let area_lbl = if matches!(mc.kind, MainComponentKind::Skirt { .. }) {
+                            "涂装总面积(m²)"
+                        } else {
+                            "外表面积(m²)"
+                        };
+                        prop_row(ui, area_lbl, &format!("{:.3}", props.outer_area_m2));
+                        prop_row(ui, "内表面积(m²)", &format!("{:.3}", props.inner_area_m2));
+                        if let Some(snap) = tab.doc.get_computed_snapshot(mc.id)
+                            && snap.weight_kg > 0.1
+                        {
+                            let diff_pct = ((props.weight_kg - snap.weight_kg) / snap.weight_kg * 100.0).abs();
+                            if diff_pct > 3.0 {
+                                prop_row(
+                                    ui,
+                                    "快照核对偏差",
+                                    &format!("快照 {:.1}kg (偏差 {:.1}%)", snap.weight_kg, diff_pct),
+                                );
+                            }
+                        }
                         prop_row(ui, "质心(距起始点)", &format!("{:.1} mm", props.cg_offset_mm));
                         prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
                         let spec_desc = if clad.is_active() {
@@ -740,6 +911,41 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     } else {
                         None
                     };
+                    let drc_coil_fix = if issue.title.contains("[DRC-COIL]")
+                        && let Some(nid) = matched_id
+                        && let Some(suggested_axial) = parse_suggested_coil_axial_mm(&issue.message)
+                        && let Some(att) = tab.doc.find_attachment(nid)
+                        && let AttachmentKind::Nozzle {
+                            dn_mm,
+                            projection_mm,
+                            wall_thickness_mm,
+                            angle_deg,
+                            has_repad,
+                            pn_mpa,
+                            is_manhole,
+                            flange_spec,
+                            ..
+                        } = &att.kind
+                    {
+                        Some((
+                            nid,
+                            att.name.clone(),
+                            att.material.clone(),
+                            AttachmentKind::Nozzle {
+                                dn_mm: *dn_mm,
+                                projection_mm: *projection_mm,
+                                wall_thickness_mm: *wall_thickness_mm,
+                                axial_offset_mm: suggested_axial,
+                                angle_deg: *angle_deg,
+                                has_repad: *has_repad,
+                                pn_mpa: *pn_mpa,
+                                is_manhole: *is_manhole,
+                                flange_spec: flange_spec.clone(),
+                            },
+                        ))
+                    } else {
+                        None
+                    };
 
                     Frame::new()
                         .fill(bg)
@@ -761,7 +967,7 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .size(10.5)
                                     .color(theme::TEXT_SECONDARY),
                             );
-                            if matched_id.is_some() || drc3_fix.is_some() {
+                            if matched_id.is_some() || drc3_fix.is_some() || drc_coil_fix.is_some() {
                                 ui.horizontal(|ui| {
                                     if let Some(nid) = matched_id
                                         && ui
@@ -775,6 +981,20 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         && ui
                                             .small_button("一键修复外伸")
                                             .on_hover_text("按 SEC-15 动态建议值更新管口外伸高度")
+                                            .clicked()
+                                    {
+                                        focus_drc_node = Some(nid);
+                                        fix_drc_cmd = Some(EngineCommand::UpdateAttachment {
+                                            node_id: nid,
+                                            name,
+                                            material,
+                                            kind,
+                                        });
+                                    }
+                                    if let Some((nid, name, material, kind)) = drc_coil_fix
+                                        && ui
+                                            .small_button("一键避让盘管")
+                                            .on_hover_text("将管口轴向偏移移至相邻盘管正中避让位")
                                             .clicked()
                                     {
                                         focus_drc_node = Some(nid);
@@ -811,7 +1031,12 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
 
 fn find_issue_node_id(doc: &PvDocument, component_tag: &str) -> Option<NodeId> {
     let raw = component_tag.strip_prefix("管口 ").unwrap_or(component_tag).trim();
-    let first = raw.split(" / ").next().map(str::trim).unwrap_or(raw);
+    let first = raw
+        .split(" / ")
+        .next()
+        .and_then(|s| s.split(" ↔ ").next())
+        .map(str::trim)
+        .unwrap_or(raw);
     if first.is_empty() {
         return None;
     }
@@ -857,6 +1082,17 @@ fn parse_recommended_projection_mm(msg: &str) -> Option<f64> {
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
     num_str.parse::<f64>().ok().filter(|v| *v > 0.0)
+}
+
+fn parse_suggested_coil_axial_mm(msg: &str) -> Option<f64> {
+    let key = "调整至 L=";
+    let idx = msg.find(key)?;
+    let rest = &msg[idx + key.len()..];
+    let num_str: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num_str.parse::<f64>().ok().filter(|v| *v >= 0.0)
 }
 
 /// 湖阳工业 8 大特种防腐内衬配方 + 14 列实时联动报价
@@ -1274,5 +1510,50 @@ fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     for c in cmds {
         app.engine.dispatch(c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drc_parsers_extract_coil_axial_and_projection_values() {
+        let coil_msg = "管口 N1 (θ=180°) 与外半管盘管干涉，建议将轴向偏移调整至 L=1125.5mm 避开盘管";
+        assert_eq!(parse_suggested_coil_axial_mm(coil_msg), Some(1125.5));
+        assert_eq!(parse_suggested_coil_axial_mm("调整至 L=0mm"), Some(0.0));
+        assert_eq!(parse_suggested_coil_axial_mm("无建议位"), None);
+
+        let drc3_msg = "接管外伸不足，按 SEC-15 建议外伸 ≥285mm";
+        assert_eq!(parse_recommended_projection_mm(drc3_msg), Some(285.0));
+        assert_eq!(parse_recommended_projection_mm("外伸不足"), None);
+    }
+
+    #[test]
+    fn find_issue_node_id_resolves_single_slash_and_coil_tags() -> Result<(), &'static str> {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let (nozzle_id, nozzle_name) = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .find(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+            .map(|a| (a.id, a.name.clone()))
+            .ok_or("preset should contain at least one nozzle")?;
+
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name}")),
+            Some(nozzle_id)
+        );
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} / 鞍座1")),
+            Some(nozzle_id)
+        );
+        assert_eq!(
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} ↔ 半管盘管1")),
+            Some(nozzle_id)
+        );
+        assert_eq!(find_issue_node_id(&doc, "不存在的构件"), None);
+        Ok(())
     }
 }

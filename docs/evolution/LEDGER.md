@@ -188,7 +188,16 @@
 4. spec 入口收口：所有构造 DesignSpec 的路径（MCP/桌面弹窗/规划器）强制走 parse_spec_json。
 5. 稳健性：ai-bench 期望值变更双人复核规则（LEDGER §7 提案 3）落地为 TASK_BOARD 约定。
 
-### 5. 状态
+### 5. 与 main 的同步（第 2 代收尾时实测）
 
-- 分支 feat/idle-gen1 @ 30 提交（未推送），四件套全绿 274 测试，TASK_BOARD 待审（已更新）。
-- 待用户裁决事项与第 1 代相同（推送/规则提案/标准原文）+ 新增：第 1 代账本勘误章（本节）是否需要同步知会其他并行会话（尤其 PR #17 作者，E-5 品牌名红线与其工作面相关）。
+复核发现**第 1 代 23 提交已被并行会话合入本地 main**（TASK_BOARD 标 PR #21 已合；origin/main 尚未推送）。按守则将本地 main（34995d6，含 lifting-lug-and-drc 收尾与"向导材质密度同步"a27fcde）merge 进本分支，冲突 3 处全解：
+
+- spec_builder：main 侧已独立完成 E-7 同款修复（locate_shell_id 薄包装委托 primary_shell_id）——两侧意图一致，采用 main 侧包装；
+- BatchTransaction 新变体接住三道穷举门禁：spec_registry exhaustive match（main 自动合并已带臂，删除我重复补的臂）、command_path_fields 补**递归内嵌命令**路径点名（BatchTransaction.commands 可能携带路径）、注册表 5 条新条目补 palette_visible；
+- **门禁首战立功**：4 条 main 新命令（ai.modeling_panel/batch_material/batch_liquid_insulation/custom_formula）桌面已接线但初始标 API-only——接线门禁当场报"口径矛盾"，转可见后通过；edit.batch_transaction 确未接线保持 API-only；
+- main 的材质密度同步未击穿 ai-bench 不变量阈值（构建有效性口径），双通道复跑仍 1.0/1.0，无需重定标。
+
+### 6. 状态
+
+- 分支 feat/idle-gen1 @ 合并 main 后 10 个本地提交（相对 main；第 1 代 23 提交已在 main），四件套全绿 **290 测试**，TASK_BOARD 第 1.5/2 代行待审（已更新）。
+- 待用户裁决：推送（本分支 9+ 提交；本地 main 领先 origin/main 亦未推送）、规则提案、标准原文；以及 PR #17 作者知会（E-5 品牌名红线与其工作面相关）。
