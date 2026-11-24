@@ -296,7 +296,7 @@ fn run_case(case: &BenchCase, mode: &BenchMode) -> CaseResult {
         note: format!(
             "diffs={} drc={} inv_fail={}",
             report.diffs.len(),
-            report.drc_issues.len(),
+            report.drc.len(),
             report.invariant_failures.len()
         ),
     }

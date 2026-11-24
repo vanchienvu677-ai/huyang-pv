@@ -1,0 +1,23 @@
+{
+  "id": "bench-014",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": "立式容器 V-401，内径1000，长3000，壁厚8，设计压力0.8MPa，设计温度100℃，两端标准椭圆封头，顶部DN100接管，底部DN50排净带补强",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "VerticalVessel",
+    "shell.di_mm": 1000.0,
+    "heads[0].kind": "Elliptical",
+    "heads[1].kind": "Elliptical",
+    "nozzles.{N1}.dn_mm": 100.0,
+    "nozzles.{N1}.angle_deg": 0.0,
+    "nozzles.{N2}.dn_mm": 50.0,
+    "nozzles.{N2}.has_repad": true
+  },
+  "invariants": {
+    "node_count_min": 6,
+    "nozzle_count": 2
+  },
+  "tbd_expected": false
+}

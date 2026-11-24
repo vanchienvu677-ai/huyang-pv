@@ -1,0 +1,209 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "V-402",
+    "equipment_name": "卧式容器",
+    "client": "合成基准",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "HorizontalVessel",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 100.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": "水"
+  },
+  "shell": {
+    "di_mm": {
+      "value": 1800,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "straight_length_mm": {
+      "value": 5000,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "thickness_mm": {
+      "value": 12,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    }
+  },
+  "heads": [
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    },
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    }
+  ],
+  "nozzles": [
+    {
+      "name": "M1",
+      "dn_mm": {
+        "value": 450,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 200,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 6,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 2500,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": false,
+      "pn_mpa": {
+        "value": 1.0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": true,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": null
+    },
+    {
+      "name": "N1",
+      "dn_mm": {
+        "value": 80,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 150,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 4,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 1250,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 90,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": false,
+      "pn_mpa": {
+        "value": 1.0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": false,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": null
+    }
+  ],
+  "supports": {
+    "kind": "Saddle",
+    "count": 2,
+    "material": {
+      "value": "Q235B",
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    }
+  },
+  "lining": null,
+  "template_ref": null,
+  "open_questions": []
+}

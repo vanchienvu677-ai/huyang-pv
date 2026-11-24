@@ -1,0 +1,19 @@
+{
+  "id": "bench-017",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": null,
+    "csv": "型式 = 卧式容器\n位号 = V-404\n内径 = 1600\n直段长 = 4000\n壁厚 = 14\n设计压力 = 1.6\n设计温度 = 120\n\n位号,DN,外伸,壁厚,轴向,方位角,补强,PN,材料,法兰标准,型式,密封面\nN1,100,150,4,1200,0,0,1.6,20#,HG/T 20592-2009,PL,FF\n"
+  },
+  "expected_spec": {
+    "kind": "HorizontalVessel",
+    "nozzles.{N1}.dn_mm": 100.0,
+    "nozzles.{N1}.flange.standard": "HG/T 20592-2009",
+    "nozzles.{N1}.flange.flange_type": "PL",
+    "nozzles.{N1}.flange.facing": "FF"
+  },
+  "invariants": {
+    "nozzle_count": 1
+  },
+  "tbd_expected": false
+}

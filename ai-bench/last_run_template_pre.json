@@ -1,0 +1,171 @@
+{
+  "built_cases": 18,
+  "cases": 18,
+  "details": [
+    {
+      "built": true,
+      "field_hits": 8,
+      "field_total": 8,
+      "id": "bench-001",
+      "invariant_pass": 3,
+      "invariant_total": 3,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 8,
+      "field_total": 8,
+      "id": "bench-002",
+      "invariant_pass": 3,
+      "invariant_total": 3,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-003",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-004",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-005",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=1 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-006",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 4,
+      "field_total": 4,
+      "id": "bench-007",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 9,
+      "field_total": 9,
+      "id": "bench-008",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 7,
+      "field_total": 7,
+      "id": "bench-009",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=3 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 1,
+      "field_total": 1,
+      "id": "bench-010",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "TBD 诱导命中：open_questions 非空"
+    },
+    {
+      "built": true,
+      "field_hits": 1,
+      "field_total": 1,
+      "id": "bench-011",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "TBD 诱导命中：open_questions 非空"
+    },
+    {
+      "built": true,
+      "field_hits": 7,
+      "field_total": 7,
+      "id": "bench-012",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 6,
+      "field_total": 6,
+      "id": "bench-013",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 4,
+      "field_total": 8,
+      "id": "bench-014",
+      "invariant_pass": 0,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 1,
+      "field_total": 5,
+      "id": "bench-015",
+      "invariant_pass": 1,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 3,
+      "field_total": 4,
+      "id": "bench-016",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 3,
+      "field_total": 5,
+      "id": "bench-017",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "diffs=0 drc=1 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 3,
+      "field_total": 3,
+      "id": "bench-018",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    }
+  ],
+  "field_accuracy": 0.8854,
+  "invariant_rate": 0.9091,
+  "mode": "template"
+}

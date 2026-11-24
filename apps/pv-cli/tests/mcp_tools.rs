@@ -60,11 +60,25 @@ fn path_whitelist_rejects_escapes() {
     let escape = call(&mut engine, "export_step", json!({"path": "../../tmp/evil.step"}));
     assert!(escape.is_err(), "相对逃逸必须被拒绝");
     let abs = call(&mut engine, "screenshot", json!({"path": "/tmp/pvstudio-evil.png"}));
-    assert!(abs.is_err_or_outside(), "工作区外绝对路径必须被拒绝");
+    assert!(abs.is_err(), "工作区外绝对路径必须被拒绝");
     // execute 内嵌 ExportStep 的 path 同样拦截（旁路封堵）
     let bypass = call(&mut engine, "execute", json!({"command": {
         "ExportStep": {"path": "/tmp/pvstudio-bypass.step"}}}));
     assert!(bypass.is_err(), "execute 内嵌 path 必须同样被白名单拦截");
+    // 不叫 path 的写盘字段同样拦（穷举点名，不靠键名扫描；交付包 output_dir 由穷举单测覆盖）
+    for cmd in [
+        json!({"GenerateCappCard": {"output_md_path": "/tmp/pvstudio-bypass.md"}}),
+        json!({"SaveDocument": {"path": "/tmp/pvstudio-bypass.pvdoc"}}),
+        json!({"ExportNozzleDataCsv": {"path": "/tmp/pvstudio-bypass.csv"}}),
+    ] {
+        let r = call(&mut engine, "execute", json!({"command": cmd}));
+        let msg = r.err().unwrap_or_default();
+        assert!(msg.contains("白名单") || msg.contains("工作区"), "写盘字段须被白名单拦截：{msg}");
+    }
+    // 工作区内的相对路径放行（以只读命令验证：白名单通过后失败原因不得是越界）
+    let inside = call(&mut engine, "execute", json!({"command": {"LoadDocument": {"path": "Cargo.toml"}}}));
+    let msg = inside.err().unwrap_or_default();
+    assert!(!(msg.contains("白名单") || msg.contains("工作区")), "界内路径不得被白名单误拒：{msg}");
 }
 
 /// 规格构建闭环：build_from_spec 收敛后 extract_spec 可取回、selfcheck converged
@@ -106,13 +120,4 @@ fn inspect_tree_lists_node_ids() -> Result<(), String> {
     assert!(!nodes.is_empty(), "节点清单非空");
     assert!(nodes[0].get("id").is_some(), "节点必须带 id");
     Ok(())
-}
-
-trait ErrOrOutside {
-    fn is_err_or_outside(&self) -> bool;
-}
-impl ErrOrOutside for Result<Value, String> {
-    fn is_err_or_outside(&self) -> bool {
-        self.is_err()
-    }
 }
