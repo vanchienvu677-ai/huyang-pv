@@ -298,3 +298,77 @@ fn byok_contract_with_fake_key_and_fake_transport() -> Result<(), String> {
     assert!(!format!("{err:?}").contains(fake_key));
     Ok(())
 }
+
+/// 第2代隐含知识：NL 管口语义（方位→角度映射、人孔缺省 DN、补强标记）与两端封头解析。
+/// 依据仍守红线：用户说的数值=UserGiven；方位/缺省 DN 等推导值=EngineeringDefault 待确认。
+#[test]
+fn nl_nozzle_and_head_semantics() -> Result<(), String> {
+    let spec = plan_nl(
+        "立式容器 V-401，内径1000，长3000，壁厚8，设计压力0.8MPa，设计温度100℃，两端标准椭圆封头，顶部DN100接管，底部DN50排净带补强",
+    )?;
+    assert_eq!(spec.nozzles.len(), 2, "应解析出两条管口：{:?}", spec.nozzles);
+    let top = spec.nozzles.iter().find(|n| (n.dn_mm.value - 100.0).abs() < 1e-9).ok_or("缺 DN100")?;
+    assert!((top.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 0.0).abs() < 1e-9, "顶部→0°");
+    assert!(!top.is_manhole);
+    let bottom = spec.nozzles.iter().find(|n| (n.dn_mm.value - 50.0).abs() < 1e-9).ok_or("缺 DN50")?;
+    assert!((bottom.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 180.0).abs() < 1e-9, "底部→180°");
+    assert!(bottom.has_repad, "带补强应解析");
+    assert_eq!(spec.nozzles[0].name, "N1");
+    assert_eq!(spec.nozzles[1].name, "N2");
+    assert_eq!(spec.heads.len(), 2, "两端椭圆封头→2封头");
+    assert!(spec.heads.iter().all(|h| h.kind == pv_model::spec::HeadKind::Elliptical));
+    // 推导值必须标待确认，不得冒充用户给定
+    assert!(
+        matches!(bottom.angle_deg.as_ref().map(|a| &a.provenance), Some(Provenance::EngineeringDefault { .. })),
+        "方位→角度是推导映射，应标 EngineeringDefault"
+    );
+    Ok(())
+}
+
+/// 人孔缺省 DN450 标待确认（HG/T 21516 常规规格，表原文未录前不作标准宣称）；位号用 M 序
+#[test]
+fn manhole_defaults_to_dn450_with_confirm() -> Result<(), String> {
+    let spec = plan_nl("卧式容器 V-402，内径1800，长5000，壁厚12，设计压力1.0MPa，设计温度100℃，顶部人孔，侧面DN80接管")?;
+    assert_eq!(spec.nozzles.len(), 2);
+    let m = spec.nozzles.iter().find(|n| n.is_manhole).ok_or("人孔未识别")?;
+    assert_eq!(m.name, "M1", "人孔位号应为 M 序");
+    assert!((m.dn_mm.value - 450.0).abs() < 1e-9);
+    assert!(
+        matches!(m.dn_mm.provenance, Provenance::EngineeringDefault { needs_confirm: true }),
+        "缺省 DN450 须标待确认"
+    );
+    let n = spec.nozzles.iter().find(|n| !n.is_manhole).ok_or("接管未识别")?;
+    assert_eq!(n.name, "N1");
+    assert!((n.dn_mm.value - 80.0).abs() < 1e-9);
+    assert!(
+        matches!(n.angle_deg.as_ref().map(|a| &a.provenance), Some(Provenance::EngineeringDefault { .. })),
+        "侧面→90° 应标待确认"
+    );
+    Ok(())
+}
+
+/// 材料别名归一与 handbook 同口径（304→S30408），归一不改来源（用户说的仍是用户给的）
+#[test]
+fn material_alias_matches_handbook() -> Result<(), String> {
+    let spec = plan_nl("立式容器 V-403，内径1200，长3200，壁厚10，设计压力1.6MPa，设计温度200℃，材质304")?;
+    assert_eq!(spec.shell.material.value, "S30408");
+    assert!(matches!(spec.shell.material.provenance, Provenance::UserGiven));
+    let l = plan_nl("卧式容器 V-405，内径1600，长4000，壁厚14，材质316L")?;
+    assert_eq!(l.shell.material.value, "S31603");
+    Ok(())
+}
+
+/// CSV 法兰选型列（第 10~12 列）解析为 NozzleFlangeSpec
+#[test]
+fn csv_parses_flange_columns() -> Result<(), String> {
+    let csv = "型式 = 卧式容器\n位号 = V-404\n内径 = 1600\n直段长 = 4000\n壁厚 = 14\n设计压力 = 1.6\n设计温度 = 120\n\n位号,DN,外伸,壁厚,轴向,方位角,补强,PN,材料,法兰标准,型式,密封面\nN1,100,150,4,1200,0,0,1.6,20#,HG/T 20592-2009,PL,FF\n";
+    let spec = TemplatePlanner
+        .plan(&PlannerInput { nl: None, csv: Some(csv.to_string()), templates: Vec::new() })
+        .map_err(|e| format!("{e:?}"))?;
+    let n1 = spec.nozzles.first().ok_or("缺管口")?;
+    let fl = n1.flange.as_ref().ok_or("缺法兰选型")?;
+    assert_eq!(fl.standard, "HG/T 20592-2009");
+    assert_eq!(fl.flange_type, "PL");
+    assert_eq!(fl.facing, "FF");
+    Ok(())
+}

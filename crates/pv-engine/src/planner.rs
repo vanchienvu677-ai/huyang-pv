@@ -11,8 +11,8 @@
 
 use crate::selfcheck::SelfcheckReport;
 use pv_model::spec::{
-    DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, NozzleSpec, Provenance, ShellSpec,
-    Sourced, SupportKind, SupportsSpec,
+    DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadSpec, NozzleSpec, Provenance,
+    ShellSpec, Sourced, SupportKind, SupportsSpec,
 };
 
 pub use pv_model::spec::TemplateDigest;
@@ -107,6 +107,129 @@ impl Planner for TemplatePlanner {
         draft.sync_open_questions();
         Some(draft)
     }
+}
+
+/// NL 管口语义解析（第 2 代隐含知识）。
+///
+/// 逐短句识别 人孔/手孔/接管/排净/放空/进料/出料 + `DN数字` + 方位词：
+/// - 位号：人孔/手孔用 M 序，其余 N 序；
+/// - 方位→角度是**推导映射**（顶部→0°、底部→180°、侧面→90°），标 EngineeringDefault 待确认；
+/// - 人孔 DN 未给时按 HG/T 21516 常规 DN450 取工程默认（表原文未录前不作标准宣称）；
+/// - "带补强"→ has_repad；轴向顶部取 0.5L、底部取 150mm（均推导值）。
+#[must_use]
+fn detect_nozzles_from_nl(nl: &str, shell_len: f64) -> Vec<NozzleSpec> {
+    let mut out = Vec::new();
+    let mut n_seq = 0usize;
+    let mut m_seq = 0usize;
+    for seg in nl.split(['，', ',', '。', '；', ';', '、']) {
+        let seg = seg.trim();
+        let is_manhole = seg.contains("人孔");
+        let is_manhole = if is_manhole {
+            true
+        } else if seg.contains("手孔") {
+            // 手孔按人孔命名序处理（M 序），is_manhole 仍为 false
+            m_seq += 0;
+            false
+        } else {
+            false
+        };
+        let handhole = seg.contains("手孔");
+        let relevant = is_manhole
+            || handhole
+            || ["接管", "排净", "放空", "进料", "出料", "口"]
+                .iter()
+                .any(|k| seg.contains(k));
+        if !relevant {
+            continue;
+        }
+        // 缺省口径：人孔 DN450 / 手孔 DN150，均标待确认（match 惰性求值——unwrap_or 的
+        // 参数会急切执行，其中的 continue 会把已带 DN 的段也跳掉）
+        let dn_given = number_after(seg, &["DN", "dn", "Φ", "φ"]);
+        let dn = match dn_given {
+            Some(v) => v,
+            None if is_manhole => 450.0,
+            None if handhole => 150.0,
+            None => continue,
+        };
+        let provenance_angle = || Sourced {
+            value: match () {
+                _ if seg.contains("顶部") || seg.contains("顶端") || seg.contains("顶部中央") => 0.0,
+                _ if seg.contains("底部") || seg.contains("底端") || seg.contains("排净") => 180.0,
+                _ => 90.0,
+            },
+            provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        };
+        let axial = Sourced {
+            value: if seg.contains("顶部") || seg.contains("顶端") {
+                shell_len * 0.5
+            } else if seg.contains("底部") || seg.contains("排净") || seg.contains("底端") {
+                150.0
+            } else {
+                shell_len * 0.35
+            },
+            provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        };
+        let (name, _seq) = if is_manhole || handhole {
+            m_seq += 1;
+            (format!("M{m_seq}"), m_seq)
+        } else {
+            n_seq += 1;
+            (format!("N{n_seq}"), n_seq)
+        };
+        out.push(NozzleSpec {
+            name,
+            dn_mm: Sourced {
+                value: dn,
+                provenance: if dn_given.is_some() {
+                    Provenance::UserGiven
+                } else {
+                    Provenance::EngineeringDefault { needs_confirm: true }
+                },
+            },
+            projection_mm: None,
+            wall_thickness_mm: None,
+            axial_offset_mm: Some(axial),
+            angle_deg: Some(provenance_angle()),
+            has_repad: seg.contains("带补强") || seg.contains("补强圈"),
+            pn_mpa: None,
+            is_manhole,
+            material: None,
+            flange: None,
+        });
+    }
+    out
+}
+
+/// NL 封头解析：提及 椭圆/蝶形/球形 封头或平盖即生成（默认两端 2 个——容器绝大多数为双封头，
+/// 数量为推导值）；厚度取壳体 +2mm 成形裕量、材料随壳体，均标 EngineeringDefault 待确认。
+#[must_use]
+fn detect_heads_from_nl(nl: &str, shell_thk: f64, shell_mat: Option<&str>) -> Vec<HeadSpec> {
+    let (kind, keyword) = if nl.contains("椭圆封头") {
+        (pv_model::spec::HeadKind::Elliptical, "椭圆封头")
+    } else if nl.contains("蝶形封头") || nl.contains("碟形封头") {
+        (pv_model::spec::HeadKind::SphericalDished, "蝶形封头")
+    } else if nl.contains("球形封头") {
+        (pv_model::spec::HeadKind::SphericalDished, "球形封头")
+    } else if nl.contains("平盖") {
+        (pv_model::spec::HeadKind::Flat, "平盖")
+    } else {
+        return Vec::new();
+    };
+    let count = if nl.contains("单端") || nl.contains("一端") {
+        1
+    } else {
+        2
+    };
+    let _ = keyword;
+    let thk = Sourced {
+        value: (shell_thk + 2.0).max(6.0),
+        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+    };
+    let material = Sourced {
+        value: shell_mat.unwrap_or("Q345R").to_string(),
+        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+    };
+    (0..count).map(|_| HeadSpec { kind, thickness_mm: thk.clone(), material: material.clone() }).collect()
 }
 
 /// 从 DRC 文案"建议外伸增至 ≥959mm"中取建议值（只认引擎给出的数字，取不到即不修）
@@ -350,10 +473,27 @@ const KNOWN_MATERIALS: &[&str] = &[
 
 fn detect_material(text: &str) -> Option<String> {
     let up = text.to_uppercase();
-    KNOWN_MATERIALS
+    // 先精确牌号，再常用别名（与 handbook 查表的别名次序一致：304L 先于 304）
+    if let Some(m) = KNOWN_MATERIALS
         .iter()
         .find(|m| up.contains(&m.to_uppercase()) || text.contains(**m))
-        .map(|m| (*m).to_string())
+    {
+        return Some((*m).to_string());
+    }
+    const ALIASES: &[(&str, &str)] = &[
+        ("304L", "S30403"),
+        ("304", "S30408"),
+        ("316L", "S31603"),
+        ("321", "S32168"),
+        ("16MN", "16MnII"),
+        ("Q345", "Q345R"),
+        ("Q245", "Q245R"),
+        ("Q235", "Q235B"),
+    ];
+    ALIASES
+        .iter()
+        .find(|(a, _)| up.contains(a))
+        .map(|(_, g)| (*g).to_string())
 }
 
 /// 位号抽取：形如 V-201 / E-102 / T-301 的字母-数字组合
@@ -437,7 +577,6 @@ fn assemble_spec(
     text: &str,
     templates: &[TemplateDigest],
 ) -> Result<DesignSpec, PlannerError> {
-    let _ = text;
     let t_di = closest_template(templates, kind, di.as_ref().map(|s| s.value));
     let di = di.unwrap_or_else(|| {
         tbd()
@@ -484,6 +623,10 @@ fn assemble_spec(
         }),
         _ => None,
     };
+    // 字段求值顺序：shell 字面量会移动 thk/len/mat，先取出解析所需的值
+    let thk_v = thk.value;
+    let len_v = len.value;
+    let mat_s = mat.clone();
     Ok(DesignSpec {
         spec_version: pv_model::spec::CURRENT_SPEC_VERSION,
         identity: EquipmentIdentity {
@@ -501,8 +644,8 @@ fn assemble_spec(
             thickness_mm: thk,
             material: user(mat),
         },
-        heads: Vec::new(),
-        nozzles: Vec::new(),
+        heads: detect_heads_from_nl(text, thk_v, Some(&mat_s)),
+        nozzles: detect_nozzles_from_nl(text, len_v),
         supports,
         lining: None,
         template_ref: t_di.map(|t| t.template_id.clone()),
@@ -611,7 +754,9 @@ fn plan_from_csv(csv: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, 
             pn_mpa: g(7).map(user),
             is_manhole: false,
             material: parts.get(8).map(|m| user(m.to_string())),
-            flange: None,
+            flange: parts.get(9).filter(|s| !s.trim().is_empty()).map(|std| {
+                pv_flange_from_csv(std, parts.get(10).copied(), parts.get(11).copied(), parts.get(12).copied())
+            }),
         });
     }
     // 位号唯一性兜底：CSV 重复位号直接报格式错误
@@ -622,4 +767,28 @@ fn plan_from_csv(csv: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, 
         }
     }
     Ok(spec)
+}
+
+/// CSV 法兰选型列（标准/型式/密封面/Class）→ NozzleFlangeSpec（缺列沿用模型默认）
+#[must_use]
+pub fn pv_flange_from_csv(
+    standard: &str,
+    flange_type: Option<&str>,
+    facing: Option<&str>,
+    class: Option<&str>,
+) -> pv_model::NozzleFlangeSpec {
+    let mut f = pv_model::NozzleFlangeSpec::default();
+    if !standard.trim().is_empty() {
+        f.standard = standard.trim().to_string();
+    }
+    if let Some(t) = flange_type.filter(|t| !t.trim().is_empty()) {
+        f.flange_type = t.trim().to_string();
+    }
+    if let Some(fc) = facing.filter(|f| !f.trim().is_empty()) {
+        f.facing = fc.trim().to_string();
+    }
+    if let Some(c) = class.and_then(|c| c.trim().parse::<u32>().ok()) {
+        f.class_rating = Some(c);
+    }
+    f
 }
