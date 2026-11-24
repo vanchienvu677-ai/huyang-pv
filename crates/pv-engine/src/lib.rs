@@ -4899,12 +4899,12 @@ mod tests {
         let saddle_kind = saddle.kind.clone();
         let dry_before = tab.scene.summary.dry_weight_kg;
 
-        // UpdateAttachment 将鞍座换为 TA2 钛材后，密度与整机净重必须同步更新
-        let ta2_rho = lookup_gb150_material("TA2", 12.0, 20.0).density_kg_m3;
+        // UpdateAttachment 将鞍座换为 S31603 不锈钢后，密度与整机净重必须同步更新
+        let s316_rho = lookup_gb150_material("S31603", 12.0, 20.0).density_kg_m3;
         engine.dispatch(EngineCommand::UpdateAttachment {
             node_id: saddle_id,
             name: saddle_name,
-            material: "TA2".to_string(),
+            material: "S31603".to_string(),
             kind: saddle_kind,
         });
         let tab_after = engine.current().ok_or("tab after update")?;
@@ -4913,12 +4913,12 @@ mod tests {
             .find_attachment(saddle_id)
             .ok_or("saddle not found")?;
         assert!(
-            (updated.density_kg_m3 - ta2_rho).abs() < 1e-6,
+            (updated.density_kg_m3 - s316_rho).abs() < 1e-6,
             "UpdateAttachment 应同步更新附属件密度"
         );
         assert!(
-            tab_after.scene.summary.dry_weight_kg < dry_before,
-            "换为低密度 TA2 后整机净重应同步降低"
+            tab_after.scene.summary.dry_weight_kg > dry_before,
+            "换为高密度 S31603 后整机净重应同步升高"
         );
         Ok(())
     }
