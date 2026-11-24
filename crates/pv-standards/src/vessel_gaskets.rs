@@ -239,21 +239,21 @@ pub fn find_vessel_gasket(kind: VesselGasketKind, dn_mm: u32) -> Option<&'static
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
 }
 
-/// 按磅级与公称直径查询 HG/T 20631 美标 Class 系列缠绕式垫片
+/// 按磅级与公称直径查询 HG/T 20631 美标 Class 系列缠绕式垫片（超磅级上限返回 `None`，禁止静默降级至 Class 150）
 #[must_use]
 pub fn find_class_spiral_gasket(
     class_rating: u16,
     dn_mm: u32,
 ) -> Option<&'static ClassSpiralGasketRecord> {
+    let matched_class = CLASS_SPIRAL_GASKET_STANDARDS
+        .iter()
+        .filter(|r| r.class_rating >= class_rating)
+        .map(|r| r.class_rating)
+        .min()?;
     CLASS_SPIRAL_GASKET_STANDARDS
         .iter()
-        .filter(|r| r.class_rating == class_rating)
+        .filter(|r| r.class_rating == matched_class)
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        .or_else(|| {
-            CLASS_SPIRAL_GASKET_STANDARDS
-                .iter()
-                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        })
 }
 
 /// 按公称直径查询 HG/T 20611 金属齿形组合垫片

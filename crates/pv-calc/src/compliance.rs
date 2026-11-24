@@ -50,9 +50,9 @@ pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
         if p.contains("无毒不易爆") || p.contains("无毒非易燃") || p.contains("非易燃无毒") {
             return MediumHazardGroup::Group2General;
         }
+        // 按 TSG 21-2016 附件 A：第一组为极度危害、高度危害、易爆介质及液化气体（非易爆的中度危害属第二组）
         if p.contains("极度")
             || p.contains("高度")
-            || p.contains("中度危害")
             || p.contains("剧毒")
             || p.contains("易爆")
             || p.contains("易燃")
@@ -62,13 +62,18 @@ pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
         }
     }
 
+    let is_harmless_chloride = med.contains("氯化钠")
+        || med.contains("氯化钾")
+        || med.contains("氯化钙")
+        || med.contains("氯化镁");
     if [
-        "氯", "氨", "硫化氢", "h2s", "h2", "苯", "一氧化碳", "甲醇", "乙醇", "甲烷", "乙烷",
+        "氨", "硫化氢", "h2s", "h2", "苯", "一氧化碳", "甲醇", "乙醇", "甲烷", "乙烷",
         "丙烷", "丁烷", "液化石油气", "液化气", "煤气", "lpg", "盐酸", "hcl", "氰", "光气",
         "环氧乙烷", "乙烯", "丙烯", "天然气", "可燃", "易爆", "极度", "高度", "nh3", "cl2",
     ]
     .iter()
     .any(|kw| med.contains(kw))
+        || (med.contains('氯') && !is_harmless_chloride)
         || (med.contains('氢') && !med.contains("氢氧化"))
     {
         return MediumHazardGroup::Group1ToxicOrExplosive;
@@ -1079,6 +1084,14 @@ mod tests {
 
         doc.meta.medium = "30% 氢氧化钠".to_string();
         assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        // 无毒氯化物盐水与非易爆中度危害不得误判为第一组
+        doc.meta.medium = "氯化钠盐水".to_string();
+        doc.meta
+            .extra_params
+            .insert("介质特性".to_string(), "中度危害".to_string());
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        doc.meta.extra_params.clear();
 
         // 4. 兜底：空或 "/" → Group2；未知非空介质 fail-safe → Group1
         doc.meta.medium = "/".to_string();

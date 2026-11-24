@@ -333,6 +333,7 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     let hc = StandardsCatalog::find_forged_fitting(ForgedFittingKind::HalfCoupling, 25, 3000)
         .ok_or("half coupling DN25 Class3000")?;
     assert_eq!(hc.dn_mm, 25);
+    assert!(StandardsCatalog::find_forged_fitting(ForgedFittingKind::HalfCoupling, 25, 6000).is_none());
 
     // 2. 紧固件与地脚螺栓（HG/T 20613 / 20634 / GB/T 6170 / GB/T 799，超表压力上限禁降级）
     let bset = StandardsCatalog::find_flange_bolt_set("PN", 16, 150).ok_or("bolt set PN16 DN150")?;
@@ -348,9 +349,12 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     // 3. 热轧型钢与钢管（GB/T 706 / GB/T 11263 / GB/T 9948）
     let ch = StandardsCatalog::find_structural_section("[16a").ok_or("channel 16a")?;
     assert_eq!(ch.kind, StructuralSectionKind::Channel);
+    let ang_spaced = StandardsCatalog::find_structural_section("L 50 × 5").ok_or("spaced angle L50x5")?;
+    assert_eq!(ang_spaced.designation, "L50x5");
     let stiff = StandardsCatalog::select_stiffening_section_by_ix(StructuralSectionKind::EqualAngle, 50.0)
         .ok_or("angle stiffening ring")?;
     assert!(stiff.ix_cm4 >= 50.0);
+    assert!(StandardsCatalog::select_stiffening_section_by_ix(StructuralSectionKind::EqualAngle, 9999.0).is_none());
     let pipe_a = StandardsCatalog::find_steel_pipe(100, PipeSeries::SeriesA).ok_or("pipe DN100 A")?;
     assert_eq!(pipe_a.od_mm, 114.3);
     let pipe_b = StandardsCatalog::find_steel_pipe(100, PipeSeries::SeriesB).ok_or("pipe DN100 B")?;
@@ -429,6 +433,7 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert!(b1500.stud_length_for_facing("RJ") > b1500.stud_length_mm);
     let cs = StandardsCatalog::find_class_spiral_gasket(300, 150).ok_or("CL300 spiral gasket")?;
     assert_eq!(cs.standard, "HG/T 20631-2009");
+    assert!(StandardsCatalog::find_class_spiral_gasket(900, 150).is_none());
     let kp = StandardsCatalog::find_kammprofile_gasket(200).ok_or("kammprofile DN200")?;
     assert_eq!(kp.standard, "HG/T 20611-2009");
     let rtj = StandardsCatalog::find_ring_joint_gasket("R37").ok_or("RTJ R37")?;
