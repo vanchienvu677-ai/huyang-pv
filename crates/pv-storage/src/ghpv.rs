@@ -1788,42 +1788,17 @@ fn convert_ghpv_to_pvdoc(
 
             for (idx, comp_chain_node) in sub_nodes.iter().enumerate() {
                 // comp_chain_node (partType=1000, kind=1) 下挂主构件 (kind=2) 与附属件 (kind=3)
-                if let Some(main_comp) =
-                    convert_component_node(comp_chain_node, idx, total_subs, &mut alloc_id)
-                {
-                    // 保留高惠模型主构件与附属件自带的执行标准字段 → __std.{node_id}
-                    if let Some(kids) = comp_chain_node.children.as_deref() {
-                        if let Some(m_node) = kids.iter().find(|n| n.kind == Some(2)) {
-                            let m_props = m_node.additional_data.as_ref();
-                            let m_contrast = m_node.contrast.as_ref();
-                            if let Some(m_std) = extract_str_any(
-                                m_props.unwrap_or(&HashMap::new()),
-                                m_contrast,
-                                &["stand", "standard", "ellipstandard", "expan_standard", "p_expan_standard"],
-                                &["执行标准", "标准"],
-                            ) && !m_std.trim().is_empty()
-                            {
-                                meta.extra_params
-                                    .insert(format!("__std.{}", main_comp.id), m_std.trim().to_string());
-                            }
-                        }
-                        let att_nodes: Vec<&GhpvNode> =
-                            kids.iter().filter(|n| n.kind == Some(3)).collect();
-                        for (a_node, att) in att_nodes.iter().zip(main_comp.attachments.iter()) {
-                            let empty_map = HashMap::new();
-                            let a_props = a_node.additional_data.as_ref().unwrap_or(&empty_map);
-                            let a_contrast = a_node.contrast.as_ref();
-                            if let Some(a_std) = extract_str_any(
-                                a_props,
-                                a_contrast,
-                                &["stand", "standard", "att_gbfl_stand", "flange_stand"],
-                                &["执行标准", "法兰标准", "标准"],
-                            ) && !a_std.trim().is_empty()
-                            {
-                                meta.extra_params
-                                    .insert(format!("__std.{}", att.id), a_std.trim().to_string());
-                            }
-                        }
+                let mut extracted_stds: Vec<(NodeId, String)> = Vec::new();
+                if let Some(main_comp) = convert_component_node_with_standards(
+                    comp_chain_node,
+                    idx,
+                    total_subs,
+                    &mut alloc_id,
+                    &mut extracted_stds,
+                ) {
+                    // 保留高惠模型主构件与附属件自带的执行标准字段 → __std.{node_id}（构造期一一对应，避免 zip 错位）
+                    for (nid, std_val) in extracted_stds {
+                        meta.extra_params.insert(format!("__std.{nid}"), std_val);
                     }
                     let raw_loc = comp_chain_node
                         .children
@@ -1929,11 +1904,24 @@ fn convert_ghpv_to_pvdoc(
 }
 
 /// 将构件链节点（kind=1）下的主要部件（kind=2）与附属部件（kind=3）整合为 `MainComponent`
+#[cfg_attr(not(test), allow(dead_code))]
 fn convert_component_node<F: FnMut() -> NodeId>(
     chain_node: &GhpvNode,
     idx: usize,
     total: usize,
     alloc_id: &mut F,
+) -> Option<MainComponent> {
+    let mut ignored = Vec::new();
+    convert_component_node_with_standards(chain_node, idx, total, alloc_id, &mut ignored)
+}
+
+/// 将构件链节点整合为 `MainComponent`，并在构造每个节点时同步提取对应的执行标准号
+fn convert_component_node_with_standards<F: FnMut() -> NodeId>(
+    chain_node: &GhpvNode,
+    idx: usize,
+    total: usize,
+    alloc_id: &mut F,
+    extracted_stds: &mut Vec<(NodeId, String)>,
 ) -> Option<MainComponent> {
     let chain_name = chain_node.name.clone().unwrap_or_default();
     let children = chain_node.children.as_deref().unwrap_or_default();
@@ -2748,6 +2736,7 @@ fn convert_component_node<F: FnMut() -> NodeId>(
     // 收集挂载在当前主构件链上的全部附属构件 (kind == 3)
     let mut attachments = Vec::new();
     let mut att_idx = 0;
+    let empty_att_props = HashMap::new();
     for sub in children {
         if sub.kind == Some(3)
             && let Some(att) = convert_attachment_node(
@@ -2759,17 +2748,37 @@ fn convert_component_node<F: FnMut() -> NodeId>(
                 alloc_id,
             )
         {
+            let a_props = sub.additional_data.as_ref().unwrap_or(&empty_att_props);
+            if let Some(a_std) = extract_str_any(
+                a_props,
+                sub.contrast.as_ref(),
+                &["stand", "standard", "att_gbfl_stand", "flange_stand"],
+                &["执行标准", "法兰标准", "标准"],
+            ) && !a_std.trim().is_empty()
+            {
+                extracted_stds.push((att.id, a_std.trim().to_string()));
+            }
             attachments.push(att);
             att_idx += 1;
         }
     }
 
+    let main_id = alloc_id();
+    if let Some(m_std) = extract_str_any(
+        &props,
+        contrast,
+        &["stand", "standard", "ellipstandard", "expan_standard", "p_expan_standard"],
+        &["执行标准", "标准"],
+    ) && !m_std.trim().is_empty()
+    {
+        extracted_stds.push((main_id, m_std.trim().to_string()));
+    }
     let mfg = MfgStatus {
         remark: format_ghpv_metadata_summary(main_sub_node, &props, part_type),
         ..Default::default()
     };
     Some(MainComponent {
-        id: alloc_id(),
+        id: main_id,
         name,
         material,
         density_kg_m3,

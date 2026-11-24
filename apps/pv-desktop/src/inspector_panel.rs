@@ -380,9 +380,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         .desired_width((ui.available_width() - 62.0).max(88.0))
                         .hint_text("输入或右侧选标准"),
                 );
-                if (te_resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    && std_buf.trim() != current_std.trim()
-                {
+                if te_resp.lost_focus() && std_buf.trim() != current_std.trim() {
                     std_update = Some((sel_id, std_buf.trim().to_string()));
                 }
                 egui::ComboBox::from_id_salt(("pv_std_combo", sel_id))
