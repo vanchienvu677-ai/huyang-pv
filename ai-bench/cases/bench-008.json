@@ -1,0 +1,24 @@
+{
+  "id": "bench-008",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": null,
+    "csv": "# 设计数据表（合成基准）\n型式 = 卧式容器\n位号 = V-203\n内径 = 2000\n直段长 = 5000\n壁厚 = 16\n设计压力 = 1.6\n设计温度 = 150\n材料 = Q345R\n介质 = 循环水\n\n位号,DN,外伸,壁厚,轴向,方位角,补强,PN,材料\nN1,150,200,4.5,1000,0,1,1.6,20#\nN2,80,150,4,3500,180,0,1.6,20#\n"
+  },
+  "expected_spec": {
+    "kind": "HorizontalVessel",
+    "shell.di_mm": 2000.0,
+    "shell.straight_length_mm": 5000.0,
+    "shell.thickness_mm": 16.0,
+    "conditions.design_pressure_a_mpa": 1.6,
+    "nozzles.{N1}.dn_mm": 150.0,
+    "nozzles.{N2}.dn_mm": 80.0,
+    "nozzles.{N1}.has_repad": true,
+    "conditions.medium": "循环水"
+  },
+  "invariants": {
+    "nozzle_count": 2,
+    "node_count_min": 6
+  },
+  "tbd_expected": false
+}

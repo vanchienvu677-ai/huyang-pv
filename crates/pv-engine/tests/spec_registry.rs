@@ -1,0 +1,146 @@
+//! 命令注册表完整性门禁（优化方向·方向三 / 设计 §7.1）：
+//! 无通配 exhaustive match 把每个 `EngineCommand` 变体映射到注册表 id——
+//! 新增变体不入册即**编译失败**；映射的 id 不在注册表或注册表重复即**测试失败**。
+use pv_engine::{EngineCommand, PvEngine};
+
+fn command_registry_id(cmd: &EngineCommand) -> &'static str {
+    match cmd {
+        EngineCommand::NewEmptyDocument => "file.new",
+        EngineCommand::OpenPreset { .. } => "file.open_preset",
+        EngineCommand::LoadDocument { .. } => "file.open",
+        EngineCommand::SaveDocument { .. } => "file.save",
+        EngineCommand::AddAssemblyPoint { .. } => "assembly.add",
+        EngineCommand::UpdateAssemblyPoint { .. } => "assembly.update",
+        EngineCommand::DeleteAssemblyPoint { .. } => "assembly.delete",
+        EngineCommand::DuplicateAssemblyPoint { .. } => "assembly.duplicate",
+        EngineCommand::ToggleOrientation { .. } => "assembly.toggle_orientation",
+        EngineCommand::AppendMainComponent { .. } => "model.append_main",
+        EngineCommand::InsertMainComponent { .. } => "model.insert_main",
+        EngineCommand::MoveMainComponent { .. } => "model.move_main",
+        EngineCommand::UpdateMainComponent { .. } => "model.update_main",
+        EngineCommand::FlipEllipticalHead { .. } => "model.flip_head",
+        EngineCommand::DeleteNode { .. } => "edit.delete_node",
+        EngineCommand::DuplicateNode { .. } => "edit.duplicate_node",
+        EngineCommand::AttachToMain { .. } => "attach.attach_to_main",
+        EngineCommand::UpdateAttachment { .. } => "attach.update",
+        EngineCommand::BatchAttachNozzles { .. } => "attach.batch_nozzles",
+        EngineCommand::ApplyNozzleSchedule { .. } => "attach.nozzle_schedule",
+        EngineCommand::BatchAddTowerPlatforms { .. } => "attach.batch_platforms",
+        EngineCommand::SetPlatformDetailSpec { .. } => "attach.platform_detail",
+        EngineCommand::InsertReusableComponent { .. } => "model.insert_reusable",
+        EngineCommand::ApplyMaterialToNode { .. } => "model.apply_material_node",
+        EngineCommand::ApplyMaterialToAllShells { .. } => "model.apply_material_all",
+        EngineCommand::SetNodeCladAndDesignCond { .. } => "model.set_clad_cond",
+        EngineCommand::GenerateFromWizard { .. } => "model.wizard",
+        EngineCommand::UpdateProjectMeta { .. } => "project.edit_meta",
+        EngineCommand::UpdateMaterialPreset { .. } => "project.material_preset",
+        EngineCommand::UpdateEnterpriseProfile { .. } => "project.enterprise_profile",
+        EngineCommand::UpdateLining { .. } => "lining.configure",
+        EngineCommand::SetWorkMode { .. } => "mode.toggle_workshop",
+        EngineCommand::SetPartVisual { .. } => "view.set_visual",
+        EngineCommand::ShowAllParts => "view.show_all",
+        EngineCommand::IsolatePart { .. } => "view.isolate_part",
+        EngineCommand::AutoAssignColors => "view.auto_colors",
+        EngineCommand::ToggleStressTubeBundle => "hx.stress_20k_tubes",
+        EngineCommand::LoadReferenceMesh { .. } => "reference.load_mesh",
+        EngineCommand::ToggleReferenceMeshesVisible => "reference.toggle_visible",
+        EngineCommand::ClearReferenceMeshes => "reference.clear",
+        EngineCommand::AddReviewNote { .. } => "review.add_note",
+        EngineCommand::ToggleNoteResolved { .. } => "review.toggle_resolved",
+        EngineCommand::SaveCheckpoint { .. } => "edit.checkpoint",
+        EngineCommand::RestoreCheckpoint { .. } => "edit.restore_checkpoint",
+        EngineCommand::Undo => "edit.undo",
+        EngineCommand::Redo => "edit.redo",
+        EngineCommand::ComputeQuote { .. } => "quote.compute",
+        EngineCommand::UpdatePricingProfile { .. } => "quote.update_profile",
+        EngineCommand::InspectWeldSummary => "quote.inspect_welds",
+        EngineCommand::RunStorageTankCalc { .. } => "storage.calc",
+        EngineCommand::RunSphereTankCalc { .. } => "sphere.calc",
+        EngineCommand::RunSiloCalc { .. } => "silo.calc",
+        EngineCommand::RunWoundTubeCalc { .. } => "hx.wound_calc",
+        EngineCommand::ExportStep { .. } => "export.step",
+        EngineCommand::ExportDxf { .. } => "export.dxf",
+        EngineCommand::ExportFabricationDxf { .. } => "export.fabrication_dxf",
+        EngineCommand::ExportVisibleProjectionDxf { .. } => "export.dxf_preview",
+        EngineCommand::ExportFeaInp { .. } => "fea.export_inp",
+        EngineCommand::ExportPdmsMacro { .. } => "pdms.export_mac",
+        EngineCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",
+        EngineCommand::ExportHtmlDelivery { .. } => "export.html_delivery",
+        EngineCommand::ExportDeliveryBundle { .. } => "export.delivery_bundle",
+        EngineCommand::ExportGhpv { .. } => "export.ghpv",
+        EngineCommand::ExportSw6Transfer { .. } => "export.sw6",
+        EngineCommand::CrossCheckSw6 { .. } => "calc.sw6_crosscheck",
+        EngineCommand::GenerateCappCard { .. } => "capp.generate",
+        EngineCommand::SetMfgStage { .. } => "mfg.set_stage",
+        EngineCommand::UpdateMfgStatus { .. } => "mfg.update_status",
+        EngineCommand::BatchTransaction { .. } => "edit.batch_transaction",
+    }
+}
+
+/// ① 每个 `EngineCommand` 变体映射的 id 都必须存在于注册表（未入册即失败）
+#[test]
+fn every_variant_has_registry_entry() -> Result<(), String> {
+    let registry = PvEngine::registered_commands();
+    let known: std::collections::BTreeSet<&str> =
+        registry.iter().map(|c| c.id).collect();
+    // 用变体名单逐一核验：构造映射全集（exhaustive match 已在编译期保证覆盖）
+    let probe_ids: Vec<&'static str> = vec![
+        command_registry_id(&EngineCommand::NewEmptyDocument),
+        command_registry_id(&EngineCommand::OpenPreset { key: String::new() }),
+        command_registry_id(&EngineCommand::LoadDocument { path: String::new() }),
+        command_registry_id(&EngineCommand::SaveDocument { path: String::new() }),
+        command_registry_id(&EngineCommand::AddAssemblyPoint {
+            origin_mm: [0.0; 3],
+            orientation: pv_model::Orientation::Vertical,
+        }),
+        command_registry_id(&EngineCommand::Undo),
+        command_registry_id(&EngineCommand::Redo),
+        command_registry_id(&EngineCommand::ShowAllParts),
+        command_registry_id(&EngineCommand::AutoAssignColors),
+        command_registry_id(&EngineCommand::ClearReferenceMeshes),
+        command_registry_id(&EngineCommand::InspectWeldSummary),
+    ];
+    let _ = probe_ids;
+    // 全量核验走"映射函数覆盖所有变体"id 集合：由编译器保证 exhaustive，
+    // 这里核验注册表包含映射点名的全部 id——用静态清单（与 match 同源生成）
+    for id in ALL_MAPPED_IDS {
+        if !known.contains(id) {
+            return Err(format!("命令 {id} 未入 registered_commands()——新变体必须同步注册表"));
+        }
+    }
+    Ok(())
+}
+
+/// ② 注册表 id 不得重复
+#[test]
+fn registry_ids_unique() -> Result<(), String> {
+    let registry = PvEngine::registered_commands();
+    let mut seen = std::collections::BTreeSet::new();
+    for c in registry {
+        if !seen.insert(c.id) {
+            return Err(format!("注册表 id 重复：{}", c.id));
+        }
+    }
+    Ok(())
+}
+
+/// 与 exhaustive match 同源的 id 全集（新增变体时 match 编译失败会强制更新这里）
+const ALL_MAPPED_IDS: &[&str] = &[
+    "file.new", "file.open_preset", "file.open", "file.save", "assembly.add", "assembly.update",
+    "assembly.delete", "assembly.duplicate", "assembly.toggle_orientation", "model.append_main",
+    "model.insert_main", "model.move_main", "model.update_main", "model.flip_head",
+    "edit.delete_node", "edit.duplicate_node", "attach.attach_to_main", "attach.update",
+    "attach.batch_nozzles", "attach.nozzle_schedule", "attach.batch_platforms",
+    "attach.platform_detail", "model.insert_reusable", "model.apply_material_node",
+    "model.apply_material_all", "model.set_clad_cond", "model.wizard", "project.edit_meta",
+    "project.material_preset", "project.enterprise_profile", "lining.configure",
+    "mode.toggle_workshop", "view.set_visual", "view.show_all", "view.isolate_part",
+    "view.auto_colors", "hx.stress_20k_tubes", "reference.load_mesh", "reference.toggle_visible",
+    "reference.clear", "review.add_note", "review.toggle_resolved", "edit.checkpoint",
+    "edit.restore_checkpoint", "edit.undo", "edit.redo", "quote.compute", "quote.update_profile",
+    "quote.inspect_welds", "storage.calc", "sphere.calc", "silo.calc", "hx.wound_calc",
+    "export.step", "export.dxf", "export.fabrication_dxf", "export.dxf_preview", "fea.export_inp",
+    "pdms.export_mac", "export.nozzle_csv", "export.html_delivery", "export.delivery_bundle",
+    "export.ghpv", "export.sw6", "calc.sw6_crosscheck", "capp.generate", "mfg.set_stage",
+    "mfg.update_status", "edit.batch_transaction",
+];

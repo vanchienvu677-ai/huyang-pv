@@ -1,0 +1,19 @@
+{
+  "id": "bench-007",
+  "kind": "SprayTower",
+  "input": {
+    "nl": "喷淋塔 T-401，常压，内径2400，高12000，壁厚8",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "SprayTower",
+    "shell.di_mm": 2400.0,
+    "shell.straight_length_mm": 12000.0,
+    "shell.thickness_mm": 8.0
+  },
+  "invariants": {
+    "node_count_min": 2,
+    "volume_m3_min": 40
+  },
+  "tbd_expected": false
+}

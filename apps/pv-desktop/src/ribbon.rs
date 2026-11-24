@@ -755,11 +755,54 @@ fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "效率与协同", |ui| {
-        if ribbon_large_btn(ui, CadIcon::CommandSearch, "命令面板(S)", app.show_palette, None)
+        if ribbon_large_btn(
+            ui,
+            CadIcon::Wizard,
+            "AI工艺建模",
+            app.show_inspector_panel && app.inspector_tab == InspectorTab::AiModeling,
+            None,
+        )
+        .on_hover_text("打开右侧停靠「AI 工艺建模」面板（自然语言增改构件 + 条件表批量导入）")
+        .clicked()
+        {
+            app.show_inspector_panel = true;
+            app.inspector_tab = InspectorTab::AiModeling;
+        }
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量换材", false, None)
+            .on_hover_text("按构件类别（主壳体/接管/法兰/支座）一键批量修改材料")
             .clicked()
         {
-            app.show_palette = true;
+            let default_mat = crate::dialog_helpers::primary_shell_material(app)
+                .unwrap_or_else(|| "Q345R".to_string());
+            app.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                scope: 1,
+                target_material: default_mat,
+                last_result: String::new(),
+            });
         }
+        ribbon_stacked_col(ui, 86.0, |ui| {
+            let btn_sz = egui::vec2(86.0, 17.0);
+            if ui
+                .add(egui::Button::new(RichText::new("液位/保温").size(11.0)).min_size(btn_sz))
+                .on_hover_text("3D 液位充液可视化联动与保温涂装批量估算")
+                .clicked()
+            {
+                app.trigger_registered_command("edit.batch_liquid_insulation");
+            }
+            if ui
+                .add(egui::Button::new(RichText::new("自定义计算").size(11.0)).min_size(btn_sz))
+                .on_hover_text("自定义变量公式求值并一键生成 Word/PDF 计算书")
+                .clicked()
+            {
+                app.trigger_registered_command("calc.custom_formula");
+            }
+            if ui
+                .add(egui::Button::new(RichText::new("命令面板(S)").size(11.0)).min_size(btn_sz))
+                .clicked()
+            {
+                app.show_palette = true;
+            }
+        });
         if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存快照", false, None).clicked() {
             app.trigger_registered_command("edit.checkpoint");
         }
@@ -1550,7 +1593,77 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 app.active_dialog = Some(ActiveDialog::TriClip);
                             }
 
-                            // 爆炸与组装动画：收纳进紧凑下拉面板，支持手动调节 + 平滑/5阶段工序组装播放
+                            // 对标 GHPV View：工具条内嵌快速剖切轴切换 + 进度滑块（免弹窗实时拖剖面）
+                            let quick_clip_lbl = if tri_cnt > 0 {
+                                format!("剖切:三向×{tri_cnt}")
+                            } else {
+                                match tab.viewport.clip_axis {
+                                    pv_viewport::ClipAxis::Off => "剖切:关".to_string(),
+                                    pv_viewport::ClipAxis::X => "剖切:X".to_string(),
+                                    pv_viewport::ClipAxis::Y => "剖切:Y".to_string(),
+                                    pv_viewport::ClipAxis::Z => "剖切:Z".to_string(),
+                                }
+                            };
+                            egui::ComboBox::from_id_salt("ribbon_quick_clip_axis")
+                                .selected_text(RichText::new(quick_clip_lbl).size(11.0))
+                                .width(74.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            tri_cnt == 0 && tab.viewport.clip_axis == pv_viewport::ClipAxis::Off,
+                                            "关闭剖切",
+                                        )
+                                        .clicked()
+                                    {
+                                        tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                                        tab.viewport.tri_clip.reset();
+                                    }
+                                    for (ax, lbl) in [
+                                        (pv_viewport::ClipAxis::X, "X 轴剖切"),
+                                        (pv_viewport::ClipAxis::Y, "Y 轴剖切"),
+                                        (pv_viewport::ClipAxis::Z, "Z 轴剖切"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(
+                                                tri_cnt == 0 && tab.viewport.clip_axis == ax,
+                                                lbl,
+                                            )
+                                            .clicked()
+                                        {
+                                            tab.viewport.clip_axis = ax;
+                                            tab.viewport.tri_clip.reset();
+                                        }
+                                    }
+                                });
+                            if tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
+                                let prev_sw = ui.spacing().slider_width;
+                                ui.spacing_mut().slider_width = 62.0;
+                                ui.add(
+                                    egui::Slider::new(&mut tab.viewport.clip_ratio, 0.02..=0.98)
+                                        .show_value(false),
+                                )
+                                .on_hover_text("拖动实时调节剖切平面位置");
+                                ui.spacing_mut().slider_width = prev_sw;
+                            }
+
+                            // 对标 GHPV View：内嵌爆炸图迷你滑块 + 动画下拉菜单
+                            ui.label(RichText::new("爆炸").size(11.0).color(theme::TEXT_SECONDARY));
+                            {
+                                let prev_sw = ui.spacing().slider_width;
+                                ui.spacing_mut().slider_width = 56.0;
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
+                                            .show_value(false),
+                                    )
+                                    .on_hover_text("拖动实时展开整机爆炸图")
+                                    .changed()
+                                {
+                                    tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
+                                    tab.viewport.assembly_anim.playing = false;
+                                }
+                                ui.spacing_mut().slider_width = prev_sw;
+                            }
                             let exp_lbl = if tab.viewport.assembly_anim.playing {
                                 format!(
                                     "▶ 组装 {:.0}%",
@@ -1564,11 +1677,11 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                     tab.viewport.assembly_anim.progress * 100.0
                                 )
                             } else if tab.viewport.explode_factor > 0.01 {
-                                format!("爆炸 {:.0}%", tab.viewport.explode_factor * 100.0)
+                                format!("{:.0}%", tab.viewport.explode_factor * 100.0)
                             } else {
-                                "爆炸/动画".to_string()
+                                "动画".to_string()
                             };
-                            ui.menu_button(RichText::new(exp_lbl).size(11.5), |ui| {
+                            ui.menu_button(RichText::new(exp_lbl).size(11.2), |ui| {
                                 ui.set_min_width(245.0);
                                 ui.label(
                                     RichText::new("整机爆炸与 5 阶段制造工序组装动画")

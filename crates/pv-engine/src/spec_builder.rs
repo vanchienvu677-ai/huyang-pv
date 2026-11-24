@@ -1,0 +1,515 @@
+//! 规格构建器（L4）：DesignSpec → BuildPlan → 经命令引擎执行。
+//!
+//! 设计要点（AI_MODELING_AND_SELF_IMPROVEMENT_DESIGN.md §4）：
+//! - 编译期不可知 NodeId（dispatch 时由 `doc.alloc_id()` 分配），计划中用 `LocateCylinderShell`
+//!   查询步骤在执行时解析主壳体圆筒；
+//! - 全部模型写入仍走 `EngineCommand::dispatch`（不绕过 Undo 体系与 DRC）；
+//! - 失败即停并 `close_tab` 丢弃本次构建的标签页（向导 arm 不 push_undo，不能靠 Undo 回退）；
+//! - `UpdateProjectMeta` 采用读-改-写合并，保住向导已写入的 design_code 等字段。
+
+use crate::{
+    AttachmentKind, BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind,
+    PartVisual, PvEngine, WizardEquipmentType,
+};
+use pv_model::spec::{self, DesignSpec, EquipmentKind, SpecIssue};
+use pv_model::{Attachment, MainComponent, MfgStatus};
+
+/// 构建计划步骤
+#[derive(Debug, Clone)]
+pub enum BuildStep {
+    /// 派发一条命令（装箱：EngineCommand 体积大，避免枚举尺寸膨胀）
+    Dispatch(Box<EngineCommand>),
+    /// 定位主壳体圆筒（换热器取最大内径，其余取首个圆筒）——后续 BatchAttachNozzles 使用
+    LocateCylinderShell,
+    /// 定位端部封头主构件（链序）——后续按规格对齐封头厚度
+    LocateHeads,
+    /// 读-改-写合并技术特性表（保住未被规格断言的字段）
+    MergeMeta,
+    /// 对齐第 N 个封头的厚度与材料（index 在执行时绑定已定位的封头清单）
+    AlignHeadThickness {
+        /// 规格侧封头序号
+        index: usize,
+        /// 名义厚度（mm）
+        thickness_mm: f64,
+        /// 材料牌号
+        material: String,
+    },
+}
+
+/// 计划/执行错误
+#[derive(Debug, Clone, PartialEq)]
+pub enum BuildFailure {
+    /// 静态校验不通过（计划期拒绝，不降级不猜）
+    SpecRejected(Vec<SpecIssue>),
+    /// 型式不受支持（球罐/料仓等）
+    UnsupportedKind,
+    /// 定位主壳体失败（无圆筒）
+    LocateFailed { step: usize },
+    /// 派发未产生预期效果（结构化失速检测：节点数未增长）
+    DispatchStalled { step: usize, status: String },
+}
+
+/// 构建回执（结构化失败信号，不解析中文字符串）
+#[derive(Debug, Clone)]
+pub struct BuildReceipt {
+    /// 步骤序号
+    pub step: usize,
+    /// 回执内容
+    pub kind: ReceiptKind,
+}
+
+/// 回执分类
+#[derive(Debug, Clone)]
+pub enum ReceiptKind {
+    /// 命令已派发（含引擎状态文案）
+    Dispatched(String),
+    /// 已定位主壳体圆筒
+    Located,
+    /// 技术特性表已合并
+    MetaMerged,
+}
+
+/// 生成构建计划（纯函数）。先静态校验（含向导域），再按型式生成步骤序列。
+pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
+    let issues = spec::validate_spec(spec);
+    if !issues.is_empty() {
+        return Err(BuildFailure::SpecRejected(issues));
+    }
+    let mut steps = Vec::new();
+    match spec.kind {
+        EquipmentKind::VerticalVessel
+        | EquipmentKind::HorizontalVessel
+        | EquipmentKind::Tower
+        | EquipmentKind::FixedHeatExchanger
+        | EquipmentKind::UTubeHeatExchanger => {
+            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::GenerateFromWizard {
+                spec: EquipmentWizardSpec {
+                    equipment_type: to_wizard_type(spec.kind),
+                    equipment_tag: spec.identity.equipment_tag.clone(),
+                    equipment_name: spec.identity.equipment_name.clone(),
+                    material: spec.shell.material.value.clone(),
+                    inner_diameter_mm: spec.shell.di_mm.value,
+                    shell_length_mm: spec.shell.straight_length_mm.value,
+                    shell_thickness_mm: spec.shell.thickness_mm.value,
+                    design_pressure_mpa: spec.conditions.design_pressure_a_mpa.value,
+                    design_temp_c: spec.conditions.design_temp_a_c.value,
+                    include_supports: spec.supports.is_some(),
+                },
+            })));
+        }
+        EquipmentKind::AtmosphericStorageTank | EquipmentKind::SprayTower => {
+            // 非向导型式：空文档 + 逐段顺接（不经向导 clamp）
+            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::NewEmptyDocument)));
+            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name: "筒体1".to_string(),
+                material: spec.shell.material.value.clone(),
+                kind: MainComponentKind::Cylinder {
+                    inner_diameter_mm: spec.shell.di_mm.value,
+                    thickness_mm: spec.shell.thickness_mm.value,
+                    length_mm: spec.shell.straight_length_mm.value,
+                },
+                visual: PartVisual::rgb(112, 186, 232),
+            })));
+        }
+    }
+    // 头部封头（非向导型式需要；向导自带封头不重复添加）
+    if matches!(
+        spec.kind,
+        EquipmentKind::AtmosphericStorageTank | EquipmentKind::SprayTower
+    ) {
+        if let Some(head) = spec.heads.first() {
+            let thk = head.thickness_mm.value;
+            let mat = head.material.value.clone();
+            let (name, kind) = match head.kind {
+                spec::HeadKind::Elliptical => (
+                    "上椭圆封头".to_string(),
+                    MainComponentKind::EllipticalHead {
+                        inner_diameter_mm: spec.shell.di_mm.value,
+                        thickness_mm: thk,
+                        blank_thickness_mm: thk + 1.5,
+                        min_formed_thickness_mm: (thk - 1.0).max(thk * 0.85),
+                        straight_flange_mm: 25.0,
+                        flipped: false,
+                        standard: "GB/T 25198-2014 EHA".to_string(),
+                    },
+                ),
+                spec::HeadKind::SphericalDished => (
+                    "上碟形封头".to_string(),
+                    MainComponentKind::SphericalDishedHead {
+                        head_kind: pv_model::SphericalHeadKind::Torispherical,
+                        inner_diameter_mm: spec.shell.di_mm.value,
+                        thickness_mm: thk,
+                        crown_radius_mm: spec.shell.di_mm.value,
+                        knuckle_radius_mm: (spec.shell.di_mm.value * 0.1).max(30.0),
+                        straight_flange_mm: 25.0,
+                        flipped: false,
+                        standard: "GB/T 25198-2014".to_string(),
+                    },
+                ),
+                spec::HeadKind::Flat => (
+                    "上平盖".to_string(),
+                    MainComponentKind::FlatCover {
+                        outer_diameter_mm: spec.shell.di_mm.value + 2.0 * thk + 40.0,
+                        thickness_mm: thk,
+                    }),
+            };
+            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::AppendMainComponent {
+                assembly_index: 0,
+                name,
+                material: mat,
+                kind,
+                visual: PartVisual::rgb(74, 162, 218),
+            })));
+        }
+    }
+    // 向导型式的封头厚度对齐：规格断言了 heads 时逐个 Update（向导默认取壳体等厚）
+    if spec.kind.uses_wizard() && !spec.heads.is_empty() {
+        steps.push(BuildStep::LocateHeads);
+        for head in &spec.heads {
+            steps.push(BuildStep::AlignHeadThickness {
+                index: 0,
+                thickness_mm: head.thickness_mm.value,
+                material: head.material.value.clone(),
+            });
+        }
+    }
+    // 管口：定位主壳体后批量挂接
+    if !spec.nozzles.is_empty() {
+        steps.push(BuildStep::LocateCylinderShell);
+        let shell_len = spec.shell.straight_length_mm.value;
+        let pn = spec
+            .conditions
+            .design_pressure_a_mpa
+            .value
+            .max(0.6);
+        let nozzles: Vec<BatchNozzleSpec> = spec
+            .nozzles
+            .iter()
+            .enumerate()
+            .map(|(i, n)| BatchNozzleSpec {
+                name: n.name.clone(),
+                dn_mm: n.dn_mm.value,
+                projection_mm: n.projection_mm.as_ref().map_or(150.0, |s| s.value),
+                wall_thickness_mm: n.wall_thickness_mm.as_ref().map_or(4.0, |s| s.value),
+                axial_offset_mm: n
+                    .axial_offset_mm
+                    .as_ref()
+                    .map_or(shell_len * (0.25 + 0.5 * (i % 3) as f64 / 2.0), |s| s.value),
+                angle_deg: n.angle_deg.as_ref().map_or(
+                    match i % 4 {
+                        0 => 0.0,
+                        1 => 90.0,
+                        2 => 180.0,
+                        _ => 270.0,
+                    },
+                    |s| s.value,
+                ),
+                has_repad: n.has_repad,
+                pn_mpa: n.pn_mpa.as_ref().map_or(pn, |s| s.value),
+                is_manhole: n.is_manhole,
+                material: n
+                    .material
+                    .as_ref()
+                    .map_or_else(|| "20#".to_string(), |s| s.value.clone()),
+                flange_spec: n.flange.clone().unwrap_or_default(),
+            })
+            .collect();
+        steps.push(BuildStep::Dispatch(Box::new(EngineCommand::BatchAttachNozzles {
+            parent_main_id: pv_model::NodeId::default(),
+            nozzles,
+        })));
+    }
+    // 技术特性表合并（读-改-写）
+    steps.push(BuildStep::MergeMeta);
+    // 内衬
+    if let Some(lining) = spec.lining.clone() {
+        steps.push(BuildStep::Dispatch(Box::new(EngineCommand::UpdateLining { lining })));
+    }
+    Ok(steps)
+}
+
+/// 执行计划。返回 (构建标签页索引, 回执)。失败时关闭本次创建的标签页。
+pub fn run_plan(
+    engine: &mut PvEngine,
+    plan: &[BuildStep],
+    spec: &DesignSpec,
+) -> Result<(usize, Vec<BuildReceipt>), BuildFailure> {
+    let mut receipts = Vec::new();
+    let mut shell_id: Option<pv_model::NodeId> = None;
+    let mut head_ids: Vec<pv_model::NodeId> = Vec::new();
+    let mut head_counter: usize = 0;
+    let mut created_tab: Option<usize> = None;
+
+    let result = (|| -> Result<(), BuildFailure> {
+        for (i, step) in plan.iter().enumerate() {
+            match step {
+                BuildStep::Dispatch(cmd) => {
+                    let nodes_before = engine
+                        .current()
+                        .map(|t| t.doc.total_node_count())
+                        .unwrap_or(0);
+                    // BatchAttachNozzles 的 parent_main_id 由定位步骤填充
+                    let cmd_owned: EngineCommand = if let EngineCommand::BatchAttachNozzles {
+                        nozzles,
+                        ..
+                    } = cmd.as_ref()
+                    {
+                        let Some(id) = shell_id else {
+                            return Err(BuildFailure::LocateFailed { step: i });
+                        };
+                        EngineCommand::BatchAttachNozzles {
+                            parent_main_id: id,
+                            nozzles: nozzles.clone(),
+                        }
+                    } else {
+                        cmd.as_ref().clone()
+                    };
+                    let creates_tab = matches!(
+                        cmd_owned,
+                        EngineCommand::NewEmptyDocument | EngineCommand::GenerateFromWizard { .. }
+                    );
+                    let tabs_snapshot = engine.tabs.len();
+                    engine.dispatch(cmd_owned.clone());
+                    if creates_tab {
+                        if engine.tabs.len() != tabs_snapshot + 1 {
+                            return Err(BuildFailure::DispatchStalled {
+                                step: i,
+                                status: engine.status_message.clone(),
+                            });
+                        }
+                        created_tab = Some(engine.tabs.len() - 1);
+                    } else if !creates_tab
+                        && matches!(
+                            cmd_owned,
+                            EngineCommand::AppendMainComponent { .. }
+                                | EngineCommand::BatchAttachNozzles { .. }
+                        )
+                        && engine
+                            .current()
+                            .map(|t| t.doc.total_node_count())
+                            .unwrap_or(0)
+                            <= nodes_before
+                    {
+                        return Err(BuildFailure::DispatchStalled {
+                            step: i,
+                            status: engine.status_message.clone(),
+                        });
+                    }
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::Dispatched(engine.status_message.clone()),
+                    });
+                }
+                BuildStep::LocateHeads => {
+                    let Some(tab) = engine.current() else {
+                        return Err(BuildFailure::LocateFailed { step: i });
+                    };
+                    head_ids = tab
+                        .doc
+                        .assemblies
+                        .first()
+                        .map(|ap| {
+                            ap.main_chain
+                                .iter()
+                                .filter(|mc| {
+                                    matches!(
+                                        mc.kind,
+                                        MainComponentKind::EllipticalHead { .. }
+                                            | MainComponentKind::SphericalDishedHead { .. }
+                                            | MainComponentKind::FlatCover { .. }
+                                    )
+                                })
+                                .map(|mc| mc.id)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    head_counter = 0;
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::Located,
+                    });
+                }
+                BuildStep::AlignHeadThickness {
+                    index,
+                    thickness_mm,
+                    material,
+                } => {
+                    let _ = index;
+                    let Some(tab) = engine.current() else {
+                        return Err(BuildFailure::DispatchStalled {
+                            step: i,
+                            status: "无激活文档".to_string(),
+                        });
+                    };
+                    let Some(&node_id) = head_ids.get(head_counter) else {
+                        return Err(BuildFailure::LocateFailed { step: i });
+                    };
+                    head_counter += 1;
+                    let Some(mc) = tab.doc.find_main(node_id) else {
+                        return Err(BuildFailure::LocateFailed { step: i });
+                    };
+                    let kind = retarget_head_thickness(&mc.kind, *thickness_mm);
+                    let name = mc.name.clone();
+                    engine.dispatch(EngineCommand::UpdateMainComponent {
+                        node_id,
+                        name,
+                        material: material.clone(),
+                        kind,
+                    });
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::Dispatched(engine.status_message.clone()),
+                    });
+                }
+                BuildStep::LocateCylinderShell => {
+                    let Some(tab) = engine.current() else {
+                        return Err(BuildFailure::LocateFailed { step: i });
+                    };
+                    let id = locate_shell_id(&tab.doc, spec.kind)
+                        .ok_or(BuildFailure::LocateFailed { step: i })?;
+                    shell_id = Some(id);
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::Located,
+                    });
+                }
+                BuildStep::MergeMeta => {
+                    let Some(tab) = engine.current() else {
+                        return Err(BuildFailure::DispatchStalled {
+                            step: i,
+                            status: "无激活文档".to_string(),
+                        });
+                    };
+                    let mut meta = tab.doc.meta.clone();
+                    apply_meta_overrides(&mut meta, spec);
+                    engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::MetaMerged,
+                    });
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => Ok((created_tab.unwrap_or(engine.active_tab), receipts)),
+        Err(e) => {
+            if let Some(idx) = created_tab
+                && idx < engine.tabs.len()
+            {
+                engine.close_tab(idx);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// 定位主壳体圆筒（与 extract_spec 共用 `spec::primary_shell_id` 单一真源）
+fn locate_shell_id(doc: &pv_model::PvDocument, kind: EquipmentKind) -> Option<pv_model::NodeId> {
+    spec::primary_shell_id(doc, kind)
+}
+
+/// 读-改-写合并：只覆盖规格断言的字段（design_code/company 未断言时保留现值）
+fn apply_meta_overrides(meta: &mut pv_model::ProjectMeta, spec: &DesignSpec) {
+    meta.equipment_tag = spec.identity.equipment_tag.clone();
+    meta.equipment_name = spec.identity.equipment_name.clone();
+    meta.client = spec.identity.client.clone();
+    if let Some(c) = &spec.identity.company_name {
+        meta.company_name = c.clone();
+    }
+    if let Some(code) = &spec.identity.design_code {
+        meta.design_code = code.clone();
+    }
+    meta.design_pressure_a_mpa = spec.conditions.design_pressure_a_mpa.value;
+    if let Some(p) = &spec.conditions.design_pressure_b_mpa {
+        meta.design_pressure_b_mpa = p.value;
+    }
+    meta.design_temp_a_c = spec.conditions.design_temp_a_c.value;
+    if let Some(t) = &spec.conditions.design_temp_b_c {
+        meta.design_temp_b_c = t.value;
+    }
+    meta.corr_allow_a_mm = spec.conditions.corr_allow_a_mm.value;
+    if let Some(c) = &spec.conditions.corr_allow_b_mm {
+        meta.corr_allow_b_mm = c.value;
+    }
+    meta.medium = spec.conditions.medium.clone();
+    if let Some(d) = &spec.conditions.fluid_density_kg_m3 {
+        meta.fluid_density_kg_m3 = d.value;
+    }
+    meta.weld_joint_efficiency = spec.conditions.weld_joint_efficiency.value;
+    if let Some(y) = spec.conditions.design_life_years {
+        meta.design_life_years = y;
+    }
+}
+
+/// 克隆封头主构件 kind 并替换名义厚度（其余字段保持引擎生成值）
+fn retarget_head_thickness(kind: &MainComponentKind, thk: f64) -> MainComponentKind {
+    match kind {
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm: _,
+            blank_thickness_mm,
+            min_formed_thickness_mm,
+            straight_flange_mm,
+            flipped,
+            standard,
+        } => MainComponentKind::EllipticalHead {
+            inner_diameter_mm: *inner_diameter_mm,
+            thickness_mm: thk,
+            blank_thickness_mm: *blank_thickness_mm,
+            min_formed_thickness_mm: *min_formed_thickness_mm,
+            straight_flange_mm: *straight_flange_mm,
+            flipped: *flipped,
+            standard: standard.clone(),
+        },
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm: _,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            standard,
+        } => MainComponentKind::SphericalDishedHead {
+            head_kind: *head_kind,
+            inner_diameter_mm: *inner_diameter_mm,
+            thickness_mm: thk,
+            crown_radius_mm: *crown_radius_mm,
+            knuckle_radius_mm: *knuckle_radius_mm,
+            straight_flange_mm: *straight_flange_mm,
+            flipped: *flipped,
+            standard: standard.clone(),
+        },
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            ..
+        } => MainComponentKind::FlatCover {
+            outer_diameter_mm: *outer_diameter_mm,
+            thickness_mm: thk,
+        },
+        other => other.clone(),
+    }
+}
+
+fn to_wizard_type(kind: EquipmentKind) -> WizardEquipmentType {
+    match kind {
+        EquipmentKind::VerticalVessel => WizardEquipmentType::VerticalVessel,
+        EquipmentKind::HorizontalVessel => WizardEquipmentType::HorizontalVessel,
+        EquipmentKind::Tower => WizardEquipmentType::Tower,
+        EquipmentKind::FixedHeatExchanger => WizardEquipmentType::FixedHeatExchanger,
+        EquipmentKind::UTubeHeatExchanger => WizardEquipmentType::UTubeHeatExchanger,
+        EquipmentKind::AtmosphericStorageTank | EquipmentKind::SprayTower => {
+            WizardEquipmentType::VerticalVessel
+        }
+    }
+}
+
+// 防未用导入告警（Attachment/MainComponent/MfgStatus 供后续扩展切片使用）
+#[allow(dead_code)]
+fn _type_witness(_: Option<Attachment>, _: Option<MainComponent>, _: MfgStatus) {}
+#[allow(dead_code)]
+fn _kind_witness(_: Option<AttachmentKind>) {}

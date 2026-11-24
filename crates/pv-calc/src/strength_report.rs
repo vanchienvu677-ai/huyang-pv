@@ -16,6 +16,7 @@ use crate::compliance::{
 use crate::liquid::document_max_level_mm;
 use crate::tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 use crate::validation::{DocumentValidator, ValidationIssue};
+use pv_model::policy::csv_escape;
 use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -235,7 +236,10 @@ impl StrengthReportEngine {
         let mut stiffening_rings: Vec<StiffeningRingInertiaItem> = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
-        let mut primary_shell_for_vacuum: Option<(f64, f64, f64, f64)> = None;
+        // GB/T 150.1 注2：耐压试验应力比 [σ]/[σ]^t 取各受压元件最小值（保守取最高试验压力）
+        let mut min_ratio_sigma: Option<(f64, f64)> = None;
+        // 外压稳定性候选：收集全部圆筒壳体（GB/T 150.3 外压初算须逐壳校核 t/D、L/D，取最不利，不得只挑最大外径）
+        let mut vacuum_shell_candidates: Vec<(f64, f64, f64, f64, &str)> = Vec::new();
 
         for ap in &doc.assemblies {
             // 与 `liquid.rs::vertical_assembly_volume_and_height` 保持同一有效盛液基准坐标系（跳过裙座高度）
@@ -288,6 +292,13 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
+                        if st > 1.0
+                            && min_ratio_sigma
+                                .map(|(p20, pt)| s20 / st < p20 / pt)
+                                .unwrap_or(true)
+                        {
+                            min_ratio_sigma = Some((s20, st));
+                        }
                         let est = StrengthEstimator::estimate_cylinder_thickness(
                             p,
                             *inner_diameter_mm,
@@ -305,12 +316,7 @@ impl StrengthReportEngine {
                         let passed = eff + 1e-6 >= est.calculated_thickness_mm;
 
                         let od = inner_diameter_mm + 2.0 * thickness_mm;
-                        if primary_shell_for_vacuum
-                            .map(|(cur_od, _, _, _)| od > cur_od)
-                            .unwrap_or(true)
-                        {
-                            primary_shell_for_vacuum = Some((od, eff, *length_mm, e_mpa));
-                        }
+                        vacuum_shell_candidates.push((od, eff, *length_mm, e_mpa, mc.name.as_str()));
 
                         let std_basis = if is_atmospheric {
                             "NB/T 47003.1-2022 《钢制焊接常压容器》 第5章 圆筒体（含静液柱）"
@@ -504,6 +510,13 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
+                        if st > 1.0
+                            && min_ratio_sigma
+                                .map(|(p20, pt)| s20 / st < p20 / pt)
+                                .unwrap_or(true)
+                        {
+                            min_ratio_sigma = Some((s20, st));
+                        }
                         let denom = (4.0 * st * phi - p).max(1.0);
                         let calc = (p * inner_diameter_mm) / denom;
                         let design = calc + c2;
@@ -681,19 +694,34 @@ impl StrengthReportEngine {
 
         let basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
         let max_h_mm = max_level_mm;
+        // 试验压力应力比取各元件 [σ]/[σ]^t 最小值（GB/T 150.1 注2）；无受压元件数据时退回主壳体值
+        // min_ratio_sigma 存 (s20, st)：allowed=[σ]^t=st，base=[σ]=s20
+        let (ratio_base, ratio_allowed) =
+            min_ratio_sigma.unwrap_or((primary_sigma_20, primary_sigma_t));
         let pressure_test = PressureTestEngine::calculate_with_static_head(
             doc.meta.design_pressure_a_mpa,
-            primary_sigma_t,
-            primary_sigma_20,
+            ratio_allowed,
+            ratio_base,
             basis,
             max_h_mm,
             1000.0,
         );
 
         let vacuum_check = if !is_atmospheric && (check_full_vacuum || doc.meta.design_pressure_a_mpa < 0.0) {
-            primary_shell_for_vacuum.map(|(od, eff, len, e_mpa)| {
-                StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa)
-            })
+            // 逐壳计算许用外压，取许用值最小（最不利）的壳体作为整机结论；同一设计外压下其稳定性等价于全部壳体均须通过
+            vacuum_shell_candidates
+                .iter()
+                .map(|&(od, eff, len, e_mpa, name)| {
+                    let mut r =
+                        StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa);
+                    r.recommendation = format!("最不利壳体「{name}」(Φ{od:.0}×δe{eff:.1}×L{len:.0})：{}", r.recommendation);
+                    r
+                })
+                .min_by(|a, b| {
+                    a.allowable_external_pressure_mpa
+                        .partial_cmp(&b.allowable_external_pressure_mpa)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
         } else {
             None
         };
@@ -791,6 +819,11 @@ impl StrengthReportEngine {
                 out,
                 "- **耐压试验压力**（GB/T 150.1-2024 《压力容器 第1部分：通用要求》）：{}\n",
                 rep.pressure_test.describe()
+            );
+            // GB/T 150.1 液压试验薄膜应力校核（σT ≤ 0.9·Rel·φ）：材料屈服强度 Rel 表未收录，显式 TBD
+            let _ = writeln!(
+                out,
+                "- **试验薄膜应力校核（σT ≤ 0.9·Rel·φ，GB/T 150.1）**：TBD——牌号常温规定塑性延伸强度 Rel 标准表待补，本计算书暂未完成该项校核，交付前须人工补核\n"
             );
         }
 
@@ -2317,23 +2350,6 @@ fn evaluate_tower_wind_if_applicable(
     Some(res)
 }
 
-fn csv_escape(s: &str) -> String {
-    let starts_formula = match s.as_bytes().first() {
-        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
-        Some(b'-') => s.len() > 1 && s.trim().parse::<f64>().is_err(),
-        _ => false,
-    };
-    let safe: std::borrow::Cow<'_, str> = if starts_formula {
-        std::borrow::Cow::Owned(format!("'{s}"))
-    } else {
-        std::borrow::Cow::Borrowed(s)
-    };
-    if safe.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", safe.replace('"', "\"\""))
-    } else {
-        safe.into_owned()
-    }
-}
 
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")

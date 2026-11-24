@@ -1,0 +1,11 @@
+{
+  "id": "bench-010",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": "卧式容器 V-310",
+    "csv": null
+  },
+  "expected_spec": {},
+  "invariants": {},
+  "tbd_expected": true
+}

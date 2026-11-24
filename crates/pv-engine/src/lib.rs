@@ -6,6 +6,9 @@
 #![allow(clippy::collapsible_if)]
 
 pub mod nozzle_schedule;
+pub mod spec_builder;
+pub mod selfcheck;
+pub mod planner;
 
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
@@ -735,6 +738,13 @@ pub enum EngineCommand {
         /// 平台细部规格
         spec: PlatformDetailSpec,
     },
+    /// 批量原子事务（将多条修改命令合并为单次 Undo 快照，避免逐件入栈导致撤销碎片化）
+    BatchTransaction {
+        /// 事务摘要标签（用于状态栏提示）
+        label: String,
+        /// 按顺序执行的子命令列表
+        commands: Vec<EngineCommand>,
+    },
     /// 更新企业基础数据与图纸/BOM 表头模板
     UpdateEnterpriseProfile {
         /// 企业配置
@@ -1430,6 +1440,13 @@ pub struct DeliveryBundleSummary {
     pub total_bytes: usize,
 }
 
+/// 多步顺序修改的原子撤销事务令牌（由 `PvEngine::begin_undo_transaction` 创建并交由 `commit_undo_transaction` 提交）
+pub struct UndoTransactionToken {
+    tab_index: usize,
+    pre_doc: PvDocument,
+    saved_undo: Vec<PvDocument>,
+}
+
 /// 全局应用引擎状态（多文档 + 外观刷剪贴板 + 通知流）
 pub struct PvEngine {
     /// 打开的多文档标签页列表
@@ -1821,6 +1838,300 @@ impl PvEngine {
                 shortcut: "",
                 description: "从当前 3D 模型提取全部管口在线批量修改并按位号回写模型",
             },
+            RegisteredCommand {
+                id: "ai.modeling_panel",
+                title: "AI 工艺建模：打开自然语言建模与条件表导入面板",
+                category: "效率/AI",
+                shortcut: "",
+                description: "右侧停靠或独立悬浮 AI 建模助手，支持批量移动/旋转/增删构件与门禁核查",
+            },
+            RegisteredCommand {
+                id: "edit.batch_material",
+                title: "批量操作：按构件类别一键批量修改材料",
+                category: "编辑/批量",
+                shortcut: "",
+                description: "按主壳体、接管、法兰或支座分类一键批量换材并联动重算重量",
+            },
+            RegisteredCommand {
+                id: "edit.batch_liquid_insulation",
+                title: "批量操作：3D 液位充液联动与保温涂装估算",
+                category: "编辑/批量",
+                shortcut: "",
+                description: "实时拖动 3D 液位并核算充液体积/质量、保温体积/重与油漆用量",
+            },
+            RegisteredCommand {
+                id: "calc.custom_formula",
+                title: "自定义计算：工程变量表达式求值与 Word/PDF 计算书",
+                category: "计算",
+                shortcut: "",
+                description: "自定义工程公式变量并一键生成可导出 Word/PDF 的公式计算书",
+            },
+            RegisteredCommand {
+                id: "file.open_preset",
+                title: "打开预置设备模板",
+                category: "文件",
+                shortcut: "",
+                description: "按 3e128/e205/aes/y101/v1101/tank/sphere/silo/wound 键加载内置设备文档",
+            },
+            RegisteredCommand {
+                id: "assembly.add",
+                title: "新增装配点",
+                category: "装配",
+                shortcut: "",
+                description: "在指定原点与姿态追加装配点（多机组合/重叠换热器）",
+            },
+            RegisteredCommand {
+                id: "assembly.update",
+                title: "修改装配点",
+                category: "装配",
+                shortcut: "",
+                description: "更新装配点名称/原点/姿态",
+            },
+            RegisteredCommand {
+                id: "assembly.delete",
+                title: "删除装配点",
+                category: "装配",
+                shortcut: "",
+                description: "移除装配点及其全部主构件链与附件",
+            },
+            RegisteredCommand {
+                id: "assembly.toggle_orientation",
+                title: "切换装配点立/卧姿态",
+                category: "装配",
+                shortcut: "",
+                description: "翻转装配点生长方向",
+            },
+            RegisteredCommand {
+                id: "model.append_main",
+                title: "顺接添加主构件",
+                category: "主构件",
+                shortcut: "",
+                description: "在装配点主链末尾顺接筒体/封头/锥壳/法兰等主构件",
+            },
+            RegisteredCommand {
+                id: "model.insert_main",
+                title: "插入主构件",
+                category: "主构件",
+                shortcut: "",
+                description: "在主链指定位置插入主构件并推移后段",
+            },
+            RegisteredCommand {
+                id: "model.move_main",
+                title: "上移/下移主构件",
+                category: "主构件",
+                shortcut: "",
+                description: "调整主构件在链中的次序",
+            },
+            RegisteredCommand {
+                id: "model.update_main",
+                title: "修改主构件参数",
+                category: "主构件",
+                shortcut: "",
+                description: "打开三段式弹窗修改主构件几何与材质",
+            },
+            RegisteredCommand {
+                id: "model.flip_head",
+                title: "翻转椭圆封头",
+                category: "主构件",
+                shortcut: "",
+                description: "封头凹凸朝向翻转",
+            },
+            RegisteredCommand {
+                id: "model.insert_reusable",
+                title: "插入可复用元件",
+                category: "主构件",
+                shortcut: "",
+                description: "从自定义元件库插入成组构件",
+            },
+            RegisteredCommand {
+                id: "model.apply_material_node",
+                title: "指定构件应用材料",
+                category: "主构件",
+                shortcut: "",
+                description: "对选中节点应用牌号并更新密度",
+            },
+            RegisteredCommand {
+                id: "model.apply_material_all",
+                title: "全壳体应用材料",
+                category: "主构件",
+                shortcut: "",
+                description: "对全部承压壳体统一应用牌号",
+            },
+            RegisteredCommand {
+                id: "model.set_clad_cond",
+                title: "设置复合板与设计条件",
+                category: "主构件",
+                shortcut: "",
+                description: "设定节点复层/设计条件分组",
+            },
+            RegisteredCommand {
+                id: "edit.delete_node",
+                title: "删除节点",
+                category: "编辑",
+                shortcut: "",
+                description: "删除主构件或附件节点（可撤销）",
+            },
+            RegisteredCommand {
+                id: "edit.duplicate_node",
+                title: "复制节点",
+                category: "编辑",
+                shortcut: "",
+                description: "复制选中节点并顺接",
+            },
+            RegisteredCommand {
+                id: "edit.restore_checkpoint",
+                title: "恢复检查点",
+                category: "编辑",
+                shortcut: "",
+                description: "回滚到已保存检查点",
+            },
+            RegisteredCommand {
+                id: "attach.attach_to_main",
+                title: "挂接附属件",
+                category: "附属件",
+                shortcut: "",
+                description: "在指定父主构件上挂接鞍座/耳座/管束等附件",
+            },
+            RegisteredCommand {
+                id: "attach.update",
+                title: "修改附属件参数",
+                category: "附属件",
+                shortcut: "",
+                description: "打开三段式弹窗修改附件几何与材质",
+            },
+            RegisteredCommand {
+                id: "attach.batch_platforms",
+                title: "批量塔器平台",
+                category: "附属件",
+                shortcut: "",
+                description: "按标高批量生成平台与梯子",
+            },
+            RegisteredCommand {
+                id: "attach.platform_detail",
+                title: "平台明细规格",
+                category: "附属件",
+                shortcut: "",
+                description: "设定平台格栅/扶梯细部",
+            },
+            RegisteredCommand {
+                id: "view.set_visual",
+                title: "设置构件外观",
+                category: "视图",
+                shortcut: "",
+                description: "颜色/透明度/显隐",
+            },
+            RegisteredCommand {
+                id: "view.show_all",
+                title: "显示全部构件",
+                category: "视图",
+                shortcut: "",
+                description: "解除隔离与隐藏",
+            },
+            RegisteredCommand {
+                id: "view.isolate_part",
+                title: "隔离选中构件",
+                category: "视图",
+                shortcut: "",
+                description: "仅显示选中构件",
+            },
+            RegisteredCommand {
+                id: "view.auto_colors",
+                title: "自动配色",
+                category: "视图",
+                shortcut: "",
+                description: "按构件类型自动分配配色",
+            },
+            RegisteredCommand {
+                id: "reference.load_mesh",
+                title: "加载参考网格",
+                category: "视图",
+                shortcut: "",
+                description: "载入 STEP/STL 参考底模比对",
+            },
+            RegisteredCommand {
+                id: "reference.toggle_visible",
+                title: "切换参考网格可见性",
+                category: "视图",
+                shortcut: "",
+                description: "显隐参考底模",
+            },
+            RegisteredCommand {
+                id: "reference.clear",
+                title: "清空参考网格",
+                category: "视图",
+                shortcut: "",
+                description: "移除全部参考底模",
+            },
+            RegisteredCommand {
+                id: "review.add_note",
+                title: "添加审阅批注",
+                category: "批注",
+                shortcut: "",
+                description: "在节点上挂技术审阅意见",
+            },
+            RegisteredCommand {
+                id: "review.toggle_resolved",
+                title: "批注标记解决",
+                category: "批注",
+                shortcut: "",
+                description: "切换批注解决状态",
+            },
+            RegisteredCommand {
+                id: "storage.calc",
+                title: "储罐 GB 50341 核算",
+                category: "计算",
+                shortcut: "",
+                description: "立式常压拱顶储罐排版与核算",
+            },
+            RegisteredCommand {
+                id: "calc.sw6_crosscheck",
+                title: "SW6 计算书核对",
+                category: "计算",
+                shortcut: "",
+                description: "对照 SW6-2011 输出交叉核对壁厚",
+            },
+            RegisteredCommand {
+                id: "export.nozzle_csv",
+                title: "导出管口表 CSV",
+                category: "输出",
+                shortcut: "",
+                description: "导出接管/人孔规格表",
+            },
+            RegisteredCommand {
+                id: "export.ghpv",
+                title: "导出 .ghpv",
+                category: "输出",
+                shortcut: "",
+                description: "导出高惠格式工程包",
+            },
+            RegisteredCommand {
+                id: "export.sw6",
+                title: "导出 SW6 提资",
+                category: "输出",
+                shortcut: "",
+                description: "生成 SW6 输入数据",
+            },
+            RegisteredCommand {
+                id: "mfg.set_stage",
+                title: "设置制造阶段",
+                category: "报工",
+                shortcut: "",
+                description: "节点制造阶段推进",
+            },
+            RegisteredCommand {
+                id: "mfg.update_status",
+                title: "更新报工记录",
+                category: "报工",
+                shortcut: "",
+                description: "更新班组/炉批号/备注",
+            },
+            RegisteredCommand {
+                id: "edit.batch_transaction",
+                title: "批量原子事务",
+                category: "编辑",
+                shortcut: "",
+                description: "将多条修改命令合并为单次撤销快照执行",
+            },
         ]
     }
 
@@ -1885,6 +2196,39 @@ impl PvEngine {
         }
     }
 
+    /// 开启多步顺序修改的原子撤销事务（供多行 AI 指令等需逐行读取最新模型状态的场景使用）
+    #[must_use]
+    pub fn begin_undo_transaction(&mut self) -> Option<UndoTransactionToken> {
+        let tab_index = self.active_tab;
+        let tab = self.tabs.get_mut(tab_index)?;
+        let pre_doc = tab.doc.clone();
+        let saved_undo = std::mem::take(&mut tab.undo_stack);
+        Some(UndoTransactionToken {
+            tab_index,
+            pre_doc,
+            saved_undo,
+        })
+    }
+
+    /// 提交原子撤销事务：仅在 `mutated == true` 时将事务前快照入栈 1 次，否则原样恢复历史撤销栈
+    pub fn commit_undo_transaction(&mut self, token: UndoTransactionToken, mutated: bool) {
+        let UndoTransactionToken {
+            tab_index,
+            pre_doc,
+            mut saved_undo,
+        } = token;
+        if let Some(tab) = self.tabs.get_mut(tab_index) {
+            if mutated {
+                if saved_undo.len() >= 64 {
+                    saved_undo.remove(0);
+                }
+                saved_undo.push(pre_doc);
+                tab.redo_stack.clear();
+            }
+            tab.undo_stack = saved_undo;
+        }
+    }
+
     /// 统一命令执行入口
     pub fn dispatch(&mut self, cmd: EngineCommand) {
         match cmd {
@@ -1927,6 +2271,7 @@ impl PvEngine {
                         name: format!("装配点{idx}"),
                         origin_mm,
                         orientation,
+                        custom_frame: None,
                         main_chain: Vec::new(),
                     });
                     tab.doc.dirty = true;
@@ -1943,6 +2288,7 @@ impl PvEngine {
                             Orientation::Horizontal => Orientation::Vertical,
                             Orientation::Tilted { .. } => Orientation::Horizontal,
                         };
+                        ap.custom_frame = None;
                         tab.doc.dirty = true;
                     }
                     tab.rebuild_scene();
@@ -1968,6 +2314,7 @@ impl PvEngine {
                             name: "装配点1".to_string(),
                             origin_mm: [0.0; 3],
                             orientation: Orientation::Vertical,
+                            custom_frame: None,
                             main_chain: Vec::new(),
                         });
                     }
@@ -2103,8 +2450,6 @@ impl PvEngine {
             EngineCommand::SetWorkMode { mode } => {
                 if let Some(tab) = self.current_mut() {
                     tab.doc.work_mode = mode;
-                    // 联动高惠双端风格：GHPV View 启用淡黄管口标牌，V2.1 恢复无框粗黑位号
-                    tab.viewport.nozzle_label_pill = mode == WorkMode::Workshop;
                     self.status_message = match mode {
                         WorkMode::Design => "已切换至「三维建模设计模式」".to_string(),
                         WorkMode::Workshop => {
@@ -2998,6 +3343,7 @@ impl PvEngine {
                             name: "装配点1".to_string(),
                             origin_mm: [0.0; 3],
                             orientation: Orientation::Vertical,
+                            custom_frame: None,
                             main_chain: Vec::new(),
                         });
                     }
@@ -3065,7 +3411,7 @@ impl PvEngine {
                         tab.push_undo();
                         let new_id = tab.doc.alloc_id();
                         cloned.id = new_id;
-                        cloned.name = format!("{}_副本", cloned.name);
+                        cloned.name = next_unique_node_name(&tab.doc, &cloned.name);
                         for att in &mut cloned.attachments {
                             att.id = tab.doc.alloc_id();
                         }
@@ -3090,7 +3436,7 @@ impl PvEngine {
                             tab.push_undo();
                             let new_id = tab.doc.alloc_id();
                             cloned.id = new_id;
-                            cloned.name = format!("{}_副本", cloned.name);
+                            cloned.name = next_unique_node_name(&tab.doc, &cloned.name);
                             match &mut cloned.kind {
                                 AttachmentKind::Nozzle { axial_offset_mm, .. }
                                 | AttachmentKind::Saddle { axial_offset_mm, .. }
@@ -3141,9 +3487,11 @@ impl PvEngine {
             } => {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
+                    let mat_density = lookup_gb150_material(&material, 12.0, 20.0).density_kg_m3;
                     if let Some(att) = tab.doc.find_attachment_mut(node_id) {
                         att.name = name.clone();
                         att.material = material;
+                        att.density_kg_m3 = mat_density;
                         att.kind = kind;
                         tab.doc.dirty = true;
                         tab.rebuild_scene();
@@ -3162,6 +3510,9 @@ impl PvEngine {
                     if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
                         ap.name = name.clone();
                         ap.origin_mm = origin_mm;
+                        if ap.orientation != orientation {
+                            ap.custom_frame = None;
+                        }
                         ap.orientation = orientation;
                         tab.doc.dirty = true;
                     }
@@ -3379,6 +3730,33 @@ impl PvEngine {
                     }
                 }
             }
+            EngineCommand::BatchTransaction { label, commands } => {
+                if commands.is_empty() {
+                    return;
+                }
+                let saved = self.current_mut().map(|tab| {
+                    let pre_doc = tab.doc.clone();
+                    let saved_undo = std::mem::take(&mut tab.undo_stack);
+                    (pre_doc, saved_undo)
+                });
+                let count = commands.len();
+                for sub in commands {
+                    self.dispatch(sub);
+                }
+                if let (Some(tab), Some((pre_doc, mut saved_undo))) = (self.current_mut(), saved) {
+                    if saved_undo.len() >= 64 {
+                        saved_undo.remove(0);
+                    }
+                    saved_undo.push(pre_doc);
+                    tab.undo_stack = saved_undo;
+                    tab.redo_stack.clear();
+                }
+                self.status_message = if label.trim().is_empty() {
+                    format!("已原子执行 {count} 项批量操作（支持单次 Ctrl+Z 撤销）")
+                } else {
+                    format!("{label}（共 {count} 项，支持单次 Ctrl+Z 撤销）")
+                };
+            }
             EngineCommand::UpdateEnterpriseProfile { profile } => {
                 if let Some(tab) = self.current_mut() {
                     tab.push_undo();
@@ -3408,6 +3786,7 @@ impl PvEngine {
                                     name: "装配点1".to_string(),
                                     origin_mm: [0.0; 3],
                                     orientation: Orientation::Vertical,
+                                    custom_frame: None,
                                     main_chain: Vec::new(),
                                 });
                             }
@@ -3664,6 +4043,9 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     let len = spec.shell_length_mm.clamp(500.0, 40000.0);
     let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
     let wizard_density = lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
+    let support_density = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
+    let tubesheet_density =
+        lookup_gb150_material("16MnIII", (thk * 4.5).clamp(45.0, 120.0), 20.0).density_kg_m3;
     let orientation = match spec.equipment_type {
         WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => Orientation::Vertical,
         WizardEquipmentType::HorizontalVessel
@@ -3772,7 +4154,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板1".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: wizard_density,
+            density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -3798,7 +4180,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                         id: doc.alloc_id(),
                         name: lbl.to_string(),
                         material: "Q235B".to_string(),
-                        density_kg_m3: wizard_density,
+                        density_kg_m3: support_density,
                         kind: AttachmentKind::Saddle {
                             axial_offset_mm: pos,
                             center_height_mm: h_center,
@@ -3816,7 +4198,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                     id: doc.alloc_id(),
                     name: "耳座×4".to_string(),
                     material: "Q235B".to_string(),
-                    density_kg_m3: wizard_density,
+                    density_kg_m3: support_density,
                     kind: AttachmentKind::SupportLug {
                         axial_offset_mm: len * 0.55,
                         count: 4,
@@ -3889,7 +4271,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             id: doc.alloc_id(),
             name: "主管板2".to_string(),
             material: "16MnIII".to_string(),
-            density_kg_m3: wizard_density,
+            density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
                 thickness_mm: (thk * 4.5).clamp(45.0, 120.0),
@@ -3925,7 +4307,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             "右椭圆封头".to_string()
         },
         material: spec.material.clone(),
-        density_kg_m3: 7850.0,
+        density_kg_m3: wizard_density,
         kind: MainComponentKind::EllipticalHead {
             inner_diameter_mm: di,
             thickness_mm: thk,
@@ -3945,6 +4327,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation,
+        custom_frame: None,
         main_chain: chain,
     });
     doc
@@ -4069,6 +4452,40 @@ fn render_delivery_bundle_index_html(
         env!("CARGO_PKG_VERSION")
     ));
     out
+}
+
+/// 生成防重名的递增节点名称（例如：`筒体1` → `筒体2`，`N1` → `N2`，`鞍座` → `鞍座2`）
+fn next_unique_node_name(doc: &PvDocument, current: &str) -> String {
+    let mut existing = std::collections::HashSet::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            existing.insert(mc.name.as_str());
+            for att in &mc.attachments {
+                existing.insert(att.name.as_str());
+            }
+        }
+    }
+    let trimmed = current.trim();
+    let prefix = trimmed.trim_end_matches(|c: char| c.is_ascii_digit());
+    if !prefix.is_empty() && !prefix.contains('×') {
+        let start_idx: u32 = trimmed[prefix.len()..].parse::<u32>().unwrap_or(1) + 1;
+        let mut idx = start_idx;
+        loop {
+            let cand = format!("{prefix}{idx}");
+            if !existing.contains(cand.as_str()) {
+                return cand;
+            }
+            idx += 1;
+        }
+    }
+    let mut idx = 2_u32;
+    loop {
+        let cand = format!("{trimmed}#{idx}");
+        if !existing.contains(cand.as_str()) {
+            return cand;
+        }
+        idx += 1;
+    }
 }
 
 #[cfg(test)]
@@ -4383,6 +4800,137 @@ mod tests {
             mawp_mpa: 0.0,
             hydro_test_mpa: 0.0,
         };
+        Ok(())
+    }
+
+    #[test]
+    fn batch_transaction_and_undo_token_collapse_into_single_undo_step() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        let tab = engine.current().ok_or("no active tab")?;
+        let main_ids: Vec<(NodeId, String, MainComponentKind, String)> = tab.doc.assemblies[0]
+            .main_chain
+            .iter()
+            .take(3)
+            .map(|m| (m.id, m.name.clone(), m.kind.clone(), m.material.clone()))
+            .collect();
+        assert!(main_ids.len() >= 2, "默认模板应至少有 2 个主构件");
+        let undo_before = tab.undo_stack.len();
+
+        // 1. BatchTransaction 合并多条更新为单次撤销
+        let cmds: Vec<EngineCommand> = main_ids
+            .iter()
+            .map(|(id, name, kind, _)| EngineCommand::UpdateMainComponent {
+                node_id: *id,
+                name: name.clone(),
+                material: "S31603".to_string(),
+                kind: kind.clone(),
+            })
+            .collect();
+        engine.dispatch(EngineCommand::BatchTransaction {
+            label: "测试批量换材".to_string(),
+            commands: cmds,
+        });
+        let tab_after = engine.current().ok_or("no tab")?;
+        assert_eq!(tab_after.undo_stack.len(), undo_before + 1, "批量事务应只增加 1 步撤销");
+        for (id, _, _, _) in &main_ids {
+            assert_eq!(
+                tab_after.doc.find_main(*id).map(|m| m.material.as_str()),
+                Some("S31603")
+            );
+        }
+
+        // 单次 Undo 全部还原
+        engine.dispatch(EngineCommand::Undo);
+        let tab_undone = engine.current().ok_or("no tab")?;
+        for (id, _, _, orig_mat) in &main_ids {
+            assert_eq!(
+                tab_undone.doc.find_main(*id).map(|m| m.material.as_str()),
+                Some(orig_mat.as_str())
+            );
+        }
+
+        // 2. begin_undo_transaction / commit_undo_transaction 在 mutated=false 时不污染撤销栈
+        let depth_pre = tab_undone.undo_stack.len();
+        if let Some(tok) = engine.begin_undo_transaction() {
+            engine.commit_undo_transaction(tok, false);
+        }
+        assert_eq!(
+            engine.current().map(|t| t.undo_stack.len()),
+            Some(depth_pre),
+            "无变更事务不得新增撤销栈条目"
+        );
+
+        // 3. SetWorkMode 不得覆写用户的管口标牌偏好
+        if let Some(t) = engine.current_mut() {
+            t.viewport.nozzle_label_pill = false;
+        }
+        engine.dispatch(EngineCommand::SetWorkMode {
+            mode: WorkMode::Workshop,
+        });
+        assert_eq!(
+            engine.current().map(|t| t.viewport.nozzle_label_pill),
+            Some(false),
+            "切换车间模式应保留用户管口标牌设置"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn update_attachment_and_wizard_sync_material_density() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        let spec = EquipmentWizardSpec {
+            material: "S30408".to_string(),
+            ..Default::default()
+        };
+        engine.dispatch(EngineCommand::GenerateFromWizard { spec });
+
+        let tab = engine.current().ok_or("wizard tab")?;
+        let chain = &tab.doc.assemblies[0].main_chain;
+        let s304_rho = lookup_gb150_material("S30408", 14.0, 120.0).density_kg_m3;
+        let q235_rho = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
+        // 左/右双封头与主筒体均应按 S30408 密度赋值，Q235B 鞍座保持碳钢密度
+        for mc in chain {
+            assert!(
+                (mc.density_kg_m3 - s304_rho).abs() < 1e-6,
+                "主构件 {} 密度应与 S30408 一致，实际 {}",
+                mc.name,
+                mc.density_kg_m3
+            );
+        }
+        let saddle = chain[1]
+            .attachments
+            .first()
+            .ok_or("expected wizard saddle")?;
+        assert!(
+            (saddle.density_kg_m3 - q235_rho).abs() < 1e-6,
+            "Q235B 鞍座应保持碳钢密度"
+        );
+        let saddle_id = saddle.id;
+        let saddle_name = saddle.name.clone();
+        let saddle_kind = saddle.kind.clone();
+        let dry_before = tab.scene.summary.dry_weight_kg;
+
+        // UpdateAttachment 将鞍座换为 S31603 不锈钢后，密度与整机净重必须同步更新
+        let s316_rho = lookup_gb150_material("S31603", 12.0, 20.0).density_kg_m3;
+        engine.dispatch(EngineCommand::UpdateAttachment {
+            node_id: saddle_id,
+            name: saddle_name,
+            material: "S31603".to_string(),
+            kind: saddle_kind,
+        });
+        let tab_after = engine.current().ok_or("tab after update")?;
+        let updated = tab_after
+            .doc
+            .find_attachment(saddle_id)
+            .ok_or("saddle not found")?;
+        assert!(
+            (updated.density_kg_m3 - s316_rho).abs() < 1e-6,
+            "UpdateAttachment 应同步更新附属件密度"
+        );
+        assert!(
+            tab_after.scene.summary.dry_weight_kg > dry_before,
+            "换为高密度 S31603 后整机净重应同步升高"
+        );
         Ok(())
     }
 }

@@ -1,0 +1,20 @@
+{
+  "id": "bench-004",
+  "kind": "FixedHeatExchanger",
+  "input": {
+    "nl": "固定管板换热器 E-201，内径600，长3000，壁厚10，设计压力1.0MPa，设计温度150℃",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "FixedHeatExchanger",
+    "shell.di_mm": 600.0,
+    "shell.straight_length_mm": 3000.0,
+    "shell.thickness_mm": 10.0,
+    "conditions.design_pressure_a_mpa": 1.0
+  },
+  "invariants": {
+    "node_count_min": 8,
+    "instance_count_min": 1
+  },
+  "tbd_expected": false
+}

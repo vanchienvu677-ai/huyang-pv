@@ -578,10 +578,42 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// 耐压试验薄膜应力校核结果（σT ≤ 0.9·Rel·φ，GB/T 150.1 液压试验）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HydraulicMembraneStressCheck {
+    /// 试验压力下圆筒薄膜应力 σT = pT·(Di+δe)/(2·δe·φ)（MPa）
+    pub sigma_t_mpa: f64,
+    /// 限值 0.9·Rel·φ（MPa，Rel 为试验温度下材料规定塑性延伸强度）
+    pub limit_mpa: f64,
+    /// 是否通过
+    pub passed: bool,
+}
+
 /// 耐压试验压力统一引擎
 pub struct PressureTestEngine;
 
 impl PressureTestEngine {
+    /// 液压试验薄膜应力校核（GB/T 150.1：σT = pT·(Di+δe)/(2·δe·φ) ≤ 0.9·Rel·φ）
+    ///
+    /// `rel_mpa` 为试验温度下材料规定塑性延伸强度（Rp0.2），须由 GB/T 150.2 标准表查得，
+    /// 禁止以许用应力推算代替（本表未收录前调用方须以 TBD 呈现，不得静默跳过）。
+    #[must_use]
+    pub fn check_hydraulic_membrane_stress(
+        p_test_mpa: f64,
+        inner_diameter_mm: f64,
+        effective_thickness_mm: f64,
+        joint_efficiency: f64,
+        rel_mpa: f64,
+    ) -> HydraulicMembraneStressCheck {
+        let denom = (2.0 * effective_thickness_mm * joint_efficiency).max(1e-6);
+        let sigma_t = p_test_mpa * (inner_diameter_mm + effective_thickness_mm) / denom;
+        let limit = 0.9 * rel_mpa * joint_efficiency;
+        HydraulicMembraneStressCheck {
+            sigma_t_mpa: sigma_t,
+            limit_mpa: limit,
+            passed: sigma_t <= limit,
+        }
+    }
     /// 计算耐压试验压力（不含液柱静压，等效于 `liquid_column_height_mm = 0.0`）
     #[must_use]
     pub fn calculate(

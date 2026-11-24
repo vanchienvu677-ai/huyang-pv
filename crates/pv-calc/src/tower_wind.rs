@@ -282,6 +282,7 @@ impl TowerWindSeismicEngine {
         // 体型系数 μs（带平台扶梯圆柱塔取 0.80）
         let mu_s = 0.80;
         // 简化的风振系数 βz（高径比越大越显著）
+        // TODO(溯源): βz 简化式为自创经验式，非 NB/T 47041-2014 第 5 章逐段脉动增大系数法；待标准原文录入后替换并补 golden 对照
         let slenderness = h_m / (shell_od_mm / 1000.0).max(0.2);
         let beta_z = (1.0 + 0.03 * (slenderness - 4.0).max(0.0)).clamp(1.0, 2.2);
 
@@ -309,6 +310,7 @@ impl TowerWindSeismicEngine {
         // 地震作用（底部剪力法，NB/T 47041-2014 第 6 章）
         let alpha_max = Self::seismic_alpha_max(input.seismic_accel_g, input.seismic_intensity_deg);
         // 估算基本自振周期 T1 (s) 与特征周期 Tg (s)
+        // TODO(溯源): T1=0.015H√(λ/10) 为自创近似式，非 NB/T 47041-2014 式(6-XX) 振型分解法；待标准原文录入后替换
         let tg_s = match input.site_class {
             1 => 0.25,
             2 => 0.35,
@@ -323,6 +325,7 @@ impl TowerWindSeismicEngine {
         };
         let seismic_base_shear_kn = 0.85 * alpha_1 * input.operating_weight_kg * G / 1000.0;
         // 等效重心高度按 0.67H 计（顶部附加载荷偏高）
+        // TODO(溯源): 0.67H 等效重心为自创简化（均布质量假设），NB/T 47041-2014 要求按实际质量分布求重心；待标准原文录入后替换
         let seismic_base_moment_knm = seismic_base_shear_kn * 0.67 * h_m;
         let seismic_top_moment_knm = seismic_base_shear_kn * (0.67 * h_m - h_skirt_m).max(0.0);
 

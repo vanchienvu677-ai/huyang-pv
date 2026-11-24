@@ -11,7 +11,7 @@ use crate::step::writer::{StepId, StepWriter};
 use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Quat, Vec3};
 use pv_kernel::{EvaluatedScene, InstancedTubeBatch};
-use pv_model::{AttachmentKind, MainComponentKind, MfgStage, NodeId, Orientation, PartVisual, PvDocument};
+use pv_model::{AssemblyPoint, AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument};
 use std::collections::HashMap;
 
 /// STEP AP214 共享上下文 ID 集合
@@ -99,7 +99,7 @@ pub fn build_step_assembly(
             ap_placement,
         );
 
-        let base_rot = orientation_quat(ap.orientation);
+        let base_rot = assembly_frame_quat(ap);
         let origin = Vec3::new(
             ap.origin_mm[0] as f32,
             ap.origin_mm[1] as f32,
@@ -532,21 +532,13 @@ fn resolve_rgb(visual: PartVisual, stage: MfgStage, use_workshop_colors: bool) -
     ]
 }
 
-fn orientation_quat(orientation: Orientation) -> Quat {
-    match orientation {
-        Orientation::Vertical => Quat::IDENTITY,
-        Orientation::Horizontal => {
-            let mat = Mat4::from_cols(
-                glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
-                glam::Vec4::new(0.0, -1.0, 0.0, 0.0),
-                glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
-                glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
-            );
-            Quat::from_mat4(&mat)
-        }
-        Orientation::Tilted { yaw_deg, pitch_deg } => {
-            Quat::from_rotation_z((yaw_deg as f32).to_radians())
-                * Quat::from_rotation_y((pitch_deg as f32).to_radians())
-        }
-    }
+fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
+    let (x, y, z) = ap.world_axes();
+    let mat = Mat4::from_cols(
+        glam::Vec4::new(x[0] as f32, x[1] as f32, x[2] as f32, 0.0),
+        glam::Vec4::new(y[0] as f32, y[1] as f32, y[2] as f32, 0.0),
+        glam::Vec4::new(z[0] as f32, z[1] as f32, z[2] as f32, 0.0),
+        glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
+    );
+    Quat::from_mat4(&mat)
 }

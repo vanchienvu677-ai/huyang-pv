@@ -23,8 +23,8 @@ use pv_model::{
     Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
     LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
     Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind,
-    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TowerInternalKind,
-    spherical_head_dome_height_mm,
+    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind,
+    TowerInternalKind, spherical_head_dome_height_mm,
 };
 use pv_standards::{
     BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
@@ -326,6 +326,7 @@ pub enum ActiveDialog {
         projection_mm: f64,
         wall_thickness_mm: f64,
         axial_offset_mm: f64,
+        from_end: bool,
         angle_deg: f64,
         has_repad: bool,
         pn_mpa: f64,
@@ -495,6 +496,87 @@ pub enum ActiveDialog {
         decimals: usize,
         export_hint: String,
     },
+    /// 对标 GHPV 2.1「开始」批量操作：按构件类别一键批量修改材料弹窗
+    BatchMaterialEdit {
+        /// 0=全部构件, 1=仅主壳体(筒体/封头/锥壳/球壳), 2=仅接管/人孔, 3=仅法兰/管板, 4=仅支座/梯台
+        scope: u8,
+        target_material: String,
+        last_result: String,
+    },
+    /// 对标 GHPV 2.1「开始」批量液体与批量保温：实时 3D 液位充液核算 + 保温涂装估算弹窗
+    BatchLiquidInsulation {
+        liquid_ratio: f32,
+        insulation_thk_mm: f64,
+        insulation_density_kg_m3: f64,
+    },
+    /// 对标 GHPV 1.9/2.1「开始」自定义计算：自定义变量表达式求值并一键生成 FormulaReport
+    CustomCalc {
+        title: String,
+        formula_expr: String,
+        unit: String,
+        vars: Vec<(String, f64)>,
+    },
+    /// 球形储罐球壳参数对话框（GB/T 12337-2014）
+    SphereShell {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        inner_diameter_mm: f64,
+        thickness_mm: f64,
+        petal_bands: u32,
+    },
+    /// 立式常压储罐底板参数对话框（GB 50341）
+    TankBottom {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        diameter_mm: f64,
+        plate_thickness_mm: f64,
+        annular_ring_thickness_mm: f64,
+        slope_ratio: f64,
+    },
+    /// 立式常压储罐顶盖参数对话框（GB 50341 自支撑拱顶/锥顶）
+    TankRoof {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        diameter_mm: f64,
+        thickness_mm: f64,
+        roof_kind: TankRoofKind,
+        rise_height_mm: f64,
+    },
+    /// 球罐赤道支柱组参数对话框（GB/T 12337）
+    SphereColumns {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        column_od_mm: f64,
+        drop_height_mm: f64,
+    },
+    /// 球罐/容器外壁预焊件组参数对话框
+    PreWeldClip {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        count: u32,
+        latitude_deg: f64,
+        clip_width_mm: f64,
+        clip_height_mm: f64,
+    },
+    /// 塔器防风振螺旋破风板参数对话框（NB/T 47041）
+    HelicalStrake {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_start_mm: f64,
+        height_mm: f64,
+        pitch_mm: f64,
+        starts: u32,
+        width_mm: f64,
+        thickness_mm: f64,
+        start_angle_deg: f64,
+    },
 }
 
 
@@ -569,6 +651,41 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
     }
     if state.keep_open && !state.close_clicked {
         app.active_dialog = Some(dlg);
+    }
+}
+
+impl ActiveDialog {
+    /// 判断新建弹窗是否必须依附于已有主构件（空设备时拦截提示先建筒体/封头）
+    #[must_use]
+    pub fn requires_parent_main(&self) -> bool {
+        matches!(
+            self,
+            Self::SupportLeg { edit_id: None, .. }
+                | Self::LiftingLug { edit_id: None, .. }
+                | Self::SightGlass { edit_id: None, .. }
+                | Self::TowerInternal { edit_id: None, .. }
+                | Self::NameplateAndGround { edit_id: None, .. }
+                | Self::LevelGauge { edit_id: None, .. }
+                | Self::Handhole { edit_id: None, .. }
+                | Self::InsulationSupportRing { edit_id: None, .. }
+                | Self::InternalBaffleOrPipe { edit_id: None, .. }
+                | Self::BracketSupport { edit_id: None, .. }
+                | Self::SafetyReliefDevice { edit_id: None, .. }
+                | Self::ExternalJacketOrCoil { edit_id: None, .. }
+                | Self::AgitatorAssembly { edit_id: None, .. }
+                | Self::BreatherAndArrestor { edit_id: None, .. }
+                | Self::CathodicAnode { edit_id: None, .. }
+                | Self::DrainAndVentSet { edit_id: None, .. }
+                | Self::Nozzle { edit_id: None, .. }
+                | Self::SupportLug { edit_id: None, .. }
+                | Self::StiffeningRing { edit_id: None, .. }
+                | Self::Platform { edit_id: None, .. }
+                | Self::Ladder { edit_id: None, .. }
+                | Self::Saddle { edit_id: None, .. }
+                | Self::SphereColumns { edit_id: None, .. }
+                | Self::PreWeldClip { edit_id: None, .. }
+                | Self::HelicalStrake { edit_id: None, .. }
+        )
     }
 }
 

@@ -1,0 +1,20 @@
+{
+  "id": "bench-013",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": "立式容器 V-330，内径1400，长3600，壁厚12，设计压力1.0MPa",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "VerticalVessel",
+    "shell.di_mm": 1400.0,
+    "shell.straight_length_mm": 3600.0,
+    "shell.thickness_mm": 12.0,
+    "supports.kind": "SupportLug",
+    "supports.count": 4
+  },
+  "invariants": {
+    "node_count_min": 4
+  },
+  "tbd_expected": false
+}

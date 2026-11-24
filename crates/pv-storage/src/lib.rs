@@ -5,6 +5,8 @@
 //! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-export` / `pv-viewport`）与任何 GUI/GPU 库
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
+pub mod correction_store;
+pub mod template_store;
 pub mod error;
 pub mod ghpv;
 pub mod pvdoc;
@@ -12,8 +14,9 @@ pub mod repository;
 
 pub use error::StorageError;
 pub use ghpv::{
-    export_ghpv_bytes, is_ghpv_file, load_ghpv, load_ghpv_with_preview, parse_ghpv_archive,
-    parse_ghpv_bytes, save_ghpv,
+    export_ghpv_bytes, is_ghpv_file, load_ghpv, load_ghpv_with_preview, load_ghpv_with_report,
+    parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report, save_ghpv,
+    GhpvImportReport, GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind,
 };
 pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc};
 pub use repository::{
@@ -372,6 +375,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![MainComponent {
                     id: 2,
                     name: "筒体1".to_string(),

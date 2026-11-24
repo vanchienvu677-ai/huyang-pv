@@ -11,6 +11,7 @@ use pv_engine::{
     StrengthReportEngine, WeldClass, WeightSource, compute_groove_area, round_cent,
 };
 use std::sync::Arc;
+use pv_model::policy::csv_escape;
 use pv_model::ProjectMeta;
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
@@ -2414,23 +2415,6 @@ fn opt_f64_cell(ui: &mut egui::Ui, label: &str, field: &mut Option<f64>, speed: 
     }
 }
 
-fn csv_escape(field: &str) -> String {
-    let starts_formula = match field.as_bytes().first() {
-        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
-        Some(b'-') => field.len() > 1 && field.trim().parse::<f64>().is_err(),
-        _ => false,
-    };
-    let safe: std::borrow::Cow<'_, str> = if starts_formula {
-        std::borrow::Cow::Owned(format!("'{field}"))
-    } else {
-        std::borrow::Cow::Borrowed(field)
-    };
-    if safe.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", safe.replace('"', "\"\""))
-    } else {
-        safe.into_owned()
-    }
-}
 
 fn write_utf8_csv(path: &str, content: &str) -> String {
     let p = std::path::Path::new(path);

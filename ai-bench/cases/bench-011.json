@@ -1,0 +1,11 @@
+{
+  "id": "bench-011",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": "立式容器 V-311",
+    "csv": null
+  },
+  "expected_spec": {},
+  "invariants": {},
+  "tbd_expected": true
+}
