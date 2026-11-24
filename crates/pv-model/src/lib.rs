@@ -3486,6 +3486,265 @@ impl PvDocument {
         self.meta.extra_params.remove(&format!("__clad.{id}"));
         self.meta.extra_params.remove(&format!("__dcond.{id}"));
         self.meta.extra_params.remove(&format!("__plat.{id}"));
+        self.meta.extra_params.remove(&format!("__subhide.{id}"));
+        self.meta.extra_params.remove(&format!("__std.{id}"));
+    }
+
+    /// 读取构件当前隐藏的子零件键列表（例如接管的 `管法兰`、`垫片`、`螺柱/螺母组`、`补强圈`）
+    #[must_use]
+    pub fn hidden_subparts_for(&self, node_id: NodeId) -> Vec<String> {
+        self.meta
+            .extra_params
+            .get(&format!("__subhide.{node_id}"))
+            .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 判断某构件的指定子零件是否处于可见状态
+    #[must_use]
+    pub fn is_subpart_visible(&self, node_id: NodeId, sub_key: &str) -> bool {
+        !self
+            .hidden_subparts_for(node_id)
+            .iter()
+            .any(|k| k == sub_key)
+    }
+
+    /// 设置某构件指定子零件的显隐状态
+    pub fn set_subpart_visible(&mut self, node_id: NodeId, sub_key: &str, visible: bool) {
+        let key = format!("__subhide.{node_id}");
+        let mut hidden = self.hidden_subparts_for(node_id);
+        if visible {
+            hidden.retain(|k| k != sub_key);
+        } else if !hidden.iter().any(|k| k == sub_key) {
+            hidden.push(sub_key.to_string());
+        }
+        if hidden.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(&hidden) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 切换某构件指定子零件的显隐状态，返回切换后的可见性
+    pub fn toggle_subpart_visible(&mut self, node_id: NodeId, sub_key: &str) -> bool {
+        let next = !self.is_subpart_visible(node_id, sub_key);
+        self.set_subpart_visible(node_id, sub_key, next);
+        next
+    }
+
+    /// 清空指定构件的所有子零件隐藏标记
+    pub fn clear_hidden_subparts_for(&mut self, node_id: NodeId) {
+        if self
+            .meta
+            .extra_params
+            .remove(&format!("__subhide.{node_id}"))
+            .is_some()
+        {
+            self.dirty = true;
+        }
+    }
+
+    /// 清空全部构件的子零件隐藏标记
+    pub fn clear_all_hidden_subparts(&mut self) {
+        let keys: Vec<String> = self
+            .meta
+            .extra_params
+            .keys()
+            .filter(|k| k.starts_with("__subhide."))
+            .cloned()
+            .collect();
+        if !keys.is_empty() {
+            for k in keys {
+                self.meta.extra_params.remove(&k);
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// 判断文档中是否存在任意被隐藏的主构件、附属件或子零件
+    #[must_use]
+    pub fn has_any_hidden(&self) -> bool {
+        for ap in &self.assemblies {
+            for mc in &ap.main_chain {
+                if !mc.visual.visible {
+                    return true;
+                }
+                for att in &mc.attachments {
+                    if !att.visual.visible {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.meta
+            .extra_params
+            .keys()
+            .any(|k| k.starts_with("__subhide."))
+    }
+
+    /// 获取主构件类型的默认执行标准
+    #[must_use]
+    pub fn default_standard_for_main(kind: &MainComponentKind) -> String {
+        match kind {
+            MainComponentKind::Cylinder { .. }
+            | MainComponentKind::Cone { .. }
+            | MainComponentKind::FlatCover { .. } => "GB/T 150.3-2024".to_string(),
+            MainComponentKind::EllipticalHead { standard, .. }
+            | MainComponentKind::SphericalDishedHead { standard, .. } => {
+                if standard.trim().is_empty() {
+                    "GB/T 25198-2023".to_string()
+                } else {
+                    standard.clone()
+                }
+            }
+            MainComponentKind::EquipmentFlange { .. } => "NB/T 47021-2012".to_string(),
+            MainComponentKind::Gasket { .. } => "NB/T 47024-2012".to_string(),
+            MainComponentKind::Tubesheet { .. } => "GB/T 151-2014".to_string(),
+            MainComponentKind::SphereShell { .. } => "GB/T 12337-2014".to_string(),
+            MainComponentKind::Skirt { .. } => "NB/T 47041-2014".to_string(),
+            MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+                "NB/T 47003.1-2022".to_string()
+            }
+            MainComponentKind::ExpansionJoint { standard, .. } => {
+                if standard.trim().is_empty() {
+                    "GB/T 16749-2018".to_string()
+                } else {
+                    standard.clone()
+                }
+            }
+        }
+    }
+
+    /// 获取附属件类型的默认执行标准
+    #[must_use]
+    pub fn default_standard_for_attachment(kind: &AttachmentKind) -> String {
+        match kind {
+            AttachmentKind::Nozzle {
+                is_manhole,
+                flange_spec,
+                ..
+            } => {
+                if !flange_spec.standard.trim().is_empty() {
+                    flange_spec.standard.clone()
+                } else if *is_manhole {
+                    "HG/T 21515-2014".to_string()
+                } else {
+                    "HG/T 20592-2009".to_string()
+                }
+            }
+            AttachmentKind::Saddle { .. } => "NB/T 47065.1-2018".to_string(),
+            AttachmentKind::SupportLeg { .. } => "NB/T 47065.2-2018".to_string(),
+            AttachmentKind::SupportLug { .. } => "NB/T 47065.3-2018".to_string(),
+            AttachmentKind::BracketSupport { .. } => "NB/T 47065.4-2018".to_string(),
+            AttachmentKind::TubeBundle { .. } => "GB/T 151-2014".to_string(),
+            AttachmentKind::SphereColumns { .. } => "GB/T 12337-2014".to_string(),
+            AttachmentKind::StiffeningRing { .. } => "GB/T 150.3-2024".to_string(),
+            AttachmentKind::Platform { .. } => "HG/T 21543-2018".to_string(),
+            AttachmentKind::Ladder { is_spiral, .. } => {
+                if *is_spiral {
+                    "HG/T 21543-2018".to_string()
+                } else {
+                    "GB 4053.1-2009".to_string()
+                }
+            }
+            AttachmentKind::PreWeldClip { .. } => "HG/T 21574-2018".to_string(),
+            AttachmentKind::LiftingLug { .. } => "HG/T 21574-2018".to_string(),
+            AttachmentKind::SightGlass { .. } => "NB/T 47017-2011".to_string(),
+            AttachmentKind::TowerInternal { .. } => "NB/T 47041-2014".to_string(),
+            AttachmentKind::NameplateAndGround { .. } => "TSG 21-2016".to_string(),
+            AttachmentKind::LevelGauge { .. } => "HG/T 21584-2016".to_string(),
+            AttachmentKind::Handhole { .. } => "HG/T 21529-2014".to_string(),
+            AttachmentKind::InsulationSupportRing { .. } => "SH/T 3098-2011".to_string(),
+            AttachmentKind::HelicalStrake { .. } => "NB/T 47041-2014".to_string(),
+            AttachmentKind::InternalBaffleOrPipe { .. } => "HG/T 20583-2020".to_string(),
+            AttachmentKind::SafetyReliefDevice { .. } => "GB/T 12243-2021".to_string(),
+            AttachmentKind::ExternalJacketOrCoil { .. } => "HG/T 20582-2020".to_string(),
+            AttachmentKind::AgitatorAssembly { .. } => "HG/T 20569-2013".to_string(),
+            AttachmentKind::BreatherAndArrestor { .. } => "SY/T 0511.1-2010".to_string(),
+            AttachmentKind::CathodicAnode { .. } => "GB/T 4948-2002".to_string(),
+            AttachmentKind::DrainAndVentSet { .. } => "HG/T 20592-2009".to_string(),
+        }
+    }
+
+    /// 读取任意主构件或附属件的有效执行标准（优先取用户自定义覆盖，否则取原生/默认标准）
+    #[must_use]
+    pub fn effective_standard(&self, node_id: NodeId) -> String {
+        if let Some(custom) = self.meta.extra_params.get(&format!("__std.{node_id}"))
+            && !custom.trim().is_empty()
+        {
+            return custom.clone();
+        }
+        for ap in &self.assemblies {
+            for mc in &ap.main_chain {
+                if mc.id == node_id {
+                    return Self::default_standard_for_main(&mc.kind);
+                }
+                for att in &mc.attachments {
+                    if att.id == node_id {
+                        return Self::default_standard_for_attachment(&att.kind);
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
+    /// 设置任意主构件或附属件的执行标准（并同步写入原生 `standard` 字段）
+    pub fn set_component_standard(&mut self, node_id: NodeId, standard: &str) -> bool {
+        let trimmed = standard.trim();
+        let mut found = false;
+        for ap in &mut self.assemblies {
+            for mc in &mut ap.main_chain {
+                if mc.id == node_id {
+                    found = true;
+                    match &mut mc.kind {
+                        MainComponentKind::EllipticalHead { standard: cur_std, .. }
+                        | MainComponentKind::SphericalDishedHead { standard: cur_std, .. }
+                        | MainComponentKind::ExpansionJoint { standard: cur_std, .. } => {
+                            cur_std.clear();
+                            cur_std.push_str(trimmed);
+                        }
+                        _ => {}
+                    }
+                    break;
+                }
+                for att in &mut mc.attachments {
+                    if att.id == node_id {
+                        found = true;
+                        if let AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind
+                            && (trimmed.contains("20592")
+                                || trimmed.contains("20615")
+                                || trimmed.contains("20623")
+                                || trimmed.contains("B16.5")
+                                || trimmed.contains("47021")
+                                || trimmed.contains("47022")
+                                || trimmed.contains("47023"))
+                        {
+                            flange_spec.standard = trimmed.to_string();
+                        }
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if !found {
+            return false;
+        }
+        let key = format!("__std.{node_id}");
+        if trimmed.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else {
+            self.meta.extra_params.insert(key, trimmed.to_string());
+        }
+        self.dirty = true;
+        true
     }
 
     /// 读取构件复合板/堆焊复层规格（未设置时返回默认禁用）
