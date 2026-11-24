@@ -759,7 +759,7 @@ impl StrengthReportEngine {
             .min
             .unwrap_or((primary_sigma_20, primary_sigma_t));
         let pressure_test = PressureTestEngine::calculate_with_static_head(
-            doc.meta.design_pressure_a_mpa,
+            doc.meta.design_pressure_a_mpa, // 传原值（含负）：p<0 按 4.7.2.3 外压试验分支
             ratio_allowed,
             ratio_base,
             basis,
@@ -831,7 +831,7 @@ impl StrengthReportEngine {
             rep.equipment_tag, rep.equipment_name
         );
         let _ = writeln!(out, "## 一、设计规范与基本工况参数\n");
-        let is_atm = rep.design_pressure_mpa <= 0.0;
+        let is_atm = rep.design_pressure_mpa == 0.0;
         let _ = writeln!(out, "- **设计规范**：{}", rep.design_code);
         let _ = writeln!(
             out,
@@ -908,7 +908,7 @@ impl StrengthReportEngine {
             }
             let _ = writeln!(
                 out,
-                "- **试验应力校核（GB 150.1 4.7.3）**：仅当采用高于式(4-3)/(4-4) 规定最低值的试验压力时，须校核 σT≤0.9ReLφ（液压）/ 0.8ReLφ（气压）；本机未收录 ReL 表，如需提高试验压力须人工补核\n"
+                "- **试验应力校核（GB 150.1 4.7.3）**：仅当采用高于式(4-3)/(4-4) 规定最低值的试验压力时，须校核 σT≤0.9ReLφ（液压）/ 0.8ReLφ（气压）。ReL 按材料类别取值不同：碳钢和低合金钢为试验温度下屈服强度（Rp0.2），奥氏体不锈钢为试验温度下 1.0% 非比例延伸强度（Rp1.0），其它金属为屈服强度（Rp0.2）；本机未收录上述数值表，如需提高试验压力须人工按标准表补核\n"
             );
         }
 
@@ -971,6 +971,14 @@ impl StrengthReportEngine {
         }
 
         let _ = writeln!(out, "## 四、受压主构件壁厚与 MAWP 逐件校核明细\n");
+        if rep.design_pressure_mpa < 0.0 {
+            // 如实声明：GB/T 150.3 外压圆筒设计为图算法（A→B 曲线查图），本机未实现；
+            // 逐件校核对外压容器输出的内压口径壁厚仅为初算参考，不作为外压容器设计依据
+            let _ = writeln!(
+                out,
+                "- ⚠ 外压/真空容器提示：规范级外压设计须按 GB/T 150.3 图算法（许用外压 [p] 曲线查图）执行，本机未实现该算法；本表逐件壁厚为内压口径初算与外压失稳预警，**不作为外压容器设计依据**\n"
+            );
+        }
         out.push_str("| 构件名称 | 类型 | 材料 | 材料标准 | 直径(mm) | [σ]^t(MPa) | 计算厚δ(mm) | 名义厚δn(mm) | 有效厚δe(mm) | 推荐δn(mm) | MAWP(MPa) | 结论 | 校核依据标准 |\n");
         out.push_str("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|\n");
         for c in &rep.components {

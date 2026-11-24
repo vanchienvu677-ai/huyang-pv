@@ -432,6 +432,8 @@ impl StrengthEstimator {
     }
 
     /// 负压 / 外压圆筒弹性失稳简易初算（用于钢衬四氟/PO 全真空 -0.098 MPa 防亏本预警）
+    /// TODO(溯源): 式 p_cr=2.6E(t/D)^2.5/(L/D−0.45√(t/D))、安全系数 3 为弹性失稳工程近似，
+    /// 非 GB/T 150.3 图算法（A→B 曲线）；规范级外压设计须按图算法另实现，本式仅作预警初算
     #[must_use]
     pub fn check_vacuum_external_pressure(
         outer_diameter_mm: f64,
@@ -546,8 +548,11 @@ pub struct PressureTestResult {
     pub hydraulic_bottom_mpa: f64,
     /// 气压试验压力（MPa，该体系不允许时为 None）
     pub pneumatic_mpa: Option<f64>,
-    /// 是否为常压设备（p_design <= 0，做充水试漏）
+    /// 是否为常压设备（p_design == 0，做充水试漏）
     pub is_atmospheric: bool,
+    /// 是否为外压/真空容器以内压试验（GB 150.1 4.7.1.6/4.7.2.3，p<0）
+    #[serde(default)]
+    pub is_external: bool,
 }
 
 impl PressureTestResult {
@@ -556,6 +561,24 @@ impl PressureTestResult {
     pub fn describe(&self) -> String {
         if self.is_atmospheric {
             return "常压设备，充水试漏，不做耐压试验".to_string();
+        }
+        // 外压/真空容器以内压试验（4.7.1.6/4.7.2.3）
+        if self.is_external {
+            let mut base = format!(
+                "{}：外压容器以内压试验（GB 150.1 4.7.1.6/4.7.2.3），液压 {:.2} MPa（1.25×|p|）",
+                self.basis.label(),
+                self.hydraulic_mpa
+            );
+            if let Some(p) = self.pneumatic_mpa {
+                base.push_str(&format!("，气压 {p:.2} MPa（1.10×|p|）"));
+            }
+            if self.liquid_static_head_mpa > 0.001 {
+                base.push_str(&format!(
+                    "，叠加液柱静压 {:.3} MPa → 底部 {:.2} MPa",
+                    self.liquid_static_head_mpa, self.hydraulic_bottom_mpa
+                ));
+            }
+            return base;
         }
         let base = if self.liquid_static_head_mpa > 0.001 {
             format!(
@@ -656,7 +679,25 @@ impl PressureTestEngine {
         // g = 9.80665 m/s²，换算为 MPa（÷ 1e6）
         let static_head_mpa = (rho * 9.806_65 * h_m) / 1_000_000.0;
 
-        if p_design <= 0.0 {
+        if p_design < 0.0 {
+            // GB 150.1—2011 4.7.1.6 / 4.7.2.3：外压容器和真空容器以内压进行压力试验，
+            // pT = 1.25p（液压，式 4-5）/ 1.10p（气压，式 4-6），p 取设计外压绝对值，不乘应力比
+            let p_mag = -p_design;
+            return PressureTestResult {
+                basis,
+                stress_ratio: 1.0,
+                hydraulic_mpa: round2(basis.hydraulic_factor() * p_mag),
+                liquid_static_head_mpa: static_head_mpa,
+                hydraulic_bottom_mpa: round2(basis.hydraulic_factor() * p_mag + static_head_mpa),
+                pneumatic_mpa: basis
+                    .pneumatic_factor()
+                    .map(|f| round2(f * p_mag)),
+                is_atmospheric: false,
+                is_external: true,
+            };
+        }
+        if p_design == 0.0 {
+            // p=0：NB/T 47003.1 常压容器体系，充水试漏不做耐压试验
             return PressureTestResult {
                 basis,
                 stress_ratio: 1.0,
@@ -665,6 +706,7 @@ impl PressureTestEngine {
                 hydraulic_bottom_mpa: round2(0.10 + static_head_mpa),
                 pneumatic_mpa: None,
                 is_atmospheric: true,
+                is_external: false,
             };
         }
 
@@ -688,6 +730,7 @@ impl PressureTestEngine {
             hydraulic_bottom_mpa: hydraulic_bottom,
             pneumatic_mpa: pneumatic,
             is_atmospheric: false,
+            is_external: false,
         }
     }
 

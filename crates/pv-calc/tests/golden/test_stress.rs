@@ -177,3 +177,58 @@ fn classification_reason_text_is_truthful() {
         distinct.reason
     );
 }
+
+/// GB 150.1—2011 4.7.1.6 / 4.7.2.3（原文核对）：外压容器和真空容器以内压进行压力试验，
+/// pT = 1.25p（液压，式 4-5）/ 1.10p（气压，式 4-6）——**不乘 [σ]/[σ]t 比值**。
+/// 第 2 代前仓库对 p≤0 一律判"常压设备充水试漏"，真空容器（如 -0.1 MPa）试验压力完全错位。
+#[test]
+fn vacuum_vessel_gets_external_design_test_pressure() -> Result<(), String> {
+    use pv_calc::compliance::{PressureTestBasis, PressureTestEngine};
+    // 引擎层：p=-0.1 → 液压 0.125 / 气压 0.11，不乘比值，非常压
+    let r = PressureTestEngine::calculate_with_static_head(
+        -0.1,
+        189.0,
+        189.0,
+        PressureTestBasis::GbT150Vessel,
+        0.0,
+        1000.0,
+    );
+    if r.is_atmospheric {
+        return Err("真空容器不得判为常压充水试漏（4.7.1.6）".to_string());
+    }
+    if (r.hydraulic_mpa - 0.13).abs() > 5e-3 || (r.pneumatic_mpa.unwrap_or(0.0) - 0.11).abs() > 5e-3 {
+        return Err(format!(
+            "外压试验压力应 1.25×0.1=0.125 / 1.10×0.1=0.11 MPa，实际液压 {} 气压 {:?}",
+            r.hydraulic_mpa,
+            r.pneumatic_mpa
+        ));
+    }
+    if (r.stress_ratio - 1.0).abs() > 1e-9 {
+        return Err("4.7.2.3 试验压力不乘应力比".to_string());
+    }
+    // 整机层：p<0 的文档计算书耐压段须出现"以内压试验"，且不得写"常压设备充水试漏"
+    let mut doc = preset_3e_128_kettle_exchanger();
+    doc.meta.design_pressure_a_mpa = -0.1;
+    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, true);
+    let md = StrengthReportEngine::to_markdown(&rep);
+    if !md.contains("以内压试验") {
+        return Err("真空容器计算书应说明按 4.7.1.6 以内压试验".to_string());
+    }
+    if md.contains("常压设备，充水试漏") {
+        return Err("真空容器不得输出常压充水试漏文案".to_string());
+    }
+    Ok(())
+}
+
+/// p=0 真常压容器维持 NB/T 47003.1 充水试漏口径不回归
+#[test]
+fn true_atmospheric_vessel_keeps_water_fill() -> Result<(), String> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    doc.meta.design_pressure_a_mpa = 0.0;
+    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+    let md = StrengthReportEngine::to_markdown(&rep);
+    if !md.contains("盛水试漏") && !md.contains("充水试漏") {
+        return Err("p=0 常压容器应维持充水试漏口径".to_string());
+    }
+    Ok(())
+}
