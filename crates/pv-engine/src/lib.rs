@@ -46,6 +46,7 @@ pub use pv_fab_quote::{
 };
 use pv_fab_quote::{FabQuoteError, WeldConsumableEngine};
 use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
+pub use pv_kernel::{mesh_precision, set_mesh_precision};
 use pv_kernel::{EvaluatedScene, evaluate_document};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{
@@ -4220,6 +4221,7 @@ fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 },
                 layout_pattern: TubeLayoutPattern::Triangular30,
                 tube_od_mm: 25.0,
+                tube_wall_thickness_mm: 2.0,
                 pitch_mm: 34.0,
                 length_mm: if is_u { len * 0.86 } else { len },
                 outer_limit_dia_mm: (di - 80.0).max(200.0),

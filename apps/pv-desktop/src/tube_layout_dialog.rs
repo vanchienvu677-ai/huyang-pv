@@ -89,6 +89,8 @@ pub struct TubeLayoutDialogState {
     pub layout_pattern: TubeLayoutPattern,
     /// 换热管外径（mm）
     pub tube_od_mm: f64,
+    /// 换热管壁厚（mm）
+    pub tube_wall_thickness_mm: f64,
     /// 管心距（mm）
     pub pitch_mm: f64,
     /// 直管段长度（mm）
@@ -141,6 +143,7 @@ impl TubeLayoutDialogState {
             bundle_kind: TubeBundleKind::FixedTubesheet,
             layout_pattern: TubeLayoutPattern::Triangular30,
             tube_od_mm: 25.0,
+            tube_wall_thickness_mm: 2.0,
             pitch_mm: 32.0,
             length_mm: 4500.0,
             outer_limit_dia_mm: dl,
@@ -170,6 +173,7 @@ impl TubeLayoutDialogState {
             bundle_kind,
             layout_pattern,
             tube_od_mm,
+            tube_wall_thickness_mm,
             pitch_mm,
             length_mm,
             outer_limit_dia_mm,
@@ -196,6 +200,10 @@ impl TubeLayoutDialogState {
             bundle_kind: *bundle_kind,
             layout_pattern: *layout_pattern,
             tube_od_mm: *tube_od_mm,
+            tube_wall_thickness_mm: pv_model::effective_tube_wall_thickness_mm(
+                *tube_od_mm,
+                *tube_wall_thickness_mm,
+            ),
             pitch_mm: *pitch_mm,
             length_mm: *length_mm,
             outer_limit_dia_mm: *outer_limit_dia_mm,
@@ -225,6 +233,7 @@ impl TubeLayoutDialogState {
             bundle_kind: self.bundle_kind,
             layout_pattern: self.layout_pattern,
             tube_od_mm: self.tube_od_mm,
+            tube_wall_thickness_mm: self.tube_wall_thickness_mm,
             pitch_mm: self.pitch_mm,
             length_mm: self.length_mm,
             outer_limit_dia_mm: self.outer_limit_dia_mm,
@@ -466,6 +475,26 @@ pub fn show_tube_layout_window(
                                 {
                                     geometry_changed = true;
                                 }
+                            });
+                            ui.end_row();
+
+                            ui.label("管壁厚 δ(mm):");
+                            ui.horizontal(|ui| {
+                                let max_wt = (state.tube_od_mm * 0.4).clamp(0.8, 8.0);
+                                state.tube_wall_thickness_mm =
+                                    state.tube_wall_thickness_mm.clamp(0.5, max_wt);
+                                ui.add(
+                                    egui::DragValue::new(&mut state.tube_wall_thickness_mm)
+                                        .range(0.5..=max_wt)
+                                        .speed(0.1)
+                                        .max_decimals(1),
+                                );
+                                let tube_id = (state.tube_od_mm - 2.0 * state.tube_wall_thickness_mm).max(0.0);
+                                ui.label(
+                                    RichText::new(format!("内径 {tube_id:.1}"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
                             });
                             ui.end_row();
 
@@ -1119,6 +1148,7 @@ pub fn show_tube_layout_window(
                             bundle_kind: state.bundle_kind,
                             layout_pattern: state.layout_pattern,
                             tube_od_mm: state.tube_od_mm,
+                            tube_wall_thickness_mm: state.tube_wall_thickness_mm,
                             pitch_mm: state.pitch_mm,
                             length_mm: state.length_mm,
                             outer_limit_dia_mm: state.outer_limit_dia_mm,

@@ -172,6 +172,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         if ui.button("快捷命令面板 (按 S)").clicked() {
                             app.show_palette = true;
+                            app.palette_query.clear();
                             ui.close();
                         }
                     });
@@ -311,6 +312,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             ui.close();
                         }
                         if ui.button("特种防腐内衬配置").clicked() {
+                            app.show_inspector_panel = true;
                             app.inspector_tab = InspectorTab::LiningQuote;
                             ui.close();
                         }
@@ -553,6 +555,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 .clicked()
                 {
                     app.show_palette = !app.show_palette;
+                    if app.show_palette {
+                        app.palette_query.clear();
+                    }
                 }
 
                 ui.separator();
@@ -751,6 +756,7 @@ fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_capp_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
+            app.show_inspector_panel = true;
             app.inspector_tab = InspectorTab::LiningQuote;
         }
     });
@@ -765,20 +771,13 @@ fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
         .on_hover_text("打开右侧停靠「AI 工艺建模」面板（自然语言增改构件 + 条件表批量导入）")
         .clicked()
         {
-            app.show_inspector_panel = true;
-            app.inspector_tab = InspectorTab::AiModeling;
+            app.trigger_registered_command("ai.modeling_panel");
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量换材", false, None)
             .on_hover_text("按构件类别（主壳体/接管/法兰/支座）一键批量修改材料")
             .clicked()
         {
-            let default_mat = crate::dialog_helpers::primary_shell_material(app)
-                .unwrap_or_else(|| "Q345R".to_string());
-            app.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
-                scope: 1,
-                target_material: default_mat,
-                last_result: String::new(),
-            });
+            app.trigger_registered_command("edit.batch_material");
         }
         ribbon_stacked_col(ui, 86.0, |ui| {
             let btn_sz = egui::vec2(86.0, 17.0);
@@ -801,6 +800,7 @@ fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
                 .clicked()
             {
                 app.show_palette = true;
+                app.palette_query.clear();
             }
         });
         if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存快照", false, None).clicked() {
@@ -850,6 +850,7 @@ fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "特种内衬", false, None).clicked() {
+            app.show_inspector_panel = true;
             app.inspector_tab = InspectorTab::LiningQuote;
             app.engine.status_message = "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
@@ -1260,8 +1261,9 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {
-                for (label, lat) in [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)] {
-                    app.engine.dispatch(EngineCommand::AttachToMain {
+                let cmds: Vec<EngineCommand> = [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)]
+                    .into_iter()
+                    .map(|(label, lat)| EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: label.to_string(),
                         material: "Q345R".to_string(),
@@ -1272,8 +1274,12 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
                             clip_height_mm: 120.0,
                         },
                         visual: pv_model::PartVisual::rgb(228, 134, 52),
-                    });
-                }
+                    })
+                    .collect();
+                app.engine.dispatch(EngineCommand::BatchTransaction {
+                    label: "批量挂载上下温带预焊件".to_string(),
+                    commands: cmds,
+                });
             }
         }
     });

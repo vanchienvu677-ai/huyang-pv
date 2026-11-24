@@ -27,9 +27,70 @@ use pv_model::{
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 static NEXT_SCENE_REVISION: AtomicU64 = AtomicU64::new(1);
+static MESH_PRECISION_LEVEL: AtomicU8 = AtomicU8::new(3);
+
+/// 设置全局 3D 曲面网格显示精度档位（1..=5，默认 3 档），返回档位是否发生变更
+pub fn set_mesh_precision(level: u8) -> bool {
+    let clamped = level.clamp(1, 5);
+    MESH_PRECISION_LEVEL.swap(clamped, Ordering::Relaxed) != clamped
+}
+
+/// 获取当前全局 3D 曲面网格显示精度档位（1..=5）
+#[must_use]
+pub fn mesh_precision() -> u8 {
+    MESH_PRECISION_LEVEL.load(Ordering::Relaxed).clamp(1, 5)
+}
+
+/// 按当前精度档位（1..=5）缩放环向分段数（对齐 4 的倍数以保持主正交轴母线对称）
+#[must_use]
+fn scale_radial_segs(base: usize) -> usize {
+    let lvl = mesh_precision();
+    if base <= 12 {
+        // 螺栓杆与实例化换热管适度加密，兼顾万管实例化性能与圆柱圆滑度
+        return match lvl {
+            1 => base.max(8),
+            2 => (base * 3 / 2).max(12),
+            3 => (base * 2).max(16),
+            4 => (base * 5 / 2).max(20),
+            _ => (base * 3).max(24),
+        };
+    }
+    let num = match lvl {
+        1 => base.max(32),
+        2 => (base * 3 / 2).max(48),
+        3 => (base * 5 / 2).max(96),    // 默认 3 档：base=48 -> 120 段；base=28 -> 72 段
+        4 => (base * 7 / 2).max(144),   // 4 档：base=48 -> 168 段；base=28 -> 100 段
+        _ => (base * 5).max(192),       // 5 档：base=48 -> 240 段；base=28 -> 140 段
+    };
+    num.max(16).div_ceil(4) * 4
+}
+
+/// 按当前精度档位（1..=5）缩放封头/球壳经向分段数
+#[must_use]
+fn scale_meridional_segs(base: usize) -> usize {
+    match mesh_precision() {
+        1 => base.max(16),
+        2 => (base * 3 / 2).max(24),
+        3 => (base * 5 / 2).max(40),  // 默认 3 档：经向 40 段（消除封头弧度折角感）
+        4 => (base * 7 / 2).max(56),  // 4 档：56 段
+        _ => (base * 5).max(72),      // 5 档：72 段
+    }
+}
+
+/// 按当前精度档位缩放壳体开孔局部相贯线加密段数
+#[must_use]
+fn scale_hole_refine(base: usize) -> usize {
+    match mesh_precision() {
+        1 => base.max(16),
+        2 => (base * 3 / 2).max(24),
+        3 => (base * 9 / 4).max(36),  // 默认 3 档：开孔局部 36 段
+        4 => (base * 3).max(48),      // 4 档：48 段
+        _ => (base * 4).max(64),      // 5 档：64 段
+    }
+}
 
 /// SEC-17 / HG/T 20592-2009 第 4.0.3 条：法兰（及地脚）螺栓孔跨正交轴最优基准偏角，单位**度**。
 ///
@@ -390,7 +451,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
             });
 
             if clad.is_active()
-                && let Some(clad_local) = build_clad_inner_mesh(&mc.kind, clad.clad_thickness_mm)
+                && let Some(clad_local) = build_clad_inner_mesh(mc, clad.clad_thickness_mm)
             {
                 let mut clad_world = CadMesh::default();
                 clad_world.append_transformed(&clad_local, local_to_world);
@@ -422,7 +483,7 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 });
             }
 
-            // 高惠 PV 风格：设备法兰螺栓圈独立成套分色并沿径向炸开成环
+            // 高惠 PV 风格：设备法兰螺栓圈独立成套分色并沿径向炸开成环（螺柱半径小于法兰孔半径以露出孔壁与间隙）
             if let MainComponentKind::EquipmentFlange {
                 inner_diameter_mm,
                 outer_diameter_mm,
@@ -435,10 +496,9 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
                 let ri = (*inner_diameter_mm * 0.5) as f32;
                 let ro = (*outer_diameter_mm * 0.5) as f32;
                 let h = *height_mm as f32;
-                let bcd_r = (ri + ro) * 0.5 + (ro - ri) * 0.12;
-                let n_bolts = (*bolt_count).clamp(8, 48);
-                let bolt_r = ((ro - ri) * 0.13).clamp(7.0, 20.0);
-                let bolt_unit = make_solid_cylinder(bolt_r, h * 1.15, 6);
+                let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+                let bolt_r = (hole_r * 0.78).max(5.5);
+                let bolt_unit = make_solid_cylinder(bolt_r, h * 1.15, 12);
                 let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
                 let bolt_palette: [(u8, u8, u8); 4] = [
                     (228, 198, 56),
@@ -578,10 +638,10 @@ fn orientation_quat(orientation: Orientation) -> Quat {
     }
 }
 
-/// 为启用复合板/堆焊的主承压壳体生成内表面复层实体网格（局部坐标）
-fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<CadMesh> {
+/// 为启用复合板/堆焊的主承压壳体生成内表面复层实体网格（局部坐标，同步执行真实接管开孔）
+fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Option<CadMesh> {
     let ct = (clad_thk_mm as f32).clamp(1.5, 25.0);
-    match kind {
+    match &mc.kind {
         MainComponentKind::Cylinder {
             inner_diameter_mm,
             length_mm,
@@ -589,7 +649,18 @@ fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<C
         } => {
             let ro = (*inner_diameter_mm * 0.5) as f32;
             let ri = (ro - ct).max(5.0);
-            Some(make_hollow_frustum(ri, ro, ri, ro, 0.0, *length_mm as f32, 48, false))
+            let openings = collect_shell_openings(mc, ri);
+            Some(make_hollow_frustum_with_openings(
+                ri,
+                ro,
+                ri,
+                ro,
+                0.0,
+                *length_mm as f32,
+                48,
+                false,
+                &openings,
+            ))
         }
         MainComponentKind::EllipticalHead {
             inner_diameter_mm,
@@ -598,7 +669,18 @@ fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<C
             ..
         } => {
             let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
-            Some(make_elliptical_head(ri, ct, *straight_flange_mm as f32, *flipped, 48, 16))
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
+            Some(make_elliptical_head(
+                ri,
+                ct,
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+                polar_hole_r,
+                &radial_openings,
+            ))
         }
         MainComponentKind::Cone {
             d1_mm,
@@ -608,15 +690,19 @@ fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<C
         } => {
             let r1o = (*d1_mm * 0.5) as f32;
             let r2o = (*d2_mm * 0.5) as f32;
-            Some(make_hollow_frustum(
-                (r1o - ct).max(5.0),
+            let r1i = (r1o - ct).max(5.0);
+            let r2i = (r2o - ct).max(5.0);
+            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+            Some(make_hollow_frustum_with_openings(
+                r1i,
                 r1o,
-                (r2o - ct).max(5.0),
+                r2i,
                 r2o,
                 0.0,
                 *length_mm as f32,
                 48,
                 false,
+                &openings,
             ))
         }
         MainComponentKind::SphericalDishedHead {
@@ -635,6 +721,8 @@ fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<C
                 *knuckle_radius_mm,
             );
             let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
             Some(make_spherical_dished_head(
                 *head_kind,
                 ri,
@@ -644,6 +732,8 @@ fn build_clad_inner_mesh(kind: &MainComponentKind, clad_thk_mm: f64) -> Option<C
                 *flipped,
                 48,
                 16,
+                polar_hole_r,
+                &radial_openings,
             ))
         }
         _ => None,
@@ -662,7 +752,8 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = ri + (*thickness_mm as f32);
             let len = *length_mm as f32;
-            let mesh = make_hollow_frustum(ri, ro, ri, ro, 0.0, len, 48, true);
+            let openings = collect_shell_openings(mc, ri);
+            let mesh = make_hollow_frustum_with_openings(ri, ro, ri, ro, 0.0, len, 48, true, &openings);
 
             let solid_vol =
                 formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, *length_mm);
@@ -689,13 +780,18 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             flipped,
             ..
         } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
             let mesh = make_elliptical_head(
-                (*inner_diameter_mm * 0.5) as f32,
+                ri,
                 *thickness_mm as f32,
                 *straight_flange_mm as f32,
                 *flipped,
                 48,
                 16,
+                polar_hole_r,
+                &radial_openings,
             );
             let inner_area =
                 formulas::elliptical_head_2to1_surface_area_m2(*inner_diameter_mm, *straight_flange_mm);
@@ -732,7 +828,18 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let r1i = (*d1_mm * 0.5) as f32;
             let r2i = (*d2_mm * 0.5) as f32;
             let t = *thickness_mm as f32;
-            let mesh = make_hollow_frustum(r1i, r1i + t, r2i, r2i + t, 0.0, *length_mm as f32, 48, true);
+            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+            let mesh = make_hollow_frustum_with_openings(
+                r1i,
+                r1i + t,
+                r2i,
+                r2i + t,
+                0.0,
+                *length_mm as f32,
+                48,
+                true,
+                &openings,
+            );
             let (solid_vol, inner_vol, outer_area, inner_area) =
                 formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
             let props = PhysicalProps {
@@ -758,6 +865,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = (*outer_diameter_mm * 0.5) as f32;
             let h = *height_mm as f32;
+            let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
             let mesh = if *flipped {
                 let mut neck = make_hollow_frustum(
                     ri,
@@ -769,11 +877,29 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                     40,
                     true,
                 );
-                let ring = make_hollow_frustum(ri, ro, ri, ro, h * 0.45, h, 48, true);
+                let ring = make_perforated_flange_ring(
+                    ri,
+                    ro,
+                    h * 0.45,
+                    h,
+                    bcd_r,
+                    hole_r,
+                    n_bolts,
+                    true,
+                );
                 neck.append_transformed(&ring, Mat4::IDENTITY);
                 neck
             } else {
-                let mut ring = make_hollow_frustum(ri, ro, ri, ro, 0.0, h * 0.55, 48, true);
+                let mut ring = make_perforated_flange_ring(
+                    ri,
+                    ro,
+                    0.0,
+                    h * 0.55,
+                    bcd_r,
+                    hole_r,
+                    n_bolts,
+                    true,
+                );
                 let neck = make_hollow_frustum(
                     ri,
                     ri + (ro - ri) * 0.35,
@@ -787,7 +913,6 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 ring.append_transformed(&neck, Mat4::IDENTITY);
                 ring
             };
-            let _ = bolt_count;
 
             let solid_vol = PI
                 * (((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
@@ -876,8 +1001,12 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             thickness_mm,
             ..
         } => {
-            let r_outer = ((*inner_diameter_mm * 0.5) + *thickness_mm) as f32;
-            let mesh = make_uv_sphere(r_outer, Vec3::new(0.0, 0.0, r_outer), 40, 24);
+            let r_in = (*inner_diameter_mm * 0.5) as f32;
+            let t = *thickness_mm as f32;
+            let r_outer = r_in + t;
+            let center = Vec3::new(0.0, 0.0, r_outer);
+            let openings = collect_sphere_openings(mc, r_in, center);
+            let mesh = make_uv_sphere_with_openings(r_in, t, center, 40, 24, &openings);
             let ri = *inner_diameter_mm / 2000.0;
             let ro = ri + *thickness_mm / 1000.0;
             let solid_vol = (4.0 / 3.0) * PI * (ro.powi(3) - ri.powi(3));
@@ -899,7 +1028,8 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             thickness_mm,
         } => {
             let r = (*outer_diameter_mm * 0.5) as f32;
-            let mesh = make_solid_cylinder(r, *thickness_mm as f32, 40);
+            let holes = collect_disc_openings(mc, r);
+            let mesh = make_perforated_disc_with_openings(r, *thickness_mm as f32, &holes, 40);
             let solid_vol = PI * (*outer_diameter_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
             let props = PhysicalProps {
                 weight_kg: solid_vol * rho,
@@ -928,8 +1058,18 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let r1 = (*bottom_diameter_mm * 0.5) as f32;
             let r2 = (*top_diameter_mm * 0.5) as f32;
             let t = *thickness_mm as f32;
-            let mut mesh =
-                make_hollow_frustum(r1, r1 + t, r2, r2 + t, 0.0, *height_mm as f32, 48, true);
+            let openings = collect_shell_openings(mc, 0.5 * (r1 + r2));
+            let mut mesh = make_hollow_frustum_with_openings(
+                r1,
+                r1 + t,
+                r2,
+                r2 + t,
+                0.0,
+                *height_mm as f32,
+                48,
+                true,
+                &openings,
+            );
             let (mut solid_vol, _, mut outer_area, inner_area) =
                 formulas::cone_props(*bottom_diameter_mm, *top_diameter_mm, *thickness_mm, *height_mm);
 
@@ -975,7 +1115,7 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                     } else {
                         chair_h + cap_t + br_t * 2.0
                     };
-                    let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 8);
+                    let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 16);
                     let rib_mesh = make_box(rib_w, rib_t, chair_h);
                     let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
                     if chair_kind == "圈座" {
@@ -1053,7 +1193,8 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
         } => {
             let r = (*diameter_mm * 0.5) as f32;
             let t = (*plate_thickness_mm).max(*annular_ring_thickness_mm) as f32;
-            let mesh = make_solid_cylinder(r, t.max(6.0), 48);
+            let holes = collect_disc_openings(mc, r);
+            let mesh = make_perforated_disc_with_openings(r, t.max(6.0), &holes, 48);
             let area_m2 = PI * (*diameter_mm / 2000.0).powi(2);
             let avg_t_m = 0.5 * (*plate_thickness_mm + *annular_ring_thickness_mm) / 1000.0;
             let solid_vol = area_m2 * avg_t_m;
@@ -1078,7 +1219,20 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
             let r_base = (*diameter_mm * 0.5) as f32;
             let h = (*rise_height_mm as f32).max(100.0);
             let t = (*thickness_mm as f32).max(5.0);
-            let mut mesh = make_hollow_frustum(r_base - t, r_base, 12.0, 12.0 + t, 0.0, h, 48, true);
+            let polar_r = collect_polar_head_opening_radius(mc);
+            let r_top_in = polar_r.max(12.0).min((r_base - t - 20.0).max(12.0));
+            let radial_openings = collect_head_radial_openings(mc, r_base * 0.5);
+            let mut mesh = make_hollow_frustum_with_openings(
+                r_base - t,
+                r_base,
+                r_top_in,
+                r_top_in + t,
+                0.0,
+                h,
+                48,
+                true,
+                &radial_openings,
+            );
             // 放射状径向加强筋与顶环（对标高惠料仓/储罐拱顶结构）
             let rib_count = if *diameter_mm >= 4000.0 { 16usize } else { 12usize };
             let slant_len = (r_base * r_base + h * h).sqrt();
@@ -1121,15 +1275,20 @@ fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
                 *crown_radius_mm,
                 *knuckle_radius_mm,
             );
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
             let mesh = make_spherical_dished_head(
                 *head_kind,
-                (*inner_diameter_mm * 0.5) as f32,
+                ri,
                 *thickness_mm as f32,
                 dome_h as f32,
                 *straight_flange_mm as f32,
                 *flipped,
                 48,
                 16,
+                polar_hole_r,
+                &radial_openings,
             );
             let r_in_m = *inner_diameter_mm / 2000.0;
             let r_out_m = r_in_m + *thickness_mm / 1000.0;
@@ -1341,7 +1500,7 @@ fn build_attachment(
             let shell_r_in = local_parent_r as f32;
             let shell_r_out = shell_r_in + shell_thk;
 
-            let (proj, start_r, repad_z0, repad_z1, repad_ref_r, pipe_len) =
+            let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
                 if let Some((head_apex_h, _, _)) = head_axial {
                     let p = (*projection_mm as f32).max(head_apex_h + 120.0);
                     let sr = (head_apex_h - 45.0).max(0.0);
@@ -1349,8 +1508,8 @@ fn build_attachment(
                     (
                         p,
                         sr,
-                        (head_apex_h - 8.0).max(0.0),
-                        head_apex_h + 14.0,
+                        head_apex_h,
+                        head_apex_h + shell_thk.clamp(8.0, 20.0),
                         parent_radius_mm as f32 + shell_thk,
                         len,
                     )
@@ -1362,8 +1521,8 @@ fn build_attachment(
                     (
                         p,
                         sr,
-                        (sphere_r_out - 6.0).max(0.0),
-                        sphere_r_out + 14.0,
+                        sphere_r_out,
+                        sphere_r_out + shell_thk.clamp(8.0, 20.0),
                         sphere_r_out,
                         len,
                     )
@@ -1384,42 +1543,13 @@ fn build_attachment(
                     (
                         p,
                         sr,
-                        (shell_r_in - 8.0).max(0.0),
-                        shell_r_in + 18.0,
+                        shell_r_out,
+                        shell_r_out + shell_thk.clamp(8.0, 20.0),
                         shell_r_out,
                         len,
                     )
                 };
 
-            // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口；若指定内伸长度 L2 > 0 则伸入壳体内腔
-            let l2_mm = flange_spec.internal_projection_mm.max(0.0);
-            let pipe_len = pipe_len + l2_mm;
-            let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
-            let mut pipe_local = if l2_mm > 1.0 {
-                let inner_start = (shell_r_in - l2_mm as f32).max(0.0);
-                make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, proj, segs, true)
-            } else if is_radial_cyl_shell {
-                make_saddle_cut_nozzle_pipe(r_in, r_out, shell_r_in, proj, segs, true)
-            } else {
-                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj, segs, true)
-            };
-            // 若配对 90° 弯头（GB/T 12459-2017），按 LR(1.5D)/SR(1.0D) 与转向角 U 附加 90° 转向弯管段
-            let elbow_len_mm = if flange_spec.has_elbow {
-                // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 BOM 报价弧长、管口弹窗共用
-                let elbow_r = pv_standards::elbow_bend_radius_mm(
-                    *dn_mm,
-                    &flange_spec.elbow_radius_kind,
-                ) as f32;
-                let elbow_seg = make_hollow_frustum(r_in, r_out, r_in, r_out, 0.0, elbow_r, 20, true);
-                let orient_rad = (flange_spec.elbow_orient_deg as f32).to_radians();
-                let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
-                    * Mat4::from_rotation_z(orient_rad)
-                    * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-                pipe_local.append_transformed(&elbow_seg, elbow_xform);
-                std::f64::consts::FRAC_PI_2 * f64::from(elbow_r)
-            } else {
-                0.0
-            };
             // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
             let std_flange = if has_flange {
                 let fstd = if flange_spec.standard.contains("20623B") {
@@ -1456,17 +1586,58 @@ fn build_attachment(
             let flg_thk = std_flange
                 .map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0))
                 .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
-            let flange_local = if has_flange {
-                let mut flg = make_hollow_frustum(
+            // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰背面，平齐对接绝无重叠
+            let pipe_end = if has_flange {
+                (proj - flg_thk).max(start_r)
+            } else {
+                proj
+            };
+
+            // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
+            let l2_mm = flange_spec.internal_projection_mm.max(0.0);
+            let pipe_len = pipe_len + l2_mm;
+            let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
+            let saddle_ecc = (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
+            let saddle_tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+            let saddle_tilt_rad = if saddle_tilt_delta.abs() > 0.5 {
+                (saddle_tilt_delta as f32).to_radians()
+            } else {
+                0.0
+            };
+            let mut pipe_local = if l2_mm > 1.0 {
+                let inner_start = (shell_r_in - l2_mm as f32).max(0.0);
+                make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, pipe_end, segs, true)
+            } else if is_radial_cyl_shell {
+                make_saddle_cut_nozzle_pipe(
                     r_in,
-                    flg_ro,
-                    r_in,
-                    flg_ro,
-                    proj - flg_thk,
-                    proj,
-                    segs.max(32),
+                    r_out,
+                    shell_r_in,
+                    pipe_end,
+                    saddle_ecc,
+                    saddle_tilt_rad,
+                    segs,
                     true,
-                );
+                )
+            } else {
+                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, pipe_end, segs, true)
+            };
+            // 若配对 90° 弯头（GB/T 12459-2017），按 LR(1.5D)/SR(1.0D) 与转向角 U 附加 90° 转向弯管段
+            let elbow_len_mm = if flange_spec.has_elbow {
+                // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 BOM 报价弧长、管口弹窗共用
+                let elbow_r = pv_standards::elbow_bend_radius_mm(
+                    *dn_mm,
+                    &flange_spec.elbow_radius_kind,
+                ) as f32;
+                let elbow_seg = make_hollow_elbow_90(r_in, r_out, elbow_r, 16, 20, true);
+                let orient_rad = (flange_spec.elbow_orient_deg as f32).to_radians();
+                let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
+                    * Mat4::from_rotation_z(orient_rad);
+                pipe_local.append_transformed(&elbow_seg, elbow_xform);
+                std::f64::consts::FRAC_PI_2 * f64::from(elbow_r)
+            } else {
+                0.0
+            };
+            let flange_local = if has_flange {
                 let n_bolts = std_flange.map(|r| r.bolt_count).filter(|&n| n >= 4).unwrap_or({
                     if *dn_mm >= 1200.0 {
                         36
@@ -1482,48 +1653,78 @@ fn build_attachment(
                         8
                     }
                 });
-                let bolt_r = std_flange
-                    .map(|r| (r.bolt_hole_dia as f32 * 0.42).clamp(5.0, 22.0))
-                    .unwrap_or_else(|| ((flg_ro - r_out) * 0.14).clamp(5.0, 14.0));
-                let bolt_mesh = make_solid_cylinder(bolt_r, flg_thk * 1.45, 6);
+                let hole_r = std_flange
+                    .map(|r| (r.bolt_hole_dia as f32 * 0.5).clamp(5.0, 26.0))
+                    .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.5, 16.0));
+                let bcd_lo = r_out + hole_r + 2.0;
+                let bcd_hi = (flg_ro - hole_r - 2.0).max(bcd_lo);
                 let bcd = std_flange
-                    .map(|r| (r.bolt_circle as f32 * 0.5).clamp(r_out + bolt_r, flg_ro - bolt_r))
-                    .unwrap_or_else(|| (r_out + flg_ro) * 0.52);
-                for i in 0..n_bolts {
-                    // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布
-                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                    let bxform = Mat4::from_translation(Vec3::new(
-                        bcd * a.cos(),
-                        bcd * a.sin(),
-                        proj - flg_thk * 1.2,
-                    ));
-                    flg.append_transformed(&bolt_mesh, bxform);
-                }
-                // 若配对盲板法兰盖 (BL)，在法兰密封面外侧留 3mm 垫片隙生成实心盲板盖
+                    .map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+                    .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
+                // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于接管端 pipe_end，终止于 proj）
+                let mut flg = make_perforated_flange_ring(
+                    r_in,
+                    flg_ro,
+                    pipe_end,
+                    proj,
+                    bcd,
+                    hole_r,
+                    n_bolts,
+                    true,
+                );
+                // 仅在配对盲板法兰盖 (BL) 时生成带孔盲板与穿孔紧固螺栓；敞口接管法兰保持真实通孔清晰可见
                 if flange_spec.has_blind_flange {
-                    let blind_mesh = make_solid_cylinder(flg_ro, flg_thk, segs.max(32));
-                    flg.append_transformed(&blind_mesh, Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 3.0)));
+                    let blind_mesh = make_perforated_blind_flange(
+                        flg_ro,
+                        proj + 3.0,
+                        proj + 3.0 + flg_thk,
+                        bcd,
+                        hole_r,
+                        n_bolts,
+                        true,
+                    );
+                    flg.append_transformed(&blind_mesh, Mat4::IDENTITY);
+                    let stud_r = (hole_r * 0.78).max(4.5);
+                    let stud_len = flg_thk * 2.45 + 3.0;
+                    let bolt_mesh = make_solid_cylinder(stud_r, stud_len, 12);
+                    for i in 0..n_bolts {
+                        // SEC-17 / HG/T 20592-2009 4.0.3：管法兰螺栓孔严格跨对称轴均布
+                        let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+                        let bxform = Mat4::from_translation(Vec3::new(
+                            bcd * a.cos(),
+                            bcd * a.sin(),
+                            proj - flg_thk * 1.2,
+                        ));
+                        flg.append_transformed(&bolt_mesh, bxform);
+                    }
                 }
                 Some(flg)
             } else {
                 None
             };
             // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
+            // 解决补强圈与接管/壳体串色（Z-fighting）：
+            // 1. 依据 JB/T 4736 标准，内孔预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
+            // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
             let repad_local = if *has_repad {
-                let repad_ro = (r_out * 1.48)
-                    .min((repad_ref_r * 0.96).max(r_out + 45.0))
-                    .max(r_out + 45.0);
+                let repad_ri = r_out + 1.5;
+                let repad_ro = (repad_ri * 1.48)
+                    .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                    .max(repad_ri + 45.0);
+                let repad_thk = shell_thk.clamp(8.0, 20.0);
                 let repad = if is_radial_cyl_shell {
-                    make_saddle_cut_repad(r_out, repad_ro, shell_r_out, shell_thk.clamp(8.0, 20.0), segs)
+                    make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
                 } else {
+                    let rz0 = repad_z0.max(start_r) + 0.35;
+                    let rz1 = rz0 + repad_thk;
                     make_hollow_frustum(
-                        r_out,
+                        repad_ri,
                         repad_ro,
-                        r_out,
+                        repad_ri,
                         repad_ro,
-                        repad_z0,
-                        repad_z1,
-                        32,
+                        rz0,
+                        rz1,
+                        segs,
                         true,
                     )
                 };
@@ -2038,6 +2239,7 @@ fn build_attachment(
             bundle_kind,
             layout_pattern,
             tube_od_mm,
+            tube_wall_thickness_mm,
             pitch_mm,
             length_mm,
             outer_limit_dia_mm,
@@ -2056,6 +2258,7 @@ fn build_attachment(
                 bundle_kind: *bundle_kind,
                 layout_pattern: *layout_pattern,
                 tube_od_mm: *tube_od_mm,
+                tube_wall_thickness_mm: *tube_wall_thickness_mm,
                 pitch_mm: *pitch_mm,
                 length_mm: *length_mm,
                 outer_limit_dia_mm: *outer_limit_dia_mm,
@@ -2072,7 +2275,13 @@ fn build_attachment(
                 disabled_indices: disabled_tube_indices,
                 tie_rod_indices: tie_rod_tube_indices,
             };
-            let unit_mesh = make_solid_cylinder(1.0, 1.0, 8);
+            let wall_t =
+                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
+            let inner_ratio =
+                ((*tube_od_mm - 2.0 * wall_t) / (*tube_od_mm).max(1.0)).clamp(0.20, 0.95) as f32;
+            let tube_segs = if *tube_od_mm >= 16.0 { 12 } else { 8 };
+            let unit_mesh =
+                make_hollow_frustum(inner_ratio, 1.0, inner_ratio, 1.0, 0.0, 1.0, tube_segs, false);
             let built = build_tube_bundle_assembly_with_overrides(
                 &spec,
                 &overrides,
@@ -2118,7 +2327,7 @@ fn build_attachment(
                 name: format!("{} ({count_tag})", att.name.split('(').next().unwrap_or(&att.name)),
                 type_label: att.kind.type_label().to_string(),
                 spec: format!(
-                    "{} Φ{tube_od_mm:.0}×{count_tag} L={length_mm:.0}",
+                    "{} Φ{tube_od_mm:.0}×{wall_t:.1}×{count_tag} L={length_mm:.0}",
                     layout_pattern.label()
                 ),
                 is_shell: false,
@@ -2814,7 +3023,18 @@ fn build_attachment(
                     let neck = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 24.0, 28, true);
                     local_mesh.append_transformed(&neck, Mat4::IDENTITY);
                     let flg_ro = r_out + (r_out * 0.52).clamp(32.0, 75.0);
-                    let cover = make_hollow_frustum(r_in * 0.82, flg_ro, r_in * 0.82, flg_ro, proj - 24.0, proj, 32, true);
+                    let sg_bcd = (r_out + flg_ro) * 0.52;
+                    let sg_hole_r = ((flg_ro - r_out) * 0.17).clamp(4.5, 11.0);
+                    let cover = make_perforated_flange_ring(
+                        r_in * 0.82,
+                        flg_ro,
+                        proj - 24.0,
+                        proj,
+                        sg_bcd,
+                        sg_hole_r,
+                        8,
+                        true,
+                    );
                     local_mesh.append_transformed(&cover, Mat4::IDENTITY);
                     let lens = make_solid_cylinder(r_in * 0.82, 12.0, 24);
                     local_mesh.append_transformed(&lens, Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 16.0)));
@@ -3148,10 +3368,30 @@ fn build_attachment(
             let start_r = (local_r as f32 * 0.86).max(10.0);
             let mut local_mesh = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 26.0, 28, true);
             let flg_ro = r_out + (r_out * 0.45).clamp(36.0, 80.0);
-            let flange = make_hollow_frustum(r_in, flg_ro, r_in, flg_ro, proj - 26.0, proj - 8.0, 28, true);
+            let hh_n_bolts = if *dn_mm >= 200.0 { 12 } else { 8 };
+            let hh_bcd = (r_out + flg_ro) * 0.52;
+            let hh_hole_r = ((flg_ro - r_out) * 0.16).clamp(5.0, 13.0);
+            let flange = make_perforated_flange_ring(
+                r_in,
+                flg_ro,
+                proj - 26.0,
+                proj - 8.0,
+                hh_bcd,
+                hh_hole_r,
+                hh_n_bolts,
+                true,
+            );
             local_mesh.append_transformed(&flange, Mat4::IDENTITY);
-            let cover = make_solid_cylinder(flg_ro, 20.0, 28);
-            local_mesh.append_transformed(&cover, Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 8.0)));
+            let cover = make_perforated_blind_flange(
+                flg_ro,
+                proj - 8.0,
+                proj + 12.0,
+                hh_bcd,
+                hh_hole_r,
+                hh_n_bolts,
+                true,
+            );
+            local_mesh.append_transformed(&cover, Mat4::IDENTITY);
             if *is_quick_open {
                 let hinge = make_box(flg_ro * 0.7, 26.0, 36.0);
                 local_mesh.append_transformed(
@@ -3642,9 +3882,21 @@ fn build_attachment(
             let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 160.0);
             let start_r = (parent_radius_mm as f32 * 0.88).max(10.0);
             let mut local_mesh = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj, 24, true);
-            // 进口法兰盘
+            // 进口法兰盘（带螺栓通孔）
             let flg_ro = r_out + (r_out * 0.65).clamp(26.0, 65.0);
-            let flg = make_hollow_frustum(r_in, flg_ro, r_in, flg_ro, proj - 22.0, proj, 24, true);
+            let sv_n_bolts = if *dn_mm >= 100.0 { 8 } else { 4 };
+            let sv_bcd = (r_out + flg_ro) * 0.52;
+            let sv_hole_r = ((flg_ro - r_out) * 0.17).clamp(4.5, 11.0);
+            let flg = make_perforated_flange_ring(
+                r_in,
+                flg_ro,
+                proj - 22.0,
+                proj,
+                sv_bcd,
+                sv_hole_r,
+                sv_n_bolts,
+                true,
+            );
             local_mesh.append_transformed(&flg, Mat4::IDENTITY);
             // 阀体与弹簧罩 / 爆破片夹持器
             match device_kind {
@@ -4087,8 +4339,20 @@ fn build_attachment(
                     &sleeve,
                     Mat4::from_translation(Vec3::new(0.0, 0.0, -drop_h)) * Mat4::from_quat(to_radial),
                 );
-                // 5) 水平出口端法兰盘
-                let flg = make_hollow_frustum(r_in, flg_ro, r_in, flg_ro, horiz_len - 24.0, horiz_len, 26, true);
+                // 5) 水平出口端法兰盘（带螺栓通孔）
+                let dv_n_bolts = if *dn_mm >= 150.0 { 8 } else { 4 };
+                let dv_bcd = (r_out + flg_ro) * 0.52;
+                let dv_hole_r = ((flg_ro - r_out) * 0.17).clamp(4.0, 11.0);
+                let flg = make_perforated_flange_ring(
+                    r_in,
+                    flg_ro,
+                    horiz_len - 24.0,
+                    horiz_len,
+                    dv_bcd,
+                    dv_hole_r,
+                    dv_n_bolts,
+                    true,
+                );
                 local_mesh.append_transformed(
                     &flg,
                     Mat4::from_translation(Vec3::new(0.0, 0.0, -drop_h)) * Mat4::from_quat(to_radial),
@@ -4103,6 +4367,9 @@ fn build_attachment(
                 let proj = (*projection_mm as f32).max(parent_radius_mm as f32 + 120.0);
                 let start_r = (parent_radius_mm as f32 * 0.86).max(10.0);
                 let mut local_mesh = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj, 22, true);
+                let dv_n_bolts = if *dn_mm >= 150.0 { 8 } else { 4 };
+                let dv_bcd = (r_out + flg_ro) * 0.52;
+                let dv_hole_r = ((flg_ro - r_out) * 0.17).clamp(4.0, 11.0);
                 if *has_siphon_or_elbow {
                     let elbow = make_solid_cylinder(r_out, 160.0, 18);
                     let to_side = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
@@ -4110,13 +4377,31 @@ fn build_attachment(
                         &elbow,
                         Mat4::from_translation(Vec3::new(0.0, 0.0, proj)) * Mat4::from_quat(to_side),
                     );
-                    let flg = make_solid_cylinder(flg_ro, 20.0, 22);
+                    let flg = make_perforated_flange_ring(
+                        r_in,
+                        flg_ro,
+                        0.0,
+                        20.0,
+                        dv_bcd,
+                        dv_hole_r,
+                        dv_n_bolts,
+                        true,
+                    );
                     local_mesh.append_transformed(
                         &flg,
                         Mat4::from_translation(Vec3::new(160.0, 0.0, proj)) * Mat4::from_quat(to_side),
                     );
                 } else {
-                    let flg = make_hollow_frustum(r_in, flg_ro, r_in, flg_ro, proj - 20.0, proj, 22, true);
+                    let flg = make_perforated_flange_ring(
+                        r_in,
+                        flg_ro,
+                        proj - 20.0,
+                        proj,
+                        dv_bcd,
+                        dv_hole_r,
+                        dv_n_bolts,
+                        true,
+                    );
                     local_mesh.append_transformed(&flg, Mat4::IDENTITY);
                 }
                 let ang = (*angle_deg as f32).to_radians();
@@ -4436,19 +4721,1337 @@ fn push_quad(
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// 生成径向圆筒接管的精确柱-柱相贯线马鞍口网格（接管局部系中母壳满足 x^2 + z^2 = R^2）
+/// 壳体径向开孔描述符（用于筒体、锥壳、裙座的真实 3D 通孔裁剪）
+#[derive(Debug, Clone, Copy)]
+struct ShellOpening {
+    angle_rad: f32,
+    axial_z: f32,
+    hole_r: f32,
+    eccentricity: f32,
+    tilt_rad: f32,
+}
+
+/// 收集筒体/锥壳/裙座上需要真实开孔的径向附件（接管、手孔、视镜、安全泄放、排净放空）
+fn collect_shell_openings(mc: &MainComponent, r_ref: f32) -> Vec<ShellOpening> {
+    let mut out = Vec::new();
+    for att in &mc.attachments {
+        match &att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                flange_spec,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5) as f32;
+                if hole_r >= 2.0 {
+                    let ecc = (flange_spec.eccentricity_mm as f32).clamp(-r_ref * 0.85, r_ref * 0.85);
+                    let td = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+                    let tilt_rad = if td.abs() > 0.5 { (td as f32).to_radians() } else { 0.0 };
+                    out.push(ShellOpening {
+                        angle_rad: (*angle_deg as f32).to_radians(),
+                        axial_z: *axial_offset_mm as f32,
+                        hole_r,
+                        eccentricity: ecc,
+                        tilt_rad,
+                    });
+                }
+            }
+            AttachmentKind::Handhole {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5).clamp(50.0, 250.0) as f32;
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::SightGlass {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5).max(25.0) as f32;
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::SafetyReliefDevice {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5).clamp(12.0, 120.0) as f32;
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::DrainAndVentSet {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5).clamp(10.0, 260.0) as f32;
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::LevelGauge {
+                dn_mm,
+                center_distance_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = ((*dn_mm * 0.5) as f32).clamp(10.0, 40.0);
+                let span = (*center_distance_mm as f32).clamp(300.0, 4000.0);
+                let z0 = *axial_offset_mm as f32;
+                let ang = (*angle_deg as f32).to_radians();
+                for z in [z0, z0 + span] {
+                    out.push(ShellOpening {
+                        angle_rad: ang,
+                        axial_z: z,
+                        hole_r,
+                        eccentricity: 0.0,
+                        tilt_rad: 0.0,
+                    });
+                }
+            }
+            AttachmentKind::BreatherAndArrestor {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5).clamp(25.0, 180.0) as f32;
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 判定方位角是否位于封头/球壳极轴（0°/180°/360° 容差 1°）
+fn is_polar_opening_angle(angle_deg: f64) -> bool {
+    let ang_norm = angle_deg.rem_euclid(360.0);
+    ang_norm < 1.0 || (360.0 - ang_norm) < 1.0 || (ang_norm - 180.0).abs() < 1.0
+}
+
+/// 收集椭圆封头/球冠碟形封头/罐顶极点轴向开孔的最大半径
+fn collect_polar_head_opening_radius(mc: &MainComponent) -> f32 {
+    let is_bottom_head = matches!(
+        mc.kind,
+        MainComponentKind::EllipticalHead { flipped: true, .. }
+            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
+    );
+    let mut max_r: f32 = 0.0;
+    for att in &mc.attachments {
+        match &att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                    max_r = max_r.max((*dn_mm * 0.5) as f32);
+                }
+            }
+            AttachmentKind::DrainAndVentSet {
+                dn_mm,
+                has_siphon_or_elbow,
+                ..
+            } if is_bottom_head && *has_siphon_or_elbow => {
+                max_r = max_r.max((*dn_mm * 0.5).clamp(10.0, 260.0) as f32);
+            }
+            AttachmentKind::AgitatorAssembly {
+                shaft_diameter_mm, ..
+            } => {
+                let shaft_r = ((*shaft_diameter_mm * 0.5) as f32).clamp(18.0, 90.0);
+                max_r = max_r.max(shaft_r * 1.35);
+            }
+            AttachmentKind::BreatherAndArrestor {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 => {
+                max_r = max_r.max((*dn_mm * 0.5).clamp(25.0, 180.0) as f32);
+            }
+            AttachmentKind::SafetyReliefDevice {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 => {
+                max_r = max_r.max((*dn_mm * 0.5).clamp(12.0, 120.0) as f32);
+            }
+            AttachmentKind::Handhole {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 => {
+                max_r = max_r.max((*dn_mm * 0.5).clamp(50.0, 250.0) as f32);
+            }
+            _ => {}
+        }
+    }
+    max_r
+}
+
+/// 收集封头/罐顶上的非极点径向开孔（排除已由 polar_hole_r 处理的极点开孔）
+fn collect_head_radial_openings(mc: &MainComponent, r_ref: f32) -> Vec<ShellOpening> {
+    let is_bottom_head = matches!(
+        mc.kind,
+        MainComponentKind::EllipticalHead { flipped: true, .. }
+            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
+    );
+    let mut out = Vec::new();
+    for att in &mc.attachments {
+        match &att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                flange_spec,
+                ..
+            } => {
+                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                    continue;
+                }
+                let hole_r = (*dn_mm * 0.5) as f32;
+                if hole_r >= 2.0 {
+                    let ecc = (flange_spec.eccentricity_mm as f32).clamp(-r_ref * 0.85, r_ref * 0.85);
+                    let td = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+                    let tilt_rad = if td.abs() > 0.5 { (td as f32).to_radians() } else { 0.0 };
+                    out.push(ShellOpening {
+                        angle_rad: (*angle_deg as f32).to_radians(),
+                        axial_z: *axial_offset_mm as f32,
+                        hole_r,
+                        eccentricity: ecc,
+                        tilt_rad,
+                    });
+                }
+            }
+            AttachmentKind::Handhole {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                    continue;
+                }
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r: (*dn_mm * 0.5).clamp(50.0, 250.0) as f32,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::SightGlass {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r: (*dn_mm * 0.5).max(25.0) as f32,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::SafetyReliefDevice {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                    continue;
+                }
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r: (*dn_mm * 0.5).clamp(12.0, 120.0) as f32,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::DrainAndVentSet {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                has_siphon_or_elbow,
+                ..
+            } => {
+                if is_bottom_head && *has_siphon_or_elbow {
+                    continue;
+                }
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r: (*dn_mm * 0.5).clamp(10.0, 260.0) as f32,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            AttachmentKind::BreatherAndArrestor {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                    continue;
+                }
+                out.push(ShellOpening {
+                    angle_rad: (*angle_deg as f32).to_radians(),
+                    axial_z: *axial_offset_mm as f32,
+                    hole_r: (*dn_mm * 0.5).clamp(25.0, 180.0) as f32,
+                    eccentricity: 0.0,
+                    tilt_rad: 0.0,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 球壳 3D 开孔描述符（射线起点、单位轴向与通孔半径）
+#[derive(Debug, Clone, Copy)]
+struct SphereOpening {
+    origin: Vec3,
+    dir: Vec3,
+    hole_r: f32,
+}
+
+/// 收集球壳上所有极点与径向开孔（接管、人手孔、视镜、安全泄放、液位计、呼吸阀、排净）
+fn collect_sphere_openings(mc: &MainComponent, r_in: f32, center: Vec3) -> Vec<SphereOpening> {
+    let mut out = Vec::new();
+    let push_radial = |out: &mut Vec<SphereOpening>,
+                       angle_deg: f64,
+                       axial_z: f32,
+                       hole_r: f32,
+                       ecc: f32,
+                       tilt_rad: f32| {
+        if hole_r < 2.0 {
+            return;
+        }
+        let ang = (angle_deg as f32).to_radians();
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let origin = Vec3::new(-sa * ecc, ca * ecc, axial_z);
+        let (st, ct) = tilt_rad.sin_cos();
+        let dir = Vec3::new(ca * ct, sa * ct, -st).normalize_or_zero();
+        out.push(SphereOpening { origin, dir, hole_r });
+    };
+    for att in &mc.attachments {
+        match &att.kind {
+            AttachmentKind::Nozzle {
+                dn_mm,
+                axial_offset_mm,
+                angle_deg,
+                flange_spec,
+                ..
+            } => {
+                let hole_r = (*dn_mm * 0.5) as f32;
+                if hole_r < 2.0 {
+                    continue;
+                }
+                let ang_norm = angle_deg.rem_euclid(360.0);
+                if is_polar_opening_angle(*angle_deg) {
+                    let dir = if (ang_norm - 180.0).abs() < 1.0 {
+                        -Vec3::Z
+                    } else {
+                        Vec3::Z
+                    };
+                    out.push(SphereOpening { origin: center, dir, hole_r });
+                } else {
+                    let ecc = (flange_spec.eccentricity_mm as f32).clamp(-r_in * 0.85, r_in * 0.85);
+                    let td = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+                    let tilt_rad = if td.abs() > 0.5 { (td as f32).to_radians() } else { 0.0 };
+                    push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, hole_r, ecc, tilt_rad);
+                }
+            }
+            AttachmentKind::Handhole { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, (*dn_mm * 0.5).clamp(50.0, 250.0) as f32, 0.0, 0.0);
+            }
+            AttachmentKind::SightGlass { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, (*dn_mm * 0.5).max(25.0) as f32, 0.0, 0.0);
+            }
+            AttachmentKind::SafetyReliefDevice { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, (*dn_mm * 0.5).clamp(12.0, 120.0) as f32, 0.0, 0.0);
+            }
+            AttachmentKind::DrainAndVentSet { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, (*dn_mm * 0.5).clamp(10.0, 260.0) as f32, 0.0, 0.0);
+            }
+            AttachmentKind::BreatherAndArrestor { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_radial(&mut out, *angle_deg, *axial_offset_mm as f32, (*dn_mm * 0.5).clamp(25.0, 180.0) as f32, 0.0, 0.0);
+            }
+            AttachmentKind::LevelGauge {
+                dn_mm,
+                center_distance_mm,
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } => {
+                let hole_r = ((*dn_mm * 0.5) as f32).clamp(10.0, 40.0);
+                let span = (*center_distance_mm as f32).clamp(300.0, 4000.0);
+                let z0 = *axial_offset_mm as f32;
+                for z in [z0, z0 + span] {
+                    push_radial(&mut out, *angle_deg, z, hole_r, 0.0, 0.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 收集平盖/平底板上的中心与偏心通孔 (cx, cy, hole_r)
+fn collect_disc_openings(mc: &MainComponent, r_plate: f32) -> Vec<(f32, f32, f32)> {
+    let mut holes: Vec<(f32, f32, f32)> = Vec::new();
+    let push_hole = |holes: &mut Vec<(f32, f32, f32)>, angle_deg: f64, axial_offset_mm: f64, hole_r: f32| {
+        if hole_r < 2.0 || hole_r >= r_plate - 4.0 {
+            return;
+        }
+        if is_polar_opening_angle(angle_deg) && axial_offset_mm.abs() <= 80.0 {
+            holes.push((0.0, 0.0, hole_r));
+        } else {
+            let r_off = (axial_offset_mm.abs() as f32).min((r_plate - hole_r - 8.0).max(0.0));
+            let ang = (angle_deg as f32).to_radians();
+            holes.push((r_off * ang.cos(), r_off * ang.sin(), hole_r));
+        }
+    };
+    for att in &mc.attachments {
+        match &att.kind {
+            AttachmentKind::Nozzle { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5) as f32);
+            }
+            AttachmentKind::AgitatorAssembly { shaft_diameter_mm, .. } => {
+                let shaft_r = ((*shaft_diameter_mm * 0.5) as f32).clamp(18.0, 90.0) * 1.35;
+                if shaft_r < r_plate - 6.0 {
+                    holes.push((0.0, 0.0, shaft_r));
+                }
+            }
+            AttachmentKind::Handhole { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5).clamp(50.0, 250.0) as f32);
+            }
+            AttachmentKind::SightGlass { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5).max(25.0) as f32);
+            }
+            AttachmentKind::SafetyReliefDevice { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5).clamp(12.0, 120.0) as f32);
+            }
+            AttachmentKind::DrainAndVentSet { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5).clamp(10.0, 260.0) as f32);
+            }
+            AttachmentKind::BreatherAndArrestor { dn_mm, axial_offset_mm, angle_deg, .. } => {
+                push_hole(&mut holes, *angle_deg, *axial_offset_mm, (*dn_mm * 0.5).clamp(25.0, 180.0) as f32);
+            }
+            _ => {}
+        }
+    }
+    holes
+}
+
+/// 生成带任意中心/偏心多通孔的平盖/底板圆盘网格（含完整内孔壁与双侧轮廓硬边）
+fn make_perforated_disc_with_openings(
+    r_outer: f32,
+    height: f32,
+    holes: &[(f32, f32, f32)],
+    segs: usize,
+) -> CadMesh {
+    if holes.is_empty() {
+        return make_solid_cylinder(r_outer, height, segs);
+    }
+    if holes.len() == 1 && holes[0].0.hypot(holes[0].1) < 1.0 {
+        let hr = holes[0].2.clamp(2.0, (r_outer - 4.0).max(2.0));
+        return make_hollow_frustum(hr, r_outer, hr, r_outer, 0.0, height, segs.max(48), true);
+    }
+
+    let dedup_sorted = |mut vals: Vec<f32>, eps: f32| -> Vec<f32> {
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let mut out: Vec<f32> = Vec::with_capacity(vals.len());
+        for v in vals {
+            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+                out.push(v);
+            }
+        }
+        out
+    };
+
+    let base_n = scale_radial_segs(segs.max(28));
+    let mut xs = Vec::with_capacity(base_n + 1 + holes.len() * 15);
+    let mut ys = Vec::with_capacity(base_n + 1 + holes.len() * 15);
+    for i in 0..=base_n {
+        let v = -r_outer + (i as f32 / base_n as f32) * (2.0 * r_outer);
+        xs.push(v);
+        ys.push(v);
+    }
+    let refine = scale_hole_refine(14);
+    for &(cx, cy, hr) in holes {
+        let span = hr * 1.25;
+        for k in 0..=refine {
+            let f = (k as f32 / refine as f32) * 2.0 - 1.0;
+            xs.push((cx + f * span).clamp(-r_outer, r_outer));
+            ys.push((cy + f * span).clamp(-r_outer, r_outer));
+        }
+    }
+    let x_lines = dedup_sorted(xs, 0.25);
+    let y_lines = dedup_sorted(ys, 0.25);
+    let nx = x_lines.len();
+    let ny = y_lines.len();
+    if nx < 2 || ny < 2 {
+        return make_solid_cylinder(r_outer, height, segs);
+    }
+
+    let eval_sd = |x: f32, y: f32| -> f32 {
+        let mut sd = r_outer - x.hypot(y);
+        for &(cx, cy, hr) in holes {
+            sd = sd.min((x - cx).hypot(y - cy) - hr);
+        }
+        sd
+    };
+    let mut sd_grid = vec![0.0f32; nx * ny];
+    for j in 0..ny {
+        let y = y_lines[j];
+        for i in 0..nx {
+            sd_grid[j * nx + i] = eval_sd(x_lines[i], y);
+        }
+    }
+
+    let push_tri = |m: &mut CadMesh, a: Vec3, b: Vec3, c: Vec3, n: Vec3| {
+        let base = m.vertices.len() as u32;
+        let nn = n.to_array();
+        m.vertices.extend([
+            MeshVertex {
+                position: a.to_array(),
+                normal: nn,
+            },
+            MeshVertex {
+                position: b.to_array(),
+                normal: nn,
+            },
+            MeshVertex {
+                position: c.to_array(),
+                normal: nn,
+            },
+        ]);
+        m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+
+    let mut mesh = CadMesh::default();
+    for j in 0..(ny - 1) {
+        let ya = y_lines[j];
+        let yb = y_lines[j + 1];
+        for i in 0..(nx - 1) {
+            let xa = x_lines[i];
+            let xb = x_lines[i + 1];
+            let corners = [(xa, ya), (xb, ya), (xb, yb), (xa, yb)];
+            let sds = [
+                sd_grid[j * nx + i],
+                sd_grid[j * nx + (i + 1)],
+                sd_grid[(j + 1) * nx + (i + 1)],
+                sd_grid[(j + 1) * nx + i],
+            ];
+            if sds.iter().all(|&s| s < 0.0) {
+                continue;
+            }
+            if sds.iter().all(|&s| s >= 0.0) {
+                let t0 = Vec3::new(xa, ya, height);
+                let t1 = Vec3::new(xb, ya, height);
+                let t2 = Vec3::new(xb, yb, height);
+                let t3 = Vec3::new(xa, yb, height);
+                push_quad(&mut mesh, t0, t1, t2, t3, Vec3::Z, Vec3::Z, Vec3::Z, Vec3::Z);
+                let b0 = Vec3::new(xa, ya, 0.0);
+                let b1 = Vec3::new(xb, ya, 0.0);
+                let b2 = Vec3::new(xb, yb, 0.0);
+                let b3 = Vec3::new(xa, yb, 0.0);
+                push_quad(&mut mesh, b0, b3, b2, b1, -Vec3::Z, -Vec3::Z, -Vec3::Z, -Vec3::Z);
+                continue;
+            }
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
+            let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
+            let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
+            for k in 0..4 {
+                let kn = (k + 1) % 4;
+                let s0 = sds[k];
+                let s1 = sds[kn];
+                if s0 >= 0.0 {
+                    poly.push(corners[k]);
+                }
+                if (s0 >= 0.0) != (s1 >= 0.0) {
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let p = (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    );
+                    poly.push(p);
+                    if s0 >= 0.0 {
+                        exits.push(p);
+                    } else {
+                        entries.push(p);
+                    }
+                }
+            }
+            if poly.len() >= 3 {
+                let t0 = Vec3::new(poly[0].0, poly[0].1, height);
+                let b0 = Vec3::new(poly[0].0, poly[0].1, 0.0);
+                for m in 1..(poly.len() - 1) {
+                    let ta = Vec3::new(poly[m].0, poly[m].1, height);
+                    let tb = Vec3::new(poly[m + 1].0, poly[m + 1].1, height);
+                    push_tri(&mut mesh, t0, ta, tb, Vec3::Z);
+                    let ba = Vec3::new(poly[m].0, poly[m].1, 0.0);
+                    let bb = Vec3::new(poly[m + 1].0, poly[m + 1].1, 0.0);
+                    push_tri(&mut mesh, b0, bb, ba, -Vec3::Z);
+                }
+            }
+            for p_idx in 0..exits.len().min(entries.len()) {
+                let a = exits[p_idx];
+                let b = entries[p_idx];
+                let ab = Vec3::new(a.0, a.1, 0.0);
+                let bb = Vec3::new(b.0, b.1, 0.0);
+                let bt = Vec3::new(b.0, b.1, height);
+                let at = Vec3::new(a.0, a.1, height);
+                let nw = (bb - ab).cross(Vec3::Z).normalize_or_zero();
+                push_quad(&mut mesh, ab, bb, bt, at, nw, nw, nw, nw);
+                mesh.edge_positions.extend_from_slice(&[
+                    at.to_array(),
+                    bt.to_array(),
+                    ab.to_array(),
+                    bb.to_array(),
+                ]);
+            }
+        }
+    }
+    mesh
+}
+
+/// 通用回转封头壳体网格生成器（同时支持极点轴向通孔与任意非极点径向开孔裁剪）
+#[allow(clippy::too_many_arguments)]
+fn build_revolved_shell_with_openings(
+    outer_profile: &[(f32, f32)],
+    inner_profile: &[(f32, f32)],
+    total_h: f32,
+    flipped: bool,
+    u_segs: usize,
+    polar_hole_r: f32,
+    radial_openings: &[ShellOpening],
+) -> CadMesh {
+    let u_segs = scale_radial_segs(u_segs);
+    let mut mesh = CadMesh::default();
+    let map_z = |z: f32| if flipped { total_h - z } else { z };
+    let has_polar = polar_hole_r > 2.0;
+
+    if radial_openings.is_empty() {
+        let emit_revolve = |m: &mut CadMesh, prof: &[(f32, f32)], inward: bool, emit_base_edges: bool| {
+            let mut prof_normals: Vec<(f32, f32)> = Vec::with_capacity(prof.len());
+            for j in 0..prof.len() {
+                let (r_cur, _) = prof[j];
+                let (mut nr, mut nz) = if j == prof.len().saturating_sub(1) && r_cur < 1e-3 {
+                    (0.0_f32, 1.0_f32)
+                } else if j <= 1 && prof.len() >= 2 && (prof[1].0 - prof[0].0).abs() < 1e-3 {
+                    (1.0_f32, 0.0_f32)
+                } else {
+                    let (r_prev, z_prev) = prof[j.saturating_sub(1)];
+                    let (r_next, z_next) = prof[(j + 1).min(prof.len().saturating_sub(1))];
+                    let dr = r_next - r_prev;
+                    let dz_raw = z_next - z_prev;
+                    let len = dz_raw.hypot(dr).max(1e-6);
+                    (dz_raw / len, -dr / len)
+                };
+                if flipped {
+                    nz = -nz;
+                }
+                if inward {
+                    nr = -nr;
+                    nz = -nz;
+                }
+                prof_normals.push((nr, nz));
+            }
+            for j in 0..(prof.len().saturating_sub(1)) {
+                let (r0, z0_raw) = prof[j];
+                let (r1, z1_raw) = prof[j + 1];
+                let z0 = map_z(z0_raw);
+                let z1 = map_z(z1_raw);
+                let (nr0, nz0) = prof_normals[j];
+                let (nr1, nz1) = prof_normals[j + 1];
+                let flip_w = flipped ^ inward;
+                for i in 0..u_segs {
+                    let a0 = (i as f32 / u_segs as f32) * TAU;
+                    let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+                    let (c0, s0) = (a0.cos(), a0.sin());
+                    let (c1, s1) = (a1.cos(), a1.sin());
+                    let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
+                    let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
+                    let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
+                    let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
+                    let n00 = Vec3::new(nr0 * c0, nr0 * s0, nz0).normalize_or_zero();
+                    let n01 = Vec3::new(nr0 * c1, nr0 * s1, nz0).normalize_or_zero();
+                    let n11 = Vec3::new(nr1 * c1, nr1 * s1, nz1).normalize_or_zero();
+                    let n10 = Vec3::new(nr1 * c0, nr1 * s0, nz1).normalize_or_zero();
+                    if flip_w {
+                        push_quad(m, p00, p10, p11, p01, n00, n10, n11, n01);
+                    } else {
+                        push_quad(m, p00, p01, p11, p10, n00, n01, n11, n10);
+                    }
+                    if emit_base_edges && (j == 0 || j == 1) {
+                        m.edge_positions
+                            .extend_from_slice(&[p00.to_array(), p01.to_array()]);
+                    }
+                }
+            }
+        };
+        emit_revolve(&mut mesh, outer_profile, false, true);
+        if has_polar {
+            emit_revolve(&mut mesh, inner_profile, true, false);
+            let z_out_rim = map_z(outer_profile.last().map(|p| p.1).unwrap_or(total_h));
+            let z_in_rim = map_z(inner_profile.last().map(|p| p.1).unwrap_or(total_h));
+            let z_lo = z_out_rim.min(z_in_rim);
+            let z_hi = z_out_rim.max(z_in_rim);
+            for i in 0..u_segs {
+                let a0 = (i as f32 / u_segs as f32) * TAU;
+                let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+                let (c0, s0) = (a0.cos(), a0.sin());
+                let (c1, s1) = (a1.cos(), a1.sin());
+                let p00 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_lo);
+                let p01 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_lo);
+                let p11 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_hi);
+                let p10 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_hi);
+                let n0 = Vec3::new(-c0, -s0, 0.0);
+                let n1 = Vec3::new(-c1, -s1, 0.0);
+                push_quad(&mut mesh, p00, p10, p11, p01, n0, n0, n1, n1);
+                mesh.edge_positions.extend_from_slice(&[
+                    p00.to_array(),
+                    p01.to_array(),
+                    p10.to_array(),
+                    p11.to_array(),
+                ]);
+            }
+        }
+        return mesh;
+    }
+
+    // 存在非极点径向开孔：在 (theta, s) 参数网格上执行自适应 cut-cell 裁剪，生成双壁与开孔厚度壁
+    let sample_prof = |prof: &[(f32, f32)], s: f32| -> (f32, f32) {
+        let n = prof.len();
+        if n == 0 {
+            return (0.0, 0.0);
+        }
+        if n == 1 {
+            return prof[0];
+        }
+        let f = s.clamp(0.0, 1.0) * ((n - 1) as f32);
+        let idx = (f.floor() as usize).min(n - 2);
+        let frac = (f - idx as f32).clamp(0.0, 1.0);
+        let (r0, z0) = prof[idx];
+        let (r1, z1) = prof[idx + 1];
+        (r0 + (r1 - r0) * frac, z0 + (z1 - z0) * frac)
+    };
+
+    let dedup_sorted = |mut vals: Vec<f32>, eps: f32| -> Vec<f32> {
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let mut out: Vec<f32> = Vec::with_capacity(vals.len());
+        for v in vals {
+            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+                out.push(v);
+            }
+        }
+        out
+    };
+
+    let r_ref = inner_profile.first().map(|p| p.0).unwrap_or(200.0).max(20.0);
+    let mut theta_raw = Vec::with_capacity(u_segs + 1 + radial_openings.len() * 17);
+    for i in 0..=u_segs {
+        theta_raw.push((i as f32 / u_segs as f32) * TAU);
+    }
+    let base_s = (outer_profile.len() * 2).max(24);
+    let mut s_raw = Vec::with_capacity(base_s + 1 + radial_openings.len() * 13);
+    for j in 0..=base_s {
+        s_raw.push(j as f32 / base_s as f32);
+    }
+    let theta_refine = scale_hole_refine(16);
+    let s_refine = scale_hole_refine(12);
+    for op in radial_openings {
+        let ecc_ang = (op.eccentricity / r_ref).clamp(-0.92, 0.92).asin();
+        let a_mid = (op.angle_rad + ecc_ang).rem_euclid(TAU);
+        let half_a = ((op.hole_r * 1.3) / (r_ref * ecc_ang.cos().max(0.35))).clamp(0.08, 1.4);
+        for k in 0..=theta_refine {
+            let f = (k as f32 / theta_refine as f32) * 2.0 - 1.0;
+            theta_raw.push((a_mid + f * half_a).rem_euclid(TAU));
+        }
+        let target_raw_z = if flipped { total_h - op.axial_z } else { op.axial_z };
+        let s_est = (target_raw_z / total_h.max(1.0)).clamp(0.0, 1.0);
+        let half_s = ((op.hole_r * 1.4) / total_h.max(20.0)).clamp(0.08, 0.45);
+        for k in 0..=s_refine {
+            let f = (k as f32 / s_refine as f32) * 2.0 - 1.0;
+            s_raw.push((s_est + f * half_s).clamp(0.0, 1.0));
+        }
+    }
+    theta_raw.push(0.0);
+    theta_raw.push(TAU);
+    s_raw.push(0.0);
+    s_raw.push(1.0);
+
+    let theta_lines = dedup_sorted(theta_raw, 1e-4);
+    let s_lines = dedup_sorted(s_raw, 1e-4);
+    let nt = theta_lines.len();
+    let ns = s_lines.len();
+
+    let eval_sd = |theta: f32, s: f32| -> f32 {
+        let (r_in, z_raw) = sample_prof(inner_profile, s);
+        let z_m = map_z(z_raw);
+        let mut min_sd = f32::INFINITY;
+        for op in radial_openings {
+            let mut d_ang = (theta - op.angle_rad).rem_euclid(TAU);
+            if d_ang > std::f32::consts::PI {
+                d_ang -= TAU;
+            }
+            let x_base = r_in * d_ang.sin() - op.eccentricity;
+            let z_base = r_in * d_ang.cos();
+            let y_base = z_m - op.axial_z;
+            let (st, ct) = op.tilt_rad.sin_cos();
+            let z_noz = -y_base * st + z_base * ct;
+            if z_noz > 0.05 * r_in.max(20.0) {
+                let y_noz = y_base * ct + z_base * st;
+                let sd = x_base.hypot(y_noz) - op.hole_r;
+                if sd < min_sd {
+                    min_sd = sd;
+                }
+            }
+        }
+        min_sd
+    };
+
+    let pt_on = |prof: &[(f32, f32)], theta: f32, s: f32, inward: bool| -> (Vec3, Vec3) {
+        let (r, z_raw) = sample_prof(prof, s);
+        let (sa, ca) = theta.sin_cos();
+        let p = Vec3::new(r * ca, r * sa, map_z(z_raw));
+        let s_lo = (s - 0.01).max(0.0);
+        let s_hi = (s + 0.01).min(1.0);
+        let (r0, z0) = sample_prof(prof, s_lo);
+        let (r1, z1) = sample_prof(prof, s_hi);
+        let dr = r1 - r0;
+        let dz = map_z(z1) - map_z(z0);
+        let t_theta = Vec3::new(-sa, ca, 0.0);
+        let t_s = Vec3::new(dr * ca, dr * sa, dz);
+        let raw_n = t_theta.cross(t_s).normalize_or_zero();
+        let flip_w = flipped ^ inward;
+        let n = if flip_w { -raw_n } else { raw_n };
+        (p, n)
+    };
+
+    let push_tri = |m: &mut CadMesh, a: Vec3, b: Vec3, c: Vec3, na: Vec3, nb: Vec3, nc: Vec3| {
+        let base = m.vertices.len() as u32;
+        m.vertices.extend([
+            MeshVertex {
+                position: a.to_array(),
+                normal: na.to_array(),
+            },
+            MeshVertex {
+                position: b.to_array(),
+                normal: nb.to_array(),
+            },
+            MeshVertex {
+                position: c.to_array(),
+                normal: nc.to_array(),
+            },
+        ]);
+        m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+
+    let mut sd_grid = vec![0.0f32; nt * ns];
+    for j in 0..ns {
+        let sv = s_lines[j];
+        for i in 0..nt {
+            sd_grid[j * nt + i] = eval_sd(theta_lines[i], sv);
+        }
+    }
+
+    for j in 0..(ns - 1) {
+        let sa = s_lines[j];
+        let sb = s_lines[j + 1];
+        for i in 0..(nt - 1) {
+            let ta = theta_lines[i];
+            let tb = theta_lines[i + 1];
+            let corners = [(ta, sa), (tb, sa), (tb, sb), (ta, sb)];
+            let sds = [
+                sd_grid[j * nt + i],
+                sd_grid[j * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + i],
+            ];
+            if sds.iter().all(|&s| s < 0.0) {
+                continue;
+            }
+            if sds.iter().all(|&s| s >= 0.0) {
+                let (o00, no00) = pt_on(outer_profile, ta, sa, false);
+                let (o01, no01) = pt_on(outer_profile, tb, sa, false);
+                let (o11, no11) = pt_on(outer_profile, tb, sb, false);
+                let (o10, no10) = pt_on(outer_profile, ta, sb, false);
+                let (i00, ni00) = pt_on(inner_profile, ta, sa, true);
+                let (i01, ni01) = pt_on(inner_profile, tb, sa, true);
+                let (i11, ni11) = pt_on(inner_profile, tb, sb, true);
+                let (i10, ni10) = pt_on(inner_profile, ta, sb, true);
+                if flipped {
+                    push_quad(&mut mesh, o00, o10, o11, o01, no00, no10, no11, no01);
+                    push_quad(&mut mesh, i00, i01, i11, i10, ni00, ni01, ni11, ni10);
+                } else {
+                    push_quad(&mut mesh, o00, o01, o11, o10, no00, no01, no11, no10);
+                    push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
+                }
+                if j == 0 {
+                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o01.to_array()]);
+                }
+                continue;
+            }
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
+            let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
+            let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
+            for k in 0..4 {
+                let kn = (k + 1) % 4;
+                let s0 = sds[k];
+                let s1 = sds[kn];
+                if s0 >= 0.0 {
+                    poly.push(corners[k]);
+                }
+                if (s0 >= 0.0) != (s1 >= 0.0) {
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let p = (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    );
+                    poly.push(p);
+                    if s0 >= 0.0 {
+                        exits.push(p);
+                    } else {
+                        entries.push(p);
+                    }
+                }
+            }
+            if poly.len() >= 3 {
+                let (o0, no0) = pt_on(outer_profile, poly[0].0, poly[0].1, false);
+                let (i0, ni0) = pt_on(inner_profile, poly[0].0, poly[0].1, true);
+                for m in 1..(poly.len() - 1) {
+                    let (oa, noa) = pt_on(outer_profile, poly[m].0, poly[m].1, false);
+                    let (ob, nob) = pt_on(outer_profile, poly[m + 1].0, poly[m + 1].1, false);
+                    let (ia, nia) = pt_on(inner_profile, poly[m].0, poly[m].1, true);
+                    let (ib, nib) = pt_on(inner_profile, poly[m + 1].0, poly[m + 1].1, true);
+                    if flipped {
+                        push_tri(&mut mesh, o0, ob, oa, no0, nob, noa);
+                        push_tri(&mut mesh, i0, ia, ib, ni0, nia, nib);
+                    } else {
+                        push_tri(&mut mesh, o0, oa, ob, no0, noa, nob);
+                        push_tri(&mut mesh, i0, ib, ia, ni0, nib, nia);
+                    }
+                }
+            }
+            for p_idx in 0..exits.len().min(entries.len()) {
+                let a = exits[p_idx];
+                let b = entries[p_idx];
+                let (a_out, _) = pt_on(outer_profile, a.0, a.1, false);
+                let (b_out, _) = pt_on(outer_profile, b.0, b.1, false);
+                let (a_in, _) = pt_on(inner_profile, a.0, a.1, true);
+                let (b_in, _) = pt_on(inner_profile, b.0, b.1, true);
+                if flipped {
+                    let n_bore = (a_out - a_in).cross(b_in - a_in).normalize_or_zero();
+                    push_quad(&mut mesh, a_in, a_out, b_out, b_in, n_bore, n_bore, n_bore, n_bore);
+                } else {
+                    let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                    push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                }
+                mesh.edge_positions.extend_from_slice(&[
+                    a_out.to_array(),
+                    b_out.to_array(),
+                    a_in.to_array(),
+                    b_in.to_array(),
+                ]);
+            }
+        }
+    }
+
+    if has_polar {
+        let z_out_rim = map_z(outer_profile.last().map(|p| p.1).unwrap_or(total_h));
+        let z_in_rim = map_z(inner_profile.last().map(|p| p.1).unwrap_or(total_h));
+        let z_lo = z_out_rim.min(z_in_rim);
+        let z_hi = z_out_rim.max(z_in_rim);
+        for i in 0..(nt - 1) {
+            let a0 = theta_lines[i];
+            let a1 = theta_lines[i + 1];
+            if eval_sd(0.5 * (a0 + a1), 1.0) < 0.0 {
+                continue;
+            }
+            let (c0, s0) = (a0.cos(), a0.sin());
+            let (c1, s1) = (a1.cos(), a1.sin());
+            let p00 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_lo);
+            let p01 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_lo);
+            let p11 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_hi);
+            let p10 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_hi);
+            let n0 = Vec3::new(-c0, -s0, 0.0);
+            let n1 = Vec3::new(-c1, -s1, 0.0);
+            push_quad(&mut mesh, p00, p10, p11, p01, n0, n0, n1, n1);
+            mesh.edge_positions.extend_from_slice(&[
+                p00.to_array(),
+                p01.to_array(),
+                p10.to_array(),
+                p11.to_array(),
+            ]);
+        }
+    }
+    mesh
+}
+
+/// 生成带真实 3D 径向开孔（含孔壁厚度面与相贯线轮廓边）的空心圆台/圆筒网格
+#[allow(clippy::too_many_arguments)]
+fn make_hollow_frustum_with_openings(
+    r1_in: f32,
+    r1_out: f32,
+    r2_in: f32,
+    r2_out: f32,
+    z0: f32,
+    z1: f32,
+    segs: usize,
+    with_edges: bool,
+    openings: &[ShellOpening],
+) -> CadMesh {
+    if openings.is_empty() {
+        return make_hollow_frustum(r1_in, r1_out, r2_in, r2_out, z0, z1, segs, with_edges);
+    }
+    let orig_segs = segs;
+    let segs = scale_radial_segs(segs);
+
+    let dz = (z1 - z0).max(1e-3);
+    let r_ref = (0.5 * (r1_in + r2_in)).max(20.0);
+
+    let dedup_sorted = |mut vals: Vec<f32>, eps: f32| -> Vec<f32> {
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let mut out: Vec<f32> = Vec::with_capacity(vals.len());
+        for v in vals {
+            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+                out.push(v);
+            }
+        }
+        out
+    };
+
+    // 自适应 (theta, z) 网格：基础环向 segs 段 + 轴向加密段，并在每个开孔周围局部加密
+    let refine = scale_hole_refine(16);
+    let mut theta_raw: Vec<f32> = Vec::with_capacity(segs + 1 + openings.len() * (refine + 1));
+    for i in 0..=segs {
+        theta_raw.push((i as f32 / segs as f32) * TAU);
+    }
+    let base_z_segs = scale_meridional_segs(8);
+    let mut z_raw: Vec<f32> = Vec::with_capacity(base_z_segs + 1 + openings.len() * (refine + 1));
+    for j in 0..=base_z_segs {
+        z_raw.push(z0 + (j as f32 / base_z_segs as f32) * dz);
+    }
+
+    for op in openings {
+        let ecc_ang = (op.eccentricity / r_ref).clamp(-0.92, 0.92).asin();
+        let a_mid = (op.angle_rad + ecc_ang).rem_euclid(TAU);
+        let half_a = ((op.hole_r * 1.25) / (r_ref * ecc_ang.cos().max(0.35))).clamp(0.06, 1.35);
+        for k in 0..=refine {
+            let f = (k as f32 / refine as f32) * 2.0 - 1.0;
+            let a = (a_mid + f * half_a).rem_euclid(TAU);
+            theta_raw.push(a);
+        }
+        let cos_t = op.tilt_rad.cos().abs().max(0.35);
+        let z_mid = op.axial_z - r_ref * ecc_ang.cos() * op.tilt_rad.tan();
+        let half_z = (op.hole_r * 1.25 / cos_t).max(10.0);
+        let zlo = (z_mid - half_z).clamp(z0, z1);
+        let zhi = (z_mid + half_z).clamp(z0, z1);
+        if zhi - zlo > 0.5 {
+            for k in 0..=refine {
+                z_raw.push(zlo + (k as f32 / refine as f32) * (zhi - zlo));
+            }
+        }
+    }
+    theta_raw.push(0.0);
+    theta_raw.push(TAU);
+    z_raw.push(z0);
+    z_raw.push(z1);
+
+    let theta_lines = dedup_sorted(theta_raw, 1e-4);
+    let z_lines = dedup_sorted(z_raw, 0.25);
+    if theta_lines.len() < 2 || z_lines.len() < 2 {
+        return make_hollow_frustum(r1_in, r1_out, r2_in, r2_out, z0, z1, orig_segs, with_edges);
+    }
+
+    let r_in_at = |z: f32| -> f32 {
+        let frac = ((z - z0) / dz).clamp(0.0, 1.0);
+        r1_in + (r2_in - r1_in) * frac
+    };
+    let r_out_at = |z: f32| -> f32 {
+        let frac = ((z - z0) / dz).clamp(0.0, 1.0);
+        r1_out + (r2_out - r1_out) * frac
+    };
+    let eval_sd = |theta: f32, z: f32| -> f32 {
+        let r_mid = r_in_at(z);
+        let mut min_sd = f32::INFINITY;
+        for op in openings {
+            let mut d_ang = (theta - op.angle_rad).rem_euclid(TAU);
+            if d_ang > std::f32::consts::PI {
+                d_ang -= TAU;
+            }
+            let x_base = r_mid * d_ang.sin() - op.eccentricity;
+            let z_base = r_mid * d_ang.cos();
+            let y_base = z - op.axial_z;
+            let (st, ct) = op.tilt_rad.sin_cos();
+            let z_noz = -y_base * st + z_base * ct;
+            if z_noz > 0.05 * r_mid {
+                let y_noz = y_base * ct + z_base * st;
+                let sd = x_base.hypot(y_noz) - op.hole_r;
+                if sd < min_sd {
+                    min_sd = sd;
+                }
+            }
+        }
+        min_sd
+    };
+
+    let slope_out = (r2_out - r1_out) / dz;
+    let slope_in = (r2_in - r1_in) / dz;
+    let pt_out = |theta: f32, z: f32| -> (Vec3, Vec3) {
+        let (s, c) = theta.sin_cos();
+        let r = r_out_at(z);
+        let n = Vec3::new(c, s, -slope_out).normalize_or_zero();
+        (Vec3::new(r * c, r * s, z), n)
+    };
+    let pt_in = |theta: f32, z: f32| -> (Vec3, Vec3) {
+        let (s, c) = theta.sin_cos();
+        let r = r_in_at(z);
+        let n = Vec3::new(-c, -s, slope_in).normalize_or_zero();
+        (Vec3::new(r * c, r * s, z), n)
+    };
+
+    let push_tri = |m: &mut CadMesh, a: Vec3, b: Vec3, c: Vec3, na: Vec3, nb: Vec3, nc: Vec3| {
+        let base = m.vertices.len() as u32;
+        m.vertices.extend([
+            MeshVertex {
+                position: a.to_array(),
+                normal: na.to_array(),
+            },
+            MeshVertex {
+                position: b.to_array(),
+                normal: nb.to_array(),
+            },
+            MeshVertex {
+                position: c.to_array(),
+                normal: nc.to_array(),
+            },
+        ]);
+        m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+
+    let nt = theta_lines.len();
+    let nz = z_lines.len();
+    let mut sd_grid = vec![0.0f32; nt * nz];
+    for j in 0..nz {
+        let z = z_lines[j];
+        for i in 0..nt {
+            sd_grid[j * nt + i] = eval_sd(theta_lines[i], z);
+        }
+    }
+
+    let mut mesh = CadMesh::default();
+
+    for j in 0..(nz - 1) {
+        let za = z_lines[j];
+        let zb = z_lines[j + 1];
+        for i in 0..(nt - 1) {
+            let ta = theta_lines[i];
+            let tb = theta_lines[i + 1];
+            let corners = [(ta, za), (tb, za), (tb, zb), (ta, zb)];
+            let sds = [
+                sd_grid[j * nt + i],
+                sd_grid[j * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + i],
+            ];
+            let all_out = sds.iter().all(|&s| s >= 0.0);
+            let all_in = sds.iter().all(|&s| s < 0.0);
+            if all_in {
+                continue;
+            }
+            if all_out {
+                let (o00, no00) = pt_out(ta, za);
+                let (o01, no01) = pt_out(tb, za);
+                let (o11, no11) = pt_out(tb, zb);
+                let (o10, no10) = pt_out(ta, zb);
+                push_quad(&mut mesh, o00, o01, o11, o10, no00, no01, no11, no10);
+
+                let (i00, ni00) = pt_in(ta, za);
+                let (i01, ni01) = pt_in(tb, za);
+                let (i11, ni11) = pt_in(tb, zb);
+                let (i10, ni10) = pt_in(ta, zb);
+                push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
+                continue;
+            }
+
+            // 混合单元（cut-cell）：沿零等值面精确线性插值裁剪，并生成孔壁厚度面与相贯线轮廓边
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
+            let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
+            let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
+            for k in 0..4 {
+                let kn = (k + 1) % 4;
+                let s0 = sds[k];
+                let s1 = sds[kn];
+                if s0 >= 0.0 {
+                    poly.push(corners[k]);
+                }
+                if (s0 >= 0.0) != (s1 >= 0.0) {
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let p = (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    );
+                    poly.push(p);
+                    if s0 >= 0.0 {
+                        exits.push(p);
+                    } else {
+                        entries.push(p);
+                    }
+                }
+            }
+
+            if poly.len() >= 3 {
+                let (o0, no0) = pt_out(poly[0].0, poly[0].1);
+                let (i0, ni0) = pt_in(poly[0].0, poly[0].1);
+                for m in 1..(poly.len() - 1) {
+                    let (oa, noa) = pt_out(poly[m].0, poly[m].1);
+                    let (ob, nob) = pt_out(poly[m + 1].0, poly[m + 1].1);
+                    push_tri(&mut mesh, o0, oa, ob, no0, noa, nob);
+
+                    let (ia, nia) = pt_in(poly[m].0, poly[m].1);
+                    let (ib, nib) = pt_in(poly[m + 1].0, poly[m + 1].1);
+                    push_tri(&mut mesh, i0, ib, ia, ni0, nib, nia);
+                }
+            }
+
+            // 生成开孔处筒体壁厚内孔壁面（法线指向孔内）与外/内表面相贯轮廓边
+            let pair_count = exits.len().min(entries.len());
+            for p_idx in 0..pair_count {
+                let a = exits[p_idx];
+                let b = entries[p_idx];
+                let (a_out, _) = pt_out(a.0, a.1);
+                let (b_out, _) = pt_out(b.0, b.1);
+                let (a_in, _) = pt_in(a.0, a.1);
+                let (b_in, _) = pt_in(b.0, b.1);
+                let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                if with_edges {
+                    mesh.edge_positions.extend_from_slice(&[
+                        a_out.to_array(),
+                        b_out.to_array(),
+                        a_in.to_array(),
+                        b_in.to_array(),
+                    ]);
+                }
+            }
+        }
+    }
+
+    // 两端环面（跳过被开孔截断的边缘段）
+    for i in 0..(nt - 1) {
+        let ta = theta_lines[i];
+        let tb = theta_lines[i + 1];
+        let tm = 0.5 * (ta + tb);
+        if eval_sd(tm, z0) >= 0.0 {
+            let (o0, _) = pt_out(ta, z0);
+            let (o1, _) = pt_out(tb, z0);
+            let (i0, _) = pt_in(ta, z0);
+            let (i1, _) = pt_in(tb, z0);
+            let nb = -Vec3::Z;
+            push_quad(&mut mesh, i0, i1, o1, o0, nb, nb, nb, nb);
+            if with_edges {
+                mesh.edge_positions.extend_from_slice(&[o0.to_array(), o1.to_array()]);
+            }
+        }
+        if eval_sd(tm, z1) >= 0.0 {
+            let (o0, _) = pt_out(ta, z1);
+            let (o1, _) = pt_out(tb, z1);
+            let (i0, _) = pt_in(ta, z1);
+            let (i1, _) = pt_in(tb, z1);
+            let nt_n = Vec3::Z;
+            push_quad(&mut mesh, o0, o1, i1, i0, nt_n, nt_n, nt_n, nt_n);
+            if with_edges {
+                mesh.edge_positions.extend_from_slice(&[o0.to_array(), o1.to_array()]);
+            }
+        }
+    }
+
+    mesh
+}
+
+/// 生成径向圆筒接管的精确柱-柱相贯线马鞍口网格（支持偏心距 ecc 与斜交角 tilt_rad）
+#[allow(clippy::too_many_arguments)]
 fn make_saddle_cut_nozzle_pipe(
     r_in: f32,
     r_out: f32,
     shell_r: f32,
     z_end: f32,
+    ecc: f32,
+    tilt_rad: f32,
     segs: usize,
     with_edges: bool,
 ) -> CadMesh {
+    let segs = scale_radial_segs(segs);
     let mut mesh = CadMesh::default();
-    let z_shell = |x: f32| -> f32 {
-        let sq = (shell_r * shell_r - x * x).max(0.0);
-        sq.sqrt().min(z_end - 8.0)
+    let sin_t = tilt_rad.sin();
+    let cos_t = tilt_rad.cos().abs().max(0.25);
+    let z_shell = |x: f32, y: f32| -> f32 {
+        let xe = x + ecc;
+        let sq = (shell_r * shell_r - xe * xe).max(0.0);
+        ((sq.sqrt() - y * sin_t) / cos_t).clamp(0.0, (z_end - 8.0).max(0.0))
     };
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * TAU;
@@ -4456,10 +6059,10 @@ fn make_saddle_cut_nozzle_pipe(
         let (c0, s0) = (a0.cos(), a0.sin());
         let (c1, s1) = (a1.cos(), a1.sin());
 
-        let zo0 = z_shell(r_out * c0);
-        let zo1 = z_shell(r_out * c1);
-        let zi0 = z_shell(r_in * c0);
-        let zi1 = z_shell(r_in * c1);
+        let zo0 = z_shell(r_out * c0, r_out * s0);
+        let zo1 = z_shell(r_out * c1, r_out * s1);
+        let zi0 = z_shell(r_in * c0, r_in * s0);
+        let zi1 = z_shell(r_in * c1, r_in * s1);
 
         // 外壁
         let o00 = Vec3::new(r_out * c0, r_out * s0, zo0);
@@ -4498,6 +6101,11 @@ fn make_saddle_cut_nozzle_pipe(
 }
 
 /// 生成贴合母壳外圆柱曲率的马鞍曲面补强圈网格
+///
+/// 严格消除与接管、母壳的共面串色（Z-fighting）：
+/// 1. 曲面方程附加 +0.35mm 显示微偏置，彻底分离母壳外表面三角形，消除底面撕裂闪烁；
+/// 2. 补全内孔圆柱壁四边形，避免背向透视穿孔；
+/// 3. 轮廓硬边添加内孔上下环边，提升 CAD 渲染品质。
 fn make_saddle_cut_repad(
     r_in: f32,
     r_out: f32,
@@ -4505,8 +6113,10 @@ fn make_saddle_cut_repad(
     repad_thk: f32,
     segs: usize,
 ) -> CadMesh {
+    let segs = scale_radial_segs(segs);
     let mut mesh = CadMesh::default();
-    let z_surf = |x: f32| -> f32 { (shell_r_out * shell_r_out - x * x).max(0.0).sqrt() };
+    // 附加 +0.35mm 微偏置，使补强圈底面物理微浮于母壳外表面，杜绝两层异色三角形产生 GPU 深度缓冲冲突
+    let z_surf = |x: f32| -> f32 { (shell_r_out * shell_r_out - x * x).max(0.0).sqrt() + 0.35 };
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * TAU;
@@ -4528,16 +6138,35 @@ fn make_saddle_cut_repad(
         let ot0 = Vec3::new(r_out * c0, r_out * s0, zo0 + repad_thk);
         let ot1 = Vec3::new(r_out * c1, r_out * s1, zo1 + repad_thk);
 
+        // 外圆柱壁（法向朝外）
         let no0 = Vec3::new(c0, s0, 0.0);
         let no1 = Vec3::new(c1, s1, 0.0);
         push_quad(&mut mesh, ob0, ob1, ot1, ot0, no0, no1, no1, no0);
+
+        // 顶面马鞍环面（法向朝 +Z）
         let nt = Vec3::Z;
         push_quad(&mut mesh, ot0, ot1, it1, it0, nt, nt, nt, nt);
+
+        // 底面马鞍环面（法向朝 -Z）
         let nb = -Vec3::Z;
         push_quad(&mut mesh, ib0, ib1, ob1, ob0, nb, nb, nb, nb);
 
-        mesh.edge_positions
-            .extend_from_slice(&[ot0.to_array(), ot1.to_array(), ob0.to_array(), ob1.to_array()]);
+        // 内孔圆柱壁（法向朝孔心，补齐内壁完整实体）
+        let ni0 = -Vec3::new(c0, s0, 0.0);
+        let ni1 = -Vec3::new(c1, s1, 0.0);
+        push_quad(&mut mesh, ib0, it0, it1, ib1, ni0, ni0, ni1, ni1);
+
+        // 轮廓硬边：外圆上下边与内孔上下边
+        mesh.edge_positions.extend_from_slice(&[
+            ot0.to_array(),
+            ot1.to_array(),
+            ob0.to_array(),
+            ob1.to_array(),
+            it0.to_array(),
+            it1.to_array(),
+            ib0.to_array(),
+            ib1.to_array(),
+        ]);
     }
     mesh
 }
@@ -4553,6 +6182,7 @@ fn make_hollow_frustum(
     segs: usize,
     with_edges: bool,
 ) -> CadMesh {
+    let segs = scale_radial_segs(segs);
     let mut mesh = CadMesh::default();
     let dz = z1 - z0;
     let dr_out = r1_out - r0_out;
@@ -4603,8 +6233,329 @@ fn make_hollow_frustum(
     mesh
 }
 
+/// 生成标准 90° 空心环面弯管段（外管壁 + 内管壁 + 两端圆环轮廓硬边）
+///
+/// 弯管曲率中心位于 `(0, bend_r, 0)`，在 YZ 平面上从 `alpha=0`（切向为 +Z）平滑弯转 90° 至 `alpha=PI/2`（切向为 +Y）
+fn make_hollow_elbow_90(
+    r_in: f32,
+    r_out: f32,
+    bend_r: f32,
+    arc_segs: usize,
+    ring_segs: usize,
+    with_edges: bool,
+) -> CadMesh {
+    let arc_segs = scale_meridional_segs(arc_segs.max(16));
+    let ring_segs = scale_radial_segs(ring_segs.max(20));
+    let mut mesh = CadMesh::default();
+    let r_b = bend_r.max(r_out * 1.05);
+
+    // 沿 90° 圆弧划分 arc_segs 个微元段
+    for i in 0..arc_segs {
+        let a0 = (i as f32 / arc_segs as f32) * std::f32::consts::FRAC_PI_2;
+        let a1 = ((i + 1) as f32 / arc_segs as f32) * std::f32::consts::FRAC_PI_2;
+        let (s0, c0) = a0.sin_cos();
+        let (s1, c1) = a1.sin_cos();
+
+        // 弯管中心线上点：alpha=0 -> (0, 0, 0); alpha=PI/2 -> (0, r_b, r_b)
+        let center0 = Vec3::new(0.0, r_b * (1.0 - c0), r_b * s0);
+        let center1 = Vec3::new(0.0, r_b * (1.0 - c1), r_b * s1);
+
+        // 主曲率法向单位向量 N（朝向弯管弯曲外侧，即 +Y / -Z 方向）
+        let rad0 = Vec3::new(0.0, -c0, s0);
+        let rad1 = Vec3::new(0.0, -c1, s1);
+
+        for j in 0..ring_segs {
+            let p0 = (j as f32 / ring_segs as f32) * TAU;
+            let p1 = ((j + 1) as f32 / ring_segs as f32) * TAU;
+            let (sp0, cp0) = p0.sin_cos();
+            let (sp1, cp1) = p1.sin_cos();
+
+            // 截面局部径向单位向量
+            let n00 = Vec3::new(cp0, rad0.y * sp0, rad0.z * sp0).normalize_or_zero();
+            let n01 = Vec3::new(cp1, rad0.y * sp1, rad0.z * sp1).normalize_or_zero();
+            let n11 = Vec3::new(cp1, rad1.y * sp1, rad1.z * sp1).normalize_or_zero();
+            let n10 = Vec3::new(cp0, rad1.y * sp0, rad1.z * sp0).normalize_or_zero();
+
+            // 外管壁
+            let o00 = center0 + n00 * r_out;
+            let o01 = center0 + n01 * r_out;
+            let o11 = center1 + n11 * r_out;
+            let o10 = center1 + n10 * r_out;
+            push_quad(&mut mesh, o00, o01, o11, o10, n00, n01, n11, n10);
+
+            // 内管壁
+            let i00 = center0 + n00 * r_in;
+            let i01 = center0 + n01 * r_in;
+            let i11 = center1 + n11 * r_in;
+            let i10 = center1 + n10 * r_in;
+            push_quad(&mut mesh, i00, i10, i11, i01, -n00, -n10, -n11, -n01);
+
+            // 起始端环面（alpha = 0, 切向为 -Z）
+            if i == 0 {
+                let nb = -Vec3::Z;
+                push_quad(&mut mesh, i00, i01, o01, o00, nb, nb, nb, nb);
+            }
+            // 终止端环面（alpha = PI/2, 切向为 +Y）
+            if i == arc_segs - 1 {
+                let nt = Vec3::Y;
+                push_quad(&mut mesh, o10, o11, i11, i10, nt, nt, nt, nt);
+            }
+
+            if with_edges {
+                if i == 0 {
+                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o01.to_array()]);
+                }
+                if i == arc_segs - 1 {
+                    mesh.edge_positions.extend_from_slice(&[o10.to_array(), o11.to_array()]);
+                }
+                if j % (ring_segs / 4).max(1) == 0 {
+                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o10.to_array()]);
+                }
+            }
+        }
+    }
+    mesh
+}
+
+/// 设备法兰螺栓孔排布参数统一计算：返回 `(孔数, 螺栓中心圆半径 bcd_r, 螺栓孔半径 hole_r)`
+fn equipment_flange_bolt_layout(ri: f32, ro: f32, bolt_count: u32) -> (u32, f32, f32) {
+    let n_bolts = bolt_count.clamp(8, 48);
+    let bcd_r = (ri + ro) * 0.5 + (ro - ri) * 0.12;
+    let hole_r = ((ro - ri) * 0.15).clamp(8.0, 22.0);
+    (n_bolts, bcd_r, hole_r)
+}
+
+/// 生成带真实圆形螺栓通孔的法兰环网格（按 SEC-17 跨对称轴均布 `n_bolts` 个通孔，含内孔壁与孔口硬边）
+fn make_perforated_flange_ring(
+    r_in: f32,
+    r_out: f32,
+    z0: f32,
+    z1: f32,
+    bcd_r: f32,
+    hole_r: f32,
+    n_bolts: u32,
+    with_edges: bool,
+) -> CadMesh {
+    let z_lo = z0.min(z1);
+    let z_hi = z0.max(z1);
+    if n_bolts < 3 || r_out <= r_in + 4.0 || (z_hi - z_lo) < 1e-3 {
+        return make_hollow_frustum(r_in, r_out, r_in, r_out, z_lo, z_hi, 36, with_edges);
+    }
+    let half_sector = std::f32::consts::PI / (n_bolts as f32);
+    // 保证孔扇区 [-beta, +beta] 对孔心 (bcd_r, 0) 严格星形可见（内圆弧切角上限）
+    let tan_limit = (r_in / bcd_r.max(1e-3)).clamp(-0.998, 0.998).acos();
+    let beta = half_sector.min(tan_limit * 0.90);
+    let max_r_radial = ((bcd_r - r_in).min(r_out - bcd_r) - 1.5).max(0.0);
+    let max_r_chord = bcd_r * beta.sin() * 0.82;
+    let hr = hole_r.min(max_r_radial).min(max_r_chord);
+    if hr < 1.5 || beta < 1e-3 {
+        return make_hollow_frustum(r_in, r_out, r_in, r_out, z_lo, z_hi, 36, with_edges);
+    }
+
+    // 构建单个基准扇区 [-half_sector, +half_sector]（孔心位于 (+bcd_r, 0)）
+    let mut sector = CadMesh::default();
+    let center = glam::Vec2::new(bcd_r, 0.0);
+    let (arc_segs, rad_segs, side_step) = match mesh_precision() {
+        1 => (8_usize, 3_usize, 0.10_f32),
+        2 => (12_usize, 4_usize, 0.07_f32),
+        3 => (16_usize, 6_usize, 0.045_f32), // 默认 3 档：螺栓孔周 44 段，外圆弧 16 段，圆润细腻
+        4 => (22_usize, 8_usize, 0.030_f32), // 4 档：螺栓孔 60 段
+        _ => (28_usize, 10_usize, 0.020_f32), // 5 档：螺栓孔 76 段
+    };
+    let mut perim = Vec::with_capacity(2 * (arc_segs + rad_segs));
+
+    // 1. 外圆弧：-beta -> +beta
+    for i in 0..arc_segs {
+        let a = -beta + 2.0 * beta * (i as f32 / arc_segs as f32);
+        perim.push(glam::Vec2::new(r_out * a.cos(), r_out * a.sin()));
+    }
+    // 2. 上径向边（+beta）：r_out -> r_in
+    for i in 0..rad_segs {
+        let t = i as f32 / rad_segs as f32;
+        let r = r_out + (r_in - r_out) * t;
+        perim.push(glam::Vec2::new(r * beta.cos(), r * beta.sin()));
+    }
+    // 3. 内圆弧：+beta -> -beta
+    for i in 0..arc_segs {
+        let a = beta - 2.0 * beta * (i as f32 / arc_segs as f32);
+        perim.push(glam::Vec2::new(r_in * a.cos(), r_in * a.sin()));
+    }
+    // 4. 下径向边（-beta）：r_in -> r_out
+    for i in 0..rad_segs {
+        let t = i as f32 / rad_segs as f32;
+        let r = r_in + (r_out - r_in) * t;
+        perim.push(glam::Vec2::new(r * (-beta).cos(), r * (-beta).sin()));
+    }
+
+    let m = perim.len();
+    let n_top = Vec3::Z;
+    let n_bot = -Vec3::Z;
+    for k in 0..m {
+        let q0 = perim[k];
+        let q1 = perim[(k + 1) % m];
+        let d0 = (q0 - center).normalize_or_zero();
+        let d1 = (q1 - center).normalize_or_zero();
+        let h0 = center + d0 * hr;
+        let h1 = center + d1 * hr;
+
+        let h0_lo = Vec3::new(h0.x, h0.y, z_lo);
+        let h1_lo = Vec3::new(h1.x, h1.y, z_lo);
+        let h0_hi = Vec3::new(h0.x, h0.y, z_hi);
+        let h1_hi = Vec3::new(h1.x, h1.y, z_hi);
+
+        let q0_lo = Vec3::new(q0.x, q0.y, z_lo);
+        let q1_lo = Vec3::new(q1.x, q1.y, z_lo);
+        let q0_hi = Vec3::new(q0.x, q0.y, z_hi);
+        let q1_hi = Vec3::new(q1.x, q1.y, z_hi);
+
+        // 上端面 (+Z) 与下端面 (-Z)
+        push_quad(&mut sector, h0_hi, q0_hi, q1_hi, h1_hi, n_top, n_top, n_top, n_top);
+        push_quad(&mut sector, h0_lo, h1_lo, q1_lo, q0_lo, n_bot, n_bot, n_bot, n_bot);
+
+        // 螺栓孔圆柱内壁（法向指向孔心）
+        let nh0 = Vec3::new(-d0.x, -d0.y, 0.0);
+        let nh1 = Vec3::new(-d1.x, -d1.y, 0.0);
+        push_quad(&mut sector, h0_lo, h0_hi, h1_hi, h1_lo, nh0, nh0, nh1, nh1);
+
+        if with_edges {
+            sector.edge_positions.extend_from_slice(&[
+                h0_lo.to_array(),
+                h1_lo.to_array(),
+                h0_hi.to_array(),
+                h1_hi.to_array(),
+            ]);
+        }
+    }
+
+    // 孔扇区 [-beta, +beta] 的外柱壁与内柱壁
+    for i in 0..arc_segs {
+        let a0 = -beta + 2.0 * beta * (i as f32 / arc_segs as f32);
+        let a1 = -beta + 2.0 * beta * ((i + 1) as f32 / arc_segs as f32);
+        let (c0, s0) = (a0.cos(), a0.sin());
+        let (c1, s1) = (a1.cos(), a1.sin());
+
+        let o00 = Vec3::new(r_out * c0, r_out * s0, z_lo);
+        let o01 = Vec3::new(r_out * c1, r_out * s1, z_lo);
+        let o11 = Vec3::new(r_out * c1, r_out * s1, z_hi);
+        let o10 = Vec3::new(r_out * c0, r_out * s0, z_hi);
+        let no0 = Vec3::new(c0, s0, 0.0);
+        let no1 = Vec3::new(c1, s1, 0.0);
+        push_quad(&mut sector, o00, o01, o11, o10, no0, no1, no1, no0);
+
+        let i00 = Vec3::new(r_in * c0, r_in * s0, z_lo);
+        let i01 = Vec3::new(r_in * c1, r_in * s1, z_lo);
+        let i11 = Vec3::new(r_in * c1, r_in * s1, z_hi);
+        let i10 = Vec3::new(r_in * c0, r_in * s0, z_hi);
+        let ni0 = Vec3::new(-c0, -s0, 0.0);
+        let ni1 = Vec3::new(-c1, -s1, 0.0);
+        push_quad(&mut sector, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+
+        if with_edges {
+            sector.edge_positions.extend_from_slice(&[
+                o00.to_array(),
+                o01.to_array(),
+                o10.to_array(),
+                o11.to_array(),
+                i00.to_array(),
+                i01.to_array(),
+                i10.to_array(),
+                i11.to_array(),
+            ]);
+        }
+    }
+
+    // 若 beta < half_sector，补齐左右两侧纯环形桥接带 [-half_sector, -beta] 与 [+beta, +half_sector]
+    let side_span = half_sector - beta;
+    if side_span > 1e-4 {
+        let side_segs = ((side_span / side_step).ceil() as usize).clamp(2, 16);
+        for (a_start, a_end) in [(-half_sector, -beta), (beta, half_sector)] {
+            for s in 0..side_segs {
+                let a0 = a_start + (a_end - a_start) * (s as f32 / side_segs as f32);
+                let a1 = a_start + (a_end - a_start) * ((s + 1) as f32 / side_segs as f32);
+                let (c0, s0) = (a0.cos(), a0.sin());
+                let (c1, s1) = (a1.cos(), a1.sin());
+
+                let o00 = Vec3::new(r_out * c0, r_out * s0, z_lo);
+                let o01 = Vec3::new(r_out * c1, r_out * s1, z_lo);
+                let o11 = Vec3::new(r_out * c1, r_out * s1, z_hi);
+                let o10 = Vec3::new(r_out * c0, r_out * s0, z_hi);
+                let no0 = Vec3::new(c0, s0, 0.0);
+                let no1 = Vec3::new(c1, s1, 0.0);
+                push_quad(&mut sector, o00, o01, o11, o10, no0, no1, no1, no0);
+
+                let i00 = Vec3::new(r_in * c0, r_in * s0, z_lo);
+                let i01 = Vec3::new(r_in * c1, r_in * s1, z_lo);
+                let i11 = Vec3::new(r_in * c1, r_in * s1, z_hi);
+                let i10 = Vec3::new(r_in * c0, r_in * s0, z_hi);
+                let ni0 = Vec3::new(-c0, -s0, 0.0);
+                let ni1 = Vec3::new(-c1, -s1, 0.0);
+                push_quad(&mut sector, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+
+                push_quad(&mut sector, i00, i01, o01, o00, n_bot, n_bot, n_bot, n_bot);
+                push_quad(&mut sector, o10, o11, i11, i10, n_top, n_top, n_top, n_top);
+
+                if with_edges {
+                    sector.edge_positions.extend_from_slice(&[
+                        o00.to_array(),
+                        o01.to_array(),
+                        o10.to_array(),
+                        o11.to_array(),
+                        i00.to_array(),
+                        i01.to_array(),
+                        i10.to_array(),
+                        i11.to_array(),
+                    ]);
+                }
+            }
+        }
+    }
+
+    // 按 SEC-17 跨中角向旋转复制 n_bolts 个扇区，无缝拼成完整带孔法兰环
+    let mut mesh = CadMesh::default();
+    for bi in 0..n_bolts {
+        let hole_ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
+        mesh.append_transformed(&sector, Mat4::from_rotation_z(hole_ang));
+    }
+    mesh
+}
+
+/// 生成带周边螺栓通孔的盲板法兰盖（实心中心圆盘 + 外圈带孔法兰环）
+fn make_perforated_blind_flange(
+    r_out: f32,
+    z0: f32,
+    z1: f32,
+    bcd_r: f32,
+    hole_r: f32,
+    n_bolts: u32,
+    with_edges: bool,
+) -> CadMesh {
+    let z_lo = z0.min(z1);
+    let z_hi = z0.max(z1);
+    let r_core = (bcd_r - hole_r * 1.45).max(r_out * 0.20);
+    if r_core >= bcd_r - hole_r - 1.5 || r_core <= 2.0 {
+        let mut m = CadMesh::default();
+        let cyl = make_solid_cylinder(r_out, z_hi - z_lo, 32);
+        m.append_transformed(&cyl, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
+        return m;
+    }
+    let mut mesh = make_perforated_flange_ring(
+        r_core,
+        r_out,
+        z_lo,
+        z_hi,
+        bcd_r,
+        hole_r,
+        n_bolts,
+        with_edges,
+    );
+    let core = make_solid_cylinder(r_core, z_hi - z_lo, 20);
+    mesh.append_transformed(&core, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
+    mesh
+}
+
 /// 生成实心圆柱（管板 / 平盖 / 螺栓 / 换热管模板）
 fn make_solid_cylinder(radius: f32, height: f32, segs: usize) -> CadMesh {
+    let segs = scale_radial_segs(segs);
     let mut mesh = CadMesh::default();
     let bot_c = Vec3::new(0.0, 0.0, 0.0);
     let top_c = Vec3::new(0.0, 0.0, height);
@@ -4661,7 +6612,8 @@ fn make_solid_cylinder(radius: f32, height: f32, segs: usize) -> CadMesh {
     mesh
 }
 
-/// 生成 2:1 标准椭圆封头回转壳体
+/// 生成 2:1 标准椭圆封头回转壳体（支持极点轴向通孔与非极点径向开孔）
+#[allow(clippy::too_many_arguments)]
 fn make_elliptical_head(
     r_inner: f32,
     thk: f32,
@@ -4669,60 +6621,58 @@ fn make_elliptical_head(
     flipped: bool,
     u_segs: usize,
     v_segs: usize,
+    polar_hole_r: f32,
+    radial_openings: &[ShellOpening],
 ) -> CadMesh {
-    let mut mesh = CadMesh::default();
+    let v_segs = scale_meridional_segs(v_segs);
     let r_out = r_inner + thk;
-    let dome_h = r_out * 0.5;
-    let total_h = dome_h + straight_h;
+    let dome_h_out = r_out * 0.5;
+    let dome_h_in = r_inner * 0.5;
+    let total_h = dome_h_out + straight_h;
+    let has_hole = polar_hole_r > 2.0;
+    let hr = if has_hole { polar_hole_r.min(r_inner * 0.82) } else { 0.0 };
 
-    let mut profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
-    profile.push((r_out, 0.0));
-    profile.push((r_out, straight_h));
+    let phi_max_out = if has_hole {
+        (hr / r_out).clamp(0.0, 0.98).acos()
+    } else {
+        std::f32::consts::FRAC_PI_2
+    };
+    let mut outer_profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
+    outer_profile.push((r_out, 0.0));
+    outer_profile.push((r_out, straight_h));
     for j in 1..=v_segs {
-        let phi = (j as f32 / v_segs as f32) * std::f32::consts::FRAC_PI_2;
-        let r = r_out * phi.cos();
-        let z = straight_h + dome_h * phi.sin();
-        profile.push((r, z));
+        let phi = (j as f32 / v_segs as f32) * phi_max_out;
+        outer_profile.push((r_out * phi.cos(), straight_h + dome_h_out * phi.sin()));
     }
 
-    // 若 flipped=true（下/左封头），穹顶朝向 z=0，直边在 z=total_h 衔接后续筒体
-    let map_z = |z: f32| if flipped { total_h - z } else { z };
-
-    for j in 0..(profile.len() - 1) {
-        let (r0, z0_raw) = profile[j];
-        let (r1, z1_raw) = profile[j + 1];
-        let z0 = map_z(z0_raw);
-        let z1 = map_z(z1_raw);
-
-        for i in 0..u_segs {
-            let a0 = (i as f32 / u_segs as f32) * TAU;
-            let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
-            let (c0, s0) = (a0.cos(), a0.sin());
-            let (c1, s1) = (a1.cos(), a1.sin());
-            let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
-            let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
-            let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
-            let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
-
-            let face_n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
-            let n = if flipped { -face_n } else { face_n };
-            if flipped {
-                push_quad(&mut mesh, p00, p10, p11, p01, n, n, n, n);
-            } else {
-                push_quad(&mut mesh, p00, p01, p11, p10, n, n, n, n);
-            }
-
-            if j == 0 || j == 1 {
-                mesh.edge_positions
-                    .extend_from_slice(&[p00.to_array(), p01.to_array()]);
-            }
-        }
+    let phi_max_in = if has_hole {
+        (hr / r_inner).clamp(0.0, 0.98).acos()
+    } else {
+        std::f32::consts::FRAC_PI_2
+    };
+    let mut inner_profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
+    inner_profile.push((r_inner, 0.0));
+    inner_profile.push((r_inner, straight_h));
+    for j in 1..=v_segs {
+        let phi = (j as f32 / v_segs as f32) * phi_max_in;
+        inner_profile.push((r_inner * phi.cos(), straight_h + dome_h_in * phi.sin()));
     }
-    mesh
+
+    build_revolved_shell_with_openings(
+        &outer_profile,
+        &inner_profile,
+        total_h,
+        flipped,
+        u_segs,
+        hr,
+        radial_openings,
+    )
 }
 
 /// 生成球罐 UV 球壳（附带赤道/温带瓜瓣分缝黑线）
 fn make_uv_sphere(radius: f32, center: Vec3, u_segs: usize, v_segs: usize) -> CadMesh {
+    let u_segs = scale_radial_segs(u_segs);
+    let v_segs = scale_meridional_segs(v_segs);
     let mut mesh = CadMesh::default();
     for j in 0..v_segs {
         let theta0 = (j as f32 / v_segs as f32) * std::f32::consts::PI;
@@ -4760,6 +6710,229 @@ fn make_uv_sphere(radius: f32, center: Vec3, u_segs: usize, v_segs: usize) -> Ca
             if i % (u_segs / 8).max(1) == 0 && j >= v_segs / 4 && j < (3 * v_segs) / 4 {
                 mesh.edge_positions
                     .extend_from_slice(&[(center + d00).to_array(), (center + d10).to_array()]);
+            }
+        }
+    }
+    mesh
+}
+
+/// 生成带真实 3D 极点与径向开孔（含内球壁、壁厚孔壁与相贯线轮廓边）的球罐球壳网格
+fn make_uv_sphere_with_openings(
+    r_inner: f32,
+    thk: f32,
+    center: Vec3,
+    u_segs: usize,
+    v_segs: usize,
+    openings: &[SphereOpening],
+) -> CadMesh {
+    let r_out = r_inner + thk;
+    if openings.is_empty() {
+        return make_uv_sphere(r_out, center, u_segs, v_segs);
+    }
+    let u_segs = scale_radial_segs(u_segs);
+    let v_segs = scale_meridional_segs(v_segs);
+    let hole_refine = scale_hole_refine(14);
+
+    let dedup_sorted = |mut vals: Vec<f32>, eps: f32| -> Vec<f32> {
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let mut out: Vec<f32> = Vec::with_capacity(vals.len());
+        for v in vals {
+            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+                out.push(v);
+            }
+        }
+        out
+    };
+
+    let mut th_raw = Vec::with_capacity(v_segs + 1 + openings.len() * (hole_refine + 1));
+    let mut ph_raw = Vec::with_capacity(u_segs + 1 + openings.len() * (hole_refine + 1));
+    for j in 0..=v_segs {
+        th_raw.push((j as f32 / v_segs as f32) * std::f32::consts::PI);
+    }
+    for i in 0..=u_segs {
+        ph_raw.push((i as f32 / u_segs as f32) * TAU);
+    }
+    for op in openings {
+        let d = op.dir.normalize_or_zero();
+        let th_c = d.z.clamp(-1.0, 1.0).acos();
+        let half_th = ((op.hole_r * 1.28) / r_inner.max(20.0)).clamp(0.05, 1.2);
+        for k in 0..=hole_refine {
+            let f = (k as f32 / hole_refine as f32) * 2.0 - 1.0;
+            th_raw.push((th_c + f * half_th).clamp(0.0, std::f32::consts::PI));
+        }
+        let sin_c = th_c.sin();
+        if sin_c > 0.15 {
+            let ph_c = d.y.atan2(d.x).rem_euclid(TAU);
+            let half_ph = (half_th / sin_c).clamp(0.08, 1.35);
+            for k in 0..=hole_refine {
+                let f = (k as f32 / hole_refine as f32) * 2.0 - 1.0;
+                ph_raw.push((ph_c + f * half_ph).rem_euclid(TAU));
+            }
+        }
+    }
+    th_raw.push(0.0);
+    th_raw.push(std::f32::consts::PI);
+    ph_raw.push(0.0);
+    ph_raw.push(TAU);
+
+    let th_lines = dedup_sorted(th_raw, 1e-4);
+    let ph_lines = dedup_sorted(ph_raw, 1e-4);
+    let nth = th_lines.len();
+    let nph = ph_lines.len();
+
+    let unit_dir = |th: f32, ph: f32| -> Vec3 {
+        let (st, ct) = th.sin_cos();
+        let (sp, cp) = ph.sin_cos();
+        Vec3::new(st * cp, st * sp, ct)
+    };
+    let eval_sd = |th: f32, ph: f32| -> f32 {
+        let p_in = center + unit_dir(th, ph) * r_inner;
+        let mut min_sd = f32::INFINITY;
+        for op in openings {
+            let v = p_in - op.origin;
+            let proj = v.dot(op.dir);
+            if proj > 0.05 * r_inner {
+                let perp = (v - op.dir * proj).length();
+                let sd = perp - op.hole_r;
+                if sd < min_sd {
+                    min_sd = sd;
+                }
+            }
+        }
+        min_sd
+    };
+
+    let mut sd_grid = vec![0.0f32; nth * nph];
+    for j in 0..nth {
+        let th = th_lines[j];
+        for i in 0..nph {
+            sd_grid[j * nph + i] = eval_sd(th, ph_lines[i]);
+        }
+    }
+
+    let push_tri = |m: &mut CadMesh, a: Vec3, b: Vec3, c: Vec3, na: Vec3, nb: Vec3, nc: Vec3| {
+        let base = m.vertices.len() as u32;
+        m.vertices.extend([
+            MeshVertex {
+                position: a.to_array(),
+                normal: na.to_array(),
+            },
+            MeshVertex {
+                position: b.to_array(),
+                normal: nb.to_array(),
+            },
+            MeshVertex {
+                position: c.to_array(),
+                normal: nc.to_array(),
+            },
+        ]);
+        m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+
+    let mut mesh = CadMesh::default();
+    for j in 0..(nth - 1) {
+        let th0 = th_lines[j];
+        let th1 = th_lines[j + 1];
+        for i in 0..(nph - 1) {
+            let ph0 = ph_lines[i];
+            let ph1 = ph_lines[i + 1];
+            // CCW 外法向顺序：(th0, ph0) -> (th1, ph0) -> (th1, ph1) -> (th0, ph1)
+            let corners = [(th0, ph0), (th1, ph0), (th1, ph1), (th0, ph1)];
+            let sds = [
+                sd_grid[j * nph + i],
+                sd_grid[(j + 1) * nph + i],
+                sd_grid[(j + 1) * nph + (i + 1)],
+                sd_grid[j * nph + (i + 1)],
+            ];
+            if sds.iter().all(|&s| s < 0.0) {
+                continue;
+            }
+            if sds.iter().all(|&s| s >= 0.0) {
+                let d0 = unit_dir(th0, ph0);
+                let d1 = unit_dir(th1, ph0);
+                let d2 = unit_dir(th1, ph1);
+                let d3 = unit_dir(th0, ph1);
+                push_quad(
+                    &mut mesh,
+                    center + d0 * r_out,
+                    center + d1 * r_out,
+                    center + d2 * r_out,
+                    center + d3 * r_out,
+                    d0,
+                    d1,
+                    d2,
+                    d3,
+                );
+                push_quad(
+                    &mut mesh,
+                    center + d0 * r_inner,
+                    center + d3 * r_inner,
+                    center + d2 * r_inner,
+                    center + d1 * r_inner,
+                    -d0,
+                    -d3,
+                    -d2,
+                    -d1,
+                );
+                continue;
+            }
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
+            let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
+            let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
+            for k in 0..4 {
+                let kn = (k + 1) % 4;
+                let s0 = sds[k];
+                let s1 = sds[kn];
+                if s0 >= 0.0 {
+                    poly.push(corners[k]);
+                }
+                if (s0 >= 0.0) != (s1 >= 0.0) {
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let p = (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    );
+                    poly.push(p);
+                    if s0 >= 0.0 {
+                        exits.push(p);
+                    } else {
+                        entries.push(p);
+                    }
+                }
+            }
+            if poly.len() >= 3 {
+                let d0 = unit_dir(poly[0].0, poly[0].1);
+                let o0 = center + d0 * r_out;
+                let i0 = center + d0 * r_inner;
+                for m in 1..(poly.len() - 1) {
+                    let da = unit_dir(poly[m].0, poly[m].1);
+                    let db = unit_dir(poly[m + 1].0, poly[m + 1].1);
+                    push_tri(&mut mesh, o0, center + da * r_out, center + db * r_out, d0, da, db);
+                    push_tri(&mut mesh, i0, center + db * r_inner, center + da * r_inner, -d0, -db, -da);
+                }
+            }
+            for p_idx in 0..exits.len().min(entries.len()) {
+                let a = exits[p_idx];
+                let b = entries[p_idx];
+                let da = unit_dir(a.0, a.1);
+                let db = unit_dir(b.0, b.1);
+                let a_out = center + da * r_out;
+                let b_out = center + db * r_out;
+                let a_in = center + da * r_inner;
+                let b_in = center + db * r_inner;
+                let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                mesh.edge_positions.extend_from_slice(&[
+                    a_out.to_array(),
+                    b_out.to_array(),
+                    a_in.to_array(),
+                    b_in.to_array(),
+                ]);
             }
         }
     }
@@ -4816,7 +6989,8 @@ fn make_box(sx: f32, sy: f32, sz: f32) -> CadMesh {
     mesh
 }
 
-/// 生成球形/碟形/球冠形封头回转壳体
+/// 生成球形/碟形/球冠形封头回转壳体（支持极点轴向通孔与非极点径向开孔）
+#[allow(clippy::too_many_arguments)]
 fn make_spherical_dished_head(
     head_kind: SphericalHeadKind,
     r_inner: f32,
@@ -4826,71 +7000,74 @@ fn make_spherical_dished_head(
     flipped: bool,
     u_segs: usize,
     v_segs: usize,
+    polar_hole_r: f32,
+    radial_openings: &[ShellOpening],
 ) -> CadMesh {
-    let mut mesh = CadMesh::default();
+    let v_segs = scale_meridional_segs(v_segs);
     let r_out = r_inner + thk;
     let h = dome_h.max(r_out * 0.14);
     let total_h = h + straight_h;
+    let has_hole = polar_hole_r > 2.0;
+    let hr = if has_hole { polar_hole_r.min(r_inner * 0.82) } else { 0.0 };
 
-    let mut profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
-    profile.push((r_out, 0.0));
-    if straight_h > 0.5 {
-        profile.push((r_out, straight_h));
-    }
-    for j in 1..=v_segs {
-        let t = j as f32 / v_segs as f32;
-        let (r, z_dome) = match head_kind {
-            SphericalHeadKind::Hemispherical => {
-                let phi = t * std::f32::consts::FRAC_PI_2;
-                (r_out * phi.cos(), h * phi.sin())
-            }
-            SphericalHeadKind::Torispherical => {
-                let phi = t * std::f32::consts::FRAC_PI_2;
-                let r = r_out * phi.cos().powf(0.88);
-                let z = h * phi.sin().powf(0.82);
-                (r, z)
-            }
-            SphericalHeadKind::SphericalCap => {
-                let r_cap = (r_out * r_out + h * h) / (2.0 * h);
-                let max_alpha = (r_out / r_cap).clamp(0.05, 1.0).asin();
-                let alpha = (1.0 - t) * max_alpha;
-                let r = r_cap * alpha.sin();
-                let z = h - (r_cap - r_cap * alpha.cos());
-                (r, z)
-            }
-        };
-        profile.push((r, straight_h + z_dome));
-    }
-
-    let map_z = |z: f32| if flipped { total_h - z } else { z };
-    for j in 0..(profile.len().saturating_sub(1)) {
-        let (r0, z0_raw) = profile[j];
-        let (r1, z1_raw) = profile[j + 1];
-        let z0 = map_z(z0_raw);
-        let z1 = map_z(z1_raw);
-        for i in 0..u_segs {
-            let a0 = (i as f32 / u_segs as f32) * TAU;
-            let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
-            let (c0, s0) = (a0.cos(), a0.sin());
-            let (c1, s1) = (a1.cos(), a1.sin());
-            let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
-            let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
-            let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
-            let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
-            let face_n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
-            let n = if flipped { -face_n } else { face_n };
-            if flipped {
-                push_quad(&mut mesh, p00, p10, p11, p01, n, n, n, n);
-            } else {
-                push_quad(&mut mesh, p00, p01, p11, p10, n, n, n, n);
-            }
-            if j == 0 || j == 1 {
-                mesh.edge_positions
-                    .extend_from_slice(&[p00.to_array(), p01.to_array()]);
-            }
+    let build_profile = |rad: f32, h_dome: f32, min_r: f32| -> Vec<(f32, f32)> {
+        let mut prof: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 4);
+        prof.push((rad, 0.0));
+        if straight_h > 0.5 {
+            prof.push((rad, straight_h));
         }
-    }
-    mesh
+        for j in 1..=v_segs {
+            let t = j as f32 / v_segs as f32;
+            let (r, z_dome) = match head_kind {
+                SphericalHeadKind::Hemispherical => {
+                    let phi = t * std::f32::consts::FRAC_PI_2;
+                    (rad * phi.cos(), h_dome * phi.sin())
+                }
+                SphericalHeadKind::Torispherical => {
+                    let phi = t * std::f32::consts::FRAC_PI_2;
+                    let r = rad * phi.cos().powf(0.88);
+                    let z = h_dome * phi.sin().powf(0.82);
+                    (r, z)
+                }
+                SphericalHeadKind::SphericalCap => {
+                    let r_cap = (rad * rad + h_dome * h_dome) / (2.0 * h_dome.max(1.0));
+                    let max_alpha = (rad / r_cap).clamp(0.05, 1.0).asin();
+                    let alpha = (1.0 - t) * max_alpha;
+                    let r = r_cap * alpha.sin();
+                    let z = h_dome - (r_cap - r_cap * alpha.cos());
+                    (r, z)
+                }
+            };
+            let z_cur = straight_h + z_dome;
+            if min_r > 0.0 && r < min_r {
+                if let Some(&(rp, zp)) = prof.last() {
+                    let denom = (rp - r).abs();
+                    let frac = if denom > 1e-5 {
+                        ((rp - min_r) / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    prof.push((min_r, zp + (z_cur - zp) * frac));
+                }
+                break;
+            }
+            prof.push((r, z_cur));
+        }
+        prof
+    };
+
+    let outer_profile = build_profile(r_out, h, hr);
+    let h_in = (h - thk).max(r_inner * 0.12);
+    let inner_profile = build_profile(r_inner, h_in, hr);
+    build_revolved_shell_with_openings(
+        &outer_profile,
+        &inner_profile,
+        total_h,
+        flipped,
+        u_segs,
+        hr,
+        radial_openings,
+    )
 }
 
 /// 生成金属波纹膨胀节回转网格（两端直管 + 多波正弦波纹）
@@ -4922,7 +7099,9 @@ fn make_expansion_joint_mesh(
     mesh.append_transformed(&stub_a, Mat4::IDENTITY);
     mesh.append_transformed(&stub_b, Mat4::IDENTITY);
 
-    let steps = (wave_count as usize * 8).clamp(8, 128);
+    let u_segs = scale_radial_segs(u_segs);
+    let steps_per_wave = 16usize;
+    let steps = (wave_count as usize * steps_per_wave).clamp(16, 256);
     let mut profile: Vec<(f32, f32)> = Vec::with_capacity(steps + 1);
     for s in 0..=steps {
         let t = s as f32 / steps as f32;
@@ -4931,10 +7110,21 @@ fn make_expansion_joint_mesh(
         let r = r_out + wave_height * 0.5 * (1.0 - wave_phase.cos());
         profile.push((r, z));
     }
+    let mut prof_normals: Vec<(f32, f32)> = Vec::with_capacity(profile.len());
+    for j in 0..profile.len() {
+        let (r_prev, z_prev) = profile[j.saturating_sub(1)];
+        let (r_next, z_next) = profile[(j + 1).min(profile.len().saturating_sub(1))];
+        let dr = r_next - r_prev;
+        let dz = z_next - z_prev;
+        let len = dz.hypot(dr).max(1e-6);
+        prof_normals.push((dz / len, -dr / len));
+    }
     for j in 0..(profile.len().saturating_sub(1)) {
         let (r0, z0) = profile[j];
         let (r1, z1) = profile[j + 1];
-        let is_crest = j % 8 == 4;
+        let (nr0, nz0) = prof_normals[j];
+        let (nr1, nz1) = prof_normals[j + 1];
+        let is_crest = j % steps_per_wave == steps_per_wave / 2;
         for i in 0..u_segs {
             let a0 = (i as f32 / u_segs as f32) * TAU;
             let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
@@ -4944,8 +7134,11 @@ fn make_expansion_joint_mesh(
             let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
             let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
             let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
-            let n = (p01 - p00).cross(p10 - p00).normalize_or_zero();
-            push_quad(&mut mesh, p00, p01, p11, p10, n, n, n, n);
+            let n00 = Vec3::new(nr0 * c0, nr0 * s0, nz0).normalize_or_zero();
+            let n01 = Vec3::new(nr0 * c1, nr0 * s1, nz0).normalize_or_zero();
+            let n11 = Vec3::new(nr1 * c1, nr1 * s1, nz1).normalize_or_zero();
+            let n10 = Vec3::new(nr1 * c0, nr1 * s0, nz1).normalize_or_zero();
+            push_quad(&mut mesh, p00, p01, p11, p10, n00, n01, n11, n10);
             if is_crest {
                 mesh.edge_positions
                     .extend_from_slice(&[p00.to_array(), p01.to_array()]);
@@ -5082,6 +7275,21 @@ mod tests {
             .instanced_batches
             .iter()
             .all(|b| b.bundle_pull_offset_mm.length() > 1000.0));
+        // 换热管模板网格必须为空心管（无端盖圆心点，且同时包含内壁与外壁顶点）
+        for batch in &scene.instanced_batches {
+            let mut has_inner = false;
+            let mut has_outer = false;
+            for v in &batch.unit_mesh.vertices {
+                let r = (v.position[0] * v.position[0] + v.position[1] * v.position[1]).sqrt();
+                assert!(r > 0.4, "空心换热管不应出现实心端盖中心顶点，实际 r={r}");
+                if r < 0.95 {
+                    has_inner = true;
+                } else {
+                    has_outer = true;
+                }
+            }
+            assert!(has_inner && has_outer, "换热管模板应同时具备内壁与外壁");
+        }
     }
 
     #[test]
@@ -5685,14 +7893,16 @@ mod tests {
         let doc = preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
         let center = scene.total_aabb.center();
-        let ray_origin = Vec3::new(center.x, scene.total_aabb.min[1] - 2000.0, center.z);
+        // 避开 C1 人孔（DN450）打孔通孔区域，将测试射线偏移至完整的筒体实体壁段
+        let test_x = center.x + 400.0;
+        let ray_origin = Vec3::new(test_x, scene.total_aabb.min[1] - 2000.0, center.z);
         let ray_dir = Vec3::Y;
 
         // 1. 无剖切：命中前壁（Y 小于中心）
         let hit_unclipped = pick_ray_multi_clip(&scene, ray_origin, ray_dir, 0.0, 0.0, [None; 3]);
         assert!(hit_unclipped.is_some());
         let front_y = hit_unclipped.map_or(0.0, |h| h.point_mm.y);
-        assert!(front_y < center.y);
+        assert!(front_y < center.y, "front_y={} center.y={}", front_y, center.y);
 
         // 2. 反向 Y 剖切（剔除 Y < center.y）：跳过前壁，穿透命中后壁（Y >= center.y）
         let hit_inv_y = pick_ray_multi_clip(
@@ -5707,15 +7917,231 @@ mod tests {
         let back_y = hit_inv_y.map_or(0.0, |h| h.point_mm.y);
         assert!(back_y >= center.y - 1e-3);
 
-        // 3. 正向 X + 反向 Y 联合剖切（额外剔除 X > center.x - 10.0）：整条射线落入裁剪区，命中为空
+        // 3. 正向 X + 反向 Y 联合剖切（额外剔除 X > test_x - 10.0）：整条射线落入裁剪区，命中为空
         let hit_combined = pick_ray_multi_clip(
             &scene,
             ray_origin,
             ray_dir,
             0.0,
             0.0,
-            [Some((center.x - 10.0, false)), Some((center.y, true)), None],
+            [Some((test_x - 10.0, false)), Some((center.y, true)), None],
         );
         assert!(hit_combined.is_none());
+    }
+
+    #[test]
+    fn perforated_flange_ring_punches_real_through_holes_at_sec17_angles() {
+        let r_in = 100.0_f32;
+        let r_out = 180.0_f32;
+        let bcd_r = 145.0_f32;
+        let hole_r = 11.0_f32;
+        let n_bolts = 8_u32;
+        let mesh = make_perforated_flange_ring(r_in, r_out, 0.0, 24.0, bcd_r, hole_r, n_bolts, true);
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+        assert!(!mesh.edge_positions.is_empty());
+
+        // 每个 SEC-17 螺栓孔内部严禁有任何顶点侵入，且每个孔壁上都必须存在多组柱面顶点
+        for bi in 0..n_bolts {
+            let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
+            let cx = bcd_r * ang.cos();
+            let cy = bcd_r * ang.sin();
+            let mut bore_verts = 0usize;
+            for v in &mesh.vertices {
+                let dx = v.position[0] - cx;
+                let dy = v.position[1] - cy;
+                let dist = dx.hypot(dy);
+                assert!(
+                    dist >= hole_r - 0.15,
+                    "法兰孔 {bi} 内部出现侵入顶点：dist={dist:.3} < hole_r={hole_r}"
+                );
+                if (dist - hole_r).abs() < 0.25 {
+                    bore_verts += 1;
+                }
+            }
+            assert!(
+                bore_verts >= 24,
+                "法兰孔 {bi} 缺少完整通孔内壁顶点，实际仅 {bore_verts} 个"
+            );
+        }
+    }
+
+    #[test]
+    fn equipment_and_nozzle_flanges_show_real_bolt_holes() {
+        let doc = preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let eq_flange = scene.parts.iter().find(|p| p.type_label == "设备法兰");
+        let noz_flange = scene.parts.iter().find(|p| p.type_label == "接管法兰");
+        assert!(eq_flange.is_some(), "3E-128 应包含设备法兰");
+        assert!(noz_flange.is_some(), "3E-128 应包含接管法兰");
+        if let Some(ef) = eq_flange {
+            // 带孔设备法兰比旧实心环（约 384 三角面）具有更丰富的通孔网格与孔口硬边
+            assert!(
+                ef.mesh.indices.len() / 3 >= 800,
+                "设备法兰三角面过少，疑似未生成通孔网格：{}",
+                ef.mesh.indices.len() / 3
+            );
+        }
+        if let Some(nf) = noz_flange {
+            assert!(
+                nf.mesh.indices.len() / 3 >= 400,
+                "接管法兰三角面过少，疑似未生成通孔网格：{}",
+                nf.mesh.indices.len() / 3
+            );
+        }
+    }
+
+    #[test]
+    fn cylinder_shell_cuts_real_through_openings_for_radial_nozzles() {
+        let openings = vec![ShellOpening {
+            angle_rad: 0.0,
+            axial_z: 1000.0,
+            hole_r: 150.0,
+            eccentricity: 0.0,
+            tilt_rad: 0.0,
+        }];
+        let mesh = make_hollow_frustum_with_openings(
+            600.0, 620.0, 600.0, 620.0, 0.0, 2000.0, 48, true, &openings,
+        );
+        assert!(!mesh.vertices.is_empty());
+        let mut bore_rim_verts = 0usize;
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            if p[0] > 300.0 {
+                let dist = p[1].hypot(p[2] - 1000.0);
+                assert!(
+                    dist >= 149.0,
+                    "筒体径向接管开孔内部出现残留顶点：dist={dist:.2} < 150.0"
+                );
+                if (dist - 150.0).abs() < 3.0 {
+                    bore_rim_verts += 1;
+                }
+            }
+        }
+        assert!(
+            bore_rim_verts >= 32,
+            "筒体开孔边缘缺少孔壁厚度顶点，实际仅 {bore_rim_verts} 个"
+        );
+    }
+
+    #[test]
+    fn elliptical_head_cuts_real_polar_opening_for_axial_nozzle() {
+        let hole_r = 125.0;
+        let mesh = make_elliptical_head(600.0, 16.0, 40.0, false, 48, 16, hole_r, &[]);
+        assert!(!mesh.vertices.is_empty());
+        let mut rim_verts = 0usize;
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            let r = p[0].hypot(p[1]);
+            assert!(
+                r >= hole_r - 0.5,
+                "椭圆封头极点开孔内部出现残留顶点：r={r:.2} < {hole_r}"
+            );
+            if (r - hole_r).abs() < 0.5 {
+                rim_verts += 1;
+            }
+        }
+        assert!(
+            rim_verts >= 96,
+            "椭圆封头极点开孔缺少完整内孔壁顶点，实际仅 {rim_verts} 个"
+        );
+    }
+
+    #[test]
+    fn sphere_shell_cuts_real_polar_and_radial_openings() {
+        let r_in = 1500.0f32;
+        let thk = 24.0f32;
+        let center = Vec3::new(0.0, 0.0, r_in + thk);
+        let openings = vec![
+            SphereOpening {
+                origin: center,
+                dir: Vec3::Z,
+                hole_r: 200.0,
+            },
+            SphereOpening {
+                origin: center,
+                dir: Vec3::X,
+                hole_r: 180.0,
+            },
+        ];
+        let mesh = make_uv_sphere_with_openings(r_in, thk, center, 40, 24, &openings);
+        assert!(!mesh.vertices.is_empty());
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            let v = Vec3::from_array(p) - center;
+            if v.z > 800.0 {
+                let r_xy = v.x.hypot(v.y);
+                assert!(r_xy >= 198.5, "球壳北极开孔内部出现残留顶点：r_xy={r_xy:.2}");
+            }
+            if v.x > 800.0 {
+                let r_yz = v.y.hypot(v.z);
+                assert!(r_yz >= 178.5, "球壳赤道开孔内部出现残留顶点：r_yz={r_yz:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn flat_cover_and_tank_bottom_cut_real_openings() {
+        let holes = vec![(0.0, 0.0, 100.0), (260.0, 0.0, 80.0)];
+        let mesh = make_perforated_disc_with_openings(500.0, 28.0, &holes, 48);
+        assert!(!mesh.vertices.is_empty());
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            let d0 = p[0].hypot(p[1]);
+            let d1 = (p[0] - 260.0).hypot(p[1]);
+            assert!(d0 >= 99.0, "平盖中心开孔内部出现残留顶点：d0={d0:.2}");
+            assert!(d1 >= 79.0, "平盖偏心开孔内部出现残留顶点：d1={d1:.2}");
+        }
+    }
+
+    #[test]
+    fn elliptical_head_cuts_radial_off_axis_opening() {
+        let openings = vec![ShellOpening {
+            angle_rad: 0.0,
+            axial_z: 140.0,
+            hole_r: 90.0,
+            eccentricity: 0.0,
+            tilt_rad: 0.0,
+        }];
+        let mesh = make_elliptical_head(600.0, 16.0, 60.0, false, 48, 16, 0.0, &openings);
+        assert!(!mesh.vertices.is_empty());
+        let mut rim_verts = 0usize;
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            if p[0] > 200.0 {
+                let dist = p[1].hypot(p[2] - 140.0);
+                assert!(dist >= 88.5, "椭圆封头非极点径向开孔内部出现残留顶点：dist={dist:.2}");
+                if (dist - 90.0).abs() < 4.0 {
+                    rim_verts += 1;
+                }
+            }
+        }
+        assert!(rim_verts >= 24, "椭圆封头非极点径向开孔缺少壁厚孔壁顶点：实际 {rim_verts} 个");
+    }
+
+    #[test]
+    fn hollow_elbow_90_generates_smooth_curved_geometry() {
+        let r_in = 100.0f32;
+        let r_out = 108.0f32;
+        let bend_r = 300.0f32;
+        let mesh = make_hollow_elbow_90(r_in, r_out, bend_r, 16, 20, true);
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+        assert!(!mesh.edge_positions.is_empty());
+
+        // 验证起始端（alpha=0）与终止端（alpha=PI/2）顶点范围
+        let mut has_start_z0 = false;
+        let mut has_end_y_max = false;
+        for vert in &mesh.vertices {
+            let p = vert.position;
+            if p[2].abs() < 1.0 && p[1].abs() < 120.0 {
+                has_start_z0 = true;
+            }
+            if (p[1] - bend_r).abs() < 120.0 && (p[2] - bend_r).abs() < 120.0 {
+                has_end_y_max = true;
+            }
+        }
+        assert!(has_start_z0, "90° 弯头起始截面缺少与主管道切向对齐顶点");
+        assert!(has_end_y_max, "90° 弯头终止截面缺少 90° 转角出管顶点");
     }
 }
