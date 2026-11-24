@@ -486,6 +486,29 @@ pub enum EngineCommand {
         /// 目标节点 ID
         node_id: NodeId,
     },
+    /// 切换指定构件内部单个子零件的显隐状态
+    ToggleSubPartVisible {
+        /// 所属构件节点 ID
+        node_id: NodeId,
+        /// 子零件键名（如 `管法兰`/`垫片`/`垫板`）
+        sub_key: String,
+    },
+    /// 单独隔离显示指定构件的单个子零件
+    IsolateSubPart {
+        /// 所属构件节点 ID
+        node_id: NodeId,
+        /// 目标子零件键名
+        sub_key: String,
+        /// 同构件下全部子零件键名（用于隐藏其余子零件）
+        all_sub_keys: Vec<String>,
+    },
+    /// 更新任意主构件或附属件的执行标准
+    SetComponentStandard {
+        /// 目标节点 ID
+        node_id: NodeId,
+        /// 执行标准号（如 `GB/T 150.3-2024`）
+        standard: String,
+    },
     /// 一键随机高亮区分配色（GHPV V1.7 自动设置颜色）
     AutoAssignColors,
     /// 计算湖阳 14 列报价与焊材定额并写入文档报价缓存
@@ -926,15 +949,43 @@ impl DocumentTab {
         self.quote_cache = None;
     }
 
-    /// 仅原地同步构件的颜色、透明度、显隐与制造报工阶段（跳过整机网格重建与 GPU 缓冲重传）
+    /// 仅原地同步构件的颜色、透明度、显隐（含子零件级显隐）与制造报工阶段（跳过整机网格重建与 GPU 缓冲重传）
     pub fn sync_visuals_in_place(&mut self) {
         let scene = Arc::make_mut(&mut self.scene);
         for part in &mut scene.parts {
+            let sub_vis = part
+                .sub_part_key
+                .as_deref()
+                .is_none_or(|sk| self.doc.is_subpart_visible(part.node_id, sk));
+            let keep_sub_rgb = matches!(
+                part.sub_part_key.as_deref(),
+                Some(
+                    "管法兰"
+                        | "垫片"
+                        | "法兰盖(BL)"
+                        | "螺柱/螺母组"
+                        | "补强圈"
+                        | "垫板"
+                        | "腹板"
+                        | "筋板"
+                        | "底板"
+                )
+            );
             if let Some(mc) = self.doc.find_main(part.node_id) {
-                part.visual = mc.visual;
+                if keep_sub_rgb {
+                    part.visual.alpha = mc.visual.alpha;
+                } else {
+                    part.visual = mc.visual;
+                }
+                part.visual.visible = mc.visual.visible && sub_vis;
                 part.mfg_stage = mc.mfg.stage;
             } else if let Some(att) = self.doc.find_attachment(part.node_id) {
-                part.visual = att.visual;
+                if keep_sub_rgb {
+                    part.visual.alpha = att.visual.alpha;
+                } else {
+                    part.visual = att.visual;
+                }
+                part.visual.visible = att.visual.visible && sub_vis;
                 part.mfg_stage = att.mfg.stage;
             }
         }
@@ -2120,6 +2171,30 @@ impl PvEngine {
                 palette_visible: false,
             },
             RegisteredCommand {
+                id: "view.toggle_subpart",
+                title: "切换子零件显隐",
+                category: "视图",
+                shortcut: "",
+                description: "独立控制构件内部子零件显示或隐藏",
+                palette_visible: false,
+            },
+            RegisteredCommand {
+                id: "view.isolate_subpart",
+                title: "单独显示子零件",
+                category: "视图",
+                shortcut: "",
+                description: "仅显示选中的单个子零件",
+                palette_visible: false,
+            },
+            RegisteredCommand {
+                id: "model.set_standard",
+                title: "设置构件执行标准",
+                category: "建模",
+                shortcut: "",
+                description: "更新主构件或附属件的执行标准号",
+                palette_visible: false,
+            },
+            RegisteredCommand {
                 id: "view.auto_colors",
                 title: "自动配色",
                 category: "视图",
@@ -2678,8 +2753,9 @@ impl PvEngine {
                             }
                         }
                     }
+                    tab.doc.clear_all_hidden_subparts();
                     tab.sync_visuals_in_place();
-                    self.status_message = "已恢复全部构件显示".to_string();
+                    self.status_message = "已恢复全部构件及子零件显示".to_string();
                 }
             }
             EngineCommand::IsolatePart { node_id } => {
@@ -2692,8 +2768,68 @@ impl PvEngine {
                             }
                         }
                     }
+                    tab.doc.clear_hidden_subparts_for(node_id);
                     tab.sync_visuals_in_place();
-                    self.status_message = "已隔离显示选中构件（点击显示全部可恢复）".to_string();
+                    self.status_message = "已单独显示选中构件（点击恢复全显可还原）".to_string();
+                }
+            }
+            EngineCommand::ToggleSubPartVisible { node_id, sub_key } => {
+                if let Some(tab) = self.current_mut() {
+                    let next_vis = tab.doc.toggle_subpart_visible(node_id, &sub_key);
+                    if next_vis {
+                        for ap in &mut tab.doc.assemblies {
+                            for mc in &mut ap.main_chain {
+                                if mc.id == node_id {
+                                    mc.visual.visible = true;
+                                }
+                                for att in &mut mc.attachments {
+                                    if att.id == node_id {
+                                        att.visual.visible = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    tab.sync_visuals_in_place();
+                    self.status_message = if next_vis {
+                        format!("已显示子零件：{sub_key}")
+                    } else {
+                        format!("已隐藏子零件：{sub_key}")
+                    };
+                }
+            }
+            EngineCommand::IsolateSubPart {
+                node_id,
+                sub_key,
+                all_sub_keys,
+            } => {
+                if let Some(tab) = self.current_mut() {
+                    for ap in &mut tab.doc.assemblies {
+                        for mc in &mut ap.main_chain {
+                            mc.visual.visible = mc.id == node_id;
+                            for att in &mut mc.attachments {
+                                att.visual.visible = att.id == node_id;
+                            }
+                        }
+                    }
+                    tab.doc.clear_hidden_subparts_for(node_id);
+                    for k in &all_sub_keys {
+                        if k != &sub_key {
+                            tab.doc.set_subpart_visible(node_id, k, false);
+                        }
+                    }
+                    tab.sync_visuals_in_place();
+                    self.status_message = format!("已单独显示子零件：{sub_key}（点击恢复全显可还原）");
+                }
+            }
+            EngineCommand::SetComponentStandard { node_id, standard } => {
+                if let Some(tab) = self.current_mut() {
+                    tab.push_undo();
+                    if tab.doc.set_component_standard(node_id, &standard) {
+                        tab.doc.dirty = true;
+                        tab.rebuild_scene();
+                        self.status_message = format!("已更新执行标准：{standard}");
+                    }
                 }
             }
             EngineCommand::AutoAssignColors => {

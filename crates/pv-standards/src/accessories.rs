@@ -473,32 +473,218 @@ impl StandardCitation {
     }
 }
 
-/// 全部内置国家标准 / 行业标准总表（均带年号与完整标准名称）
+/// 全部内置国家标准 / 行业标准总表（均带年号与完整标准名称，覆盖国标/行标/ASME 及工程常用标准）
 pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
+    // 容器规范与建造规程
     StandardCitation { code_with_year: "GB/T 150.1~150.4-2024", full_title: "压力容器" },
+    StandardCitation { code_with_year: "GB/T 150.3-2024", full_title: "压力容器 第3部分：设计" },
     StandardCitation { code_with_year: "GB/T 151-2014", full_title: "热交换器" },
     StandardCitation { code_with_year: "GB/T 12337-2014", full_title: "钢制球形储罐" },
     StandardCitation { code_with_year: "GB 50341-2014", full_title: "立式圆筒形钢制焊接油罐设计规范" },
+    StandardCitation { code_with_year: "NB/T 47003.1-2022", full_title: "常压容器 第1部分：钢制焊接常压容器" },
+    StandardCitation { code_with_year: "NB/T 47041-2014", full_title: "塔式容器" },
+    StandardCitation { code_with_year: "HG/T 20582-2020", full_title: "钢制化工容器强度计算规范" },
+    StandardCitation { code_with_year: "HG/T 20583-2020", full_title: "钢制化工容器结构设计规范" },
+    StandardCitation { code_with_year: "TSG 21-2016", full_title: "固定式压力容器安全技术监察规程" },
+    // 封头与膨胀节
     StandardCitation { code_with_year: "GB/T 25198-2023", full_title: "压力容器封头" },
     StandardCitation { code_with_year: "GB/T 16749-2018", full_title: "压力容器波形膨胀节" },
+    // 材料标准（钢板、钢管、锻件、型钢）
+    StandardCitation { code_with_year: "GB/T 713.2-2023", full_title: "承压设备用钢板和钢带 第2部分：规定温度性能的非合金钢和合金钢" },
+    StandardCitation { code_with_year: "GB/T 713.4-2023", full_title: "承压设备用钢板和钢带 第4部分：规定低温性能的镍合金钢" },
+    StandardCitation { code_with_year: "GB/T 713.7-2023", full_title: "承压设备用钢板和钢带 第7部分：不锈钢和耐热钢" },
+    StandardCitation { code_with_year: "GB/T 3274-2017", full_title: "碳素结构钢和低合金结构钢热轧钢板和钢带" },
+    StandardCitation { code_with_year: "GB/T 3077-2015", full_title: "合金结构钢" },
+    StandardCitation { code_with_year: "GB/T 706-2016", full_title: "热轧型钢" },
+    StandardCitation { code_with_year: "GB/T 9948-2025", full_title: "石油裂化用无缝钢管" },
+    StandardCitation { code_with_year: "GB/T 13296-2023", full_title: "锅炉、热交换器用不锈钢无缝钢管" },
+    StandardCitation { code_with_year: "GB/T 3091-2025", full_title: "低压流体输送用焊接钢管" },
+    StandardCitation { code_with_year: "GB/T 6479-2013", full_title: "高压化肥设备用无缝钢管" },
+    StandardCitation { code_with_year: "GB/T 33974-2017", full_title: "压力容器用不锈钢锻件" },
+    StandardCitation { code_with_year: "NB/T 47008-2017", full_title: "承压设备用碳素钢和合金钢锻件" },
+    StandardCitation { code_with_year: "NB/T 47009-2017", full_title: "低温承压设备用合金钢锻件" },
+    StandardCitation { code_with_year: "NB/T 47010-2017", full_title: "承压设备用不锈钢和耐热钢锻件" },
+    // 设备法兰、管法兰、垫片与紧固件
     StandardCitation { code_with_year: "NB/T 47020-2012", full_title: "压力容器法兰分类与技术条件" },
     StandardCitation { code_with_year: "NB/T 47021-2012", full_title: "甲型平焊法兰" },
     StandardCitation { code_with_year: "NB/T 47022-2012", full_title: "乙型平焊法兰" },
     StandardCitation { code_with_year: "NB/T 47023-2012", full_title: "长颈对焊法兰" },
+    StandardCitation { code_with_year: "NB/T 47024-2012", full_title: "非金属软垫片" },
+    StandardCitation { code_with_year: "NB/T 47025-2012", full_title: "缠绕垫片" },
     StandardCitation { code_with_year: "NB/T 47027-2012", full_title: "压力容器法兰用紧固件" },
+    StandardCitation { code_with_year: "HG/T 20592-2009", full_title: "钢制管法兰（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20606-2009", full_title: "钢制管法兰用非金属平垫片（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20610-2009", full_title: "钢制管法兰用缠绕式垫片（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20613-2009", full_title: "钢制管法兰用紧固件（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20615-2009", full_title: "钢制管法兰（Class系列）" },
+    StandardCitation { code_with_year: "HG/T 20623-2009", full_title: "大直径钢制管法兰（Class系列）" },
+    StandardCitation { code_with_year: "HG/T 20631-2009", full_title: "钢制管法兰用缠绕式垫片（Class系列）" },
+    StandardCitation { code_with_year: "HG/T 20634-2009", full_title: "钢制管法兰用紧固件（Class系列）" },
+    StandardCitation { code_with_year: "SH/T 3430-2018", full_title: "石油化工钢制管法兰、垫片、紧固件选用规范" },
+    StandardCitation { code_with_year: "ASME B16.5-2025", full_title: "Pipe Flanges and Flanged Fittings (NPS 1/2 Through NPS 24)" },
+    StandardCitation { code_with_year: "ASME B16.20-2023", full_title: "Metallic Gaskets for Pipe Flanges" },
+    StandardCitation { code_with_year: "ASME B18.2.1-2012", full_title: "Square, Hex, Heavy Hex, and Askew Head Bolts" },
+    StandardCitation { code_with_year: "ASME B18.2.2-2022", full_title: "Nuts for General Applications" },
+    StandardCitation { code_with_year: "ASME B18.31.2-2014", full_title: "Continuous Thread Studs and Double-End Studs" },
+    StandardCitation { code_with_year: "ASME PCC-1-2022", full_title: "Pressure Boundary Bolted Flange Joint Assembly" },
+    StandardCitation { code_with_year: "GB/T 6170-2015", full_title: "1型六角螺母" },
+    StandardCitation { code_with_year: "GB/T 5783-2016", full_title: "六角头螺栓 全螺纹" },
+    StandardCitation { code_with_year: "GB/T 5782-2016", full_title: "六角头螺栓" },
+    StandardCitation { code_with_year: "GB/T 41-2016", full_title: "1型六角螺母 C级" },
+    StandardCitation { code_with_year: "GB/T 95-2002", full_title: "平垫圈 C级" },
+    StandardCitation { code_with_year: "GB/T 97.2-2002", full_title: "平垫圈 倒角型 A级" },
+    StandardCitation { code_with_year: "GB/T 1231-2024", full_title: "钢结构用高强度大六角头螺栓、大六角螺母、垫圈技术条件" },
+    // 管件、补强圈、人孔、手孔、支座与化工附件
+    StandardCitation { code_with_year: "GB/T 12459-2025", full_title: "钢制对焊管件 类型与参数" },
+    StandardCitation { code_with_year: "NB/T 11025-2022", full_title: "补强圈（替代 JB/T 4736）" },
+    StandardCitation { code_with_year: "HG/T 21515-2014", full_title: "常压人孔" },
+    StandardCitation { code_with_year: "HG/T 21521-2014", full_title: "水平吊盖带颈对焊法兰人孔" },
+    StandardCitation { code_with_year: "HG/T 21529-2014", full_title: "板式平焊法兰手孔" },
+    StandardCitation { code_with_year: "NB/T 47017-2011", full_title: "压力容器视镜" },
     StandardCitation { code_with_year: "NB/T 47065.1-2018", full_title: "容器支座 第1部分：鞍式支座" },
     StandardCitation { code_with_year: "NB/T 47065.2-2018", full_title: "容器支座 第2部分：腿式支座" },
     StandardCitation { code_with_year: "NB/T 47065.3-2018", full_title: "容器支座 第3部分：耳式支座" },
-    StandardCitation { code_with_year: "HG/T 20592-2009", full_title: "钢制管法兰（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20615-2009", full_title: "钢制管法兰（Class系列）" },
-    StandardCitation { code_with_year: "HG/T 20623-2009", full_title: "大直径钢制管法兰（Class系列）" },
+    StandardCitation { code_with_year: "NB/T 47065.4-2018", full_title: "容器支座 第4部分：支承式支座" },
     StandardCitation { code_with_year: "HG/T 21543-2018", full_title: "化工设备梯子、平台设计规范" },
     StandardCitation { code_with_year: "HG/T 21574-2018", full_title: "化工设备吊耳设计选用规范" },
+    StandardCitation { code_with_year: "HG/T 21584-2016", full_title: "磁性浮子液位计" },
     StandardCitation { code_with_year: "HG/T 21618-1998", full_title: "丝网除沫器" },
     StandardCitation { code_with_year: "HG/T 21619-1986", full_title: "压力容器视镜（圆形带颈视镜）" },
     StandardCitation { code_with_year: "HG/T 21620-1986", full_title: "压力容器视镜（长圆形视镜）" },
+    StandardCitation { code_with_year: "HG/T 21639-2005", full_title: "钢制化工容器用焊接接管" },
+    StandardCitation { code_with_year: "HG/T 20569-2013", full_title: "机械搅拌设备" },
+    StandardCitation { code_with_year: "SH/T 3098-2011", full_title: "石油化工塔器设计规范（含保温支承圈）" },
     StandardCitation { code_with_year: "GB 4053.1-2009", full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯" },
+    StandardCitation { code_with_year: "GB/T 12243-2021", full_title: "弹簧直接载荷式安全阀" },
+    StandardCitation { code_with_year: "SY/T 0511.1-2010", full_title: "石油储罐附件 第1部分：呼吸阀" },
+    StandardCitation { code_with_year: "GB/T 4948-2002", full_title: "铝-锌-铟系合金牺牲阳极" },
+    // 无损检测、焊接与防腐涂装
+    StandardCitation { code_with_year: "NB/T 47013.2-2015", full_title: "承压设备无损检测 第2部分：射线检测" },
+    StandardCitation { code_with_year: "NB/T 47013.4-2015", full_title: "承压设备无损检测 第4部分：磁粉检测" },
+    StandardCitation { code_with_year: "NB/T 47015-2023", full_title: "压力容器焊接规程" },
+    StandardCitation { code_with_year: "NB/T 47018-2017", full_title: "承压设备用焊接材料订货技术条件" },
+    StandardCitation { code_with_year: "NB/T 10558-2021", full_title: "压力容器涂敷与运输包装" },
 ];
+
+/// 按构件类型中文名返回推荐执行标准下拉候选项（覆盖全部主构件与附属件）
+#[must_use]
+pub fn standard_options_for_component(type_label: &str) -> &'static [&'static str] {
+    if type_label.contains("封头") {
+        &[
+            "GB/T 25198-2023",
+            "GB/T 150.3-2024",
+            "NB/T 47003.1-2022",
+            "GB/T 713.2-2023",
+            "GB/T 713.7-2023",
+        ]
+    } else if type_label.contains("设备法兰") {
+        &[
+            "NB/T 47021-2012",
+            "NB/T 47022-2012",
+            "NB/T 47023-2012",
+            "NB/T 47020-2012",
+            "ASME B16.5-2025",
+            "NB/T 47008-2017",
+            "NB/T 47010-2017",
+        ]
+    } else if type_label.contains("垫片") {
+        &[
+            "NB/T 47024-2012",
+            "NB/T 47025-2012",
+            "HG/T 20606-2009",
+            "HG/T 20610-2009",
+            "HG/T 20631-2009",
+            "ASME B16.20-2023",
+        ]
+    } else if type_label.contains("管板") || type_label.contains("管束") {
+        &[
+            "GB/T 151-2014",
+            "GB/T 150.3-2024",
+            "GB/T 13296-2023",
+            "GB/T 9948-2025",
+            "NB/T 47008-2017",
+        ]
+    } else if type_label.contains("膨胀节") {
+        &["GB/T 16749-2018", "GB/T 150.3-2024", "HG/T 20583-2020"]
+    } else if type_label.contains("裙座") || type_label.contains("塔内件") || type_label.contains("破风") {
+        &[
+            "NB/T 47041-2014",
+            "SH/T 3098-2011",
+            "GB/T 150.3-2024",
+            "HG/T 21618-1998",
+        ]
+    } else if type_label.contains("球") {
+        &["GB/T 12337-2014", "GB/T 150.3-2024", "GB/T 713.2-2023"]
+    } else if type_label.contains("罐底") || type_label.contains("罐顶") {
+        &["NB/T 47003.1-2022", "GB 50341-2014", "GB/T 713.2-2023"]
+    } else if type_label.contains("人孔") {
+        &[
+            "HG/T 21515-2014",
+            "HG/T 21521-2014",
+            "HG/T 20592-2009",
+            "HG/T 20615-2009",
+            "NB/T 11025-2022",
+        ]
+    } else if type_label.contains("手孔") {
+        &["HG/T 21529-2014", "HG/T 20592-2009", "HG/T 20615-2009"]
+    } else if type_label.contains("接管") || type_label.contains("排净") || type_label.contains("放空") {
+        &[
+            "HG/T 20592-2009",
+            "HG/T 20615-2009",
+            "HG/T 20623-2009",
+            "ASME B16.5-2025",
+            "SH/T 3430-2018",
+            "GB/T 9948-2025",
+            "GB/T 13296-2023",
+            "GB/T 3091-2025",
+            "GB/T 12459-2025",
+            "NB/T 11025-2022",
+            "HG/T 21639-2005",
+        ]
+    } else if type_label.contains("鞍座") {
+        &["NB/T 47065.1-2018", "GB/T 713.2-2023", "GB/T 3274-2017"]
+    } else if type_label.contains("支腿") {
+        &["NB/T 47065.2-2018", "GB/T 9948-2025", "GB/T 3091-2025"]
+    } else if type_label.contains("耳座") {
+        &["NB/T 47065.3-2018", "GB/T 3274-2017"]
+    } else if type_label.contains("支承") {
+        &["NB/T 47065.4-2018", "GB/T 3274-2017"]
+    } else if type_label.contains("平台") || type_label.contains("爬梯") || type_label.contains("盘梯") {
+        &["HG/T 21543-2018", "GB 4053.1-2009", "GB/T 706-2016", "GB/T 3274-2017"]
+    } else if type_label.contains("吊耳") || type_label.contains("预焊件") {
+        &["HG/T 21574-2018", "HG/T 20583-2020", "GB/T 713.2-2023"]
+    } else if type_label.contains("视镜") {
+        &["NB/T 47017-2011", "HG/T 21619-1986", "HG/T 21620-1986"]
+    } else if type_label.contains("液位计") {
+        &["HG/T 21584-2016", "HG/T 20592-2009"]
+    } else if type_label.contains("保温") {
+        &["SH/T 3098-2011", "HG/T 20583-2020"]
+    } else if type_label.contains("安全阀") || type_label.contains("爆破") {
+        &["GB/T 12243-2021", "TSG 21-2016", "HG/T 20592-2009"]
+    } else if type_label.contains("夹套") || type_label.contains("半管") {
+        &["HG/T 20582-2020", "GB/T 150.3-2024", "GB/T 9948-2025"]
+    } else if type_label.contains("搅拌") {
+        &["HG/T 20569-2013", "HG/T 20583-2020"]
+    } else if type_label.contains("呼吸") || type_label.contains("阻火") {
+        &["SY/T 0511.1-2010", "NB/T 47003.1-2022"]
+    } else if type_label.contains("阳极") {
+        &["GB/T 4948-2002", "NB/T 10558-2021"]
+    } else if type_label.contains("铭牌") || type_label.contains("接地") {
+        &["TSG 21-2016", "HG/T 20583-2020"]
+    } else {
+        &[
+            "GB/T 150.3-2024",
+            "GB/T 150.1~150.4-2024",
+            "NB/T 47003.1-2022",
+            "HG/T 20583-2020",
+            "GB/T 713.2-2023",
+            "GB/T 713.7-2023",
+            "GB/T 9948-2025",
+            "GB/T 13296-2023",
+            "NB/T 47015-2023",
+        ]
+    }
+}
 
 impl LegSupportRecord {
     /// 完整标准编号（含年号）与标准名称

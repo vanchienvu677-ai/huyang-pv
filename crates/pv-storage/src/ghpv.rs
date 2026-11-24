@@ -1791,6 +1791,40 @@ fn convert_ghpv_to_pvdoc(
                 if let Some(main_comp) =
                     convert_component_node(comp_chain_node, idx, total_subs, &mut alloc_id)
                 {
+                    // 保留高惠模型主构件与附属件自带的执行标准字段 → __std.{node_id}
+                    if let Some(kids) = comp_chain_node.children.as_deref() {
+                        if let Some(m_node) = kids.iter().find(|n| n.kind == Some(2)) {
+                            let m_props = m_node.additional_data.as_ref();
+                            let m_contrast = m_node.contrast.as_ref();
+                            if let Some(m_std) = extract_str_any(
+                                m_props.unwrap_or(&HashMap::new()),
+                                m_contrast,
+                                &["stand", "standard", "ellipstandard", "expan_standard", "p_expan_standard"],
+                                &["执行标准", "标准"],
+                            ) && !m_std.trim().is_empty()
+                            {
+                                meta.extra_params
+                                    .insert(format!("__std.{}", main_comp.id), m_std.trim().to_string());
+                            }
+                        }
+                        let att_nodes: Vec<&GhpvNode> =
+                            kids.iter().filter(|n| n.kind == Some(3)).collect();
+                        for (a_node, att) in att_nodes.iter().zip(main_comp.attachments.iter()) {
+                            let empty_map = HashMap::new();
+                            let a_props = a_node.additional_data.as_ref().unwrap_or(&empty_map);
+                            let a_contrast = a_node.contrast.as_ref();
+                            if let Some(a_std) = extract_str_any(
+                                a_props,
+                                a_contrast,
+                                &["stand", "standard", "att_gbfl_stand", "flange_stand"],
+                                &["执行标准", "法兰标准", "标准"],
+                            ) && !a_std.trim().is_empty()
+                            {
+                                meta.extra_params
+                                    .insert(format!("__std.{}", att.id), a_std.trim().to_string());
+                            }
+                        }
+                    }
                     let raw_loc = comp_chain_node
                         .children
                         .as_deref()
@@ -3676,14 +3710,17 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
 
             let mut sub_nodes = Vec::with_capacity(1 + mc.attachments.len());
             let parent_radius_mm = Some(mc.kind.end_diameter_mm() * 0.5);
-            sub_nodes.push(build_ghpv_main_subnode(mc, loc, dir, x_dir));
+            let mc_std = doc.effective_standard(mc.id);
+            sub_nodes.push(build_ghpv_main_subnode(mc, loc, dir, x_dir, &mc_std));
             for att in &mc.attachments {
+                let att_std = doc.effective_standard(att.id);
                 sub_nodes.push(build_ghpv_attachment_node(
                     att,
                     loc,
                     dir,
                     x_dir,
                     parent_radius_mm,
+                    &att_std,
                 ));
             }
 
@@ -3764,6 +3801,7 @@ fn build_ghpv_main_subnode(
     loc: GhpvPoint3,
     dir: GhpvPoint3,
     x_dir: GhpvPoint3,
+    effective_std: &str,
 ) -> GhpvNode {
     let mut props = HashMap::new();
     props.insert("Material".to_string(), ghpv_prop("材料", mc.material.clone()));
@@ -3772,6 +3810,9 @@ fn build_ghpv_main_subnode(
         ghpv_prop("材料密度", format!("{:.3}", mc.density_kg_m3 / 1000.0)),
     );
     props.insert("PartName".to_string(), ghpv_prop("元件名称", mc.name.clone()));
+    if !effective_std.trim().is_empty() {
+        props.insert("stand".to_string(), ghpv_prop("执行标准", effective_std.to_string()));
+    }
     if !mc.mfg.remark.trim().is_empty() {
         props.insert("Remark".to_string(), ghpv_prop("备注", mc.mfg.remark.clone()));
     }
@@ -4018,6 +4059,7 @@ fn build_ghpv_attachment_node(
     dir: GhpvPoint3,
     x_dir: GhpvPoint3,
     parent_radius_mm: Option<f64>,
+    effective_std: &str,
 ) -> GhpvNode {
     let mut props = HashMap::new();
     props.insert("Material".to_string(), ghpv_prop("材料", att.material.clone()));
@@ -4026,6 +4068,9 @@ fn build_ghpv_attachment_node(
         ghpv_prop("材料密度", format!("{:.3}", att.density_kg_m3 / 1000.0)),
     );
     props.insert("PartName".to_string(), ghpv_prop("元件名称", att.name.clone()));
+    if !effective_std.trim().is_empty() {
+        props.insert("stand".to_string(), ghpv_prop("执行标准", effective_std.to_string()));
+    }
     if !att.mfg.remark.trim().is_empty() {
         props.insert("Remark".to_string(), ghpv_prop("备注", att.mfg.remark.clone()));
     }

@@ -2285,6 +2285,42 @@ impl BomBuilder {
             }
         }
 
+        // 为全部主构件与附属件 BOM 行贯通「执行标准」：优先体现用户自定义标准，未命中标准原表时补齐构件默认执行标准
+        for item in &mut items {
+            let custom_std = doc
+                .meta
+                .extra_params
+                .get(&format!("__std.{}", item.node_id))
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+            if let Some(custom) = custom_std {
+                match &mut item.weight_source {
+                    WeightSource::StandardTable { standard } => {
+                        if !standard.contains(custom) {
+                            *standard = format!("{custom} | {standard}");
+                        }
+                    }
+                    WeightSource::GeometricFallback => {
+                        item.weight_source = WeightSource::Estimated {
+                            basis: format!("{custom} (3D解析重)"),
+                        };
+                    }
+                    WeightSource::Estimated { basis } => {
+                        if !basis.contains(custom) {
+                            *basis = format!("{custom} | {basis}");
+                        }
+                    }
+                }
+            } else if matches!(item.weight_source, WeightSource::GeometricFallback) {
+                let eff = doc.effective_standard(item.node_id);
+                if !eff.is_empty() {
+                    item.weight_source = WeightSource::Estimated {
+                        basis: format!("{eff} (3D解析重)"),
+                    };
+                }
+            }
+        }
+
         let mut total_net_weight_kg = 0.0;
         let mut carbon_steel_weight_kg = 0.0;
         let mut stainless_steel_weight_kg = 0.0;

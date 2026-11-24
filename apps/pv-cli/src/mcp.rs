@@ -176,7 +176,7 @@ fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         EngineCommand::InsertMainComponent { .. } | EngineCommand::MoveMainComponent { .. } | EngineCommand::DuplicateNode { .. } | EngineCommand::UpdateAttachment { .. } | EngineCommand::UpdateAssemblyPoint { .. } | EngineCommand::DuplicateAssemblyPoint { .. } |
         EngineCommand::DeleteAssemblyPoint { .. } | EngineCommand::BatchAttachNozzles { .. } | EngineCommand::ApplyNozzleSchedule { .. } | EngineCommand::GenerateFromWizard { .. } | EngineCommand::UpdateProjectMeta { .. } | EngineCommand::UpdateMaterialPreset { .. } |
         EngineCommand::SetNodeCladAndDesignCond { .. } | EngineCommand::SetPlatformDetailSpec { .. } | EngineCommand::UpdateEnterpriseProfile { .. } | EngineCommand::InsertReusableComponent { .. } | EngineCommand::ApplyMaterialToNode { .. } | EngineCommand::ApplyMaterialToAllShells { .. } |
-        EngineCommand::ToggleReferenceMeshesVisible | EngineCommand::ClearReferenceMeshes | EngineCommand::Undo | EngineCommand::Redo => Vec::new(),
+        EngineCommand::ToggleReferenceMeshesVisible | EngineCommand::ClearReferenceMeshes | EngineCommand::Undo | EngineCommand::Redo | EngineCommand::ToggleSubPartVisible { .. } | EngineCommand::IsolateSubPart { .. } | EngineCommand::SetComponentStandard { .. } => Vec::new(),
     }
 }
 
