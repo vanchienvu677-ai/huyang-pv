@@ -519,8 +519,25 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         prop_row(ui, "体积(m³)", &format!("{:.4}", props.solid_volume_m3));
                         prop_row(ui, "内容积(m³)", &format!("{:.4}", props.internal_volume_m3));
-                        prop_row(ui, "外表面积(m²)", &format!("{:.4}", props.outer_area_m2));
-                        prop_row(ui, "内表面积(m²)", &format!("{:.4}", props.inner_area_m2));
+                        let area_lbl = if matches!(mc.kind, MainComponentKind::Skirt { .. }) {
+                            "涂装总面积(m²)"
+                        } else {
+                            "外表面积(m²)"
+                        };
+                        prop_row(ui, area_lbl, &format!("{:.3}", props.outer_area_m2));
+                        prop_row(ui, "内表面积(m²)", &format!("{:.3}", props.inner_area_m2));
+                        if let Some(snap) = tab.doc.get_computed_snapshot(mc.id)
+                            && snap.weight_kg > 0.1
+                        {
+                            let diff_pct = ((props.weight_kg - snap.weight_kg) / snap.weight_kg * 100.0).abs();
+                            if diff_pct > 3.0 {
+                                prop_row(
+                                    ui,
+                                    "快照核对偏差",
+                                    &format!("快照 {:.1}kg (偏差 {:.1}%)", snap.weight_kg, diff_pct),
+                                );
+                            }
+                        }
                         prop_row(ui, "质心(距起始点)", &format!("{:.1} mm", props.cg_offset_mm));
                         prop_row(ui, "展开尺寸(mm)", &format!("{:.1}", props.unfold_length_mm));
                         let spec_desc = if clad.is_active() {

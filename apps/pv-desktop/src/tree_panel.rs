@@ -3,7 +3,10 @@
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::{Attachment, AttachmentKind, MfgStage, NodeId, Orientation, WorkMode};
+use pv_model::{
+    Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStage, NodeId,
+    Orientation, WorkMode,
+};
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 
@@ -35,7 +38,33 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
                     format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
                 ));
                 out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
-                out.push(("螺柱/螺母", format!("{p_str} 配对紧固件")));
+                let std_enum = if flange_spec.standard.contains("20623A") {
+                    pv_standards::FlangeStandard::Hgt20623A_2009
+                } else if flange_spec.standard.contains("20623B") {
+                    pv_standards::FlangeStandard::Hgt20623B_2009
+                } else if flange_spec.standard.contains("20615") {
+                    pv_standards::FlangeStandard::Hgt20615_2009
+                } else {
+                    pv_standards::FlangeStandard::Hgt20592_2009
+                };
+                let ft_enum = if flange_spec.flange_type.contains("SO") {
+                    pv_standards::FlangeType::SlipOn
+                } else if flange_spec.flange_type.contains("PL") {
+                    pv_standards::FlangeType::PlateWeld
+                } else if flange_spec.flange_type.contains("LWN") {
+                    pv_standards::FlangeType::LongWeldNeck
+                } else {
+                    pv_standards::FlangeType::WeldNeck
+                };
+                let bolt_info = pv_standards::StandardsCatalog::find_flange(
+                    std_enum,
+                    ft_enum,
+                    flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
+                    dn_mm.round(),
+                )
+                .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
+                .unwrap_or_else(|| format!("{p_str} 配对紧固件"));
+                out.push(("螺柱/螺母组", bolt_info));
             }
             if flange_spec.has_blind_flange || *is_manhole {
                 let p_str = flange_spec.pressure_display(*pn_mpa);
@@ -60,7 +89,8 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
             ("垫板", format!("有效包角>{:.0}° 鞍座垫板", wrap_angle_deg + 12.0)),
             ("底板", format!("宽 {width_mm:.0} mm {}", att.material)),
             ("腹板", format!("中心高 H={center_height_mm:.0} mm")),
-            ("筋板组", format!("包角 {wrap_angle_deg:.0}° 内外筋板")),
+            ("最外侧筋板", format!("×2 外侧加强筋板 (包角 {wrap_angle_deg:.0}°)")),
+            ("内侧筋板", "×2~4 内侧加强筋板 (NB/T 47065.1)".to_string()),
         ],
         AttachmentKind::SupportLeg {
             count,
@@ -112,22 +142,75 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
         ],
         AttachmentKind::Platform {
             width_mm,
+            sweep_angle_deg,
             guardrail_height_mm,
+            is_horizontal_vessel,
             ..
-        } => vec![
-            ("平台格栅/花纹板", format!("宽 {width_mm:.0} mm")),
-            ("托架/支撑梁", format!("{} 悬臂/角撑托架", att.material)),
-            ("护栏/踢脚板", format!("护栏高 {guardrail_height_mm:.0} mm")),
-        ],
+        } => {
+            let bracket_count = ((sweep_angle_deg / 35.0).ceil() as u32).clamp(2, 16);
+            let bracket_code = if *width_mm >= 1200.0 { "CTJ-15-1b" } else { "XTJ-10-2b" };
+            vec![
+                (
+                    "平台格栅/花纹板",
+                    format!(
+                        "{} 宽 {width_mm:.0} mm",
+                        if *is_horizontal_vessel { "卧式钢格栅" } else { "扇形格栅板" }
+                    ),
+                ),
+                (
+                    "托架组",
+                    format!("×{bracket_count} 副 ({bracket_code} 托架梁+垫板+M16螺栓)"),
+                ),
+                ("扶手/护栏", format!("护栏高 {guardrail_height_mm:.0} mm + 踢脚板")),
+            ]
+        }
         AttachmentKind::Ladder {
             start_elevation_mm,
             end_elevation_mm,
+            width_mm,
             has_safety_cage,
             ..
         } => {
-            let mut out = vec![("梯梁/踏棍", format!("EL{start_elevation_mm:.0}~{end_elevation_mm:.0}"))];
+            let climb_h = (end_elevation_mm - start_elevation_mm).abs().max(300.0);
+            let rung_count = (climb_h / 300.0).ceil() as u32;
+            let mut out = vec![
+                ("梯梁/边梁", format!("×2 宽 {width_mm:.0} mm EL{start_elevation_mm:.0}~{end_elevation_mm:.0}")),
+                ("踏棍组", format!("×{rung_count} 根 Φ20 踏棍 @300")),
+            ];
             if *has_safety_cage {
-                out.push(("安全护笼", "HG/T 21543 护笼箍+纵杆".to_string()));
+                let hoop_count = ((climb_h - 2000.0).max(600.0) / 800.0).ceil() as u32 + 1;
+                out.push(("安全护笼", format!("护笼箍×{hoop_count} + 竖杆×6 (HG/T 21543)")));
+            }
+            out.push(("固定支耳", format!("×{} 对壳体支撑耳", ((climb_h / 2000.0).ceil() as u32).max(2))));
+            out
+        }
+        AttachmentKind::LevelGauge {
+            dn_mm,
+            center_distance_mm,
+            pn_mpa,
+            is_magnetic,
+            ..
+        } => vec![
+            ("上/下引出管", format!("×2 DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
+            ("液位计本体", format!("{} C={center_distance_mm:.0}mm", if *is_magnetic { "磁翻板" } else { "玻璃板" })),
+        ],
+        AttachmentKind::SafetyReliefDevice {
+            device_kind,
+            dn_mm,
+            set_pressure_mpa,
+            ..
+        } => vec![
+            ("进口接管/法兰", format!("DN{dn_mm:.0} {}", att.material)),
+            (device_kind.label(), format!("整定 Pset={set_pressure_mpa:.2} MPa")),
+        ],
+        AttachmentKind::BreatherAndArrestor {
+            dn_mm,
+            has_flame_arrestor,
+            ..
+        } => {
+            let mut out = vec![("呼吸阀本体", format!("DN{dn_mm:.0} {}", att.material))];
+            if *has_flame_arrestor {
+                out.push(("波纹板阻火器", format!("DN{dn_mm:.0} 防爆阻火盘")));
             }
             out
         }
@@ -159,6 +242,165 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
         } => vec![
             ("螺旋破风板条", format!("{starts}头 宽{width_mm:.0}×厚{thickness_mm:.0} {}", att.material)),
             ("覆罩与螺距", format!("覆罩高 H={height_mm:.0} / 螺距 P={pitch_mm:.0}")),
+        ],
+        AttachmentKind::Handhole {
+            dn_mm,
+            pn_mpa,
+            is_quick_open,
+            ..
+        } => vec![
+            ("手孔筒节", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
+            ("手孔盖/紧固件", if *is_quick_open { "回转盖快开".to_string() } else { "标准法兰盖".to_string() }),
+        ],
+        AttachmentKind::SightGlass {
+            glass_kind,
+            dn_mm,
+            pn_mpa,
+            ..
+        } => vec![
+            ("视镜法兰/接管", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
+            ("视镜玻璃组件", format!("{} 视窗", glass_kind.label())),
+        ],
+        AttachmentKind::ExternalJacketOrCoil {
+            jacket_kind,
+            jacket_length_mm,
+            gap_or_pipe_dn_mm,
+            ..
+        } => vec![
+            (jacket_kind.label(), format!("覆盖长 L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}")),
+        ],
+        AttachmentKind::AgitatorAssembly {
+            shaft_diameter_mm,
+            shaft_length_mm,
+            impeller_diameter_mm,
+            impeller_stages,
+            motor_power_kw,
+            ..
+        } => vec![
+            ("驱动电机/机架", format!("{motor_power_kw:.1} kW 顶置驱动")),
+            ("搅拌轴", format!("Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} {}", att.material)),
+            ("搅拌桨叶", format!("Φ{impeller_diameter_mm:.0} ×{impeller_stages} 层")),
+        ],
+        AttachmentKind::DrainAndVentSet {
+            dn_mm,
+            pn_mpa,
+            has_siphon_or_elbow,
+            ..
+        } => {
+            let mut out = vec![("接管/法兰", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material))];
+            if *has_siphon_or_elbow {
+                out.push(("90°弯头/虹吸管", format!("DN{dn_mm:.0} 引出管")));
+            }
+            out
+        }
+        AttachmentKind::InsulationSupportRing {
+            ring_count,
+            ring_spacing_mm,
+            ring_width_mm,
+            ring_thickness_mm,
+            ..
+        } => vec![
+            ("保温支承圈组", format!("×{ring_count} 圈 间距{ring_spacing_mm:.0}mm")),
+            ("环板截面", format!("{ring_width_mm:.0}×{ring_thickness_mm:.0} mm {}", att.material)),
+        ],
+        AttachmentKind::StiffeningRing {
+            height_mm,
+            thickness_mm,
+            section,
+            ..
+        } => {
+            let spec = if !section.section_model.is_empty() {
+                section.section_model.clone()
+            } else {
+                format!("{} {height_mm:.0}×{thickness_mm:.0}", section.profile_kind)
+            };
+            vec![("加强圈截面", format!("{spec} {}", att.material))]
+        }
+        AttachmentKind::NameplateAndGround {
+            insulation_thickness_mm,
+            has_ground_lug,
+            ..
+        } => {
+            let mut out = vec![("设备铭牌座", format!("210×140 外伸{:.0}mm", *insulation_thickness_mm + 45.0))];
+            if *has_ground_lug {
+                out.push(("静电接地极", "M10 成套接地端子".to_string()));
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 对标 GHPV 真实模型树：主构件子零件展开清单（裙座螺栓座/检查孔/引出管/排气管、设备法兰螺柱、管板孔群等）
+fn main_component_sub_parts(mc: &MainComponent) -> Vec<(&'static str, String)> {
+    match &mc.kind {
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+            base_ring_od_mm,
+            anchor_bolt_count,
+            anchor_bolt_size,
+            anchor_bolt_circle_mm,
+            ..
+        } => {
+            let mut out = vec![
+                ("裙座筒体", format!("Φ{top_diameter_mm:.0}/{bottom_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0} {}", mc.material)),
+            ];
+            if *base_ring_od_mm > 1.0 || *anchor_bolt_count > 0 {
+                out.push((
+                    "螺栓座（基础环/筋板/盖板）",
+                    format!("Do={base_ring_od_mm:.0} {anchor_bolt_count}-{anchor_bolt_size} BCD={anchor_bolt_circle_mm:.0}"),
+                ));
+            }
+            out
+        }
+        MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            bolt_count,
+            facing,
+            pn_mpa,
+            flipped,
+        } => vec![
+            ("法兰本体", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})", if *flipped { "反向" } else { "正向" })),
+            ("螺柱/螺母组", format!("×{bolt_count} 套配对紧固件")),
+        ],
+        MainComponentKind::Tubesheet {
+            outer_diameter_mm,
+            thickness_mm,
+            tube_od_mm,
+            tube_pitch_mm,
+            hole_count,
+        } => vec![
+            ("管板锻件本体", format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0} {}", mc.material)),
+            ("换热管孔阵列", format!("{hole_count} 孔 Φ{tube_od_mm:.0} @ P={tube_pitch_mm:.0}")),
+        ],
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => vec![
+            ("中幅板", format!("Φ{diameter_mm:.0}×{plate_thickness_mm:.0} {}", mc.material)),
+            ("边缘弓形板", format!("δ={annular_ring_thickness_mm:.0}mm 环形边缘板")),
+        ],
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => vec![
+            ("罐顶板组", format!("Φ{diameter_mm:.0}×{thickness_mm:.0} 拱/锥高{rise_height_mm:.0} {}", mc.material)),
+        ],
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            petal_bands,
+        } => vec![
+            ("球壳瓜瓣分带", format!("Di={inner_diameter_mm:.0}×{thickness_mm:.0} 共{petal_bands}带 {}", mc.material)),
         ],
         _ => Vec::new(),
     }
@@ -288,7 +530,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                     let clear_w = if app.tree_search.is_empty() { 0.0 } else { 22.0 };
                     ui.add(
                         egui::TextEdit::singleline(&mut app.tree_search)
-                            .hint_text("按名称/规格搜索...")
+                            .hint_text("按名称/规格/材料搜索...")
                             .desired_width((ui.available_width() - clear_w).max(100.0)),
                     );
                     if !app.tree_search.is_empty() && ui.small_button("×").clicked() {
@@ -383,11 +625,18 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             })
                             .body(|ui| {
                         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+                            let mc_sub_parts = main_component_sub_parts(mc);
                             let mc_matches = query.is_empty()
                                 || mc.name.to_lowercase().contains(&query)
+                                || mc.material.to_lowercase().contains(&query)
                                 || mc.kind.spec_description().to_lowercase().contains(&query)
+                                || mc_sub_parts.iter().any(|(k, v)| {
+                                    k.to_lowercase().contains(&query)
+                                        || v.to_lowercase().contains(&query)
+                                })
                                 || mc.attachments.iter().any(|a| {
                                     a.name.to_lowercase().contains(&query)
+                                        || a.material.to_lowercase().contains(&query)
                                         || a.kind.spec_description().to_lowercase().contains(&query)
                                 });
                             if !mc_matches {
@@ -433,10 +682,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 } else {
                                     theme::TEXT_MUTED
                                 });
-                                let resp = ui.selectable_label(
-                                    is_sel,
-                                    if is_sel { mc_rt.strong() } else { mc_rt },
-                                );
+                                let resp = ui
+                                    .selectable_label(
+                                        is_sel,
+                                        if is_sel { mc_rt.strong() } else { mc_rt },
+                                    )
+                                    .on_hover_text(format!("{} | {}", mc.kind.spec_description(), mc.material));
                                 if resp.clicked() {
                                     pending_select = Some(mc.id);
                                 }
@@ -485,6 +736,44 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_tower_internal(mc_di)));
                                             ui.close();
                                         }
+                                        ui.separator();
+                                        if ui.button("立式耳座...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_support_lug()));
+                                            ui.close();
+                                        }
+                                        if ui.button("支承式支座...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_bracket_support()));
+                                            ui.close();
+                                        }
+                                        if ui.button("外压加强圈...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_stiffening_ring()));
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui.button("快开手孔...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_handhole(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("磁翻板/玻璃板液位计...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_level_gauge(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("安全阀/爆破片...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_safety_relief(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("排净/放空口...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_drain_vent(mc_di)));
+                                            ui.close();
+                                        }
+                                        if ui.button("整体夹套/外半管...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_external_jacket()));
+                                            ui.close();
+                                        }
+                                        if ui.button("顶置搅拌器...").clicked() {
+                                            open_attach_dialog = Some((mc.id, crate::dialogs::ActiveDialog::new_agitator(mc_di)));
+                                            ui.close();
+                                        }
                                     });
                                     if ui.button("在此之前插入筒节...").clicked() {
                                         open_insert_before = Some((
@@ -515,7 +804,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ui.close();
                                     }
                                     if mc.kind.is_flippable_head() && ui.button("翻转封头朝向").clicked() {
-                                        if matches!(mc.kind, pv_model::MainComponentKind::EllipticalHead { .. }) {
+                                        if matches!(mc.kind, MainComponentKind::EllipticalHead { .. }) {
                                             pending_cmds.push(EngineCommand::FlipEllipticalHead {
                                                 node_id: mc.id,
                                             });
@@ -561,6 +850,45 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 });
                             });
 
+                            // 高惠 PV 风格主构件内部构成子件展开（裙座螺栓座、设备法兰螺柱、管板孔群等）
+                            if !mc_sub_parts.is_empty() {
+                                let mut mc_sub_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                                    ui.ctx(),
+                                    ui.make_persistent_id(("mc_sub_fold", mc.id)),
+                                    false,
+                                );
+                                if let Some(open) = expand_override {
+                                    mc_sub_state.set_open(open);
+                                }
+                                mc_sub_state
+                                    .show_header(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!("构造子件 ({})", mc_sub_parts.len()))
+                                                .size(10.6)
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    })
+                                    .body(|ui| {
+                                        for (sub_name, sub_spec) in &mc_sub_parts {
+                                            let sresp = ui
+                                                .selectable_label(
+                                                    false,
+                                                    RichText::new(format!("· {sub_name}  {sub_spec}"))
+                                                        .size(10.6)
+                                                        .color(theme::TEXT_MUTED),
+                                                )
+                                                .on_hover_text("双击打开所属主构件参数设置弹窗");
+                                            if sresp.clicked() {
+                                                pending_select = Some(mc.id);
+                                            }
+                                            if sresp.double_clicked() {
+                                                pending_select = Some(mc.id);
+                                                open_edit_node = Some(mc.id);
+                                            }
+                                        }
+                                    });
+                            }
+
                             // 挂载在此主构件下的附属件（支持折叠及高惠 PV 风格 4 级细粒度子零件展开）
                             if !mc.attachments.is_empty() {
                                 let mut mc_att_state = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -584,6 +912,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             let sub_parts = attachment_sub_parts(att);
                                             let att_matches = query.is_empty()
                                                 || att.name.to_lowercase().contains(&query)
+                                                || att.material.to_lowercase().contains(&query)
                                                 || att.kind.spec_description().to_lowercase().contains(&query)
                                                 || sub_parts.iter().any(|(k, v)| {
                                                     k.to_lowercase().contains(&query)
@@ -596,7 +925,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             let render_att_row = |ui: &mut Ui,
                                                                   pending_cmds: &mut Vec<EngineCommand>,
                                                                   pending_select: &mut Option<NodeId>,
-                                                                  open_edit_node: &mut Option<NodeId>| {
+                                                                  open_edit_node: &mut Option<NodeId>,
+                                                                  copy_visual_node: &mut Option<NodeId>,
+                                                                  paste_visual_node: &mut Option<NodeId>| {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 5.0;
                                                     let swatch = if work_mode == WorkMode::Workshop
@@ -628,16 +959,18 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                         });
                                                     }
 
-                                                    let aresp = ui.selectable_label(
-                                                        att_sel,
-                                                        RichText::new(&att.name).size(11.5).color(
-                                                            if att.visual.visible {
-                                                                theme::TEXT_SECONDARY
-                                                            } else {
-                                                                theme::TEXT_MUTED
-                                                            },
-                                                        ),
-                                                    );
+                                                    let aresp = ui
+                                                        .selectable_label(
+                                                            att_sel,
+                                                            RichText::new(&att.name).size(11.5).color(
+                                                                if att.visual.visible {
+                                                                    theme::TEXT_SECONDARY
+                                                                } else {
+                                                                    theme::TEXT_MUTED
+                                                                },
+                                                            ),
+                                                        )
+                                                        .on_hover_text(format!("{} | {}", att.kind.spec_description(), att.material));
                                                     if aresp.clicked() {
                                                         *pending_select = Some(att.id);
                                                     }
@@ -667,6 +1000,15 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                             pending_cmds.push(EngineCommand::ShowAllParts);
                                                             ui.close();
                                                         }
+                                                        if ui.button("复制外观颜色 (格式刷)").clicked() {
+                                                            *copy_visual_node = Some(att.id);
+                                                            ui.close();
+                                                        }
+                                                        if copied_available && ui.button("粘贴外观颜色").clicked() {
+                                                            *paste_visual_node = Some(att.id);
+                                                            ui.close();
+                                                        }
+                                                        ui.separator();
                                                         if ui.button("标记制造完工（变绿）").clicked() {
                                                             pending_cmds.push(EngineCommand::SetMfgStage {
                                                                 node_id: att.id,
@@ -685,7 +1027,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             };
 
                                             if sub_parts.is_empty() {
-                                                render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node);
+                                                render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node, &mut copy_visual_node, &mut paste_visual_node);
                                             } else {
                                                 let mut sub_state = egui::collapsing_header::CollapsingState::load_with_default_open(
                                                     ui.ctx(),
@@ -697,7 +1039,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                 }
                                                 sub_state
                                                     .show_header(ui, |ui| {
-                                                        render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node);
+                                                        render_att_row(ui, &mut pending_cmds, &mut pending_select, &mut open_edit_node, &mut copy_visual_node, &mut paste_visual_node);
                                                     })
                                                     .body(|ui| {
                                                         for (sub_name, sub_spec) in &sub_parts {
@@ -735,6 +1077,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                     ap_hdr.response.context_menu(|ui| {
                         if ui.button("编辑装配点坐标/姿态...").clicked() {
                             open_ap_editor = Some(ap_idx);
+                            ui.close();
+                        }
+                        if ui.button("一键切换立/卧姿态").clicked() {
+                            pending_cmds.push(EngineCommand::ToggleOrientation {
+                                assembly_index: ap_idx,
+                            });
                             ui.close();
                         }
                         if ui.button("复制整条装配点（重叠式机组）").clicked() {
