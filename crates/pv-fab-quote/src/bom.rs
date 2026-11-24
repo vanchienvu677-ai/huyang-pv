@@ -29,6 +29,11 @@ pub enum WeightSource {
     },
     /// 查无官标记录，安全回退至 `pv-kernel` 三维几何解析计算重
     GeometricFallback,
+    /// 官标只规定结构 / 型式、未给单重或尺寸表，按经验公式或按图几何估算的重量
+    Estimated {
+        /// 估算依据说明（含相关标准号与“标准未规定”的表述）
+        basis: String,
+    },
 }
 
 /// BOM 物料分类（驱动 14 列报价第 1 列主材费 vs 第 2 列外购标准件费分流）
@@ -307,6 +312,7 @@ impl BomSummary {
                 let std_ref = match &it.weight_source {
                     WeightSource::StandardTable { standard } => standard.as_str(),
                     WeightSource::GeometricFallback => "自制件(3D解析重)",
+                    WeightSource::Estimated { basis } => basis.as_str(),
                 };
                 let grp = it.nozzle_group.as_deref().unwrap_or("-");
                 let bolts = it.bolt_count.map_or_else(|| "-".to_string(), |b| b.to_string());
@@ -524,6 +530,7 @@ impl BomSummary {
                 let std_ref = match &it.weight_source {
                     WeightSource::StandardTable { standard } => standard.as_str(),
                     WeightSource::GeometricFallback => "自制件（3D解析重）",
+                    WeightSource::Estimated { basis } => basis.as_str(),
                 };
                 let _ = writeln!(
                     h,
@@ -895,8 +902,8 @@ impl BomBuilder {
                         spare_quantity: 0,
                         unit_weight_kg: unit_bolt_wt,
                         total_weight_kg: tot_bolt_wt,
-                        weight_source: WeightSource::StandardTable {
-                            standard: "NB/T 47041-2014 《塔式容器》 地脚螺栓".to_string(),
+                        weight_source: WeightSource::Estimated {
+                            basis: "按估算重量：L=max(20d,800)，根径与拉应力按 NB/T 47041-2014 式(91)(92)，标准未给单重表".to_string(),
                         },
                         outer_area_m2: 0.0,
                         inner_area_m2: 0.0,
@@ -916,7 +923,7 @@ impl BomBuilder {
                     let chair_kind = chair_spec.chair_type.trim();
                     let skirt_od = bottom_diameter_mm + 2.0 * thickness_mm;
                     if !chair_kind.is_empty()
-                        && let Some(chair) = pv_kernel::skirt_chair_steel(
+                        && let Some(chair) = pv_model::skirt_chair_steel(
                             *bottom_diameter_mm,
                             skirt_od,
                             *base_ring_od_mm,
@@ -971,8 +978,8 @@ impl BomBuilder {
                             spare_quantity: 0,
                             unit_weight_kg: unit_chair_wt,
                             total_weight_kg: chair_total_wt,
-                            weight_source: WeightSource::StandardTable {
-                                standard: "NB/T 47041-2014 《塔式容器》 螺栓座".to_string(),
+                            weight_source: WeightSource::Estimated {
+                                basis: "按图几何计算：筋板盖板与 3D 内核同源、垫板按 2.4d 估算，NB/T 47041-2014 未规定螺栓座尺寸表".to_string(),
                             },
                             outer_area_m2: 0.0,
                             inner_area_m2: 0.0,
@@ -1295,8 +1302,8 @@ impl BomBuilder {
                                     spare_quantity: 0,
                                     unit_weight_kg: gasket_wt,
                                     total_weight_kg: gasket_wt,
-                                    weight_source: WeightSource::StandardTable {
-                                        standard: gasket_std_str.to_string(),
+                                    weight_source: WeightSource::Estimated {
+                                        basis: format!("{gasket_std_str}（标准规定结构型式，未给单重，按 DN 经验公式估算）"),
                                     },
                                     outer_area_m2: 0.0,
                                     inner_area_m2: 0.0,
@@ -1330,8 +1337,8 @@ impl BomBuilder {
                                         spare_quantity: 0,
                                         unit_weight_kg: stud_unit_wt,
                                         total_weight_kg: stud_unit_wt * f64::from(nb),
-                                        weight_source: WeightSource::StandardTable {
-                                            standard: fastener_std_str.to_string(),
+                                        weight_source: WeightSource::Estimated {
+                                            basis: format!("{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"),
                                         },
                                         outer_area_m2: 0.0,
                                         inner_area_m2: 0.0,
@@ -2591,7 +2598,7 @@ mod tests {
                 } = &skirt_mc.kind
                 && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
             {
-                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                let steel_volume_m3 = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     *bottom_diameter_mm + 2.0 * *thickness_mm,
                     *base_ring_od_mm,
@@ -2698,7 +2705,7 @@ mod tests {
                 && let Ok(bom) = BomBuilder::build(&doc, &scene, false)
             {
                 checked += 1;
-                let steel_volume_m3 = pv_kernel::skirt_chair_steel(
+                let steel_volume_m3 = pv_model::skirt_chair_steel(
                     *bottom_diameter_mm,
                     *bottom_diameter_mm + 2.0 * *thickness_mm,
                     *base_ring_od_mm,
@@ -2730,6 +2737,40 @@ mod tests {
             }
         }
         assert_eq!(checked, 3, "三种螺栓座型式都必须走到拆分校验");
+    }
+
+    #[test]
+    fn estimated_weight_source_is_labelled_honestly_in_exports() {
+        // 四类“标准只规定结构、未给单重”的构件必须标 Estimated，且估算依据要写清楚；
+        // 不得再冒充 StandardTable（标准无表可查）
+        let doc = pv_model::presets::preset_y101_spray_tower();
+        let scene = evaluate_document(&doc);
+        if let Ok(bom) = BomBuilder::build(&doc, &scene, false) {
+            for it in &bom.items {
+                if it.name.contains("地脚螺栓")
+                    || it.name.contains("螺栓座")
+                    || it.name.contains("垫片")
+                    || it.name.contains("螺柱")
+                {
+                    assert!(
+                        matches!(&it.weight_source, WeightSource::Estimated { basis } if !basis.trim().is_empty()),
+                        "{} 必须标注 Estimated 且估算依据非空，不得冒充标准表来源",
+                        it.name
+                    );
+                    if let WeightSource::Estimated { basis } = &it.weight_source {
+                        assert!(
+                            basis.contains("估算") || basis.contains("未规定") || basis.contains("未给"),
+                            "{} 的依据应说明是估算/标准未规定：{basis}",
+                            it.name
+                        );
+                    }
+                }
+            }
+            // CSV 与 HTML 导出要能看到依据原文
+            let csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+            assert!(csv.contains("NB/T 47041-2014 未规定螺栓座尺寸表"));
+            assert!(csv.contains("按估算重量：L=max(20d,800)"));
+        }
     }
 
     #[test]

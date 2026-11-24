@@ -950,6 +950,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                                         let std_str = match &it.weight_source {
                                                             WeightSource::StandardTable { standard } => standard.as_str(),
                                                             WeightSource::GeometricFallback => "自制件",
+                                                            WeightSource::Estimated { basis } => basis.as_str(),
                                                         };
                                                         it.name.to_lowercase().contains(&q)
                                                             || it.material.to_lowercase().contains(&q)
@@ -980,6 +981,9 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                                         }
                                                         WeightSource::GeometricFallback => {
                                                             ui.label(RichText::new("自制件（3D解析重）").size(10.5).color(theme::TEXT_MUTED));
+                                                        }
+                                                        WeightSource::Estimated { basis } => {
+                                                            ui.label(RichText::new(basis).size(10.5).color(theme::TEXT_MUTED));
                                                         }
                                                     }
                                                     ui.label(RichText::new(&it.name).strong());
@@ -1124,6 +1128,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                                             let std_txt = match &it.weight_source {
                                                                 WeightSource::StandardTable { standard } => standard.as_str(),
                                                                 WeightSource::GeometricFallback => "自制接管（3D解析重）",
+                                                                WeightSource::Estimated { basis } => basis.as_str(),
                                                             };
                                                             ui.label(std_txt);
                                                             ui.end_row();
@@ -1171,6 +1176,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     let src = match &item.weight_source {
                                         WeightSource::StandardTable { standard } => standard.as_str(),
                                         WeightSource::GeometricFallback => "3D实体解析重",
+                                        WeightSource::Estimated { basis } => basis.as_str(),
                                     };
                                     let grp = item.nozzle_group.as_deref().unwrap_or("主体");
                                     let _ = writeln!(
