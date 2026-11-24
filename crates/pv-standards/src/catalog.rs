@@ -7,21 +7,52 @@ use crate::accessories::{
     StandardCitation, StudBoltCalcResult, calc_nbt47027_stud, find_demister, find_ear_lug_support,
     find_expansion_joint, find_leg_support, find_lifting_lug, find_sight_glass,
 };
+use crate::component_tables::{
+    ManholeHandholeRecord, ReinforcingPadRecord, find_manhole_handhole, find_reinforcing_pad,
+};
+use crate::fasteners::{
+    AnchorBoltSpec, FlangeBoltSetSpec, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
+    find_hex_nut_washer, stud_length_for_facing_mm,
+};
 use crate::flange::{
     FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
 };
+use crate::flange_compat::{AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias};
 use crate::forging::parser::load_all_forgings;
 use crate::forging::types::{ForgingIndexKey, ForgingNeckSpec};
 use crate::head::tables::{
     HEAD_DN_LIST, compute_eha_spec, compute_hha_spec, compute_sdh_spec, compute_tha_spec,
 };
 use crate::head::types::HeadSpecRecord;
+use crate::instrumentation_safety::{
+    BreatherArrestorRecord, LevelGaugeStandardRecord, RuptureDiscStandardRecord,
+    SafetyValveStandardRecord, TankHatchRecord, find_breather_arrestor, find_level_gauge,
+    find_rupture_disc, find_safety_valve, find_tank_hatch,
+};
+use crate::lining_parts::{
+    LiningFlangeSpec, VentHoleBossSpec, calc_lined_bolt_length_mm, find_lining_flange_spec,
+    find_vent_hole_boss,
+};
+use crate::pipe_fittings::{
+    Elbow45Spec, ForgedFittingKind, ForgedFittingSpec, PipeCapSpec, ReducerSpec, TeeSpec,
+    find_elbow_45, find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
+};
 use crate::platform::parser::load_platform_standards;
 use crate::platform::types::{PlatformStandardItem, SeiPlatformStandard};
 use crate::saddle::tables::SADDLE_STANDARDS;
 use crate::saddle::types::{SaddleIndexKey, SaddleStandardRecord};
+use crate::steel_pipes::{PipeSeries, SteelPipeRecord, find_steel_pipe};
+use crate::structural_steel::{
+    StructuralSectionKind, StructuralSectionRecord, find_structural_section,
+    select_stiffening_section_by_ix,
+};
 use crate::vessel_flange::{
     VESSEL_FLANGE_STANDARDS, VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType,
+};
+use crate::vessel_gaskets::{
+    ClassSpiralGasketRecord, KammprofileGasketRecord, RingJointGasketRecord, SmallAccessoryRecord,
+    VesselGasketKind, VesselGasketRecord, find_class_spiral_gasket, find_kammprofile_gasket,
+    find_ring_joint_gasket, find_small_accessory, find_vessel_gasket,
 };
 
 /// 内部存储全局预构建静态索引容器
@@ -284,15 +315,19 @@ impl StandardsCatalog {
     }
 
     /// NB/T 47021~47023-2012 压力容器设备法兰检索 (O(1))
+    ///
+    /// 兼容下游按 `(0.25_f64 * 10.0).round() as u32 == 3` 传入 PN2.5（表内以 `pn_bar = 2` 存储）。
     #[inline]
+    #[must_use]
     pub fn find_vessel_flange(
         flange_type: VesselFlangeType,
         pn_bar: u32,
         dn_mm: u32,
     ) -> Option<&'static VesselFlangeRecord> {
+        let lookup_pn = if pn_bar == 3 { 2 } else { pn_bar };
         STORAGE.vessel_flanges.get(&VesselFlangeIndexKey {
             flange_type,
-            pn_bar,
+            pn_bar: lookup_pn,
             dn_mm,
         })
     }
@@ -301,5 +336,237 @@ impl StandardsCatalog {
     #[inline]
     pub fn list_vessel_flanges() -> &'static [VesselFlangeRecord] {
         VESSEL_FLANGE_STANDARDS
+    }
+
+    /// GB/T 9124.1/.2-2019 与 SH/T 3406-2022 管法兰兼容别名检索 (O(1))
+    #[inline]
+    #[must_use]
+    pub fn find_flange_by_alias(
+        alias: FlangeStandardAlias,
+        ftype: FlangeType,
+        pressure: f64,
+        dn_mm: f64,
+    ) -> Option<AliasedFlangeLookup> {
+        find_flange_by_alias(alias, ftype, pressure, dn_mm)
+    }
+
+    /// NB/T 11025-2022 《补强圈》标准规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_reinforcing_pad(dn_mm: u32) -> Option<&'static ReinforcingPadRecord> {
+        find_reinforcing_pad(dn_mm)
+    }
+
+    /// HG/T 21515~21535-2014 人孔 / 手孔标准规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_manhole_handhole(
+        is_handhole: bool,
+        dn_mm: u32,
+        pn_mpa: f64,
+    ) -> Option<&'static ManholeHandholeRecord> {
+        find_manhole_handhole(is_handhole, dn_mm, pn_mpa)
+    }
+
+    /// GB/T 12459-2025 45° 长半径弯头规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_elbow_45(dn_mm: u32) -> Option<&'static Elbow45Spec> {
+        find_elbow_45(dn_mm)
+    }
+
+    /// GB/T 12459-2025 等径 / 异径三通规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_tee(run_dn_mm: u32, branch_dn_mm: u32) -> Option<&'static TeeSpec> {
+        find_tee(run_dn_mm, branch_dn_mm)
+    }
+
+    /// GB/T 12459-2025 同心 / 偏心大小头规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_reducer(large_dn_mm: u32, small_dn_mm: u32) -> Option<&'static ReducerSpec> {
+        find_reducer(large_dn_mm, small_dn_mm)
+    }
+
+    /// GB/T 12459-2025 对焊管帽规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_pipe_cap(dn_mm: u32) -> Option<&'static PipeCapSpec> {
+        find_pipe_cap(dn_mm)
+    }
+
+    /// GB/T 14383-2021 锻制半管接头 / 管箍 / 丝堵规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_forged_fitting(
+        kind: ForgedFittingKind,
+        dn_mm: u32,
+        class_rating: u32,
+    ) -> Option<&'static ForgedFittingSpec> {
+        find_forged_fitting(kind, dn_mm, class_rating)
+    }
+
+    /// HG/T 20613 / 20634-2009 管法兰配对紧固件成套规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_flange_bolt_set(
+        series: &str,
+        pressure_rating: u32,
+        dn_mm: u32,
+    ) -> Option<&'static FlangeBoltSetSpec> {
+        find_flange_bolt_set(series, pressure_rating, dn_mm)
+    }
+
+    /// GB/T 6170-2015 螺母与 GB/T 97.1-2002 平垫圈规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_hex_nut_washer(thread_dia_mm: u32) -> Option<&'static HexNutWasherSpec> {
+        find_hex_nut_washer(thread_dia_mm)
+    }
+
+    /// GB/T 799-2020 地脚螺栓规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_anchor_bolt(size_or_dia: &str) -> Option<&'static AnchorBoltSpec> {
+        find_anchor_bolt(size_or_dia)
+    }
+
+    /// GB/T 706-2016 / GB/T 11263-2017 热轧型钢（角钢/槽钢/工字钢/H型钢）规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_structural_section(designation: &str) -> Option<&'static StructuralSectionRecord> {
+        find_structural_section(designation)
+    }
+
+    /// 按最小惯性矩 Ix 选型加强圈 / 支撑用热轧型钢
+    #[inline]
+    #[must_use]
+    pub fn select_stiffening_section_by_ix(
+        kind: StructuralSectionKind,
+        min_ix_cm4: f64,
+    ) -> Option<&'static StructuralSectionRecord> {
+        select_stiffening_section_by_ix(kind, min_ix_cm4)
+    }
+
+    /// GB/T 9948-2025 / GB/T 8163-2018 钢管外径与标准壁厚系列检索
+    #[inline]
+    #[must_use]
+    pub fn find_steel_pipe(dn_mm: u32, series: PipeSeries) -> Option<&'static SteelPipeRecord> {
+        find_steel_pipe(dn_mm, series)
+    }
+
+    /// 防腐衬里（钢衬四氟/衬塑/衬胶）法兰翻边与螺栓加长 ΔL 规格检索
+    #[inline]
+    #[must_use]
+    pub fn find_lining_flange_spec(dn_mm: u32) -> Option<&'static LiningFlangeSpec> {
+        find_lining_flange_spec(dn_mm)
+    }
+
+    /// 计算防腐衬里法兰配对螺栓加长后的标准长度（mm）
+    #[inline]
+    #[must_use]
+    pub fn calc_lined_bolt_length_mm(base_length_mm: f64, dn_mm: u32) -> f64 {
+        calc_lined_bolt_length_mm(base_length_mm, dn_mm)
+    }
+
+    /// 防腐衬里放气 / 检漏孔（信号孔）结构规范检索
+    #[inline]
+    #[must_use]
+    pub fn find_vent_hole_boss(lining_code: &str) -> Option<&'static VentHoleBossSpec> {
+        find_vent_hole_boss(lining_code)
+    }
+
+    /// HG/T 21584 / 21588-2016 磁翻板与玻璃板液位计检索
+    #[inline]
+    #[must_use]
+    pub fn find_level_gauge(
+        is_magnetic: bool,
+        pn_bar: u32,
+        center_distance_mm: f64,
+    ) -> Option<&'static LevelGaugeStandardRecord> {
+        find_level_gauge(is_magnetic, pn_bar, center_distance_mm)
+    }
+
+    /// GB/T 12243-2021 弹簧直接载荷式安全阀检索
+    #[inline]
+    #[must_use]
+    pub fn find_safety_valve(
+        inlet_dn_mm: u32,
+        pn_bar: u32,
+    ) -> Option<&'static SafetyValveStandardRecord> {
+        find_safety_valve(inlet_dn_mm, pn_bar)
+    }
+
+    /// GB/T 567.1-2012 爆破片安全装置检索
+    #[inline]
+    #[must_use]
+    pub fn find_rupture_disc(dn_mm: u32, pn_bar: u32) -> Option<&'static RuptureDiscStandardRecord> {
+        find_rupture_disc(dn_mm, pn_bar)
+    }
+
+    /// SY/T 0511.1-2010 呼吸阀 / GB/T 13347-2010 阻火器检索
+    #[inline]
+    #[must_use]
+    pub fn find_breather_arrestor(
+        device_kind: &str,
+        dn_mm: u32,
+    ) -> Option<&'static BreatherArrestorRecord> {
+        find_breather_arrestor(device_kind, dn_mm)
+    }
+
+    /// SH/T 3007-2014 储罐透光孔 / 量油孔 / 清扫孔检索
+    #[inline]
+    #[must_use]
+    pub fn find_tank_hatch(hatch_kind: &str, dn_mm: u32) -> Option<&'static TankHatchRecord> {
+        find_tank_hatch(hatch_kind, dn_mm)
+    }
+
+    /// NB/T 47024~47026-2012 设备法兰专用垫片检索
+    #[inline]
+    #[must_use]
+    pub fn find_vessel_gasket(
+        kind: VesselGasketKind,
+        dn_mm: u32,
+    ) -> Option<&'static VesselGasketRecord> {
+        find_vessel_gasket(kind, dn_mm)
+    }
+
+    /// 按密封面型式（RF / FF / MFM / TG / RJ）修正管法兰螺柱标准长度（mm）
+    #[inline]
+    #[must_use]
+    pub fn stud_length_for_facing_mm(base_rf_length_mm: f64, facing: &str) -> f64 {
+        stud_length_for_facing_mm(base_rf_length_mm, facing)
+    }
+
+    /// HG/T 20631-2009 美标 Class 系列缠绕式垫片检索
+    #[inline]
+    #[must_use]
+    pub fn find_class_spiral_gasket(
+        class_rating: u16,
+        dn_mm: u32,
+    ) -> Option<&'static ClassSpiralGasketRecord> {
+        find_class_spiral_gasket(class_rating, dn_mm)
+    }
+
+    /// HG/T 20611-2009 金属齿形组合垫片检索
+    #[inline]
+    #[must_use]
+    pub fn find_kammprofile_gasket(dn_mm: u32) -> Option<&'static KammprofileGasketRecord> {
+        find_kammprofile_gasket(dn_mm)
+    }
+
+    /// HG/T 20612-2009 / ASME B16.20 RTJ 八角金属环垫检索
+    #[inline]
+    #[must_use]
+    pub fn find_ring_joint_gasket(ring_or_dn: &str) -> Option<&'static RingJointGasketRecord> {
+        find_ring_joint_gasket(ring_or_dn)
+    }
+
+    /// HG/T 20583-2020 / SH/T 3098-2011 铭牌座、接地耳、保温钉与支承圈检索
+    #[inline]
+    #[must_use]
+    pub fn find_small_accessory(code: &str) -> Option<&'static SmallAccessoryRecord> {
+        find_small_accessory(code)
     }
 }

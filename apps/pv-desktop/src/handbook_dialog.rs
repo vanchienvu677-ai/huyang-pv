@@ -16,10 +16,16 @@ use pv_engine::{
 };
 use pv_model::MaterialPreset;
 use pv_standards::{
-    ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS, DESIGN_QA_TABLE, GASKET_MY_TABLE,
-    GASKET_STANDARDS, HX_TOLERANCE_TABLE, MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE,
-    NELSON_CURVE_TABLE, RAL_PAINT_TABLE, REINFORCING_PAD_STANDARDS, WELD_CONSUMABLE_TABLE,
-    WRENCH_CLEARANCE_TABLE, recommend_nelson_steel,
+    ANCHOR_BOLT_SPECS, ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS,
+    BREATHER_ARRESTOR_STANDARDS, CLASS_SPIRAL_GASKET_STANDARDS, DESIGN_QA_TABLE, ELBOW_45_SPECS,
+    FLANGE_BOLT_SET_STANDARDS, FORGED_FITTING_SPECS, GASKET_MY_TABLE, GASKET_STANDARDS,
+    HX_TOLERANCE_TABLE, KAMMPROFILE_GASKET_STANDARDS, LEVEL_GAUGE_STANDARDS, LINING_FLANGE_SPECS,
+    MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE, PIPE_CAP_SPECS,
+    RAL_PAINT_TABLE, REDUCER_SPECS, REINFORCING_PAD_STANDARDS, RING_JOINT_GASKET_STANDARDS,
+    RUPTURE_DISC_STANDARDS, SAFETY_VALVE_STANDARDS, SMALL_ACCESSORY_STANDARDS,
+    STRUCTURAL_SECTION_STANDARDS, StandardsCatalog, TANK_HATCH_STANDARDS, TEE_SPECS,
+    VENT_HOLE_BOSS_SPECS, VESSEL_GASKET_STANDARDS, WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE,
+    recommend_nelson_steel,
 };
 use pv_ui_kit::theme;
 
@@ -741,11 +747,18 @@ fn render_insulation_liquid_tab(
 fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
     ui.horizontal_wrapped(|ui| {
         for (idx, lbl) in [
-            (0, "人孔/手孔 (HG/T 21515/21528)"),
+            (0, "人孔/手孔 (HG/T 21515~21535)"),
             (1, "支承式支座 (NB/T 47065.4)"),
-            (2, "补强圈 (JB/T 4736)"),
-            (3, "垫片 (HG/T 20610/20606)"),
+            (2, "补强圈 (NB/T 11025-2022)"),
+            (3, "管法兰垫片 (HG/T 20610/20606)"),
             (4, "美标法兰 (HG/T 20615/ASME)"),
+            (5, "设备法兰 (NB/T 47021~47023)"),
+            (6, "对焊/锻制管件 (GB/T 12459/14383)"),
+            (7, "紧固件/地脚螺栓 (HG/T 20613/GB/T 799)"),
+            (8, "热轧型钢 (GB/T 706/11263)"),
+            (9, "防腐衬里专用件 (湖阳)"),
+            (10, "液位计/安全泄放/呼吸阻火"),
+            (11, "设备法兰垫片/小附件 (NB/T 47024~47026)"),
         ] {
             ui.selectable_value(&mut state.std_table_idx, idx, lbl);
         }
@@ -843,7 +856,7 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     }
                 });
         }
-        _ => {
+        4 => {
             Grid::new("hb_asme_flange_grid")
                 .striped(true)
                 .num_columns(9)
@@ -866,6 +879,315 @@ fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                         ui.end_row();
                     }
                 });
+        }
+        5 => {
+            Grid::new("hb_vf_grid")
+                .striped(true)
+                .num_columns(10)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    for h in ["标准号", "代号", "DN", "公称压力", "外径D", "节圆K", "螺栓数×孔径", "厚C/总高H", "密封面d", "理论单重(kg)"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for r in StandardsCatalog::list_vessel_flanges() {
+                        ui.label(r.standard);
+                        ui.label(RichText::new(r.spec_key).strong());
+                        ui.label(format!("DN{}", r.dn_mm));
+                        ui.label(r.pn_label());
+                        ui.label(format!("{:.0}", r.flange_od));
+                        ui.label(format!("{:.0}", r.bolt_circle));
+                        ui.label(format!("{}×Φ{:.0}", r.bolt_count, r.bolt_hole_dia));
+                        ui.label(format!("{:.0} / {:.0}", r.thickness_c, r.total_height_h));
+                        ui.label(format!("{:.0}", r.rf_dia_d));
+                        ui.label(format!("{:.1}", r.estimated_mass_kg()));
+                        ui.end_row();
+                    }
+                });
+        }
+        6 => {
+            ui.label(RichText::new("一、45° 长半径弯头 (GB/T 12459-2025)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_e45_grid").striped(true).num_columns(5).spacing([14.0, 3.0]).show(ui, |ui| {
+                for h in ["DN", "A系列外径", "中心距B(mm)", "STD壁厚", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in ELBOW_45_SPECS {
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("{:.1}", r.od_a_mm));
+                    ui.label(format!("{:.1}", r.center_to_end_b_mm));
+                    ui.label(format!("{:.1}", r.std_wall_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("二、等径/异径三通与大小头/管帽 (GB/T 12459-2025)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_tee_red_grid").striped(true).num_columns(5).spacing([14.0, 3.0]).show(ui, |ui| {
+                for h in ["品类", "规格", "结构尺寸(mm)", "单重(kg)", "执行标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in TEE_SPECS {
+                    ui.label("三通");
+                    ui.label(RichText::new(format!("DN{}×{}", r.run_dn_mm, r.branch_dn_mm)).strong());
+                    ui.label(format!("C={:.0} / M={:.0}", r.run_center_to_end_c_mm, r.branch_center_to_end_m_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+                for r in REDUCER_SPECS {
+                    ui.label("大小头");
+                    ui.label(RichText::new(format!("DN{}×{}", r.large_dn_mm, r.small_dn_mm)).strong());
+                    ui.label(format!("H={:.0}", r.length_h_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+                for r in PIPE_CAP_SPECS {
+                    ui.label("对焊管帽");
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("Φ{:.1} E={:.0}", r.od_a_mm, r.length_e_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("三、锻制半管接头 / 管箍 / 丝堵 (GB/T 14383-2021 Class 3000)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_forged_fit_grid").striped(true).num_columns(6).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["型式", "DN", "压力级", "外径D", "总长L", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in FORGED_FITTING_SPECS {
+                    ui.label(format!("{:?}", r.kind));
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("CL{}", r.class_rating));
+                    ui.label(format!("{:.1}", r.outer_dia_mm));
+                    ui.label(format!("{:.1}", r.length_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+        }
+        7 => {
+            ui.label(RichText::new("一、管法兰成套紧固件 (HG/T 20613 / HG/T 20634-2009)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_bolt_set_grid").striped(true).num_columns(7).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["体系/压力", "DN", "螺栓规格", "数量", "螺柱长L", "单套/成套重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in FLANGE_BOLT_SET_STANDARDS {
+                    ui.label(format!("{}{}", r.series, r.pressure_rating));
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(r.bolt_size);
+                    ui.label(format!("{}", r.bolt_count));
+                    ui.label(format!("{:.0}", r.stud_length_mm));
+                    ui.label(format!("{:.2} / {:.2}", r.unit_set_weight_kg, r.total_weight_kg()));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("二、地脚螺栓 (GB/T 799-2020)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_anchor_grid").striped(true).num_columns(6).spacing([14.0, 3.0]).show(ui, |ui| {
+                for h in ["规格", "推荐埋深L(mm)", "有效截面积As(mm²)", "底板孔径(mm)", "参考单重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in ANCHOR_BOLT_SPECS {
+                    ui.label(RichText::new(r.bolt_size).strong());
+                    ui.label(format!("{:.0}", r.recommended_length_mm));
+                    ui.label(format!("{:.0}", r.stress_area_mm2));
+                    ui.label(format!("{:.0}", r.base_hole_dia_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+        }
+        8 => {
+            Grid::new("hb_steel_sec_grid").striped(true).num_columns(8).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["型号", "高h×宽b", "腰厚×腿厚", "截面积(cm²)", "米重(kg/m)", "Ix(cm⁴)", "Wx(cm³)", "标准"] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in STRUCTURAL_SECTION_STANDARDS {
+                    ui.label(RichText::new(r.designation).strong().color(theme::ACCENT_DARK));
+                    ui.label(format!("{:.0}×{:.0}", r.height_h_mm, r.width_b_mm));
+                    ui.label(format!("{:.1}×{:.1}", r.web_thk_mm, r.flange_thk_mm));
+                    ui.label(format!("{:.2}", r.area_cm2));
+                    ui.label(format!("{:.2}", r.weight_kg_m));
+                    ui.label(format!("{:.1}", r.ix_cm4));
+                    ui.label(format!("{:.1}", r.wx_cm3));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+        }
+        9 => {
+            ui.label(RichText::new("一、防腐衬里法兰翻边与螺栓加长 ΔL 规范").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_lining_flg_grid").striped(true).num_columns(7).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["DN", "翻边外径", "PTFE/PO/衬胶厚", "螺栓加长ΔL", "推荐垫片", "翻边附重(kg)", "备注"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in LINING_FLANGE_SPECS {
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("Φ{:.0}", r.flare_od_mm));
+                    ui.label(format!("{:.1}/{:.1}/{:.1}mm", r.ptfe_flare_thk_mm, r.po_flare_thk_mm, r.rubber_flare_thk_mm));
+                    ui.label(RichText::new(format!("+{:.0}mm", r.bolt_length_extra_mm)).strong().color(Color32::from_rgb(16, 132, 58)));
+                    ui.label(r.recommended_gasket);
+                    ui.label(format!("{:.2}", r.flare_extra_weight_kg));
+                    ui.label("翻边压覆 RF");
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("二、防腐衬里通气检漏孔（信号孔）工艺红线表").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_vent_grid").striped(true).num_columns(5).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["衬里工艺", "允许开孔", "孔径/短管", "布孔规范", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in VENT_HOLE_BOSS_SPECS {
+                    ui.label(RichText::new(r.lining_code).strong());
+                    let col = if r.vent_hole_allowed { Color32::from_rgb(16, 132, 58) } else { Color32::from_rgb(198, 46, 46) };
+                    ui.label(RichText::new(if r.vent_hole_allowed { "必须/允许" } else { "严禁开孔" }).strong().color(col));
+                    ui.label(format!("Φ{:.0} / {}", r.hole_dia_mm, r.boss_spec));
+                    ui.label(r.spacing_rule);
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+        }
+        10 => {
+            ui.label(RichText::new("一、液位计 (HG/T 21584 / 21588-2016)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_lg_grid").striped(true).num_columns(6).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["型式", "法兰DN", "PN(bar)", "中心距C(mm)", "成套重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in LEVEL_GAUGE_STANDARDS {
+                    ui.label(r.gauge_kind);
+                    ui.label(format!("DN{}", r.flange_dn_mm));
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(format!("{:.0}", r.center_distance_mm));
+                    ui.label(format!("{:.1}", r.assembly_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("二、安全阀 (GB/T 12243-2021) 与爆破片 (GB/T 567.1-2012)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_sv_rd_grid").striped(true).num_columns(6).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["品类", "规格", "PN(bar)", "关键尺寸(mm)", "单重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in SAFETY_VALVE_STANDARDS {
+                    ui.label("弹簧安全阀");
+                    ui.label(format!("DN{}×{}", r.inlet_dn_mm, r.outlet_dn_mm));
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(format!("d0={:.0} H1={:.0} L1={:.0}", r.orifice_dia_mm, r.inlet_to_center_mm, r.outlet_to_center_mm));
+                    ui.label(format!("{:.1}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+                for r in RUPTURE_DISC_STANDARDS {
+                    ui.label("爆破片装置");
+                    ui.label(format!("DN{}", r.dn_mm));
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(format!("夹持器高H={:.0}", r.holder_height_mm));
+                    ui.label(format!("{:.1}", r.assembly_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("三、呼吸阀/阻火器与储罐透光/量油/清扫孔").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_br_hatch_grid").striped(true).num_columns(5).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["品类", "规格", "尺寸(mm)", "单重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in BREATHER_ARRESTOR_STANDARDS {
+                    ui.label(r.device_kind);
+                    ui.label(format!("DN{}", r.dn_mm));
+                    ui.label(format!("Φ{:.0}×H{:.0}", r.outer_dia_mm, r.total_height_mm));
+                    ui.label(format!("{:.1}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+                for r in TANK_HATCH_STANDARDS {
+                    ui.label(r.hatch_kind);
+                    ui.label(r.nominal_size);
+                    ui.label(format!("DN{}", r.dn_mm));
+                    ui.label(format!("{:.1}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
+        }
+        _ => {
+            ui.label(RichText::new("一、设备法兰专用垫片 (NB/T 47024~47026-2012)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_vg_grid").striped(true).num_columns(7).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["标准号", "型式", "DN", "PN上限", "内径×外径", "厚度", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in VESSEL_GASKET_STANDARDS {
+                    ui.label(r.standard);
+                    ui.label(format!("{:?}", r.kind));
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("PN{}", r.max_pn_bar));
+                    ui.label(format!("{:.0}×{:.0}", r.inner_dia_mm, r.outer_dia_mm));
+                    ui.label(format!("{:.1}mm", r.thickness_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("二、美标 Class 缠绕式垫片 (HG/T 20631-2009 / ASME B16.20)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_cls_spiral_grid").striped(true).num_columns(7).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["磅级", "DN", "内环d1", "缠绕外径d3", "外环d4", "厚(mm)", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in CLASS_SPIRAL_GASKET_STANDARDS {
+                    ui.label(RichText::new(format!("CL{}", r.class_rating)).strong());
+                    ui.label(format!("DN{}", r.dn_mm));
+                    ui.label(format!("{:.1}", r.inner_ring_id_mm));
+                    ui.label(format!("{:.1}", r.winding_od_mm));
+                    ui.label(format!("{:.1}", r.outer_ring_od_mm));
+                    ui.label(format!("{:.1}", r.thickness_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("三、金属齿形组合垫片 (HG/T 20611-2009)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_kamm_grid").striped(true).num_columns(6).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["DN", "PN(bar)", "内径d1", "外环d3", "金属芯厚(mm)", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in KAMMPROFILE_GASKET_STANDARDS {
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(format!("{:.0}", r.inner_dia_mm));
+                    ui.label(format!("{:.0}", r.outer_ring_od_mm));
+                    ui.label(format!("{:.1}", r.core_thickness_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("四、RTJ 八角金属环垫 (HG/T 20612-2009 / ASME B16.20)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_rtj_grid").striped(true).num_columns(7).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["环号", "DN", "适用磅级", "节圆P(mm)", "宽A(mm)", "高H(mm)", "单重(kg)"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in RING_JOINT_GASKET_STANDARDS {
+                    ui.label(RichText::new(r.ring_number).strong());
+                    ui.label(format!("DN{}", r.dn_mm));
+                    ui.label(r.class_scope);
+                    ui.label(format!("{:.2}", r.pitch_dia_mm));
+                    ui.label(format!("{:.2}", r.width_a_mm));
+                    ui.label(format!("{:.2}", r.height_h_mm));
+                    ui.label(format!("{:.2}", r.unit_weight_kg));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("五、容器常用小附件 (HG/T 20583 / SH/T 3098)").strong().color(theme::ACCENT_DARK));
+            Grid::new("hb_small_acc_grid").striped(true).num_columns(6).spacing([12.0, 3.0]).show(ui, |ui| {
+                for h in ["代号", "名称", "规格尺寸", "推荐材质", "单重(kg)", "标准"] { ui.label(RichText::new(h).strong()); }
+                ui.end_row();
+                for r in SMALL_ACCESSORY_STANDARDS {
+                    ui.label(RichText::new(r.code).strong());
+                    ui.label(r.name);
+                    ui.label(r.dimensions);
+                    ui.label(r.default_material);
+                    ui.label(format!("{:.3}", r.unit_weight_kg));
+                    ui.label(r.standard);
+                    ui.end_row();
+                }
+            });
         }
     });
 }

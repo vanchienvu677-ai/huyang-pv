@@ -1418,8 +1418,9 @@ pub(super) fn try_show_main_part_dialog(
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "✓ 匹配 {}: D={:.0} K={:.0} {}-Φ{:.0} C={:.0} H={:.0} 密封面d={:.0}×{:.0}",
+                                    "✓ 匹配 {} ({}): D={:.0} K={:.0} {}-Φ{:.0} C={:.0} H={:.0} 密封面d={:.0}×{:.0} | 理论单重≈{:.1}kg",
                                     vf.full_standard(),
+                                    vf.pn_label(),
                                     vf.flange_od,
                                     vf.bolt_circle,
                                     vf.bolt_count,
@@ -1428,6 +1429,7 @@ pub(super) fn try_show_main_part_dialog(
                                     vf.total_height_h,
                                     vf.rf_dia_d,
                                     vf.rf_height_f1,
+                                    vf.estimated_mass_kg(),
                                 ))
                                 .size(11.0)
                                 .color(theme::ACCENT_DARK),
@@ -1486,6 +1488,16 @@ pub(super) fn try_show_main_part_dialog(
                             });
                             if lining_extra > 0.0 {
                                 ui.label(RichText::new(format!("已自动叠加双侧翻边内衬厚度 +{lining_extra:.1} mm")).size(10.5).color(theme::WORKSHOP_GREEN));
+                                if let Some(lf) = StandardsCatalog::find_lining_flange_spec(di_mm.round().max(15.0) as u32) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "衬里翻边参考（DN{}）：翻边外径 Φ{:.0} / 螺柱加长 ΔL=+{:.0}mm / 推荐垫片：{}",
+                                            lf.dn_mm, lf.flare_od_mm, lf.bolt_length_extra_mm, lf.recommended_gasket
+                                        ))
+                                        .size(10.2)
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                }
                             }
                         });
                     let btn_text = if edit_id.is_none() && *paired_with_gasket {
@@ -1522,17 +1534,31 @@ pub(super) fn try_show_main_part_dialog(
                                 visual: PartVisual::rgb(132, 66, 206),
                             });
                             if *paired_with_gasket {
+                                let (g_id, g_od) = if dn_u32 >= 300
+                                    && let Some(vg) = StandardsCatalog::find_vessel_gasket(
+                                        pv_standards::VesselGasketKind::SpiralWound,
+                                        dn_u32,
+                                    )
+                                    && vg.outer_dia_mm < *do_mm - 10.0
+                                {
+                                    (vg.inner_dia_mm, vg.outer_dia_mm)
+                                } else {
+                                    (
+                                        *di_mm,
+                                        (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                                    )
+                                };
                                 extra_cmds.push(EngineCommand::AppendMainComponent {
                                     assembly_index: active_ap_idx,
                                     name: format!("{name}-垫片"),
                                     material: "金属缠绕垫".to_string(),
                                     kind: MainComponentKind::Gasket {
-                                        inner_diameter_mm: *di_mm,
-                                        outer_diameter_mm: (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                                        inner_diameter_mm: g_id,
+                                        outer_diameter_mm: g_od,
                                         thickness_mm: *gasket_thickness_mm,
                                     },
                                     visual: PartVisual::rgb(228, 76, 112),
-                                    });
+                                });
                                 let paired_kind = MainComponentKind::EquipmentFlange {
                                     inner_diameter_mm: *di_mm,
                                     outer_diameter_mm: *do_mm,

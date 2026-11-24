@@ -13,6 +13,8 @@ pub enum VesselFlangeType {
 }
 
 impl VesselFlangeType {
+    /// 返回标准代号（`A` / `B` / `WN`）
+    #[must_use]
     pub fn as_code(&self) -> &'static str {
         match self {
             Self::TypeAFlatWeld => "A",
@@ -21,6 +23,8 @@ impl VesselFlangeType {
         }
     }
 
+    /// 返回中文型式名称
+    #[must_use]
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::TypeAFlatWeld => "甲型平焊设备法兰",
@@ -69,11 +73,46 @@ impl VesselFlangeRecord {
         format!("{} 《{title}》", self.standard)
     }
 
+    /// 公称压力标准标注（表内 `pn_bar == 2` 对应 `PN2.5` / 0.25 MPa）
+    #[must_use]
+    pub fn pn_label(&self) -> String {
+        if self.pn_bar == 2 {
+            "PN2.5".to_string()
+        } else {
+            format!("PN{}", self.pn_bar)
+        }
+    }
+
+    /// 按法兰环 + 颈部近似几何扣除螺栓孔计算的理论单重（kg，碳钢 ρ = 7850 kg/m³）
+    #[must_use]
+    pub fn estimated_mass_kg(&self) -> f64 {
+        use std::f64::consts::PI;
+        let r_out = self.flange_od * 0.5 / 1000.0;
+        let r_in = f64::from(self.dn_mm) * 0.5 / 1000.0;
+        let c_m = self.thickness_c / 1000.0;
+        let h_m = self.total_height_h / 1000.0;
+        let ring_vol = PI * (r_out * r_out - r_in * r_in).max(0.0) * c_m;
+        let hole_r = self.bolt_hole_dia * 0.5 / 1000.0;
+        let holes_vol = f64::from(self.bolt_count) * PI * hole_r * hole_r * c_m;
+        let neck_h = (h_m - c_m).max(0.0);
+        let neck_thk = match self.flange_type {
+            VesselFlangeType::TypeAFlatWeld => 0.016,
+            VesselFlangeType::TypeBFlatWeld => 0.024,
+            VesselFlangeType::LongWeldNeck => (self.thickness_c * 0.42 / 1000.0).clamp(0.022, 0.065),
+        };
+        let neck_r_out = r_in + neck_thk;
+        let neck_vol = PI * (neck_r_out * neck_r_out - r_in * r_in).max(0.0) * neck_h;
+        let wt = ((ring_vol - holes_vol).max(0.0) + neck_vol) * 7850.0;
+        (wt * 10.0).round() / 10.0
+    }
+
+    /// 转换为通用法兰几何规格结构
+    #[must_use]
     pub fn to_flange_spec(&self) -> FlangeSpec {
         FlangeSpec {
             standard: self.standard.to_string(),
             flange_type: self.flange_type.as_code().to_string(),
-            nominal_pressure: format!("PN{}", self.pn_bar),
+            nominal_pressure: self.pn_label(),
             facing: "RF".to_string(),
             outer_diameter: self.flange_od,
             bolt_circle: self.bolt_circle,

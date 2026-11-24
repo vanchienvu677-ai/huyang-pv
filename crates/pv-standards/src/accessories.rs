@@ -558,7 +558,31 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     StandardCitation { code_with_year: "GB/T 12243-2021", full_title: "弹簧直接载荷式安全阀" },
     StandardCitation { code_with_year: "SY/T 0511.1-2010", full_title: "石油储罐附件 第1部分：呼吸阀" },
     StandardCitation { code_with_year: "GB/T 4948-2002", full_title: "铝-锌-铟系合金牺牲阳极" },
-    // 无损检测、焊接与防腐涂装
+    // 防腐衬里、管法兰扩展与新增标准
+    StandardCitation { code_with_year: "GB/T 9124.1-2019", full_title: "钢制管法兰 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 9124.2-2019", full_title: "钢制管法兰 第2部分：Class系列" },
+    StandardCitation { code_with_year: "SH/T 3406-2022", full_title: "石油化工钢制管法兰" },
+    StandardCitation { code_with_year: "HG/T 20611-2009", full_title: "钢制管法兰用金属齿形组合垫片（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20612-2009", full_title: "钢制管法兰用金属环垫（PN/Class RTJ系列）" },
+    StandardCitation { code_with_year: "GB/T 14383-2021", full_title: "锻制承插焊和螺纹管件" },
+    StandardCitation { code_with_year: "GB/T 799-2020", full_title: "地脚螺栓" },
+    StandardCitation { code_with_year: "GB/T 97.1-2002", full_title: "平垫圈 A级" },
+    StandardCitation { code_with_year: "GB/T 11263-2017", full_title: "热轧H型钢和剖分T型钢" },
+    StandardCitation { code_with_year: "GB/T 8163-2018", full_title: "输送流体用无缝钢管" },
+    StandardCitation { code_with_year: "NB/T 47026-2012", full_title: "金属包垫片" },
+    StandardCitation { code_with_year: "NB/T 47065.5-2018", full_title: "容器支座 第5部分：刚性环支座" },
+    StandardCitation { code_with_year: "HG/T 21520-2014", full_title: "垂直吊盖带颈平焊法兰人孔" },
+    StandardCitation { code_with_year: "HG/T 21526-2014", full_title: "长圆形回转盖快开人孔" },
+    StandardCitation { code_with_year: "HG/T 21528-2014", full_title: "板式平焊法兰手孔" },
+    StandardCitation { code_with_year: "HG/T 21531-2014", full_title: "垂直吊盖带颈平焊法兰手孔" },
+    StandardCitation { code_with_year: "HG/T 21588-2016", full_title: "玻璃板液位计" },
+    StandardCitation { code_with_year: "HG/T 21639-2014", full_title: "设备吊柱" },
+    StandardCitation { code_with_year: "GB/T 567.1-2012", full_title: "爆破片安全装置 第1部分：基本要求" },
+    StandardCitation { code_with_year: "GB/T 13347-2010", full_title: "石油气体管道阻火器" },
+    StandardCitation { code_with_year: "SH/T 3007-2014", full_title: "石油化工储运系统罐区设计规范" },
+    StandardCitation { code_with_year: "HG/T 20538-2016", full_title: "衬塑（PP、PE、PVC）钢管和管件" },
+    StandardCitation { code_with_year: "HG/T 20677-2013", full_title: "橡胶衬里化工设备设计规范" },
+    // 无损检测、焊接与涂装
     StandardCitation { code_with_year: "NB/T 47013.2-2015", full_title: "承压设备无损检测 第2部分：射线检测" },
     StandardCitation { code_with_year: "NB/T 47013.4-2015", full_title: "承压设备无损检测 第4部分：磁粉检测" },
     StandardCitation { code_with_year: "NB/T 47015-2023", full_title: "压力容器焊接规程" },
@@ -591,8 +615,11 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
         &[
             "NB/T 47024-2012",
             "NB/T 47025-2012",
+            "NB/T 47026-2012",
             "HG/T 20606-2009",
             "HG/T 20610-2009",
+            "HG/T 20611-2009",
+            "HG/T 20612-2009",
             "HG/T 20631-2009",
             "ASME B16.20-2023",
         ]
@@ -616,30 +643,42 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     } else if type_label.contains("球") {
         &["GB/T 12337-2014", "GB/T 150.3-2024", "GB/T 713.2-2023"]
     } else if type_label.contains("罐底") || type_label.contains("罐顶") {
-        &["NB/T 47003.1-2022", "GB 50341-2014", "GB/T 713.2-2023"]
+        &["NB/T 47003.1-2022", "GB 50341-2014", "SH/T 3007-2014", "GB/T 713.2-2023"]
     } else if type_label.contains("人孔") {
         &[
             "HG/T 21515-2014",
+            "HG/T 21520-2014",
             "HG/T 21521-2014",
+            "HG/T 21526-2014",
             "HG/T 20592-2009",
             "HG/T 20615-2009",
             "NB/T 11025-2022",
         ]
     } else if type_label.contains("手孔") {
-        &["HG/T 21529-2014", "HG/T 20592-2009", "HG/T 20615-2009"]
+        &[
+            "HG/T 21528-2014",
+            "HG/T 21529-2014",
+            "HG/T 21531-2014",
+            "HG/T 20592-2009",
+            "HG/T 20615-2009",
+        ]
     } else if type_label.contains("接管") || type_label.contains("排净") || type_label.contains("放空") {
         &[
             "HG/T 20592-2009",
             "HG/T 20615-2009",
             "HG/T 20623-2009",
+            "GB/T 9124.1-2019",
+            "GB/T 9124.2-2019",
+            "SH/T 3406-2022",
             "ASME B16.5-2025",
             "SH/T 3430-2018",
             "GB/T 9948-2025",
+            "GB/T 8163-2018",
             "GB/T 13296-2023",
             "GB/T 3091-2025",
             "GB/T 12459-2025",
+            "GB/T 14383-2021",
             "NB/T 11025-2022",
-            "HG/T 21639-2005",
         ]
     } else if type_label.contains("鞍座") {
         &["NB/T 47065.1-2018", "GB/T 713.2-2023", "GB/T 3274-2017"]
@@ -648,25 +687,27 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     } else if type_label.contains("耳座") {
         &["NB/T 47065.3-2018", "GB/T 3274-2017"]
     } else if type_label.contains("支承") {
-        &["NB/T 47065.4-2018", "GB/T 3274-2017"]
+        &["NB/T 47065.4-2018", "NB/T 47065.5-2018", "GB/T 3274-2017"]
     } else if type_label.contains("平台") || type_label.contains("爬梯") || type_label.contains("盘梯") {
-        &["HG/T 21543-2018", "GB 4053.1-2009", "GB/T 706-2016", "GB/T 3274-2017"]
+        &["HG/T 21543-2018", "GB 4053.1-2009", "GB/T 706-2016", "GB/T 11263-2017", "GB/T 3274-2017"]
     } else if type_label.contains("吊耳") || type_label.contains("预焊件") {
-        &["HG/T 21574-2018", "HG/T 20583-2020", "GB/T 713.2-2023"]
+        &["HG/T 21574-2018", "HG/T 21639-2014", "HG/T 20583-2020", "GB/T 713.2-2023"]
     } else if type_label.contains("视镜") {
         &["NB/T 47017-2011", "HG/T 21619-1986", "HG/T 21620-1986"]
     } else if type_label.contains("液位计") {
-        &["HG/T 21584-2016", "HG/T 20592-2009"]
+        &["HG/T 21584-2016", "HG/T 21588-2016", "HG/T 20592-2009"]
     } else if type_label.contains("保温") {
         &["SH/T 3098-2011", "HG/T 20583-2020"]
     } else if type_label.contains("安全阀") || type_label.contains("爆破") {
-        &["GB/T 12243-2021", "TSG 21-2016", "HG/T 20592-2009"]
+        &["GB/T 12243-2021", "GB/T 567.1-2012", "TSG 21-2016", "HG/T 20592-2009"]
     } else if type_label.contains("夹套") || type_label.contains("半管") {
         &["HG/T 20582-2020", "GB/T 150.3-2024", "GB/T 9948-2025"]
     } else if type_label.contains("搅拌") {
         &["HG/T 20569-2013", "HG/T 20583-2020"]
     } else if type_label.contains("呼吸") || type_label.contains("阻火") {
-        &["SY/T 0511.1-2010", "NB/T 47003.1-2022"]
+        &["SY/T 0511.1-2010", "GB/T 13347-2010", "SH/T 3007-2014", "NB/T 47003.1-2022"]
+    } else if type_label.contains("衬里") || type_label.contains("四氟") || type_label.contains("衬胶") {
+        &["HG/T 20538-2016", "HG/T 20677-2013", "NB/T 10558-2021"]
     } else if type_label.contains("阳极") {
         &["GB/T 4948-2002", "NB/T 10558-2021"]
     } else if type_label.contains("铭牌") || type_label.contains("接地") {
