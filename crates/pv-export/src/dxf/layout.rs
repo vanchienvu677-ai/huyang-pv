@@ -12,6 +12,7 @@ use crate::error::ExportError;
 use pv_calc::build_document_lining_card;
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind};
+use pv_standards::{PipeSeries, find_steel_pipe};
 
 const STANDARD_SCALES: [f64; 10] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
 
@@ -865,19 +866,62 @@ fn draw_design_data_table(
     bot_y
 }
 
-struct NozzleTableRow {
-    tag: String,
-    dn_mm: f64,
-    pn_str: String,
-    conn_std: String,
-    face: String,
-    purpose: String,
-    proj_mm: f64,
-    angle_deg: f64,
+/// - 若模型中显式定义了有效壁厚（`wall_thickness_mm > 0.1`），则以显式壁厚为准。
+pub fn format_pipe_spec(dn_mm: f64, wall_thickness_mm: f64, is_class_series: bool) -> String {
+    let dn_u32 = dn_mm.round() as u32;
+    let series = if is_class_series {
+        PipeSeries::SeriesA
+    } else {
+        PipeSeries::SeriesB
+    };
+
+    // 优先判定大通径人孔/卷制接管，避免底层 find_steel_pipe 的 min_by_key 贪心兜底导致分支不可达
+    let (od, default_thk) = if dn_u32 >= 500 {
+        let od = match dn_u32 {
+            500 => 530.0,
+            600 => 630.0,
+            _ => dn_mm + 30.0,
+        };
+        (od, 8.0)
+    } else if let Some(rec) = find_steel_pipe(dn_u32, series) {
+        (rec.od_mm, rec.nominal_wall_mm)
+    } else {
+        (dn_mm + 8.0, 4.0)
+    };
+
+    let thk = if wall_thickness_mm > 0.1 {
+        wall_thickness_mm
+    } else {
+        default_thk
+    };
+
+    if (thk.fract()).abs() < 1e-3 {
+        format!("Φ{od:.0}×{thk:.0}")
+    } else {
+        format!("Φ{od:.0}×{thk:.1}")
+    }
 }
 
+/// 工业级标准 12 列管口方位表行记录
+#[derive(Debug, Clone, PartialEq)]
+pub struct NozzleTableRow {
+    pub tag: String,
+    pub dn_mm: f64,
+    pub pn_str: String,
+    pub conn_std: String,
+    pub flange_type: String,
+    pub face: String,
+    pub pipe_spec: String,
+    pub material: String,
+    pub purpose: String,
+    pub proj_mm: f64,
+    pub elev_mm: f64,
+    pub angle_deg: f64,
+}
+
+/// 绘制 12 列化工管口方位表并返回下边界坐标 `bot_y`
 #[allow(clippy::too_many_arguments)]
-fn draw_nozzle_table(
+pub fn draw_nozzle_table(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
     x: f64,
@@ -888,53 +932,121 @@ fn draw_nozzle_table(
     lang: DrawingLanguage,
 ) -> f64 {
     let mut nozzles: Vec<NozzleTableRow> = Vec::new();
+
     for ap in &doc.assemblies {
-        for mc in &ap.main_chain {
+        let mut cursor_mm = 0.0_f64;
+        for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
+            let advance = mc.kind.axial_advance_mm();
+            let seg_cursor_mm = if nested_in_skirt {
+                cursor_mm - advance
+            } else {
+                cursor_mm
+            };
+            if !nested_in_skirt {
+                cursor_mm += advance;
+            }
+
             for att in &mc.attachments {
                 match &att.kind {
                     AttachmentKind::Nozzle {
                         dn_mm,
                         pn_mpa,
                         projection_mm,
+                        wall_thickness_mm,
+                        axial_offset_mm,
                         angle_deg,
                         is_manhole,
                         flange_spec,
                         ..
                     } => {
-                        let (pn_str, conn_std, face) = if *is_manhole {
+                        let elev_mm = seg_cursor_mm + *axial_offset_mm;
+                        let (pn_str, conn_std, flange_type, face) = if *is_manhole {
                             (
                                 flange_spec.pressure_display(*pn_mpa),
                                 "HG/T21515".to_string(),
-                                flange_spec.facing.clone(),
+                                if flange_spec.flange_type.trim().is_empty() {
+                                    "WN".to_string()
+                                } else {
+                                    flange_spec.flange_type.trim().to_string()
+                                },
+                                if flange_spec.facing.trim().is_empty() {
+                                    "RF".to_string()
+                                } else {
+                                    flange_spec.facing.trim().to_string()
+                                },
                             )
                         } else if *pn_mpa > 0.0 || flange_spec.is_class_series() {
+                            let std_label = if flange_spec.standard.contains("20623A") {
+                                "HG/T20623A"
+                            } else if flange_spec.standard.contains("20623B") {
+                                "HG/T20623B"
+                            } else if flange_spec.standard.contains("20615") {
+                                "HG/T20615"
+                            } else if flange_spec.standard.contains("20592") {
+                                "HG/T20592"
+                            } else if !flange_spec.standard.trim().is_empty() {
+                                flange_spec.standard.trim()
+                            } else {
+                                "HG/T20592"
+                            };
                             (
                                 flange_spec.pressure_display(*pn_mpa),
-                                flange_spec.short_standard_label(),
-                                flange_spec.facing.clone(),
+                                std_label.to_string(),
+                                if flange_spec.flange_type.trim().is_empty() {
+                                    "WN".to_string()
+                                } else {
+                                    flange_spec.flange_type.trim().to_string()
+                                },
+                                if flange_spec.facing.trim().is_empty() {
+                                    "RF".to_string()
+                                } else {
+                                    flange_spec.facing.trim().to_string()
+                                },
                             )
                         } else {
-                            ("常压".to_string(), "无焊法兰".to_string(), "-".to_string())
+                            (
+                                lang.pick("常压", "ATM").to_string(),
+                                lang.pick("无焊法兰", "None").to_string(),
+                                "-".to_string(),
+                                "-".to_string(),
+                            )
                         };
+
+                        let pipe_spec = format_pipe_spec(*dn_mm, *wall_thickness_mm, flange_spec.is_class_series());
+                        let material = {
+                            let eff = flange_spec.effective_flange_material(&mc.material);
+                            if !eff.trim().is_empty() {
+                                eff.trim().to_string()
+                            } else if !att.material.trim().is_empty() {
+                                att.material.trim().to_string()
+                            } else if !mc.material.trim().is_empty() {
+                                mc.material.trim().to_string()
+                            } else {
+                                "Q345R".to_string()
+                            }
+                        };
+
                         let mut purpose = if !flange_spec.service_purpose.trim().is_empty() {
                             flange_spec.service_purpose.trim().to_string()
                         } else if *is_manhole {
-                            "人孔".to_string()
+                            lang.pick("人孔", "Manhole").to_string()
                         } else {
-                            "工艺接管".to_string()
+                            lang.pick("工艺接管", "Process Nozzle").to_string()
                         };
                         if flange_spec.has_blind_flange {
                             purpose.push_str("+BL");
                         }
                         if flange_spec.has_elbow {
                             if flange_spec.elbow_radius_kind.eq_ignore_ascii_case("SR") {
-                                purpose.push_str("+90°SR弯头");
+                                purpose.push_str(&lang.pick("+90°SR弯头", "+90°SR Elbow"));
                             } else {
-                                purpose.push_str("+90°LR弯头");
+                                purpose.push_str(&lang.pick("+90°LR弯头", "+90°LR Elbow"));
                             }
                         }
                         if flange_spec.reinforce_type.trim() == "整体锻管" {
-                            purpose.push_str("(锻管)");
+                            purpose.push_str(&lang.pick("(锻管)", "(Forged)"));
                         }
                         if (flange_spec.tilt_angle_deg - 90.0).abs() > 0.5 {
                             purpose.push_str(&format!("(α={:.0}°)", flange_spec.tilt_angle_deg));
@@ -948,14 +1060,19 @@ fn draw_nozzle_table(
                         if flange_spec.eccentricity_mm.abs() > 1.0 {
                             purpose.push_str(&format!("(偏心{:.0})", flange_spec.eccentricity_mm));
                         }
+
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
                             pn_str,
                             conn_std,
+                            flange_type,
                             face,
+                            pipe_spec,
+                            material,
                             purpose,
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -963,17 +1080,30 @@ fn draw_nozzle_table(
                         dn_mm,
                         pn_mpa,
                         projection_mm,
+                        axial_offset_mm,
                         angle_deg,
                         ..
                     } => {
+                        let elev_mm = seg_cursor_mm + *axial_offset_mm;
+                        let material = if !att.material.trim().is_empty() {
+                            att.material.trim().to_string()
+                        } else if !mc.material.trim().is_empty() {
+                            mc.material.trim().to_string()
+                        } else {
+                            "Q345R".to_string()
+                        };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { lang.pick("常压", "ATM") },
+                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { lang.pick("常压", "ATM").to_string() },
                             conn_std: "HG/T21528".to_string(),
+                            flange_type: "SO".to_string(),
                             face: "RF".to_string(),
-                            purpose: lang.pick("手孔", "Handhole"),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            material,
+                            purpose: lang.pick("手孔", "Handhole").to_string(),
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -981,17 +1111,30 @@ fn draw_nozzle_table(
                         dn_mm,
                         pn_mpa,
                         projection_mm,
+                        axial_offset_mm,
                         angle_deg,
                         ..
                     } => {
+                        let elev_mm = seg_cursor_mm + *axial_offset_mm;
+                        let material = if !att.material.trim().is_empty() {
+                            att.material.trim().to_string()
+                        } else if !mc.material.trim().is_empty() {
+                            mc.material.trim().to_string()
+                        } else {
+                            "S30408".to_string()
+                        };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
                             pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
                             conn_std: "HG/T20592".to_string(),
+                            flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            purpose: "液位计口".to_string(),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            material,
+                            purpose: lang.pick("液位计口", "Level Gauge").to_string(),
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -999,17 +1142,30 @@ fn draw_nozzle_table(
                         dn_mm,
                         pn_mpa,
                         projection_mm,
+                        axial_offset_mm,
                         angle_deg,
                         ..
                     } => {
+                        let elev_mm = seg_cursor_mm + *axial_offset_mm;
+                        let material = if !att.material.trim().is_empty() {
+                            att.material.trim().to_string()
+                        } else if !mc.material.trim().is_empty() {
+                            mc.material.trim().to_string()
+                        } else {
+                            "Q345R".to_string()
+                        };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
                             pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
-                            conn_std: "HG/T20592 WN".to_string(),
+                            conn_std: "HG/T20592".to_string(),
+                            flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            purpose: "排净/放空".to_string(),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            material,
+                            purpose: lang.pick("排净/放空", "Drain/Vent").to_string(),
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -1017,9 +1173,18 @@ fn draw_nozzle_table(
                         dn_mm,
                         set_pressure_mpa,
                         projection_mm,
+                        axial_offset_mm,
                         angle_deg,
                         ..
                     } => {
+                        let elev_mm = seg_cursor_mm + *axial_offset_mm;
+                        let material = if !att.material.trim().is_empty() {
+                            att.material.trim().to_string()
+                        } else if !mc.material.trim().is_empty() {
+                            mc.material.trim().to_string()
+                        } else {
+                            "16MnIII".to_string()
+                        };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
@@ -1028,10 +1193,14 @@ fn draw_nozzle_table(
                             } else {
                                 "1.6".to_string()
                             },
-                            conn_std: "HG/T20592 WN".to_string(),
+                            conn_std: "HG/T20592".to_string(),
+                            flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            purpose: "安全阀口".to_string(),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            material,
+                            purpose: lang.pick("安全阀口", "Safety Valve").to_string(),
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -1041,14 +1210,26 @@ fn draw_nozzle_table(
                         angle_deg,
                         ..
                     } => {
+                        let elev_mm = seg_cursor_mm + advance;
+                        let material = if !att.material.trim().is_empty() {
+                            att.material.trim().to_string()
+                        } else if !mc.material.trim().is_empty() {
+                            mc.material.trim().to_string()
+                        } else {
+                            "Q345R".to_string()
+                        };
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: "常压".to_string(),
+                            pn_str: lang.pick("常压", "ATM").to_string(),
                             conn_std: "SY/T0511".to_string(),
+                            flange_type: "FF".to_string(),
                             face: "FF".to_string(),
-                            purpose: "呼吸阀/阻火".to_string(),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            material,
+                            purpose: lang.pick("呼吸阀/阻火", "Breather/Arrestor").to_string(),
                             proj_mm: *projection_mm,
+                            elev_mm,
                             angle_deg: *angle_deg,
                         });
                     }
@@ -1087,21 +1268,33 @@ fn draw_nozzle_table(
         title,
     );
 
-    // 8 列国标化工设备管口表：符号 | DN | PN | 连接标准 | 密封面 | 用途/名称 | 外伸 | 方位
-    let col_fracs: [f64; 8] = [0.14, 0.10, 0.09, 0.21, 0.08, 0.16, 0.11, 0.11];
-    let mut col_x = [0.0_f64; 9];
+    // 12 列国标化工设备管口方位表：
+    // 1.符号 | 2.DN | 3.PN | 4.连接标准 | 5.法兰型式 | 6.密封面 | 7.接管规格 | 8.材质 | 9.用途/名称 | 10.外伸 | 11.标高 | 12.方位
+    let col_fracs: [f64; 12] = [
+        0.08, 0.06, 0.07, 0.13, 0.06, 0.06, 0.11, 0.09, 0.12, 0.07, 0.08, 0.07,
+    ];
+    let mut col_x = [0.0_f64; 13];
     col_x[0] = x;
-    for i in 0..8 {
+    for i in 0..12 {
         col_x[i + 1] = col_x[i] + w * col_fracs[i];
     }
-    for &cx in &col_x[1..8] {
+    for &cx in &col_x[1..12] {
         sheet.add_line("PV_TABLE", cx, note_top, cx, col_hdr_top);
     }
 
     let headers = match lang {
-        DrawingLanguage::Chinese => ["符号", "DN", "PN", "连接标准", "密封面", "用途/名称", "外伸", "方位"],
-        DrawingLanguage::English => ["Mark", "DN", "PN", "Standard", "Face", "Service", "Proj.", "Angle"],
-        DrawingLanguage::Bilingual => ["符号/Mk", "DN", "PN", "标准/Std", "面/RF", "用途/Use", "外伸/H", "方位/Ang"],
+        DrawingLanguage::Chinese => [
+            "符号", "DN", "PN", "连接标准", "法兰型式", "密封面", "接管规格", "材质", "用途/名称",
+            "外伸", "标高", "方位",
+        ],
+        DrawingLanguage::English => [
+            "Mark", "DN", "PN", "Standard", "Type", "Face", "Pipe Size", "Material", "Service",
+            "Proj.", "Elev.", "Angle",
+        ],
+        DrawingLanguage::Bilingual => [
+            "符号/Mk", "DN", "PN", "标准/Std", "型式/Typ", "面/Face", "接管/Pipe", "材质/Mat",
+            "用途/Use", "外伸/H", "标高/EL", "方位/Ang",
+        ],
     };
     for (ci, hdr) in headers.iter().enumerate() {
         let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
@@ -1109,7 +1302,7 @@ fn draw_nozzle_table(
             "PV_TEXT",
             cx,
             col_hdr_top - row_h + row_h * 0.28,
-            text_h * 0.64,
+            text_h * 0.58,
             0.0,
             TextAlign::Center,
             *hdr,
@@ -1120,15 +1313,24 @@ fn draw_nozzle_table(
         let ry = col_hdr_top - row_h * ((i + 2) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
         let short_tag: String = n.tag.chars().take(8).collect();
-        let short_use: String = n.purpose.chars().take(10).collect();
+        let short_std: String = n.conn_std.chars().take(12).collect();
+        let short_flange_type: String = n.flange_type.chars().take(6).collect();
+        let short_face: String = n.face.chars().take(6).collect();
+        let short_pipe: String = n.pipe_spec.chars().take(12).collect();
+        let short_mat: String = n.material.chars().take(10).collect();
+        let short_use: String = n.purpose.chars().take(12).collect();
         let vals = [
             short_tag,
             format!("{:.0}", n.dn_mm),
             n.pn_str.clone(),
-            n.conn_std.to_string(),
-            n.face.to_string(),
+            short_std,
+            short_flange_type,
+            short_face,
+            short_pipe,
+            short_mat,
             short_use,
             format!("{:.0}", n.proj_mm),
+            format!("{:.0}", n.elev_mm),
             format!("{:.0}°", n.angle_deg),
         ];
         for (ci, val) in vals.iter().enumerate() {
@@ -1137,7 +1339,7 @@ fn draw_nozzle_table(
                 "PV_TEXT",
                 cx,
                 ry + row_h * 0.28,
-                text_h * 0.60,
+                text_h * 0.52,
                 0.0,
                 TextAlign::Center,
                 val,
@@ -1166,19 +1368,30 @@ fn draw_nozzle_table(
             }
         }
     }
-    let footer_note = if adopted_flange_stds.is_empty() {
-        "注: 管法兰默认按 HG/T 20592-2009 执行，外伸高度自壳体中心线算起。".to_string()
+    let note_prefix = lang.pick(
+        "注: 管法兰按",
+        "Note: Flanges comply with",
+    );
+    let note_suffix = lang.pick(
+        "执行，外伸自壳体中心线算起，标高自基准面算起。",
+        ", proj. from centerline, elev. from datum.",
+    );
+    let sep = if matches!(lang, DrawingLanguage::English) {
+        ", "
     } else {
-        format!(
-            "注: 管法兰按 {} 执行，外伸高度自壳体中心线算起。",
-            adopted_flange_stds.join("、")
-        )
+        "、"
     };
+    let std_list = if adopted_flange_stds.is_empty() {
+        "HG/T 20592-2009".to_string()
+    } else {
+        adopted_flange_stds.join(sep)
+    };
+    let footer_note = format!("{note_prefix} {std_list} {note_suffix}");
     sheet.add_text(
         "PV_TEXT",
         x + 2.5 * scale,
         bot_y + row_h * 0.28,
-        text_h * 0.58,
+        text_h * 0.52,
         0.0,
         TextAlign::Left,
         &footer_note,
@@ -1186,6 +1399,7 @@ fn draw_nozzle_table(
 
     bot_y
 }
+
 
 /// 汇总当前设备所涉及的国家标准 / 行业标准完整引用（均含年号与《完整标准名称》）
 fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
