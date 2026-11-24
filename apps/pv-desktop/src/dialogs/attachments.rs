@@ -1106,6 +1106,9 @@ pub(super) fn try_show_attachment_dialog(
                     if upper_out_of_range {
                         warnings.push(format!("上管口轴向位置 {upper_axial:.0} mm 超出当前父筒节长度，请核查标高或中心距！"));
                     }
+                    if std_lg.is_none() {
+                        warnings.push(format!("当前压力 {pn_mpa:.1} MPa 超出内置液位计标准表上限（PN40），未自动选型，请手动核定型号与单重"));
+                    }
                     let can_confirm = gh_validation_banner(ui, &errors, &warnings);
                     let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
                     let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
@@ -1853,6 +1856,14 @@ pub(super) fn try_show_attachment_dialog(
                     let mut warnings = Vec::new();
                     if design_p > 0.0 && *set_pressure_mpa > design_p * 1.001 {
                         warnings.push(format!("整定压力 {set_pressure_mpa:.2} MPa 高于设计压力 {design_p:.2} MPa（TSG 21-2016 要求 Pset ≤ Pdesign）"));
+                    }
+                    let relief_std_missing = match device_kind {
+                        SafetyReliefKind::SafetyValve => std_sv.is_none(),
+                        SafetyReliefKind::RuptureDisc => std_rd.is_none(),
+                        SafetyReliefKind::ValveAndDisc => std_sv.is_none() || std_rd.is_none(),
+                    };
+                    if relief_std_missing {
+                        warnings.push(format!("当前整定压力 {set_pressure_mpa:.2} MPa（PN{pn_bar_u}）超出内置泄放装置标准表上限（PN40），请手动核定型号与重量"));
                     }
                     let can_confirm = gh_validation_banner(ui, &errors, &warnings);
                     let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
@@ -3738,8 +3749,21 @@ fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: 
     if pn_mpa <= 0.0 {
         return (shell_r_out + hg_l1).ceil();
     }
-    let flg = StandardsCatalog::find_flange_20592_wn(pn_mpa * 10.0, dn_mm);
-    let flg_thk = flg.map_or_else(|| (dn_mm * 0.11).clamp(22.0, 46.0), |f| f.flange_thickness);
+    let pn_bar = pn_mpa * 10.0;
+    let flg = StandardsCatalog::find_flange_20592_wn(pn_bar, dn_mm);
+    let vessel_flg = if flg.is_none() {
+        let pn_u = pn_bar.round().clamp(2.0, 420.0) as u32;
+        let dn_u = dn_mm.round().max(0.0) as u32;
+        StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, pn_u, dn_u)
+            .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_u, dn_u))
+            .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_u, dn_u))
+    } else {
+        None
+    };
+    let flg_thk = flg
+        .map(|f| f.flange_thickness)
+        .or_else(|| vessel_flg.map(|vf| vf.thickness_c))
+        .unwrap_or_else(|| (dn_mm * 0.11).clamp(22.0, 46.0));
     let bolt_dia: f64 = flg
         .and_then(|f| {
             let t = f.bolt_spec.trim();
@@ -3748,6 +3772,7 @@ fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: 
             digits.parse::<u32>().ok()
         })
         .map(f64::from)
+        .or_else(|| vessel_flg.map(|vf| (vf.bolt_hole_dia / 1.1).round().clamp(12.0, 80.0)))
         .unwrap_or(if dn_mm >= 600.0 {
             33.0
         } else if dn_mm >= 300.0 {

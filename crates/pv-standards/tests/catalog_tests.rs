@@ -334,10 +334,12 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
         .ok_or("half coupling DN25 Class3000")?;
     assert_eq!(hc.dn_mm, 25);
 
-    // 2. 紧固件与地脚螺栓（HG/T 20613 / 20634 / GB/T 6170 / GB/T 799）
+    // 2. 紧固件与地脚螺栓（HG/T 20613 / 20634 / GB/T 6170 / GB/T 799，超表压力上限禁降级）
     let bset = StandardsCatalog::find_flange_bolt_set("PN", 16, 150).ok_or("bolt set PN16 DN150")?;
     assert_eq!(bset.bolt_count, 8);
     assert!(bset.total_weight_kg() > 0.0);
+    assert!(StandardsCatalog::find_flange_bolt_set("PN", 160, 150).is_none());
+    assert!(StandardsCatalog::find_flange_bolt_set("Class", 2500, 150).is_none());
     let nw = StandardsCatalog::find_hex_nut_washer(24).ok_or("nut/washer M24")?;
     assert_eq!(nw.thread_dia_mm, 24);
     let ab = StandardsCatalog::find_anchor_bolt("M30").ok_or("anchor bolt M30")?;
@@ -357,6 +359,10 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     // 4. 湖阳防腐衬里专用件
     let lf = StandardsCatalog::find_lining_flange_spec(150).ok_or("lining flange DN150")?;
     assert!(lf.bolt_length_extra_mm >= 10.0);
+    // 中间口径 DN350 必须向上归入 DN450（ΔL=25mm），避免螺柱偏短
+    let lf_350 = StandardsCatalog::find_lining_flange_spec(350).ok_or("lining flange DN350 upward")?;
+    assert_eq!(lf_350.dn_mm, 450);
+    assert_eq!(lf_350.bolt_length_extra_mm, 25.0);
     let lined_len = StandardsCatalog::calc_lined_bolt_length_mm(100.0, 150);
     assert!(lined_len > 100.0);
     let vent_ptfe = StandardsCatalog::find_vent_hole_boss("PTFE").ok_or("vent PTFE")?;
@@ -364,13 +370,16 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     let vent_gf = StandardsCatalog::find_vent_hole_boss("GLASS_FLAKE").ok_or("vent GLASS_FLAKE")?;
     assert!(!vent_gf.vent_hole_allowed);
 
-    // 5. 液位计、安全泄放、呼吸阻火器、储罐附件
+    // 5. 液位计、安全泄放、呼吸阻火器、储罐附件（含超压禁静默降级至 PN16 回归断言）
     let lg = StandardsCatalog::find_level_gauge(true, 16, 1200.0).ok_or("magnetic level gauge")?;
     assert!(lg.center_distance_mm >= 1000.0);
+    assert!(StandardsCatalog::find_level_gauge(true, 63, 1000.0).is_none());
     let sv = StandardsCatalog::find_safety_valve(50, 16).ok_or("safety valve DN50")?;
     assert_eq!(sv.inlet_dn_mm, 50);
+    assert!(StandardsCatalog::find_safety_valve(50, 63).is_none());
     let rd = StandardsCatalog::find_rupture_disc(80, 16).ok_or("rupture disc DN80")?;
     assert_eq!(rd.dn_mm, 80);
+    assert!(StandardsCatalog::find_rupture_disc(80, 63).is_none());
     let br = StandardsCatalog::find_breather_arrestor("BREATHER", 100).ok_or("breather DN100")?;
     assert_eq!(br.dn_mm, 100);
     let th = StandardsCatalog::find_tank_hatch("LIGHT_HATCH", 500).ok_or("light hatch DN500")?;

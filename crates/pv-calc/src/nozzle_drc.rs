@@ -300,9 +300,15 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
     }) {
         // 容器设备法兰表无螺栓规格字段，按螺栓孔直径反推 M 规格（L ≈ 1.1d）
         let bolt_dia = (rec.bolt_hole_dia / 1.1).round().clamp(12.0, 80.0) as u32;
+        let mapped_type = match rec.flange_type {
+            pv_standards::VesselFlangeType::LongWeldNeck => pv_standards::FlangeType::LongWeldNeck,
+            pv_standards::VesselFlangeType::TypeBFlatWeld => pv_standards::FlangeType::SlipOn,
+            pv_standards::VesselFlangeType::TypeAFlatWeld => pv_standards::FlangeType::PlateWeld,
+        };
         return Some(UnifiedFlangeRecord {
+            // 注：FlangeStandard 仅含管法兰枚举，容器设备法兰标准号由 pressure_str 完整承载
             standard: pv_standards::FlangeStandard::Hgt20592_2009,
-            flange_type: pv_standards::FlangeType::WeldNeck,
+            flange_type: mapped_type,
             pressure_str: format!("{} {}", rec.standard, rec.pn_label()),
             pressure_value: f64::from(pn_bar_u),
             dn_mm: f64::from(rec.dn_mm),

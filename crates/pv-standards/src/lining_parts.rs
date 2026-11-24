@@ -71,13 +71,13 @@ pub const VENT_HOLE_BOSS_SPECS: &[VentHoleBossSpec] = &[
     VentHoleBossSpec { lining_code: "GLASS_FLAKE", vent_hole_allowed: false, hole_dia_mm: 0.0, boss_spec: "严禁开孔（玻璃鳞片涂覆免负压排气）", spacing_rule: "红线禁开 Φ6 通气孔，避免湿气渗入钢基鼓泡", unit_weight_kg: 0.0 },
 ];
 
-/// 按公称直径查找衬里法兰翻边与加长螺栓规格
+/// 按公称直径查找衬里法兰翻边与加长螺栓规格（未列中间口径向上归入相邻更大 DN，宁严勿松）
 #[must_use]
 pub fn find_lining_flange_spec(dn_mm: u32) -> Option<&'static LiningFlangeSpec> {
     LINING_FLANGE_SPECS
         .iter()
-        .find(|r| r.dn_mm == dn_mm)
-        .or_else(|| LINING_FLANGE_SPECS.iter().min_by_key(|r| r.dn_mm.abs_diff(dn_mm)))
+        .find(|r| r.dn_mm >= dn_mm)
+        .or_else(|| LINING_FLANGE_SPECS.last())
 }
 
 /// 根据基础螺柱长度与 DN 计算衬里翻边后的标准加长螺柱长度（向上圆整至 5mm 倍数）
