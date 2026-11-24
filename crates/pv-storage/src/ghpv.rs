@@ -2997,6 +2997,24 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 .and_then(|p| extract_f64_any(p, tube_contrast, &["f_TubeOd", "od", "tube_od"], &["换热管直径", "管外径"]))
                 .or_else(|| extract_f64_any(&props, contrast, TUBE_LAYOUT_OD_KEYS, &["换热管直径"]))
                 .unwrap_or(19.05);
+            let tube_wall_thickness_mm = tube_props
+                .and_then(|p| {
+                    extract_f64_any(
+                        p,
+                        tube_contrast,
+                        &["f_TubeThk", "tube_thk", "tube_wall_thickness_mm"],
+                        &["换热管壁厚", "管壁厚"],
+                    )
+                })
+                .or_else(|| {
+                    extract_f64_any(
+                        &props,
+                        contrast,
+                        &["f_TubeThk", "tube_thk", "tube_wall_thickness_mm"],
+                        &["换热管壁厚", "管壁厚"],
+                    )
+                })
+                .unwrap_or(0.0);
             let length_mm = tube_props
                 .and_then(|p| extract_f64_any(p, tube_contrast, &["h_TubeLength", "length", "tube_len"], &["直管长度", "管长"]))
                 .unwrap_or(4877.0);
@@ -3046,6 +3064,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 bundle_kind,
                 layout_pattern,
                 tube_od_mm,
+                tube_wall_thickness_mm,
                 pitch_mm,
                 length_mm,
                 outer_limit_dia_mm,
@@ -4001,6 +4020,7 @@ fn build_ghpv_attachment_node(
         }
         AttachmentKind::TubeBundle {
             tube_od_mm,
+            tube_wall_thickness_mm,
             pitch_mm,
             length_mm,
             outer_limit_dia_mm,
@@ -4012,7 +4032,10 @@ fn build_ghpv_attachment_node(
             ..
         } => {
             let mut tube_props = HashMap::new();
+            let eff_wt =
+                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
             tube_props.insert("f_TubeOd".to_string(), ghpv_prop("换热管直径", format!("{tube_od_mm}")));
+            tube_props.insert("f_TubeThk".to_string(), ghpv_prop("换热管壁厚", format!("{eff_wt}")));
             tube_props.insert("h_TubeLength".to_string(), ghpv_prop("直管长度", format!("{length_mm}")));
             tube_props.insert("pitch".to_string(), ghpv_prop("管心距", format!("{pitch_mm}")));
             tube_props.insert("baffle_count".to_string(), ghpv_prop("折流板数", format!("{baffle_count}")));

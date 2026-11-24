@@ -238,6 +238,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
     let mut cmds: Vec<EngineCommand> = Vec::new();
     let mut toast_msg: Option<String> = None;
     let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
+    let mut rescan_local_files = false;
 
     let screen = ctx.content_rect().size();
     let clamp_sz = |w: f32, h: f32| -> [f32; 2] {
@@ -1705,13 +1706,18 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         )
                                         .clicked()
                                     {
-                                        cmds.push(EngineCommand::ExportDeliveryBundle {
-                                            output_dir: bundle_dir.clone(),
-                                            dxf_opts: dxf_opts.clone(),
-                                            step_opts: step_opts.clone(),
-                                            high_hazard_medium: *high_hazard_medium,
-                                            check_full_vacuum: false,
-                                        });
+                                        let dir = bundle_dir.trim();
+                                        if dir.is_empty() {
+                                            toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
+                                        } else {
+                                            cmds.push(EngineCommand::ExportDeliveryBundle {
+                                                output_dir: dir.to_string(),
+                                                dxf_opts: dxf_opts.clone(),
+                                                step_opts: step_opts.clone(),
+                                                high_hazard_medium: *high_hazard_medium,
+                                                check_full_vacuum: false,
+                                            });
+                                        }
                                     }
                                 });
                             });
@@ -1789,10 +1795,15 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                         .clicked()
                                     {
-                                        cmds.push(EngineCommand::ExportDxf {
-                                            path: dxf_path.clone(),
-                                            options: dxf_opts.clone(),
-                                        });
+                                        let p = dxf_path.trim();
+                                        if p.is_empty() {
+                                            toast_msg = Some("请先输入有效的 DXF 输出文件路径。".to_string());
+                                        } else {
+                                            cmds.push(EngineCommand::ExportDxf {
+                                                path: p.to_string(),
+                                                options: dxf_opts.clone(),
+                                            });
+                                        }
                                     }
                                     if ui.button("导出环纵焊缝展开图 DXF").clicked() {
                                         let tag = app
@@ -1802,7 +1813,12 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                             .unwrap_or_else(|| "vessel".to_string());
                                         cmds.push(EngineCommand::ExportFabricationDxf {
                                             path: format!("output/{tag}_环纵焊缝展开图.dxf"),
-                                            options: pv_engine::FabricationDxfOptions::default(),
+                                            options: pv_engine::FabricationDxfOptions {
+                                                paper_size: dxf_opts.paper_size,
+                                                forced_scale: dxf_opts.forced_scale,
+                                                encoding: dxf_opts.encoding,
+                                                ..pv_engine::FabricationDxfOptions::default()
+                                            },
                                         });
                                     }
                                 });
@@ -1864,10 +1880,15 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         .add(egui::Button::new(RichText::new("导出 STEP AP214 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                         .clicked()
                                     {
-                                        cmds.push(EngineCommand::ExportStep {
-                                            path: step_path.clone(),
-                                            options: step_opts.clone(),
-                                        });
+                                        let p = step_path.trim();
+                                        if p.is_empty() {
+                                            toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
+                                        } else {
+                                            cmds.push(EngineCommand::ExportStep {
+                                                path: p.to_string(),
+                                                options: step_opts.clone(),
+                                            });
+                                        }
                                     }
                                 });
                             });
@@ -1892,14 +1913,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         .add(egui::Button::new(RichText::new("导出 .ghpv 兼容模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                         .clicked()
                                     {
-                                        let ghpv_out = if let Some(stem) = step_path.strip_suffix(".stp") {
-                                            format!("{stem}.ghpv")
-                                        } else if let Some(stem) = step_path.strip_suffix(".step") {
-                                            format!("{stem}.ghpv")
+                                        let p = step_path.trim();
+                                        if p.is_empty() {
+                                            toast_msg = Some("请先输入有效的 .ghpv 输出文件路径。".to_string());
                                         } else {
-                                            format!("{step_path}.ghpv")
-                                        };
-                                        cmds.push(EngineCommand::ExportGhpv { path: ghpv_out });
+                                            cmds.push(EngineCommand::ExportGhpv {
+                                                path: derive_ghpv_path(p),
+                                            });
+                                        }
                                     }
                                 });
                             });
@@ -1923,7 +1944,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
             egui::Window::new("本地项目文件管理、文件夹浏览与参考底模导入 (.pvdoc / .ghpv / .stl / .obj)")
                 .open(&mut keep_open)
                 .resizable(true)
-                .default_size([720.0, 620.0])
+                .default_size(clamp_sz(720.0, 620.0))
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -1944,21 +1965,26 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                     .add(egui::Button::new(RichText::new("保存文档").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                     .clicked()
                                 {
-                                    cmds.push(EngineCommand::SaveDocument {
-                                        path: save_path.clone(),
-                                    });
-                                    *scanned_files = scan_local_pvdoc_files();
+                                    let p = save_path.trim();
+                                    if p.is_empty() {
+                                        toast_msg = Some("请先输入有效的文档保存路径。".to_string());
+                                    } else {
+                                        cmds.push(EngineCommand::SaveDocument {
+                                            path: p.to_string(),
+                                        });
+                                        rescan_local_files = true;
+                                    }
                                 }
                                 if ui.button("导出 .ghpv").clicked() {
-                                    let ghpv_path = if save_path.to_lowercase().ends_with(".ghpv") {
-                                        save_path.clone()
-                                    } else if let Some(stem) = save_path.strip_suffix(".pvdoc") {
-                                        format!("{stem}.ghpv")
+                                    let p = save_path.trim();
+                                    if p.is_empty() {
+                                        toast_msg = Some("请先输入有效的 .ghpv 导出路径。".to_string());
                                     } else {
-                                        format!("{save_path}.ghpv")
-                                    };
-                                    cmds.push(EngineCommand::ExportGhpv { path: ghpv_path });
-                                    *scanned_files = scan_local_pvdoc_files();
+                                        cmds.push(EngineCommand::ExportGhpv {
+                                            path: derive_ghpv_path(p),
+                                        });
+                                        rescan_local_files = true;
+                                    }
                                 }
                             });
                         });
@@ -2202,6 +2228,11 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
 
     for c in cmds {
         app.engine.dispatch(c);
+    }
+    if rescan_local_files {
+        if let ProjectDialog::ProjectFileIo { scanned_files, .. } = &mut dlg {
+            *scanned_files = scan_local_pvdoc_files();
+        }
     }
     if let Some(msg) = toast_msg {
         app.engine.status_message = msg;
@@ -2603,6 +2634,22 @@ pub fn scan_model_files_in_dir(root: &std::path::Path, max_depth: usize) -> Vec<
     found
 }
 
+/// 从给定导出/保存路径推导 `.ghpv` 输出路径（大小写不敏感剥离 `.stp` / `.step` / `.pvdoc`，已为 `.ghpv` 时保持原路径）
+fn derive_ghpv_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".ghpv") {
+        return trimmed.to_string();
+    }
+    for suffix in [".pvdoc", ".step", ".stp"] {
+        if lower.ends_with(suffix) {
+            let cut = trimmed.len().saturating_sub(suffix.len());
+            return format!("{}.ghpv", &trimmed[..cut]);
+        }
+    }
+    format!("{trimmed}.ghpv")
+}
+
 /// 扫描本地 `projects/`、`output/` 与 `backups/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
     let mut found = Vec::new();
@@ -2612,4 +2659,19 @@ pub fn scan_local_pvdoc_files() -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::derive_ghpv_path;
+
+    #[test]
+    fn derive_ghpv_path_handles_case_insensitive_extensions() {
+        assert_eq!(derive_ghpv_path("output/V101.pvdoc"), "output/V101.ghpv");
+        assert_eq!(derive_ghpv_path("output/V101.PVDOC"), "output/V101.ghpv");
+        assert_eq!(derive_ghpv_path("output/V101.stp"), "output/V101.ghpv");
+        assert_eq!(derive_ghpv_path("output/V101.STEP"), "output/V101.ghpv");
+        assert_eq!(derive_ghpv_path("output/V101.GHPV"), "output/V101.GHPV");
+        assert_eq!(derive_ghpv_path("  output/V101  "), "output/V101.ghpv");
+    }
 }

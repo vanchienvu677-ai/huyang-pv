@@ -1477,11 +1477,16 @@ impl BomBuilder {
                         }
                         AttachmentKind::TubeBundle {
                             tube_od_mm,
+                            tube_wall_thickness_mm,
                             length_mm,
                             baffle_count,
                             ..
                         } => {
                             internal_node_ids.insert(att.id);
+                            let wt = pv_model::effective_tube_wall_thickness_mm(
+                                *tube_od_mm,
+                                *tube_wall_thickness_mm,
+                            );
                             items.push(BomItem {
                                 node_id: att.id,
                                 name: att.name.clone(),
@@ -1489,7 +1494,9 @@ impl BomBuilder {
                                 material: att_cls.normalized_grade,
                                 material_group: att_cls.group,
                                 spec: att.kind.spec_description(),
-                                cutting_size: format!("Φ{tube_od_mm:.0} L={length_mm:.0} ({baffle_count}折流板)"),
+                                cutting_size: format!(
+                                    "Φ{tube_od_mm:.0}×{wt:.1} L={length_mm:.0} ({baffle_count}折流板)"
+                                ),
                                 quantity: 1,
                                 spare_quantity: 0,
                                 unit_weight_kg: att_props.weight_kg,

@@ -402,6 +402,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
 /// 1:1 复刻高惠手册第 7 页 Property/Value 双列表 + GHPV View 整机工程参数
 fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut open_edit = false;
+    let mut quick_att_update: Option<(NodeId, String, String, AttachmentKind)> = None;
     let Some(tab) = app.engine.current() else {
         return;
     };
@@ -590,6 +591,86 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         ),
                     );
                     match &att.kind {
+                        AttachmentKind::TubeBundle {
+                            bundle_kind,
+                            layout_pattern,
+                            tube_od_mm,
+                            tube_wall_thickness_mm,
+                            pitch_mm,
+                            length_mm,
+                            outer_limit_dia_mm,
+                            baffle_count,
+                            baffle_cut_ratio,
+                            tie_rod_count,
+                            tie_rod_dia_mm,
+                            ..
+                        } => {
+                            let max_wt = (tube_od_mm * 0.4).clamp(0.8, 8.0);
+                            let mut wt = pv_model::effective_tube_wall_thickness_mm(
+                                *tube_od_mm,
+                                *tube_wall_thickness_mm,
+                            );
+                            let tube_id = (tube_od_mm - 2.0 * wt).max(0.0);
+                            prop_row(
+                                ui,
+                                "管束型式 / 排列",
+                                &format!("{} / {}", bundle_kind.label(), layout_pattern.label()),
+                            );
+                            prop_row(
+                                ui,
+                                "管外径 / 内径",
+                                &format!("Φ{tube_od_mm:.1} / Φ{tube_id:.1} mm"),
+                            );
+                            ui.label(
+                                RichText::new("管壁厚 δ(mm)")
+                                    .size(12.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut wt)
+                                        .range(0.5..=max_wt)
+                                        .speed(0.1)
+                                        .max_decimals(1),
+                                )
+                                .on_hover_text("直接拖拽或输入换热管壁厚，实时联动 3D 空心管壁、算重、BOM 与 STEP 导出")
+                                .changed()
+                            {
+                                let mut updated_kind = att.kind.clone();
+                                if let AttachmentKind::TubeBundle {
+                                    tube_wall_thickness_mm: wt_slot,
+                                    ..
+                                } = &mut updated_kind
+                                {
+                                    *wt_slot = wt;
+                                }
+                                quick_att_update = Some((
+                                    att.id,
+                                    att.name.clone(),
+                                    att.material.clone(),
+                                    updated_kind,
+                                ));
+                            }
+                            ui.end_row();
+                            prop_row(
+                                ui,
+                                "管心距 / 管长",
+                                &format!("P={pitch_mm:.1}  L={length_mm:.0} mm"),
+                            );
+                            prop_row(
+                                ui,
+                                "限定圆 / 折流板",
+                                &format!(
+                                    "DL={outer_limit_dia_mm:.0}  ×{baffle_count}块 ({:.0}%)",
+                                    baffle_cut_ratio * 100.0
+                                ),
+                            );
+                            prop_row(
+                                ui,
+                                "拉杆配置",
+                                &format!("×{tie_rod_count}根  Φ{tie_rod_dia_mm:.0} mm"),
+                            );
+                        }
                         AttachmentKind::SphereColumns {
                             count,
                             column_od_mm,
@@ -801,6 +882,14 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             );
         });
 
+    if let Some((node_id, name, material, kind)) = quick_att_update {
+        app.engine.dispatch(EngineCommand::UpdateAttachment {
+            node_id,
+            name,
+            material,
+            kind,
+        });
+    }
     if meta_changed {
         app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
     }

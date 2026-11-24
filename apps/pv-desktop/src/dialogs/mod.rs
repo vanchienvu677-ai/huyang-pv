@@ -634,10 +634,22 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
     }
 
-    if let Some(scheme) = state.apply_scheme
+    if let Some(scheme) = state.apply_scheme {
+        let precision_changed = pv_engine::set_mesh_precision(scheme.display_precision);
+        for tab in &mut app.engine.tabs {
+            let tab_prec_changed = tab.viewport.display_precision != scheme.display_precision;
+            tab.viewport.apply_color_scheme(&scheme);
+            if precision_changed || tab_prec_changed {
+                tab.rebuild_scene();
+            }
+        }
+    } else if matches!(dlg, ActiveDialog::ViewportConfig { .. })
+        && (!state.keep_open || state.close_clicked)
         && let Some(tab) = app.engine.current_mut()
     {
-        tab.viewport.apply_color_scheme(&scheme);
+        if pv_engine::set_mesh_precision(tab.viewport.display_precision) {
+            tab.rebuild_scene();
+        }
     } else if let Some(bg) = state.apply_bg
         && let Some(tab) = app.engine.current_mut()
     {
