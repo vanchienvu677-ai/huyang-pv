@@ -140,10 +140,19 @@ impl Tsg21Classifier {
                 category: VesselCategory::NonSupervised,
                 margin_to_next_class_pct: None,
                 near_boundary_warning: false,
-                reason: format!(
-                    "工作压力 {:.3} MPa < 0.1 MPa（常压或纯外压容器），不属 TSG 21-2016 第 1.3 条管辖范围",
-                    input.working_pressure_mpa
-                ),
+                reason: {
+                    // 全部调用点目前以设计压力充当工作压力位（模型未单独录入工作压力）：
+                    // 两者相同时如实写"设计压力"，不得把设计压力的数值说成工作压力
+                    let same = (input.working_pressure_mpa - input.design_pressure_mpa).abs() < 1e-9;
+                    let (label, shown) = if same {
+                        ("设计压力（模型未单独录入工作压力）", input.design_pressure_mpa)
+                    } else {
+                        ("工作压力", input.working_pressure_mpa)
+                    };
+                    format!(
+                        "{label} {shown:.3} MPa < 0.1 MPa（常压或纯外压容器），不属 TSG 21-2016 第 1.3 条管辖范围"
+                    )
+                },
             };
         }
 
