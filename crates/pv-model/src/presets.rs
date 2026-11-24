@@ -693,6 +693,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Horizontal,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -933,6 +934,7 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -985,6 +987,7 @@ pub fn preset_spherical_tank() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: vec![MainComponent {
             id: shell_id,
             name: "球壳板1".to_string(),
@@ -1355,6 +1358,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Horizontal,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -1382,6 +1386,7 @@ pub fn empty_document(index: usize) -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: Vec::new(),
     });
     doc
@@ -1583,6 +1588,7 @@ pub fn preset_t301_atmospheric_storage_tank() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -1820,6 +1826,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -2060,6 +2067,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
 
@@ -2388,6 +2396,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Horizontal,
+        custom_frame: None,
         main_chain: chain,
     });
     doc
@@ -3012,6 +3021,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
     doc
@@ -3390,6 +3400,7 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
         name: "装配点1".to_string(),
         origin_mm: [0.0, 0.0, 0.0],
         orientation: Orientation::Vertical,
+        custom_frame: None,
         main_chain: chain,
     });
     doc

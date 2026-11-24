@@ -375,6 +375,7 @@ mod tests {
                 name: "装配点1".to_string(),
                 origin_mm: [0.0, 0.0, 0.0],
                 orientation: Orientation::Vertical,
+                custom_frame: None,
                 main_chain: vec![MainComponent {
                     id: 2,
                     name: "筒体1".to_string(),
