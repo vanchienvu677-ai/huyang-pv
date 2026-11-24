@@ -4621,14 +4621,24 @@ fn render_delivery_bundle_index_html(
     } else {
         format!("¥{total_cny:.2}（含 {} 项待录单价 TBD）", quote.missing_tbd_fields.len())
     };
+    let unchecked_n = strength.unchecked_components.len();
     let strength_badge = if !strength.all_passed {
-        "<span class=\"badge warn\">存在不合格项</span>".to_string()
-    } else if strength.unchecked_components.is_empty() {
+        if unchecked_n > 0 {
+            format!(
+                "<span class=\"badge fail\">存在不合格项，另有 {unchecked_n} 个未校核</span>"
+            )
+        } else {
+            "<span class=\"badge fail\">存在不合格项</span>".to_string()
+        }
+    } else if unchecked_n == 0 {
         "<span class=\"badge ok\">全部合格</span>".to_string()
+    } else if strength.components.is_empty() {
+        format!(
+            "<span class=\"badge warn\">无已校核受压主件，{unchecked_n} 个受压元件未校核</span>"
+        )
     } else {
         format!(
-            "<span class=\"badge warn\">已校核项合格，{} 个受压元件未校核</span>",
-            strength.unchecked_components.len()
+            "<span class=\"badge warn\">已校核项合格，{unchecked_n} 个受压元件未校核</span>"
         )
     };
 
@@ -4651,7 +4661,8 @@ fn render_delivery_bundle_index_html(
          .kpi .val{font-size:16px;font-weight:700;color:#143866;}\n\
          .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700;}\n\
          .badge.ok{background:#e3f6ea;color:#117a3c;}\n\
-         .badge.warn{background:#fdeaea;color:#b82525;}\n\
+         .badge.fail{background:#fdeaea;color:#b82525;}\n\
+         .badge.warn{background:#fef7e0;color:#8a5300;}\n\
          .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;}\n\
          .card{background:#fff;border:1px solid #d5e0ee;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;}\n\
          .card h3{margin:0 0 6px 0;font-size:15px;color:#153b6e;}\n\

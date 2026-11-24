@@ -388,6 +388,11 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
     });
     ui.add_space(6.0);
     let q = lookup_gb150_material(&state.mat_grade, state.mat_thickness_mm, state.mat_temp_c);
+    let mat_invalid_reason = if !q.exact_match {
+        Some("输入牌号未命中 GB/T 150.2 标准表，当前展示默认 Q345R 参考值".to_string())
+    } else {
+        q.range_violation.clone()
+    };
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
@@ -409,10 +414,15 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                 .spacing([18.0, 5.0])
                 .show(ui, |ui| {
                     ui.label("设计温许用应力 [σ]^t:");
+                    let stress_col = if mat_invalid_reason.is_some() {
+                        Color32::from_rgb(206, 42, 42)
+                    } else {
+                        Color32::from_rgb(16, 132, 58)
+                    };
                     ui.label(
                         RichText::new(format!("{:.1} MPa", q.sigma_t_mpa))
                             .strong()
-                            .color(Color32::from_rgb(16, 132, 58)),
+                            .color(stress_col),
                     );
                     ui.label("常温 20℃ 许用应力 [σ]:");
                     ui.label(RichText::new(format!("{:.1} MPa", q.sigma_20_mpa)).strong());
@@ -433,6 +443,14 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     ui.label(format!("{:.0} kg/m³ / ≤{:.0} ℃", q.density_kg_m3, q.max_temp_c));
                     ui.end_row();
                 });
+            if let Some(reason) = &mat_invalid_reason {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("⚠ {reason}"))
+                        .size(11.0)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            }
         });
 
     ui.add_space(8.0);

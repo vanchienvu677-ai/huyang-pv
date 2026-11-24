@@ -205,18 +205,19 @@ impl WorkspaceStore {
             .join("workshop_logs")
             .join(format!("{safe_tag}.json"));
         let mut logs = if path.exists() {
-            let text = fs::read_to_string(&path)
+            let bytes = fs::read(&path)
                 .map_err(|e| StorageError::Io(format!("读取报工流水失败: {e}")))?;
-            // 审核 P0-3：报工流水是制造追溯记录，解析失败绝不能按空列表继续追加后原子覆盖
-            // （否则整台设备的历史报工被静默清空）。先原样备份损坏文件，再拒绝本次写入。
-            match serde_json::from_str::<Vec<WorkshopProgressLog>>(&text) {
+            // 审核 P0-3：报工流水是制造追溯记录，解析失败（含非 UTF-8 字节）绝不能按空列表继续追加后原子覆盖
+            // （否则整台设备的历史报工被静默清空）。先原样备份损坏文件（同内容去重），再拒绝本次写入。
+            match std::str::from_utf8(&bytes)
+                .map_err(|e| format!("非 UTF-8 字节: {e}"))
+                .and_then(|text| {
+                    serde_json::from_str::<Vec<WorkshopProgressLog>>(text)
+                        .map_err(|e| e.to_string())
+                }) {
                 Ok(v) => v,
                 Err(parse_err) => {
-                    let backup = path.with_extension(format!("json.corrupt-{}", now_unix_secs()));
-                    let backup_note = match fs::copy(&path, &backup) {
-                        Ok(_) => format!("原文件已备份至 {}", backup.display()),
-                        Err(e) => format!("备份原文件失败（{e}），原文件未改动"),
-                    };
+                    let backup_note = backup_corrupt_workshop_log(&path, &bytes);
                     return Err(StorageError::Deserialize(format!(
                         "报工流水 {} 解析失败，已拒绝追加以免覆盖历史记录（{backup_note}）: {parse_err}",
                         path.display()
@@ -308,6 +309,42 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Storage
     Ok(())
 }
 
+fn backup_corrupt_workshop_log(path: &Path, corrupt_bytes: &[u8]) -> String {
+    let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return "备份路径解析失败，原文件未改动".to_string();
+    };
+    let prefix = format!("{file_name}.corrupt-");
+    if let Some(parent) = path.parent()
+        && let Ok(entries) = fs::read_dir(parent)
+    {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(&prefix)
+                && let Ok(existing) = fs::read(entry.path())
+                && existing == corrupt_bytes
+            {
+                return format!("原损坏文件已有同内容备份 {}", entry.path().display());
+            }
+        }
+    }
+
+    let base_name = format!("{prefix}{}", now_unix_secs());
+    let mut backup = path.with_file_name(&base_name);
+    if backup.exists() {
+        for idx in 1..=1000_u32 {
+            let candidate = path.with_file_name(format!("{base_name}-{idx}"));
+            if !candidate.exists() {
+                backup = candidate;
+                break;
+            }
+        }
+    }
+    match fs::write(&backup, corrupt_bytes) {
+        Ok(()) => format!("原文件已备份至 {}", backup.display()),
+        Err(e) => format!("备份原文件失败（{e}），原文件未改动"),
+    }
+}
+
 fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -324,11 +361,22 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("pvstudio_repo_{tag}_{nanos}"))
+        std::env::temp_dir().join(format!(
+            "pvstudio_repo_{tag}_{}_{nanos}",
+            std::process::id()
+        ))
     }
 
     fn io(e: std::io::Error) -> StorageError {
         StorageError::Io(e.to_string())
+    }
+
+    fn count_corrupt_backups(root: &Path) -> Result<usize, StorageError> {
+        Ok(fs::read_dir(root.join("workshop_logs"))
+            .map_err(io)?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".json.corrupt-"))
+            .count())
     }
 
     /// 正常追加：序号自增、可回读
@@ -364,13 +412,48 @@ mod tests {
 
         let after = fs::read_to_string(&log_path).map_err(io)?;
         assert_eq!(after, corrupt, "原报工流水文件不得被改写");
+        assert_eq!(count_corrupt_backups(&root)?, 1, "必须生成一份损坏文件备份");
 
-        let backups = fs::read_dir(root.join("workshop_logs"))
-            .map_err(io)?
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().contains(".json.corrupt-"))
-            .count();
-        assert_eq!(backups, 1, "必须生成一份损坏文件备份");
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    /// 审核回归：相同损坏内容连续失败重试只保留 1 份备份，避免目录膨胀
+    #[test]
+    fn corrupt_workshop_log_reuses_identical_backup() -> Result<(), StorageError> {
+        let root = unique_dir("log_corrupt_dedup");
+        let store = WorkspaceStore::open(&root)?;
+        let log_path = root.join("workshop_logs").join("E-101.json");
+        fs::write(&log_path, "{bad json").map_err(io)?;
+
+        for _ in 0..2 {
+            let res =
+                store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "");
+            assert!(matches!(res, Err(StorageError::Deserialize(_))));
+        }
+        assert_eq!(count_corrupt_backups(&root)?, 1, "同内容连续重试不得重复备份");
+
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    /// 审核回归：非 UTF-8 损坏字节也必须原样备份并拒绝写入
+    #[test]
+    fn non_utf8_corrupt_workshop_log_is_backed_up_and_rejected() -> Result<(), StorageError> {
+        let root = unique_dir("log_non_utf8");
+        let store = WorkspaceStore::open(&root)?;
+        let log_path = root.join("workshop_logs").join("E-101.json");
+        let raw_bad: [u8; 3] = [0xff, 0xfe, 0x00];
+        fs::write(&log_path, raw_bad).map_err(io)?;
+
+        let res =
+            store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "");
+        assert!(
+            matches!(res, Err(StorageError::Deserialize(_))),
+            "非 UTF-8 报工流水必须返回反序列化错误并拒绝追加: {res:?}"
+        );
+        assert_eq!(fs::read(&log_path).map_err(io)?, raw_bad, "原文件字节不得被改动");
+        assert_eq!(count_corrupt_backups(&root)?, 1, "必须生成 1 份损坏文件备份");
 
         let _ = fs::remove_dir_all(&root);
         Ok(())

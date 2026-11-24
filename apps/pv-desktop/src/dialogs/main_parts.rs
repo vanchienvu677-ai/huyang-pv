@@ -11,6 +11,20 @@ use crate::dialog_helpers::render_material_mech_card;
 /// 元组注解里重复书写 `Option<(String, f64)>`（clippy::type_complexity）。
 type AdjacentCourseThk = Option<(String, f64)>;
 
+/// 汇总材料查表与公式适用范围的超限/未命中原因（返回 `Some` 时弹窗禁止显示“合格”或套用推荐壁厚）
+fn strength_invalid_reason(
+    mat_q: &pv_engine::MaterialPropertyQueryResult,
+    applicability_note: Option<&str>,
+) -> Option<String> {
+    if !mat_q.exact_match {
+        Some("材料牌号未命中 GB/T 150.2 标准表（待核实许用应力 TBD）".to_string())
+    } else if let Some(reason) = &mat_q.range_violation {
+        Some(reason.clone())
+    } else {
+        applicability_note.map(str::to_string)
+    }
+}
+
 /// 当编辑主构件改变内径时，收集同装配点联动主构件与寄生附属件更新命令
 fn queue_diameter_cascade(
     app: &PvStudioApp,
@@ -404,7 +418,10 @@ pub(super) fn try_show_main_part_dialog(
                         eff_c,
                         mat_q.mill_tolerance_mm,
                     );
-                    let head_ok = min_formed >= head_calc.design_thickness_mm;
+                    let head_invalid_reason =
+                        strength_invalid_reason(&mat_q, head_calc.applicability_note.as_deref());
+                    let head_ok = head_invalid_reason.is_none()
+                        && min_formed >= head_calc.design_thickness_mm;
 
                     if eh_tab == 0 {
                         ui.horizontal(|ui| {
@@ -423,7 +440,7 @@ pub(super) fn try_show_main_part_dialog(
                                         material_picker_ui(ui, "eh_mat", material, shell_mat.as_deref(), 120.0);
                                         ui.end_row();
                                         ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, design_t);
+                                        render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                         ui.end_row();
                                         ui.label("封头内径 Di(mm):");
                                         ui.horizontal(|ui| {
@@ -573,13 +590,15 @@ pub(super) fn try_show_main_part_dialog(
                                     let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
                                     ui.label(format!("展开径: {std_d0:.0} mm"));
                                 });
-                                ui.horizontal(|ui| {
-                                    let (tag, col) = if head_ok {
+                                ui.horizontal_wrapped(|ui| {
+                                    let (tag, col) = if head_invalid_reason.is_some() {
+                                        ("超限/未校核", Color32::from_rgb(206, 42, 42))
+                                    } else if head_ok {
                                         ("合格", Color32::from_rgb(16, 132, 58))
                                     } else {
                                         ("成形厚度不足", Color32::from_rgb(206, 42, 42))
                                     };
-                                    ui.label(
+                                    let res_lbl = ui.label(
                                         RichText::new(format!(
                                             "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa → 设计δd={:.1} / 推荐δn={:.0}mm [{tag}]",
                                             mat_q.grade,
@@ -590,11 +609,24 @@ pub(super) fn try_show_main_part_dialog(
                                         .size(10.6)
                                         .color(col),
                                     );
-                                    if !head_ok && ui.small_button("套用推荐厚").clicked() {
+                                    if let Some(reason) = &head_invalid_reason {
+                                        res_lbl.on_hover_text(reason);
+                                    }
+                                    if head_invalid_reason.is_none()
+                                        && !head_ok
+                                        && ui.small_button("套用推荐厚").clicked()
+                                    {
                                         *thickness_mm = head_calc.recommended_nominal_mm;
                                         *blank_thickness_mm = (head_calc.recommended_nominal_mm + 2.0).max(*blank_thickness_mm);
                                     }
                                 });
+                                if let Some(reason) = &head_invalid_reason {
+                                    ui.label(
+                                        RichText::new(format!("⚠ {reason}"))
+                                            .size(10.2)
+                                            .color(Color32::from_rgb(206, 42, 42)),
+                                    );
+                                }
                             });
                     } else {
                         render_design_condition_tab(
@@ -705,7 +737,10 @@ pub(super) fn try_show_main_part_dialog(
                         eff_c,
                         mat_q.mill_tolerance_mm,
                     );
-                    let cyl_ok = *thickness_mm >= cyl_calc.design_thickness_mm;
+                    let cyl_invalid_reason =
+                        strength_invalid_reason(&mat_q, cyl_calc.applicability_note.as_deref());
+                    let cyl_ok = cyl_invalid_reason.is_none()
+                        && *thickness_mm >= cyl_calc.design_thickness_mm;
 
                     // 高惠 PV 筒体始端/末端不等厚对焊削边自动校核（GB/T 150.4-2024）
                     let adj_thicknesses: (AdjacentCourseThk, AdjacentCourseThk) = app
@@ -759,7 +794,7 @@ pub(super) fn try_show_main_part_dialog(
                                         material_picker_ui(ui, "cyl_mat", material, shell_mat.as_deref(), 125.0);
                                         ui.end_row();
                                         ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, design_t);
+                                        render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                         ui.end_row();
                                         ui.label("筒体内径 Di(mm):");
                                         ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
@@ -817,7 +852,10 @@ pub(super) fn try_show_main_part_dialog(
                                                         .size(10.3)
                                                         .color(if need_taper { Color32::from_rgb(186, 102, 16) } else { theme::WORKSHOP_GREEN }),
                                                 );
-                                                if need_taper && *adj_t >= cyl_calc.design_thickness_mm {
+                                                if need_taper
+                                                    && cyl_invalid_reason.is_none()
+                                                    && *adj_t >= cyl_calc.design_thickness_mm
+                                                {
                                                     if ui
                                                         .small_button(format!("等厚对齐({adj_t:.0})"))
                                                         .on_hover_text("相邻壳体壁厚满足本筒体强度要求，一键等厚免削边")
@@ -861,13 +899,15 @@ pub(super) fn try_show_main_part_dialog(
                                     ui.separator();
                                     ui.label(format!("外/内面积: {outer_area:.2}/{inner_area:.2} m²"));
                                 });
-                                ui.horizontal(|ui| {
-                                    let (tag, col) = if cyl_ok {
+                                ui.horizontal_wrapped(|ui| {
+                                    let (tag, col) = if cyl_invalid_reason.is_some() {
+                                        ("超限/未校核", Color32::from_rgb(206, 42, 42))
+                                    } else if cyl_ok {
                                         ("合格", Color32::from_rgb(16, 132, 58))
                                     } else {
                                         ("壁厚不足", Color32::from_rgb(206, 42, 42))
                                     };
-                                    ui.label(
+                                    let res_lbl = ui.label(
                                         RichText::new(format!(
                                             "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa, φ={eff_phi:.2} → 计算δ={:.2} / 设计δd={:.2} / 推荐δn={:.0}mm [{tag}]",
                                             mat_q.grade,
@@ -879,10 +919,23 @@ pub(super) fn try_show_main_part_dialog(
                                         .size(10.6)
                                         .color(col),
                                     );
-                                    if !cyl_ok && ui.small_button("套用推荐 δn").clicked() {
+                                    if let Some(reason) = &cyl_invalid_reason {
+                                        res_lbl.on_hover_text(reason);
+                                    }
+                                    if cyl_invalid_reason.is_none()
+                                        && !cyl_ok
+                                        && ui.small_button("套用推荐 δn").clicked()
+                                    {
                                         *thickness_mm = cyl_calc.recommended_nominal_mm;
                                     }
                                 });
+                                if let Some(reason) = &cyl_invalid_reason {
+                                    ui.label(
+                                        RichText::new(format!("⚠ {reason}"))
+                                            .size(10.2)
+                                            .color(Color32::from_rgb(206, 42, 42)),
+                                    );
+                                }
                             });
                     } else {
                         render_design_condition_tab(

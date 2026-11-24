@@ -1413,10 +1413,13 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             }));
                         }
                         if let Some(rep) = cache.as_ref().map(|c| &c.report) {
-                        let status_col = if rep.all_passed {
-                            Color32::from_rgb(16, 132, 58)
-                        } else {
+                        let unchecked_n = rep.unchecked_components.len();
+                        let status_col = if !rep.all_passed {
                             Color32::from_rgb(206, 42, 42)
+                        } else if unchecked_n > 0 {
+                            Color32::from_rgb(186, 102, 16)
+                        } else {
+                            Color32::from_rgb(16, 132, 58)
                         };
                         ui.label(
                             RichText::new(format!(
@@ -1428,17 +1431,33 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 if rep.tsg21.requires_gov_inspection { "需要" } else { "免监检" },
                                 rep.tsg21.recommended_ndt_ratio_pct,
                                 if !rep.all_passed {
-                                    "存在不合格项".to_string()
-                                } else if rep.unchecked_components.is_empty() {
+                                    if unchecked_n > 0 {
+                                        format!("存在不合格项（另有 {unchecked_n} 个受压元件未校核）")
+                                    } else {
+                                        "存在不合格项".to_string()
+                                    }
+                                } else if unchecked_n == 0 {
                                     "全部合格".to_string()
+                                } else if rep.components.is_empty() {
+                                    format!("无已校核受压主件，{unchecked_n} 个受压元件未校核")
                                 } else {
-                                    format!("已校核项合格，{} 个受压元件未校核", rep.unchecked_components.len())
+                                    format!("已校核项合格，{unchecked_n} 个受压元件未校核")
                                 },
                             ))
                             .size(11.5)
                             .strong()
                             .color(status_col),
                         );
+                        if !rep.unchecked_components.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "⚠ 未纳入强度校核（须另行按 SW6 校核）：{}",
+                                    rep.unchecked_components.join("；")
+                                ))
+                                .size(11.0)
+                                .color(Color32::from_rgb(186, 102, 16)),
+                            );
+                        }
                         let test_desc = if rep.design_pressure_mpa <= 0.0 {
                             "试验要求 (NB/T 47003.1-2022): 盛水试漏".to_string()
                         } else {
@@ -1537,6 +1556,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                             ui.label(format!("{:.3}", c.mawp_mpa));
                                             let (lbl, col) = if c.passed {
                                                 ("合格", Color32::from_rgb(16, 132, 58))
+                                            } else if c.formula_note.contains("未命中")
+                                                || c.formula_note.contains("不得外推")
+                                                || c.formula_note.contains("超限")
+                                                || c.formula_note.contains("超出")
+                                                || c.formula_note.contains("适用范围")
+                                                || c.formula_note.contains("无解")
+                                            {
+                                                ("超限/未校核", Color32::from_rgb(206, 42, 42))
                                             } else {
                                                 ("壁厚不足", Color32::from_rgb(206, 42, 42))
                                             };

@@ -401,6 +401,26 @@ impl StrengthEstimator {
         corrosion_allowance_mm: f64,
         mill_tolerance_mm: f64,
     ) -> ThicknessEstimationResult {
+        let inputs_valid = design_pressure_mpa.is_finite()
+            && inner_diameter_mm.is_finite()
+            && allowable_stress_mpa.is_finite()
+            && joint_efficiency.is_finite()
+            && corrosion_allowance_mm.is_finite()
+            && mill_tolerance_mm.is_finite()
+            && design_pressure_mpa >= 0.0
+            && inner_diameter_mm > 0.0
+            && allowable_stress_mpa > 0.0
+            && joint_efficiency > 0.0;
+        if !inputs_valid {
+            return ThicknessEstimationResult {
+                calculated_thickness_mm: 0.0,
+                design_thickness_mm: 0.0,
+                recommended_nominal_mm: Self::round_up_plate_thickness(6.0),
+                applicability_note: Some(
+                    "输入设计参数无效（非有限值或非正参数），无法应用壁厚公式".to_string(),
+                ),
+            };
+        }
         let raw_denom = 2.0 * allowable_stress_mpa * joint_efficiency - design_pressure_mpa;
         // 审核 P0-4：GB/T 150.3 内压圆筒公式适用于 pc ≤ 0.4[σ]^tφ；超出时须按厚壁圆筒另行计算，
         // 原 `.max(1.0)` 兜底会把超限工况算成一个"看似正常"的厚度，现保留数值但显式标注不适用
@@ -439,6 +459,26 @@ impl StrengthEstimator {
         corrosion_allowance_mm: f64,
         mill_tolerance_mm: f64,
     ) -> ThicknessEstimationResult {
+        let inputs_valid = design_pressure_mpa.is_finite()
+            && inner_diameter_mm.is_finite()
+            && allowable_stress_mpa.is_finite()
+            && joint_efficiency.is_finite()
+            && corrosion_allowance_mm.is_finite()
+            && mill_tolerance_mm.is_finite()
+            && design_pressure_mpa >= 0.0
+            && inner_diameter_mm > 0.0
+            && allowable_stress_mpa > 0.0
+            && joint_efficiency > 0.0;
+        if !inputs_valid {
+            return ThicknessEstimationResult {
+                calculated_thickness_mm: 0.0,
+                design_thickness_mm: 0.0,
+                recommended_nominal_mm: Self::round_up_plate_thickness(6.0),
+                applicability_note: Some(
+                    "输入设计参数无效（非有限值或非正参数），无法应用壁厚公式".to_string(),
+                ),
+            };
+        }
         let raw_denom = 2.0 * allowable_stress_mpa * joint_efficiency - 0.5 * design_pressure_mpa;
         // 审核 P0-4：分母 ≤ 0 时公式无解，不再以 `.max(1.0)` 兜底掩盖
         // （封头另有适用条件以标准原文为准，未核实前不在此臆造限值）
@@ -885,5 +925,31 @@ mod tests {
         assert!(ok.applicability_note.is_none());
         let bad = StrengthEstimator::estimate_elliptical_head_thickness(600.0, 1400.0, 170.0, 0.85, 2.0, 0.3);
         assert!(bad.applicability_note.is_some());
+    }
+
+    /// 审核回归：NaN 压力、零许用应力、零焊缝系数均必须标注无效输入且不得产出 NaN；常压 0 MPa 正常放行
+    #[test]
+    fn thickness_formulas_reject_nan_and_non_positive_strength_inputs() {
+        let atm_cyl = StrengthEstimator::estimate_cylinder_thickness(0.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(atm_cyl.applicability_note.is_none());
+        let atm_head =
+            StrengthEstimator::estimate_elliptical_head_thickness(0.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(atm_head.applicability_note.is_none());
+
+        for res in [
+            StrengthEstimator::estimate_cylinder_thickness(f64::NAN, 1000.0, 170.0, 0.85, 0.0, 0.0),
+            StrengthEstimator::estimate_cylinder_thickness(1.0, 1000.0, 0.0, 0.85, 0.0, 0.0),
+            StrengthEstimator::estimate_cylinder_thickness(1.0, 1000.0, 170.0, 0.0, 0.0, 0.0),
+            StrengthEstimator::estimate_elliptical_head_thickness(
+                f64::NAN, 1000.0, 170.0, 0.85, 0.0, 0.0,
+            ),
+            StrengthEstimator::estimate_elliptical_head_thickness(1.0, 1000.0, 0.0, 0.85, 0.0, 0.0),
+            StrengthEstimator::estimate_elliptical_head_thickness(1.0, 1000.0, 170.0, 0.0, 0.0, 0.0),
+        ] {
+            assert!(res.applicability_note.is_some(), "无效参数必须标注适用性说明");
+            assert!(res.calculated_thickness_mm.is_finite());
+            assert!(res.design_thickness_mm.is_finite());
+            assert!(res.recommended_nominal_mm.is_finite());
+        }
     }
 }
