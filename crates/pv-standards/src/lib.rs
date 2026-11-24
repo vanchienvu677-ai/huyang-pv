@@ -2,14 +2,22 @@ pub mod accessories;
 pub mod catalog;
 pub mod component_tables;
 pub mod elbow;
+pub mod fasteners;
 pub mod flange;
+pub mod flange_compat;
 pub mod forging;
 pub mod handbook_tables;
 pub mod head;
+pub mod instrumentation_safety;
+pub mod lining_parts;
+pub mod pipe_fittings;
 pub mod platform;
 pub mod pwht;
 pub mod saddle;
+pub mod steel_pipes;
+pub mod structural_steel;
 pub mod vessel_flange;
+pub mod vessel_gaskets;
 
 pub use accessories::{
     ALL_STANDARD_CITATIONS, DEMISTER_STANDARDS, DemisterStandardRecord, EAR_LUG_SUPPORT_STANDARDS,
@@ -19,7 +27,6 @@ pub use accessories::{
     StudBoltCalcResult, StudBoltThreadSpec, standard_options_for_component,
 };
 pub use catalog::StandardsCatalog;
-pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
 pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
     BracketSupportRecord, DAVIT_STANDARDS, DavitStandardRecord, GASKET_STANDARDS,
@@ -28,9 +35,16 @@ pub use component_tables::{
     RigidRingSupportRecord, find_asme_class_flange, find_bracket_support, find_davit_standard,
     find_gasket_standard, find_manhole_handhole, find_reinforcing_pad, find_rigid_ring_support,
 };
+pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
+pub use fasteners::{
+    ANCHOR_BOLT_SPECS, AnchorBoltSpec, FLANGE_BOLT_SET_STANDARDS, FlangeBoltSetSpec,
+    HEX_NUT_WASHER_SPECS, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
+    find_hex_nut_washer, stud_length_for_facing_mm,
+};
 pub use flange::{
     FlangeCatalog, FlangeRecord, FlangeSpec, FlangeStandard, FlangeType, UnifiedFlangeRecord,
 };
+pub use flange_compat::{AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias};
 pub use forging::types::ForgingNeckSpec;
 pub use handbook_tables::{
     DESIGN_QA_TABLE, DesignQaRecord, GASKET_MY_TABLE, GasketMyRecord, HX_TOLERANCE_TABLE,
@@ -40,7 +54,37 @@ pub use handbook_tables::{
     recommend_nelson_steel,
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
+pub use instrumentation_safety::{
+    BREATHER_ARRESTOR_STANDARDS, BreatherArrestorRecord, LEVEL_GAUGE_STANDARDS,
+    LevelGaugeStandardRecord, RUPTURE_DISC_STANDARDS, RuptureDiscStandardRecord,
+    SAFETY_VALVE_STANDARDS, SafetyValveStandardRecord, TANK_HATCH_STANDARDS, TankHatchRecord,
+    find_breather_arrestor, find_level_gauge, find_rupture_disc, find_safety_valve,
+    find_tank_hatch,
+};
+pub use lining_parts::{
+    LINING_FLANGE_SPECS, LiningFlangeSpec, VENT_HOLE_BOSS_SPECS, VentHoleBossSpec,
+    calc_lined_bolt_length_mm, find_lining_flange_spec, find_vent_hole_boss,
+};
+pub use pipe_fittings::{
+    ELBOW_45_SPECS, Elbow45Spec, FORGED_FITTING_SPECS, ForgedFittingKind, ForgedFittingSpec,
+    PIPE_CAP_SPECS, PipeCapSpec, REDUCER_SPECS, ReducerSpec, TEE_SPECS, TeeSpec, find_elbow_45,
+    find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
+};
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
 pub use pwht::{gb150_pwht_required, gb150_pwht_threshold_mm};
 pub use saddle::types::{SaddleStandardRecord, SaddleType};
+pub use steel_pipes::{
+    PipeSeries, STEEL_PIPE_STANDARDS, SteelPipeRecord, find_steel_pipe, pipe_linear_weight_kg_m,
+};
+pub use structural_steel::{
+    STRUCTURAL_SECTION_STANDARDS, StructuralSectionKind, StructuralSectionRecord,
+    find_structural_section, select_stiffening_section_by_ix,
+};
 pub use vessel_flange::{VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType};
+pub use vessel_gaskets::{
+    CLASS_SPIRAL_GASKET_STANDARDS, ClassSpiralGasketRecord, KAMMPROFILE_GASKET_STANDARDS,
+    KammprofileGasketRecord, RING_JOINT_GASKET_STANDARDS, RingJointGasketRecord,
+    SMALL_ACCESSORY_STANDARDS, SmallAccessoryRecord, VESSEL_GASKET_STANDARDS, VesselGasketKind,
+    VesselGasketRecord, find_class_spiral_gasket, find_kammprofile_gasket, find_ring_joint_gasket,
+    find_small_accessory, find_vessel_gasket,
+};

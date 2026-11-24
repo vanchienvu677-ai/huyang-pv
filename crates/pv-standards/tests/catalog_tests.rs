@@ -153,7 +153,7 @@ fn test_20592_pipe_od_b_series() -> Result<(), &'static str> {
 
 #[test]
 fn test_vessel_flanges_47021_to_47023() -> Result<(), &'static str> {
-    assert_eq!(StandardsCatalog::list_vessel_flanges().len(), 10);
+    assert!(StandardsCatalog::list_vessel_flanges().len() >= 100);
 
     let a500 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
         .ok_or("NB/T 47021 A-DN500-16 exists")?;
@@ -171,6 +171,27 @@ fn test_vessel_flanges_47021_to_47023() -> Result<(), &'static str> {
     assert_eq!(wn1000.flange_od, 1270.0);
     assert_eq!(wn1000.thickness_c, 94.0);
     assert_eq!(wn1000.bolt_count, 28);
+
+    // 验证扩容后的 DN300/DN2000 与 PN25/PN40 规格
+    let a300 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 6, 300)
+        .ok_or("NB/T 47021 A-DN300-6 exists")?;
+    assert_eq!(a300.flange_od, 420.0);
+    let b2000 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, 16, 2000)
+        .ok_or("NB/T 47022 B-DN2000-16 exists")?;
+    assert_eq!(b2000.bolt_count, 48);
+    let wn800_40 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 40, 800)
+        .ok_or("NB/T 47023 WN-DN800-40 exists")?;
+    assert_eq!(wn800_40.thickness_c, 112.0);
+
+    // 验证 PN2.5 (0.25 MPa) 兼容 pn_bar = 2 与下游 (0.25 * 10.0).round() == 3
+    let a500_pn25_raw = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 2, 500)
+        .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=2 exists")?;
+    let a500_pn25_round = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 3, 500)
+        .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=3 exists")?;
+    assert_eq!(a500_pn25_raw.spec_key, "A-DN500-2.5");
+    assert_eq!(a500_pn25_raw, a500_pn25_round);
+    assert_eq!(a500_pn25_raw.pn_label(), "PN2.5");
+    assert_eq!(a500_pn25_raw.to_flange_spec().nominal_pressure, "PN2.5");
     Ok(())
 }
 
@@ -294,5 +315,114 @@ fn test_all_standard_citations_have_year_and_full_title() -> Result<(), &'static
     assert!(ej.full_standard().contains("GB/T 16749-2018"));
     let dem = StandardsCatalog::find_demister("SP").ok_or("HG/T 21618 SP exists")?;
     assert!(dem.full_standard().contains("HG/T 21618-1998"));
+    Ok(())
+}
+
+#[test]
+fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
+    // 1. 管件全系列（GB/T 12459-2025 / GB/T 14383-2021）
+    let e45 = StandardsCatalog::find_elbow_45(100).ok_or("45deg elbow DN100")?;
+    assert!(e45.center_to_end_b_mm > 50.0);
+    let tee = StandardsCatalog::find_tee(150, 100).ok_or("reducing tee 150x100")?;
+    assert_eq!(tee.run_dn_mm, 150);
+    assert_eq!(tee.branch_dn_mm, 100);
+    let red = StandardsCatalog::find_reducer(200, 150).ok_or("reducer 200x150")?;
+    assert!(red.length_h_mm > 100.0);
+    let cap = StandardsCatalog::find_pipe_cap(150).ok_or("pipe cap DN150")?;
+    assert!(cap.length_e_mm > 80.0);
+    let hc = StandardsCatalog::find_forged_fitting(ForgedFittingKind::HalfCoupling, 25, 3000)
+        .ok_or("half coupling DN25 Class3000")?;
+    assert_eq!(hc.dn_mm, 25);
+
+    // 2. 紧固件与地脚螺栓（HG/T 20613 / 20634 / GB/T 6170 / GB/T 799）
+    let bset = StandardsCatalog::find_flange_bolt_set("PN", 16, 150).ok_or("bolt set PN16 DN150")?;
+    assert_eq!(bset.bolt_count, 8);
+    assert!(bset.total_weight_kg() > 0.0);
+    let nw = StandardsCatalog::find_hex_nut_washer(24).ok_or("nut/washer M24")?;
+    assert_eq!(nw.thread_dia_mm, 24);
+    let ab = StandardsCatalog::find_anchor_bolt("M30").ok_or("anchor bolt M30")?;
+    assert_eq!(ab.dia_mm, 30);
+
+    // 3. 热轧型钢与钢管（GB/T 706 / GB/T 11263 / GB/T 9948）
+    let ch = StandardsCatalog::find_structural_section("[16a").ok_or("channel 16a")?;
+    assert_eq!(ch.kind, StructuralSectionKind::Channel);
+    let stiff = StandardsCatalog::select_stiffening_section_by_ix(StructuralSectionKind::EqualAngle, 50.0)
+        .ok_or("angle stiffening ring")?;
+    assert!(stiff.ix_cm4 >= 50.0);
+    let pipe_a = StandardsCatalog::find_steel_pipe(100, PipeSeries::SeriesA).ok_or("pipe DN100 A")?;
+    assert_eq!(pipe_a.od_mm, 114.3);
+    let pipe_b = StandardsCatalog::find_steel_pipe(100, PipeSeries::SeriesB).ok_or("pipe DN100 B")?;
+    assert_eq!(pipe_b.od_mm, 108.0);
+
+    // 4. 湖阳防腐衬里专用件
+    let lf = StandardsCatalog::find_lining_flange_spec(150).ok_or("lining flange DN150")?;
+    assert!(lf.bolt_length_extra_mm >= 10.0);
+    let lined_len = StandardsCatalog::calc_lined_bolt_length_mm(100.0, 150);
+    assert!(lined_len > 100.0);
+    let vent_ptfe = StandardsCatalog::find_vent_hole_boss("PTFE").ok_or("vent PTFE")?;
+    assert!(vent_ptfe.vent_hole_allowed);
+    let vent_gf = StandardsCatalog::find_vent_hole_boss("GLASS_FLAKE").ok_or("vent GLASS_FLAKE")?;
+    assert!(!vent_gf.vent_hole_allowed);
+
+    // 5. 液位计、安全泄放、呼吸阻火器、储罐附件
+    let lg = StandardsCatalog::find_level_gauge(true, 16, 1200.0).ok_or("magnetic level gauge")?;
+    assert!(lg.center_distance_mm >= 1000.0);
+    let sv = StandardsCatalog::find_safety_valve(50, 16).ok_or("safety valve DN50")?;
+    assert_eq!(sv.inlet_dn_mm, 50);
+    let rd = StandardsCatalog::find_rupture_disc(80, 16).ok_or("rupture disc DN80")?;
+    assert_eq!(rd.dn_mm, 80);
+    let br = StandardsCatalog::find_breather_arrestor("BREATHER", 100).ok_or("breather DN100")?;
+    assert_eq!(br.dn_mm, 100);
+    let th = StandardsCatalog::find_tank_hatch("LIGHT_HATCH", 500).ok_or("light hatch DN500")?;
+    assert_eq!(th.dn_mm, 500);
+
+    // 6. 设备法兰专用垫片与小附件（NB/T 47024~47026 / HG/T 20583）
+    let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 1000)
+        .ok_or("vessel spiral gasket DN1000")?;
+    assert_eq!(vg.dn_mm, 1000);
+    let acc = StandardsCatalog::find_small_accessory("GROUND_LUG").ok_or("ground lug")?;
+    assert!(!acc.standard.is_empty());
+
+    // 7. GB/T 9124 & SH/T 3406 法兰兼容映射
+    let gb_flg = StandardsCatalog::find_flange_by_alias(
+        FlangeStandardAlias::Gbt9124Part1Pn,
+        FlangeType::WeldNeck,
+        16.0,
+        100.0,
+    )
+    .ok_or("GB/T 9124.1 WN PN16 DN100")?;
+    assert_eq!(gb_flg.target_standard, "GB/T 9124.1-2019");
+    assert_eq!(gb_flg.record.dn_mm, 100.0);
+
+    let sh_flg = StandardsCatalog::find_flange_by_alias(
+        FlangeStandardAlias::Sht3406Class,
+        FlangeType::WeldNeck,
+        150.0,
+        100.0,
+    )
+    .ok_or("SH/T 3406 Class150 DN100")?;
+    assert_eq!(sh_flg.target_standard, "SH/T 3406-2022");
+    assert_eq!(sh_flg.record.bolt_count, 8);
+
+    // 8. 升级后的 NB/T 11025-2022 补强圈（含大口径 DN1000）
+    let pad150 = StandardsCatalog::find_reinforcing_pad(150).ok_or("pad DN150")?;
+    assert_eq!(pad150.standard, "NB/T 11025-2022");
+    assert_eq!(pad150.pad_od_mm, 280.0);
+    let pad1000 = StandardsCatalog::find_reinforcing_pad(1000).ok_or("pad DN1000")?;
+    assert_eq!(pad1000.pad_od_mm, 1500.0);
+
+    // 9. 全压力级扩容验证：PN64 设备法兰单重、PN100/Class1500 螺栓、密封面螺柱修正、Class 缠绕/齿形/RTJ 垫片
+    let vf64 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 64, 1000)
+        .ok_or("WN-DN1000-64")?;
+    assert!(vf64.estimated_mass_kg() > 500.0);
+    let b1500 = StandardsCatalog::find_flange_bolt_set("Class", 1500, 150).ok_or("CL1500 DN150 bolt")?;
+    assert_eq!(b1500.bolt_count, 12);
+    assert!(b1500.stud_length_for_facing("RJ") > b1500.stud_length_mm);
+    let cs = StandardsCatalog::find_class_spiral_gasket(300, 150).ok_or("CL300 spiral gasket")?;
+    assert_eq!(cs.standard, "HG/T 20631-2009");
+    let kp = StandardsCatalog::find_kammprofile_gasket(200).ok_or("kammprofile DN200")?;
+    assert_eq!(kp.standard, "HG/T 20611-2009");
+    let rtj = StandardsCatalog::find_ring_joint_gasket("R37").ok_or("RTJ R37")?;
+    assert_eq!(rtj.dn_mm, 100);
     Ok(())
 }
