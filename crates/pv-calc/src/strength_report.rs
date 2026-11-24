@@ -2591,6 +2591,7 @@ fn evaluate_tower_wind_if_applicable(
                 .get("BASEWINDPRESSURE")
                 .and_then(|s| parse_first_f64(s))
         })
+        .filter(|v| v.is_finite() && *v > 0.0)
         .map(normalize_wind_pressure_pa)
         .unwrap_or(550.0);
     let insulation_thickness_mm = doc
@@ -2612,6 +2613,7 @@ fn evaluate_tower_wind_if_applicable(
                 // 高惠原生 InsulationLayerA 常为 "0"/"1" 布尔开关，仅 ≥10 时视作毫米厚度
                 .filter(|&v| v >= 10.0)
         })
+        .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(0.0);
     let (seismic_intensity_deg, seismic_accel_g) = doc
         .meta

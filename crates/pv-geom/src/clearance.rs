@@ -64,7 +64,13 @@ pub fn mesh_pair_clearance_mm(
     if cands_a.is_empty() {
         return None;
     }
-    let cands_b = collect_candidate_triangles(mesh_b, aabb_a, max_distance_mm);
+    // 用候选三角形的实际紧致包围盒替代完整 aabb_a 粗筛 B，可大幅减少环形平台/盘梯场景的候选面数
+    let mut cands_a_aabb = Aabb::empty();
+    for ta in &cands_a {
+        cands_a_aabb.expand_point(ta.aabb.min);
+        cands_a_aabb.expand_point(ta.aabb.max);
+    }
+    let cands_b = collect_candidate_triangles(mesh_b, &cands_a_aabb, max_distance_mm);
     if cands_b.is_empty() {
         return None;
     }

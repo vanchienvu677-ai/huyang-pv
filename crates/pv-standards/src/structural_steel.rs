@@ -85,12 +85,14 @@ pub const STRUCTURAL_SECTION_STANDARDS: &[StructuralSectionRecord] = &[
     StructuralSectionRecord { kind: StructuralSectionKind::HBeam, designation: "HM250x175", height_h_mm: 244.0, width_b_mm: 175.0, web_thk_mm: 7.0, flange_thk_mm: 11.0, area_cm2: 55.5, weight_kg_m: 43.6, ix_cm4: 6040.0, wx_cm3: 495.0, standard: "GB/T 11263-2017" },
 ];
 
-/// 按型号代号（支持忽略大小写与 `×`/`*`）查找热轧型钢截面特性
+/// 按型号代号（支持忽略空格、大小写与 `×`/`*`）查找热轧型钢截面特性
 #[must_use]
 pub fn find_structural_section(designation: &str) -> Option<&'static StructuralSectionRecord> {
-    let norm = designation
-        .trim()
-        .replace(['×', '*', ' '], "x")
+    let norm: String = designation
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(['×', '*'], "x")
         .replace('∠', "L")
         .to_ascii_uppercase();
     STRUCTURAL_SECTION_STANDARDS.iter().find(|r| {
@@ -98,20 +100,17 @@ pub fn find_structural_section(designation: &str) -> Option<&'static StructuralS
     })
 }
 
-/// 按外压加强圈所需最小惯性矩 `min_ix_cm4` 自动推荐最轻截面型钢
+/// 按外压加强圈所需最小惯性矩 `min_ix_cm4` 自动推荐最轻截面型钢（表内均不满足时返回 `None`，禁止静默返回强度不足截面）
 #[must_use]
 pub fn select_stiffening_section_by_ix(
     kind: StructuralSectionKind,
     min_ix_cm4: f64,
 ) -> Option<&'static StructuralSectionRecord> {
+    if !min_ix_cm4.is_finite() || min_ix_cm4 < 0.0 {
+        return None;
+    }
     STRUCTURAL_SECTION_STANDARDS
         .iter()
         .filter(|r| r.kind == kind && r.ix_cm4 >= min_ix_cm4)
         .min_by(|a, b| a.weight_kg_m.total_cmp(&b.weight_kg_m))
-        .or_else(|| {
-            STRUCTURAL_SECTION_STANDARDS
-                .iter()
-                .filter(|r| r.kind == kind)
-                .max_by(|a, b| a.ix_cm4.total_cmp(&b.ix_cm4))
-        })
 }

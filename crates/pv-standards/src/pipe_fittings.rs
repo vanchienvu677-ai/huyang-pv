@@ -248,20 +248,25 @@ pub fn find_pipe_cap(dn_mm: u32) -> Option<&'static PipeCapSpec> {
         .or_else(|| PIPE_CAP_SPECS.iter().min_by_key(|r| r.dn_mm.abs_diff(dn_mm)))
 }
 
-/// 按型式、公称直径与压力等级查找锻钢承插/螺纹管件
+/// 按型式、公称直径与压力等级查找锻钢承插/螺纹管件（超磅级上限返回 `None`，禁止静默降级至 Class 3000）
 #[must_use]
 pub fn find_forged_fitting(
     kind: ForgedFittingKind,
     dn_mm: u32,
     class_rating: u32,
 ) -> Option<&'static ForgedFittingSpec> {
+    let matched_class = FORGED_FITTING_SPECS
+        .iter()
+        .filter(|r| r.kind == kind && r.class_rating >= class_rating)
+        .map(|r| r.class_rating)
+        .min()?;
     FORGED_FITTING_SPECS
         .iter()
-        .find(|r| r.kind == kind && r.dn_mm == dn_mm && r.class_rating == class_rating)
+        .find(|r| r.kind == kind && r.class_rating == matched_class && r.dn_mm == dn_mm)
         .or_else(|| {
             FORGED_FITTING_SPECS
                 .iter()
-                .filter(|r| r.kind == kind)
+                .filter(|r| r.kind == kind && r.class_rating == matched_class)
                 .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
         })
 }

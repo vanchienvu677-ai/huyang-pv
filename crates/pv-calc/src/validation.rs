@@ -942,7 +942,7 @@ fn classify_flange_facing(raw: &str) -> FlangeFacingRole {
         FlangeFacingRole::PairMfm
     } else if up.contains("TG") || (raw.contains('榫') && raw.contains('槽')) {
         FlangeFacingRole::PairTg
-    } else if up.contains("RJ") || raw.contains("环连接") {
+    } else if up.contains("RTJ") || up.contains("RJ") || raw.contains("环连接") {
         FlangeFacingRole::FlatSelf(2)
     } else if up.contains("FF") || raw.contains("全平面") {
         FlangeFacingRole::FlatSelf(1)
