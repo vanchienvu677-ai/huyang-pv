@@ -1214,6 +1214,7 @@ impl DocumentTab {
                     standard_or_drawing: match &item.weight_source {
                         WeightSource::StandardTable { standard } => standard.clone(),
                         WeightSource::GeometricFallback => item.spec.clone(),
+                        WeightSource::Estimated { basis } => basis.clone(),
                     },
                     name: item.name.clone(),
                     quantity: item.quantity,
@@ -2418,6 +2419,7 @@ impl PvEngine {
                                         WeightSource::GeometricFallback => {
                                             item.spec.clone()
                                         }
+                                        WeightSource::Estimated { basis } => basis.clone(),
                                     },
                                     name: item.name.clone(),
                                     quantity: item.quantity,
