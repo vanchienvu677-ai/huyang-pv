@@ -163,6 +163,8 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
         graph.insert(name, (layer, deps));
     }
 
+    // 面板接线门禁与分层同源执行：可见命令必须已接线，隐藏命令不得接线
+    violations.extend(check_palette_wiring(root));
     if violations.is_empty() {
         println!("✅ HuyangPV L0→L5 分层依赖门禁全部通过（共检查 {} 个 crate）：", graph.len());
         for (name, (layer, deps)) in &graph {
@@ -400,6 +402,120 @@ fn main() -> ExitCode {
     }
 }
 
+
+
+/// 从 `pv-engine/src/lib.rs` 文本解析注册表条目（id, palette_visible）
+#[must_use]
+fn parse_registry_entries(lib_text: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let Some(start) = lib_text.find("fn registered_commands()") else {
+        return out;
+    };
+    let end = lib_text[start..].find("\n        ]").map(|i| start + i).unwrap_or(lib_text.len());
+    let mut rest = &lib_text[start..end];
+    while let Some(pos) = rest.find("RegisteredCommand {") {
+        let block = &rest[pos..];
+        let block_end = block.find("},").unwrap_or(block.len());
+        let block = &block[..block_end];
+        let id = block
+            .split("id: \"")
+            .nth(1)
+            .and_then(|seg| seg.split('"').next())
+            .unwrap_or_default()
+            .to_string();
+        let visible = !block.contains("palette_visible: false");
+        if !id.is_empty() {
+            out.push((id, visible));
+        }
+        rest = &rest[pos + block_end..];
+    }
+    out
+}
+
+/// 判断桌面源码是否接线了命令 id：`"id" =>` 或 `"id" |`（多臂共享动作）
+#[must_use]
+fn id_wired_in(desktop_text: &str, id: &str) -> bool {
+    let needle = format!("\"{id}\"");
+    let bytes = desktop_text.as_bytes();
+    let mut from = 0;
+    while let Some(pos) = desktop_text[from..].find(&needle) {
+        let after = from + pos + needle.len();
+        let tail = bytes.get(after..).map(|b| String::from_utf8_lossy(b).to_string());
+        if let Some(t) = tail
+            && t.trim_start()
+                .chars()
+                .next()
+                .is_some_and(|c| c == '|' || c == '=')
+        {
+            return true;
+        }
+        from = after;
+    }
+    false
+}
+
+/// 面板接线门禁：palette_visible=true 的命令必须在 pv-desktop 接线（否则面板死条目）；
+/// palette_visible=false 的命令不得接线（已接线就该转可见，两处口径必须一致）
+#[must_use]
+fn check_palette_wiring_from(lib_text: &str, desktop_text: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (id, visible) in parse_registry_entries(lib_text) {
+        let wired = id_wired_in(desktop_text, &id);
+        if visible && !wired {
+            violations.push(format!(
+                "[面板接线缺失] 命令 `{id}` 标记 palette_visible=true 但 pv-desktop 未接线——要么接线，要么改标 API-only"
+            ));
+        }
+        if !visible && wired {
+            violations.push(format!(
+                "[面板口径矛盾] 命令 `{id}` 标记 palette_visible=false 但 pv-desktop 已接线——应转回可见"
+            ));
+        }
+    }
+    violations
+}
+
+/// 读取真实仓库文件执行面板接线门禁
+fn check_palette_wiring(root: &Path) -> Vec<String> {
+    let lib_path = root.join("crates/pv-engine/src/lib.rs");
+    let Ok(lib_text) = fs::read_to_string(&lib_path) else {
+        return vec![format!("[面板接线] 无法读取 {}", lib_path.display())];
+    };
+    let mut desktop = String::new();
+    {
+        let mut sink = |p: &Path| {
+            if let Ok(t) = fs::read_to_string(p) {
+                desktop.push_str(&t);
+                desktop.push('\n');
+            }
+        };
+        for_each_rs_file(&root.join("apps/pv-desktop/src"), 0, &mut sink);
+    }
+    check_palette_wiring_from(&lib_text, &desktop)
+}
+
+
+
+/// 递归收集 .rs 文件并逐个回调（供面板接线门禁拼接桌面源码）
+fn for_each_rs_file<F: FnMut(&Path)>(dir: &Path, depth: usize, f: &mut F) {
+    if depth > 6 {
+        return;
+    }
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                for_each_rs_file(&p, depth + 1, f);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                f(&p);
+            }
+        }
+    }
+}
 
 /// 采集全部可机器采集指标并输出（设计 §10：采集不到的如实标 manual）
 fn run_metrics(root: &Path) -> Result<(), String> {
@@ -661,5 +777,61 @@ mod metrics_tests {
         // 深缩进行不计
         let nested = "pub enum EngineCommand {\n    Undo,\n        Inner,\n}\n";
         assert_eq!(count_engine_variants(nested), 1);
+    }
+}
+
+#[cfg(test)]
+mod palette_wiring_tests {
+    use super::{check_palette_wiring_from, parse_registry_entries};
+
+    const LIB: &str = r#"
+fn registered_commands() -> &'static [RegisteredCommand] {
+    &[
+        RegisteredCommand {
+            id: "file.new",
+            title: "新建",
+            category: "文件",
+            shortcut: "",
+            description: "新建文档",
+            palette_visible: true,
+        },
+        RegisteredCommand {
+            id: "calc.sw6_crosscheck",
+            title: "核对",
+            category: "计算",
+            shortcut: "",
+            description: "SW6 核对",
+            palette_visible: false,
+        },
+    ]
+        ]
+    }
+"#;
+
+    #[test]
+    fn wiring_gate_flags_missing_and_contradictions() {
+        // file.new 已接线；隐藏命令未接线（API-only，正确）
+        let desktop = "match id { \"file.new\" => run(), _ => {} }";
+        let lib = LIB.replace("calc.sw6_crosscheck", "calc.hidden_x");
+        let v = check_palette_wiring_from(&lib, desktop);
+        assert!(v.is_empty(), "应全通过: {v:?}");
+
+        // file.new 不接线 → 缺失
+        let v = check_palette_wiring_from(&lib, "match id { _ => {} }");
+        assert_eq!(v.len(), 1);
+        assert!(v[0].contains("面板接线缺失"));
+
+        // 隐藏命令却接线了 → 口径矛盾
+        let v = check_palette_wiring_from(&lib, "match id { \"file.new\" => run(), \"calc.hidden_x\" | \"x\" => run(), _ => {} }");
+        assert_eq!(v.len(), 1);
+        assert!(v[0].contains("面板口径矛盾"));
+    }
+
+    #[test]
+    fn registry_parser_reads_visibility() {
+        let e = parse_registry_entries(LIB);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0], ("file.new".to_string(), true));
+        assert_eq!(e[1], ("calc.sw6_crosscheck".to_string(), false));
     }
 }
