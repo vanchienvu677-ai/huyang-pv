@@ -270,6 +270,7 @@ pub(super) fn try_show_attachment_dialog(
             axial_offset_mm,
             start_angle_deg,
             projection_mm,
+            sling_angle_deg,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let code = match lug_kind {
@@ -369,6 +370,17 @@ pub(super) fn try_show_attachment_dialog(
                                         ui.add(egui::DragValue::new(projection_mm).range(100.0..=600.0).speed(10.0));
                                     });
                                     ui.end_row();
+                                    ui.label("吊索夹角 θ:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(sling_angle_deg).range(0.0..=90.0).speed(1.0));
+                                        ui.label("° (0=垂直起吊)");
+                                    });
+                                    ui.label(
+                                        RichText::new("起吊载荷 F_d = K1·K2·Q·g / cos(θ)，角度越大单耳载荷越高")
+                                            .size(9.4)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.end_row();
                                 });
                             });
                         });
@@ -430,6 +442,15 @@ pub(super) fn try_show_attachment_dialog(
                         |l| l.thickness_or_dia_mm,
                     );
                     let lug_pin_d = std_lug.map_or(0.0, |l| l.pin_hole_dia_mm);
+                    // 侧壁板式吊耳：几何一律取 HG/T 21574-2018 附录 A 细部真源（缺真源则不出校核结论）
+                    let sp_detail = if matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug) {
+                        StandardsCatalog::find_sp_lug_detail(*rated_load_ton)
+                    } else {
+                        None
+                    };
+                    // 真源优先：板厚/销孔/外伸按标准细部取值，未命中才回落到选型表
+                    let lug_t_or_d = sp_detail.map_or(lug_t_or_d, |sp| sp.plate_s_mm);
+                    let lug_pin_d = sp_detail.map_or(lug_pin_d, |sp| sp.pin_hole_dia_mm);
                     let lug_inp = pv_engine::LiftingLugCalcInput::new(
                         name.as_str(),
                         *lug_kind,
@@ -441,6 +462,9 @@ pub(super) fn try_show_attachment_dialog(
                         lug_t_or_d,
                         lug_pin_d,
                     );
+                    let mut lug_inp = lug_inp;
+                    lug_inp.sp_detail = sp_detail.map(pv_engine::LiftingLugGeometry::from_standard);
+                    lug_inp.sling_angle_deg = *sling_angle_deg;
                     let lug_res = pv_engine::LiftingLugEngine::calculate(&lug_inp);
                     ui.horizontal(|ui| {
                         let col = if lug_res.passed {
@@ -462,11 +486,30 @@ pub(super) fn try_show_attachment_dialog(
                             open_formula_report = Some(pv_engine::LiftingLugEngine::to_formula_report(&lug_inp, &lug_res));
                         }
                     });
+                    ui.label(
+                        RichText::new(format!("几何来源：{}", lug_res.geometry_source))
+                            .size(9.6)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
+                    let mut warnings = Vec::new();
+                    if sp_detail.is_none() && matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug) {
+                        warnings.push(format!(
+                            "起重量 {:.0}t 超出 HG/T 21574-2018 附录 A 侧壁板式吊耳细部表上限（200t），校核几何无标准真源，须人工核定",
+                            *rated_load_ton
+                        ));
+                    }
+                    if *sling_angle_deg > pv_engine::MAX_SLING_ANGLE_DEG {
+                        warnings.push(format!(
+                            "吊索角 {:.0}° 超出 HG/T 21574 常规适用范围（{:.0}°），起吊能力急剧下降，须复核起吊方案",
+                            *sling_angle_deg,
+                            pv_engine::MAX_SLING_ANGLE_DEG
+                        ));
+                    }
+                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
                     let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
                     let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
                     if act == DialogAction::Cancel {

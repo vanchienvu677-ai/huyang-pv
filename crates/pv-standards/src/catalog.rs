@@ -4,8 +4,9 @@ use std::sync::LazyLock;
 use crate::accessories::{
     ALL_STANDARD_CITATIONS, DemisterStandardRecord, EarLugSupportRecord,
     ExpansionJointStandardRecord, LegSupportRecord, LiftingLugRecord, SightGlassRecord,
-    StandardCitation, StudBoltCalcResult, calc_nbt47027_stud, find_demister, find_ear_lug_support,
-    find_expansion_joint, find_leg_support, find_lifting_lug, find_sight_glass,
+    SpLugDetailRecord, StandardCitation, StudBoltCalcResult, calc_nbt47027_stud, find_demister,
+    find_ear_lug_support, find_expansion_joint, find_leg_support, find_lifting_lug,
+    find_sight_glass, find_sp_lug_detail,
 };
 use crate::component_tables::{
     ManholeHandholeRecord, ReinforcingPadRecord, find_manhole_handhole, find_reinforcing_pad,
@@ -267,6 +268,14 @@ impl StandardsCatalog {
         rated_load_ton: f64,
     ) -> Option<&'static LiftingLugRecord> {
         find_lifting_lug(lug_code, rated_load_ton)
+    }
+
+    /// HG/T 21574-2018 侧壁板式吊耳（SP）细部几何检索（力臂 L1/L3、销孔、板厚等）
+    ///
+    /// 超表上限返回 `None`，不静默降级到更小规格。
+    #[inline]
+    pub fn find_sp_lug_detail(rated_load_ton: f64) -> Option<&'static SpLugDetailRecord> {
+        find_sp_lug_detail(rated_load_ton)
     }
 
     /// HG/T 21619-1986 / HG/T 21620-1986 《压力容器视镜》检索

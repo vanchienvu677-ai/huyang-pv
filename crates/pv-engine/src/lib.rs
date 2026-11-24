@@ -13,13 +13,14 @@ pub mod planner;
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
     FormulaSection, FormulaStep, InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput,
-    LiftingLugCalcResult, LiftingLugEngine, MaterialPropertyQueryResult, MediumHazardGroup,
-    MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE, PipeScheduleRecord,
-    SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine, StrengthCalcReport,
-    StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine, TowerWindSeismicInput,
-    TowerWindSeismicResult, check_coil_nozzle_avoidance, estimate_document_insulation_paint,
-    list_gb150_materials, lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
-    recommend_nozzle_projection_mm,
+    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, MAX_SLING_ANGLE_DEG,
+    MaterialPropertyQueryResult,
+    MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
+    PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
+    StrengthCalcReport, StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine,
+    TowerWindSeismicInput, TowerWindSeismicResult, check_coil_nozzle_avoidance,
+    estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
+    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
 use pv_calc::{
     DocumentValidator, LadderPlatformPlanner, LiquidLevelResult, PressureTestEngine,

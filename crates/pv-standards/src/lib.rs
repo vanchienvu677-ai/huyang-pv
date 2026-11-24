@@ -23,8 +23,9 @@ pub use accessories::{
     ALL_STANDARD_CITATIONS, DEMISTER_STANDARDS, DemisterStandardRecord, EAR_LUG_SUPPORT_STANDARDS,
     EXPANSION_JOINT_STANDARDS, EarLugSupportRecord, ExpansionJointStandardRecord,
     LEG_SUPPORT_STANDARDS, LIFTING_LUG_STANDARDS, LegSupportRecord, LiftingLugRecord,
-    NBT47027_THREAD_SPECS, SIGHT_GLASS_STANDARDS, SightGlassRecord, StandardCitation,
-    StudBoltCalcResult, StudBoltThreadSpec, standard_options_for_component,
+    NBT47027_THREAD_SPECS, SIGHT_GLASS_STANDARDS, SP_LUG_DETAIL_STANDARDS, SightGlassRecord,
+    SpLugDetailRecord, StandardCitation, StudBoltCalcResult, StudBoltThreadSpec,
+    find_sp_lug_detail, standard_options_for_component,
 };
 pub use catalog::StandardsCatalog;
 pub use component_tables::{

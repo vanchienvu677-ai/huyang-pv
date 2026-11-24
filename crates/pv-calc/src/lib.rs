@@ -51,7 +51,10 @@ pub use ladder_platform::{
     LadderPlatformPlanner, PlannedLadder, PlannedPlatform, TowerPlatformBatchConfig,
     TowerPlatformBatchPlan,
 };
-pub use lifting_lug::{LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine};
+pub use lifting_lug::{
+    LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry,
+    MAX_SLING_ANGLE_DEG,
+};
 pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
