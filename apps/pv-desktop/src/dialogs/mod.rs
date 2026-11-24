@@ -495,6 +495,26 @@ pub enum ActiveDialog {
         decimals: usize,
         export_hint: String,
     },
+    /// 对标 GHPV 2.1「开始」批量操作：按构件类别一键批量修改材料弹窗
+    BatchMaterialEdit {
+        /// 0=全部构件, 1=仅主壳体(筒体/封头/锥壳/球壳), 2=仅接管/人孔, 3=仅法兰/管板, 4=仅支座/梯台
+        scope: u8,
+        target_material: String,
+        last_result: String,
+    },
+    /// 对标 GHPV 2.1「开始」批量液体与批量保温：实时 3D 液位充液核算 + 保温涂装估算弹窗
+    BatchLiquidInsulation {
+        liquid_ratio: f32,
+        insulation_thk_mm: f64,
+        insulation_density_kg_m3: f64,
+    },
+    /// 对标 GHPV 1.9/2.1「开始」自定义计算：自定义变量表达式求值并一键生成 FormulaReport
+    CustomCalc {
+        title: String,
+        formula_expr: String,
+        unit: String,
+        vars: Vec<(String, f64)>,
+    },
 }
 
 

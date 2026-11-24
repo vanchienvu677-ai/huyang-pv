@@ -320,7 +320,8 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         .id_salt("ghpv_tree_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = prev_item_y;
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let _ = prev_item_y;
             let Some(tab) = app.engine.current() else {
                 return;
             };
@@ -425,13 +426,16 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     });
                                 }
 
+                                let mc_rt = RichText::new(&mc.name).size(11.8).color(if is_sel {
+                                    theme::ACCENT_DARK
+                                } else if mc.visual.visible {
+                                    theme::TEXT_PRIMARY
+                                } else {
+                                    theme::TEXT_MUTED
+                                });
                                 let resp = ui.selectable_label(
                                     is_sel,
-                                    RichText::new(&mc.name).size(12.0).color(if mc.visual.visible {
-                                        theme::TEXT_PRIMARY
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }),
+                                    if is_sel { mc_rt.strong() } else { mc_rt },
                                 );
                                 if resp.clicked() {
                                     pending_select = Some(mc.id);

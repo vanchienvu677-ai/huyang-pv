@@ -735,6 +735,13 @@ pub enum EngineCommand {
         /// 平台细部规格
         spec: PlatformDetailSpec,
     },
+    /// 批量原子事务（将多条修改命令合并为单次 Undo 快照，避免逐件入栈导致撤销碎片化）
+    BatchTransaction {
+        /// 事务摘要标签（用于状态栏提示）
+        label: String,
+        /// 按顺序执行的子命令列表
+        commands: Vec<EngineCommand>,
+    },
     /// 更新企业基础数据与图纸/BOM 表头模板
     UpdateEnterpriseProfile {
         /// 企业配置
@@ -1820,6 +1827,34 @@ impl PvEngine {
                 shortcut: "",
                 description: "从当前 3D 模型提取全部管口在线批量修改并按位号回写模型",
             },
+            RegisteredCommand {
+                id: "ai.modeling_panel",
+                title: "AI 工艺建模：打开自然语言建模与条件表导入面板",
+                category: "效率/AI",
+                shortcut: "",
+                description: "右侧停靠或独立悬浮 AI 建模助手，支持批量移动/旋转/增删构件与门禁核查",
+            },
+            RegisteredCommand {
+                id: "edit.batch_material",
+                title: "批量操作：按构件类别一键批量修改材料",
+                category: "编辑/批量",
+                shortcut: "",
+                description: "按主壳体、接管、法兰或支座分类一键批量换材并联动重算重量",
+            },
+            RegisteredCommand {
+                id: "edit.batch_liquid_insulation",
+                title: "批量操作：3D 液位充液联动与保温涂装估算",
+                category: "编辑/批量",
+                shortcut: "",
+                description: "实时拖动 3D 液位并核算充液体积/质量、保温体积/重与油漆用量",
+            },
+            RegisteredCommand {
+                id: "calc.custom_formula",
+                title: "自定义计算：工程变量表达式求值与 Word/PDF 计算书",
+                category: "计算",
+                shortcut: "",
+                description: "自定义工程公式变量并一键生成可导出 Word/PDF 的公式计算书",
+            },
         ]
     }
 
@@ -2102,8 +2137,6 @@ impl PvEngine {
             EngineCommand::SetWorkMode { mode } => {
                 if let Some(tab) = self.current_mut() {
                     tab.doc.work_mode = mode;
-                    // 联动高惠双端风格：GHPV View 启用淡黄管口标牌，V2.1 恢复无框粗黑位号
-                    tab.viewport.nozzle_label_pill = mode == WorkMode::Workshop;
                     self.status_message = match mode {
                         WorkMode::Design => "已切换至「三维建模设计模式」".to_string(),
                         WorkMode::Workshop => {
@@ -3376,6 +3409,33 @@ impl PvEngine {
                         );
                     }
                 }
+            }
+            EngineCommand::BatchTransaction { label, commands } => {
+                if commands.is_empty() {
+                    return;
+                }
+                let saved = self.current_mut().map(|tab| {
+                    let pre_doc = tab.doc.clone();
+                    let saved_undo = std::mem::take(&mut tab.undo_stack);
+                    (pre_doc, saved_undo)
+                });
+                let count = commands.len();
+                for sub in commands {
+                    self.dispatch(sub);
+                }
+                if let (Some(tab), Some((pre_doc, mut saved_undo))) = (self.current_mut(), saved) {
+                    if saved_undo.len() >= 64 {
+                        saved_undo.remove(0);
+                    }
+                    saved_undo.push(pre_doc);
+                    tab.undo_stack = saved_undo;
+                    tab.redo_stack.clear();
+                }
+                self.status_message = if label.trim().is_empty() {
+                    format!("已原子执行 {count} 项批量操作（支持单次 Ctrl+Z 撤销）")
+                } else {
+                    format!("{label}（共 {count} 项，支持单次 Ctrl+Z 撤销）")
+                };
             }
             EngineCommand::UpdateEnterpriseProfile { profile } => {
                 if let Some(tab) = self.current_mut() {

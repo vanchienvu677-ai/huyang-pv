@@ -416,6 +416,7 @@ pub struct CoilNozzleConflict {
 pub fn check_coil_nozzle_avoidance(
     nozzle_name: &str,
     nozzle_axial_mm: f64,
+    nozzle_angle_deg: f64,
     nozzle_dn_mm: f64,
     has_repad: bool,
     coil_name: &str,
@@ -460,13 +461,14 @@ pub fn check_coil_nozzle_avoidance(
         return None;
     }
 
-    // 外半管盘管：逐圈扫描
+    // 外半管盘管：计入接管方位角 θ 的 3D 螺旋相位偏移 z_k(θ) = z_0 + (k + θ/360) · P
     let pipe_half_w = (pipe_dn_mm * 0.55).max(20.0);
+    let phase_offset_mm = (nozzle_angle_deg.rem_euclid(360.0) / 360.0) * coil_pitch_mm;
     let turns = ((coil_length_mm / coil_pitch_mm).floor() as u32).saturating_add(1).min(500);
     let mut worst: Option<CoilNozzleConflict> = None;
 
     for idx in 0..turns {
-        let center = coil_start_mm + f64::from(idx) * coil_pitch_mm;
+        let center = coil_start_mm + phase_offset_mm + f64::from(idx) * coil_pitch_mm;
         if center > coil_end + 1.0 {
             break;
         }
