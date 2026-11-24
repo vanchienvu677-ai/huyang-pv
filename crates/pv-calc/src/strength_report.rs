@@ -187,6 +187,8 @@ pub struct StrengthCalcReport {
     pub tsg21: Tsg21ClassificationResult,
     /// GB/T 150.1-2024 耐压试验压力（含液柱静压）
     pub pressure_test: PressureTestResult,
+    /// 耐压试验应力比 [σ]/[σ]^t 的取值与覆盖情况（GB 150.1 4.7.2.2 注 2）
+    pub test_ratio: TestPressureRatio,
     /// 可选主壳体全负压（-0.1 MPa）外压失稳校核
     pub vacuum_check: Option<VacuumStabilityResult>,
     /// 可选塔式容器风载荷、抗震及裙座/地脚螺栓校核（NB/T 47041-2014）
@@ -203,6 +205,58 @@ pub struct StrengthCalcReport {
     pub validation_issues: Vec<ValidationIssue>,
     /// 整机强度校核是否全部通过
     pub all_passed: bool,
+}
+
+/// 耐压试验应力比 [σ]/[σ]^t 的取值与覆盖情况。
+///
+/// 依据 GB 150.1—2011 4.7.2.2 注 2（原文核对，2024 版对应条款待核）："容器各元件（圆筒、封头、接管、
+/// 法兰及紧固件等）所用材料不同时，应取各元件材料的 [σ]/[σ]t 比值中最小者。"
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TestPressureRatio {
+    /// 采用的比值（已计入元件中的最小值，恒 ≥ 1.0）
+    pub ratio: f64,
+    /// 已计入比值的元件名称（圆筒/封头/接管/设备法兰等受压件）
+    pub covered: Vec<String>,
+    /// 未能计入比值的元件及原因。若其中某元件比值更小，则按已算比值得到的试验压力偏高，须人工复核
+    pub uncovered: Vec<String>,
+}
+
+#[derive(Default)]
+struct TestRatioTracker {
+    min: Option<(f64, f64)>,
+    covered: Vec<String>,
+    uncovered: Vec<String>,
+}
+
+impl TestRatioTracker {
+    /// 记入一个受压元件：材料精确命中且应力有效才参与取小，否则如实记为未计入（不以回退值充数）
+    fn consider(&mut self, name: &str, material: &str, s20: f64, st: f64, exact: bool) {
+        if !exact || !s20.is_finite() || !st.is_finite() || st <= 1.0 {
+            self.uncovered
+                .push(format!("{name}（材料 {material} 未命中许用应力表）"));
+            return;
+        }
+        if self.min.is_none_or(|(b, a)| s20 / st < b / a) {
+            self.min = Some((s20, st));
+        }
+        self.covered.push(name.to_string());
+    }
+}
+
+/// 是否参与注 2 比值的受压元件（裙座、垫片、常压储罐的罐底/罐顶不计）
+fn counts_in_test_ratio(kind: &MainComponentKind) -> bool {
+    matches!(
+        kind,
+        MainComponentKind::Cylinder { .. }
+            | MainComponentKind::EllipticalHead { .. }
+            | MainComponentKind::SphericalDishedHead { .. }
+            | MainComponentKind::Cone { .. }
+            | MainComponentKind::SphereShell { .. }
+            | MainComponentKind::FlatCover { .. }
+            | MainComponentKind::Tubesheet { .. }
+            | MainComponentKind::EquipmentFlange { .. }
+            | MainComponentKind::ExpansionJoint { .. }
+    )
 }
 
 /// GB/T 150-2024 / NB/T 47003.1-2022 强度校核与设计计算书生成引擎
@@ -236,8 +290,8 @@ impl StrengthReportEngine {
         let mut stiffening_rings: Vec<StiffeningRingInertiaItem> = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
-        // GB/T 150.1 注2：耐压试验应力比 [σ]/[σ]^t 取各受压元件最小值（保守取最高试验压力）
-        let mut min_ratio_sigma: Option<(f64, f64)> = None;
+        // GB 150.1 4.7.2.2 注 2：试验压力应力比 [σ]/[σ]^t 取各受压元件材料比值的最小者（覆盖情况如实记录）
+        let mut ratio_tracker = TestRatioTracker::default();
         // 外压稳定性候选：收集全部圆筒壳体（GB/T 150.3 外压初算须逐壳校核 t/D、L/D，取最不利，不得只挑最大外径）
         let mut vacuum_shell_candidates: Vec<(f64, f64, f64, f64, &str)> = Vec::new();
 
@@ -283,6 +337,9 @@ impl StrengthReportEngine {
                 };
                 let (s20, st, e_mpa, c1, mat_std, mat_exact) =
                     lookup_material_stress(&mc.material, mc_nom_thk, temp_c);
+                if counts_in_test_ratio(&mc.kind) {
+                    ratio_tracker.consider(&mc.name, &mc.material, s20, st, mat_exact);
+                }
                 let prev_components_len = components.len();
                 match &mc.kind {
                     MainComponentKind::Cylinder {
@@ -292,13 +349,6 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
-                        if st > 1.0
-                            && min_ratio_sigma
-                                .map(|(p20, pt)| s20 / st < p20 / pt)
-                                .unwrap_or(true)
-                        {
-                            min_ratio_sigma = Some((s20, st));
-                        }
                         let est = StrengthEstimator::estimate_cylinder_thickness(
                             p,
                             *inner_diameter_mm,
@@ -510,13 +560,6 @@ impl StrengthReportEngine {
                     } => {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
-                        if st > 1.0
-                            && min_ratio_sigma
-                                .map(|(p20, pt)| s20 / st < p20 / pt)
-                                .unwrap_or(true)
-                        {
-                            min_ratio_sigma = Some((s20, st));
-                        }
                         let denom = (4.0 * st * phi - p).max(1.0);
                         let calc = (p * inner_diameter_mm) / denom;
                         let design = calc + c2;
@@ -606,8 +649,9 @@ impl StrengthReportEngine {
                             ..
                         } = att.kind
                         {
-                            let (_, noz_st, _, noz_c1, _, noz_exact) =
+                            let (noz_s20, noz_st, _, noz_c1, _, noz_exact) =
                                 lookup_material_stress(&att.material, wall_thickness_mm, temp_c);
+                            ratio_tracker.consider(&att.name, &att.material, noz_s20, noz_st, noz_exact);
                             let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
                             // GB/T 150.3-2024 第 6 章：开孔有效直径 d = 接管内径 + 2*C2
                             let d_op = dn_mm.max(15.0) + 2.0 * c2;
@@ -694,12 +738,28 @@ impl StrengthReportEngine {
 
         let basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
         let max_h_mm = max_level_mm;
-        // 试验压力应力比取各元件 [σ]/[σ]^t 最小值（GB/T 150.1 注2）；无受压元件数据时退回主壳体值
-        // min_ratio_sigma 存 (s20, st)：allowed=[σ]^t=st，base=[σ]=s20
-        let (ratio_base, ratio_allowed) =
-            min_ratio_sigma.unwrap_or((primary_sigma_20, primary_sigma_t));
+        // 注 2 点名"法兰及紧固件"，但许用应力表未收录紧固件体系（35CrMoA 等）——有法兰连接件时如实记为未计入
+        let has_flanged_part = doc.assemblies.iter().any(|ap| {
+            ap.main_chain.iter().any(|mc| {
+                matches!(mc.kind, MainComponentKind::EquipmentFlange { .. })
+                    || mc
+                        .attachments
+                        .iter()
+                        .any(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+            })
+        });
+        if has_flanged_part {
+            ratio_tracker.uncovered.push(format!(
+                "紧固件材料 {}（许用应力表未收录紧固件体系）",
+                doc.meta.material_preset.fastener_bolt
+            ));
+        }
+        // 无任何受压元件可计入时退回主壳体值（allowed=[σ]^t=st，base=[σ]=s20）
+        let (ratio_base, ratio_allowed) = ratio_tracker
+            .min
+            .unwrap_or((primary_sigma_20, primary_sigma_t));
         let pressure_test = PressureTestEngine::calculate_with_static_head(
-            doc.meta.design_pressure_a_mpa,
+            doc.meta.design_pressure_a_mpa, // 传原值（含负）：p<0 按 4.7.2.3 外压试验分支
             ratio_allowed,
             ratio_base,
             basis,
@@ -744,6 +804,12 @@ impl StrengthReportEngine {
             corrosion_allowance_mm: c2,
             weld_joint_efficiency: phi,
             tsg21,
+            // 结构体字面量按书写顺序求值：先读 stress_ratio 再移交 pressure_test
+            test_ratio: TestPressureRatio {
+                ratio: pressure_test.stress_ratio,
+                covered: ratio_tracker.covered,
+                uncovered: ratio_tracker.uncovered,
+            },
             pressure_test,
             vacuum_check,
             tower_wind,
@@ -765,7 +831,7 @@ impl StrengthReportEngine {
             rep.equipment_tag, rep.equipment_name
         );
         let _ = writeln!(out, "## 一、设计规范与基本工况参数\n");
-        let is_atm = rep.design_pressure_mpa <= 0.0;
+        let is_atm = rep.design_pressure_mpa == 0.0;
         let _ = writeln!(out, "- **设计规范**：{}", rep.design_code);
         let _ = writeln!(
             out,
@@ -797,6 +863,12 @@ impl StrengthReportEngine {
         let _ = writeln!(out, "- **整机校核结论**：{conclusion}\n");
 
         let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
+
+        // 如实说明取值口径：模型未单独录入工作压力与介质相态（全部调用点以设计压力充当工作压力位、相态固定）
+        let _ = writeln!(
+            out,
+            "- 说明：模型未单独录入工作压力与介质相态——划类按设计压力作工作压力、相态按气体/液化气体保守取值\n"
+        );
         let _ = writeln!(out, "- **容器类别**：{}", rep.tsg21.category_name);
         let _ = writeln!(
             out,
@@ -820,10 +892,23 @@ impl StrengthReportEngine {
                 "- **耐压试验压力**（GB/T 150.1-2024 《压力容器 第1部分：通用要求》）：{}\n",
                 rep.pressure_test.describe()
             );
-            // GB/T 150.1 液压试验薄膜应力校核（σT ≤ 0.9·Rel·φ）：材料屈服强度 Rel 表未收录，显式 TBD
+            let tr = &rep.test_ratio;
             let _ = writeln!(
                 out,
-                "- **试验薄膜应力校核（σT ≤ 0.9·Rel·φ，GB/T 150.1）**：TBD——牌号常温规定塑性延伸强度 Rel 标准表待补，本计算书暂未完成该项校核，交付前须人工补核\n"
+                "- **试验压力比值 [σ]/[σ]^t**（GB 150.1 4.7.2.2 注 2，2011 版原文核对）：{:.3}，取自已计入的 {} 个元件（圆筒/封头/接管/设备法兰）材料比值的最小者",
+                tr.ratio,
+                tr.covered.len()
+            );
+            if !tr.uncovered.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "- ⚠ **未计入比值的元件**：{}。若其中某元件比值更小，则上述试验压力偏高，试压前须人工复核",
+                    tr.uncovered.join("；")
+                );
+            }
+            let _ = writeln!(
+                out,
+                "- **试验应力校核（GB 150.1 4.7.3）**：仅当采用高于式(4-3)/(4-4) 规定最低值的试验压力时，须校核 σT≤0.9ReLφ（液压）/ 0.8ReLφ（气压）。ReL 按材料类别取值不同：碳钢和低合金钢为试验温度下屈服强度（Rp0.2），奥氏体不锈钢为试验温度下 1.0% 非比例延伸强度（Rp1.0），其它金属为屈服强度（Rp0.2）；本机未收录上述数值表，如需提高试验压力须人工按标准表补核\n"
             );
         }
 
@@ -905,6 +990,14 @@ impl StrengthReportEngine {
         }
 
         let _ = writeln!(out, "## 四、受压主构件壁厚与 MAWP 逐件校核明细\n");
+        if rep.design_pressure_mpa < 0.0 {
+            // 如实声明：GB/T 150.3 外压圆筒设计为图算法（A→B 曲线查图），本机未实现；
+            // 逐件校核对外压容器输出的内压口径壁厚仅为初算参考，不作为外压容器设计依据
+            let _ = writeln!(
+                out,
+                "- ⚠ 外压/真空容器提示：规范级外压设计须按 GB/T 150.3 图算法（许用外压 [p] 曲线查图）执行，本机未实现该算法；本表逐件壁厚为内压口径初算与外压失稳预警，**不作为外压容器设计依据**\n"
+            );
+        }
         out.push_str("| 构件名称 | 类型 | 材料 | 材料标准 | 直径(mm) | [σ]^t(MPa) | 计算厚δ(mm) | 名义厚δn(mm) | 有效厚δe(mm) | 推荐δn(mm) | MAWP(MPa) | 结论 | 校核依据标准 |\n");
         out.push_str("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|\n");
         for c in &rep.components {
@@ -1603,6 +1696,24 @@ impl StrengthReportEngine {
             });
         }
         if !rep.pressure_test.is_atmospheric {
+            let tr = &rep.test_ratio;
+            reg_steps.push(FormulaStep {
+                title: "试验压力比值 [σ]/[σ]^t（GB 150.1 4.7.2.2 注 2 取各元件最小值）".to_string(),
+                symbol_lhs: "[σ]/[σ]^t".to_string(),
+                symbol_rhs: "min(各受压元件材料比值)".to_string(),
+                substituted_rhs: if tr.uncovered.is_empty() {
+                    format!("已计入 {} 个元件", tr.covered.len())
+                } else {
+                    format!(
+                        "已计入 {} 个元件；未计入：{}",
+                        tr.covered.len(),
+                        tr.uncovered.join("；")
+                    )
+                },
+                result_value: tr.ratio,
+                unit: String::new(),
+                status_ok: Some(tr.uncovered.is_empty()),
+            });
             reg_steps.push(FormulaStep {
                 title: "顶部液压试验压力（GB/T 150.1-2024）".to_string(),
                 symbol_lhs: "p_T".to_string(),

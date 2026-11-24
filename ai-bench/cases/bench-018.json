@@ -1,0 +1,18 @@
+{
+  "id": "bench-018",
+  "kind": "Tower",
+  "input": {
+    "nl": "塔器 T-401，内径1200，高16000，壁厚12，设计压力0.5MPa，设计温度120℃",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "Tower",
+    "shell.di_mm": 1200.0,
+    "shell.straight_length_mm": 16000.0
+  },
+  "invariants": {
+    "node_count_min": 3,
+    "dry_weight_kg_min": 3000
+  },
+  "tbd_expected": false
+}

@@ -18,14 +18,17 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
     }
 
     let q = app.palette_query.trim().to_lowercase();
-    let matched: Vec<_> = PvEngine::registered_commands()
+    let all = PvEngine::registered_commands();
+    // 只展示桌面已接线的命令（palette_visible）：API-only 条目进面板就是点了没反应的死条目
+    let matched: Vec<_> = all
         .iter()
         .filter(|cmd| {
-            q.is_empty()
-                || cmd.title.to_lowercase().contains(&q)
-                || cmd.id.to_lowercase().contains(&q)
-                || cmd.category.to_lowercase().contains(&q)
-                || cmd.description.to_lowercase().contains(&q)
+            cmd.palette_visible
+                && (q.is_empty()
+                    || cmd.title.to_lowercase().contains(&q)
+                    || cmd.id.to_lowercase().contains(&q)
+                    || cmd.category.to_lowercase().contains(&q)
+                    || cmd.description.to_lowercase().contains(&q))
         })
         .collect();
 
@@ -76,7 +79,7 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
                     RichText::new(format!(
                         "匹配 {} / {} 条命令",
                         matched.len(),
-                        PvEngine::registered_commands().len()
+                        all.iter().filter(|c| c.palette_visible).count()
                     ))
                     .size(10.5)
                     .color(theme::TEXT_MUTED),

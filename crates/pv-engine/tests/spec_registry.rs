@@ -67,13 +67,13 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
         EngineCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",
         EngineCommand::ExportHtmlDelivery { .. } => "export.html_delivery",
         EngineCommand::ExportDeliveryBundle { .. } => "export.delivery_bundle",
-        EngineCommand::ExportGhpv { .. } => "export.ghpv",
+        EngineCommand::ExportGhpv { .. } => "export.compatible_package",
         EngineCommand::ExportSw6Transfer { .. } => "export.sw6",
         EngineCommand::CrossCheckSw6 { .. } => "calc.sw6_crosscheck",
+        EngineCommand::BatchTransaction { .. } => "edit.batch_transaction",
         EngineCommand::GenerateCappCard { .. } => "capp.generate",
         EngineCommand::SetMfgStage { .. } => "mfg.set_stage",
         EngineCommand::UpdateMfgStatus { .. } => "mfg.update_status",
-        EngineCommand::BatchTransaction { .. } => "edit.batch_transaction",
     }
 }
 
@@ -141,6 +141,45 @@ const ALL_MAPPED_IDS: &[&str] = &[
     "quote.inspect_welds", "storage.calc", "sphere.calc", "silo.calc", "hx.wound_calc",
     "export.step", "export.dxf", "export.fabrication_dxf", "export.dxf_preview", "fea.export_inp",
     "pdms.export_mac", "export.nozzle_csv", "export.html_delivery", "export.delivery_bundle",
-    "export.ghpv", "export.sw6", "calc.sw6_crosscheck", "capp.generate", "mfg.set_stage",
+    "export.compatible_package", "export.sw6", "calc.sw6_crosscheck", "capp.generate", "mfg.set_stage",
     "mfg.update_status", "edit.batch_transaction",
 ];
+
+/// 仅供 API/MCP 消费的引擎级命令（桌面面板未接线）。新增变体入册时若面板无动作，必须归入此集合并标
+/// `palette_visible: false`——否则面板会出现点了没反应的死条目（UI 风格锁定）。
+const API_ONLY_IDS: &[&str] = &[
+    "file.open_preset", "assembly.add", "assembly.update", "assembly.delete",
+    "assembly.toggle_orientation", "model.append_main", "model.insert_main", "model.move_main",
+    "model.update_main", "model.flip_head", "model.insert_reusable", "model.apply_material_node",
+    "model.apply_material_all", "model.set_clad_cond", "edit.delete_node", "edit.duplicate_node",
+    "edit.restore_checkpoint", "attach.attach_to_main", "attach.update", "attach.batch_platforms",
+    "attach.platform_detail", "view.set_visual", "view.show_all", "view.isolate_part",
+    "view.auto_colors", "reference.load_mesh", "reference.toggle_visible", "reference.clear",
+    "review.add_note", "review.toggle_resolved", "storage.calc", "calc.sw6_crosscheck",
+    "export.nozzle_csv", "export.compatible_package", "export.sw6", "mfg.set_stage",
+    "mfg.update_status", "edit.batch_transaction",
+];
+
+/// 面板动作与 API-only 二分：API-only 不得出现在面板，其余保持可见（面板内容与补注册前一致）
+#[test]
+fn api_only_entries_are_hidden_from_palette() {
+    for c in PvEngine::registered_commands() {
+        if API_ONLY_IDS.contains(&c.id) {
+            assert!(!c.palette_visible, "{} 仅供 API，不应进面板", c.id);
+        } else {
+            assert!(c.palette_visible, "{} 是面板动作，应保持可见", c.id);
+        }
+    }
+}
+
+/// 名称红线：面板悬浮提示会显示 `description (id)`，注册表又经服务端/MCP 对外输出——
+/// 任何条目文字都不得出现供应商或本公司名称
+#[test]
+fn registry_text_has_no_vendor_or_company_names() {
+    for c in PvEngine::registered_commands() {
+        let text = format!("{} {} {} {}", c.id, c.title, c.category, c.description).to_lowercase();
+        for banned in ["高惠", "ghpv", "湖阳"] {
+            assert!(!text.contains(banned), "注册表条目 {} 含禁用名称 {banned}", c.id);
+        }
+    }
+}

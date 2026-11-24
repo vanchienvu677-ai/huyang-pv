@@ -1,6 +1,6 @@
 {
-  "built_cases": 13,
-  "cases": 13,
+  "built_cases": 18,
+  "cases": 18,
   "details": [
     {
       "built": true,
@@ -117,6 +117,51 @@
       "id": "bench-013",
       "invariant_pass": 1,
       "invariant_total": 1,
+      "note": "diffs=0 drc=0 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 8,
+      "field_total": 8,
+      "id": "bench-014",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-015",
+      "invariant_pass": 2,
+      "invariant_total": 2,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 4,
+      "field_total": 4,
+      "id": "bench-016",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "diffs=0 drc=2 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 5,
+      "field_total": 5,
+      "id": "bench-017",
+      "invariant_pass": 1,
+      "invariant_total": 1,
+      "note": "diffs=0 drc=1 inv_fail=0"
+    },
+    {
+      "built": true,
+      "field_hits": 3,
+      "field_total": 3,
+      "id": "bench-018",
+      "invariant_pass": 2,
+      "invariant_total": 2,
       "note": "diffs=0 drc=0 inv_fail=0"
     }
   ],

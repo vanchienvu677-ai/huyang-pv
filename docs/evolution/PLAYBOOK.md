@@ -25,6 +25,15 @@
 - 新增 EngineCommand 变体必须：①注册表加条目 ②tests/spec_registry.rs 的 exhaustive match 会编译失败逼你补。
 - 基准期望值改动须说明理由（防凑分）；用例先按实测定标再入库。
 
+## 坑（第 2 代实测补充）
+
+- 汇报/账本里的一切计数走 `cargo xtask metrics` 或脚本断言，禁止目测（49 vs 48 之差）。
+- "已修"结论要构造反例：rg 模式须覆盖 unwrap_or 兜底、文案形态、解构别名。
+- `unwrap_or(块)` 的块急切求值——块内 continue/return 会无条件执行，分支逻辑用 match。
+- macOS 临时目录经 /var→/private/var 符号链接：路径比较先 canonicalize 再判定。
+- 给函数尾部插代码用括号配平找边界，别用正则找 `Ok(())`（会命中别的函数）。
+- 给既有缺陷补测试时先问"它在错误实现下会失败吗"（管口父构件：断言值不断言归属=无判别力）。
+
 ## 坑（第 1 代实测）
 
 - `sed -n "$N,+16p"` 在 BSD sed 不可用，用 `sed -n "$N,$M p"` 或先 grep 行号。

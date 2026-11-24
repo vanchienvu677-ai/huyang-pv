@@ -1,0 +1,166 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "V-404",
+    "equipment_name": "卧式容器",
+    "client": "合成基准",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "HorizontalVessel",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 1.6,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 120.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": ""
+  },
+  "shell": {
+    "di_mm": {
+      "value": 1600,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "straight_length_mm": {
+      "value": 4000,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "thickness_mm": {
+      "value": 14,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    }
+  },
+  "heads": [
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 16,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    },
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 16,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    }
+  ],
+  "nozzles": [
+    {
+      "name": "N1",
+      "dn_mm": {
+        "value": 100,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "projection_mm": {
+        "value": 150,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "wall_thickness_mm": {
+        "value": 4,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "axial_offset_mm": {
+        "value": 1200,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "angle_deg": {
+        "value": 0,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "has_repad": false,
+      "pn_mpa": {
+        "value": 1.6,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "is_manhole": false,
+      "material": {
+        "value": "20#",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "flange": {
+        "standard": "HG/T 20592-2009",
+        "flange_type": "PL",
+        "facing": "FF",
+        "class_rating": null
+      }
+    }
+  ],
+  "supports": {
+    "kind": "Saddle",
+    "count": 2,
+    "material": {
+      "value": "Q235B",
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    }
+  },
+  "lining": null,
+  "template_ref": null,
+  "open_questions": []
+}

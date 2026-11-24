@@ -56,7 +56,7 @@ pub fn run_stdio_mcp(engine: &mut PvEngine) -> Result<(), String> {
 }
 
 /// 工作区白名单根：`PVSTUDIO_WORKSPACE` 显式指定，否则进程启动目录。
-/// 所有 MCP 落盘路径（含 `execute` 内嵌命令的 path 字段）必须落在根内。
+/// 所有 MCP 落盘/读取路径（含 `execute` 内嵌命令的路径字段）必须落在根内。
 fn workspace_root() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("PVSTUDIO_WORKSPACE")
         && !p.trim().is_empty()
@@ -66,62 +66,118 @@ fn workspace_root() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("无法确定工作区根: {e}"))
 }
 
-/// 解析并校验白名单路径：拒绝 `..` 逃逸、根外绝对路径与符号链接逃逸
-fn resolve_workspace_path(raw: &str) -> Result<PathBuf, String> {
-    let root = workspace_root()?;
-    let root_c = root.canonicalize().unwrap_or(root.clone());
-    let p = Path::new(raw);
-    let joined = if p.is_absolute() { p.to_path_buf() } else { root_c.join(p) };
-    let mut norm = PathBuf::new();
+/// 解析并校验白名单路径（纯函数，便于测试）：拒绝 `..` 逃逸、根外绝对路径与符号链接逃逸。
+///
+/// 符号链接复核对**目标尚不存在**的路径同样生效——否则"根内链接 → 根外目录"会被导出前的
+/// create_dir_all 顺着链接写到根外。返回规范化后的根内绝对路径。
+fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    use std::path::Component;
+    let root_c = root
+        .canonicalize()
+        .map_err(|_| format!("工作区根 {} 不存在或不可访问", root.display()))?;
+    let given = Path::new(raw);
+    let joined = if given.is_absolute() {
+        given.to_path_buf()
+    } else {
+        root_c.join(given)
+    };
+
+    // 词法规范化：`.` 丢弃，`..` 只能回退一个普通段（回退到根以上即逃逸）
+    let mut parts: Vec<Component> = Vec::new();
     for comp in joined.components() {
         match comp {
-            std::path::Component::ParentDir => {
-                if !norm.pop() {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !parts
+                    .last()
+                    .is_some_and(|c| matches!(c, Component::Normal(_)))
+                {
                     return Err(format!("路径 {raw} 逃逸工作区根 {}", root_c.display()));
                 }
+                parts.pop();
             }
-            std::path::Component::CurDir => {}
-            c => norm.push(c.as_os_str()),
+            c => parts.push(c),
         }
     }
-    if !norm.starts_with(&root_c) {
+    let mut norm = PathBuf::new();
+    let mut it = parts.iter().peekable();
+    if let Some(Component::Prefix(p)) = it.next() {
+        // Windows 盘符：须与根目录符拼成绝对前缀，单独 push 会丢盘符
+        norm = PathBuf::from(format!("{}{}", p.as_os_str().to_string_lossy(), std::path::MAIN_SEPARATOR_STR));
+    } else if it.peek().is_some() {
+        // 无盘符的绝对路径：首段是根目录符
+        norm = PathBuf::from(std::path::MAIN_SEPARATOR_STR);
+    }
+    for comp in it {
+        if let Component::Normal(n) = comp {
+            norm.push(n);
+        }
+    }
+    // 符号链接复核（先于根内判定）：取最深"存在"的祖先（symlink_metadata，不跟随链接）规范化为
+    // 真实位置，再判定是否在根内。顺序很重要——绝对路径可能经由链接到达根本身（如 macOS 的
+    // /var → /private/var），先做词法前缀比对会误拒；而"根内链接 → 根外目录"即使目标文件
+    // 尚不存在也必须拒绝，否则导出前的 create_dir_all 会顺着链接把文件写到根外。
+    let (ancestor, rest) = split_deepest_existing(&norm);
+    let real = std::fs::canonicalize(&ancestor)
+        .map_err(|_| format!("路径 {raw} 经失效符号链接或不可访问，已拒绝"))?;
+    let mut resolved = real;
+    for seg in rest {
+        resolved.push(seg);
+    }
+    if !resolved.starts_with(&root_c) {
         return Err(format!(
-            "路径 {raw} 超出工作区白名单 {}（如需扩展请设置 PVSTUDIO_WORKSPACE）",
+            "路径 {raw} 超出工作区白名单 {}（含经符号链接逃逸；如需扩展请设置 PVSTUDIO_WORKSPACE）",
             root_c.display()
         ));
     }
-    // 符号链接逃逸：目标已存在时按真实路径复核
-    if let Ok(real) = norm.canonicalize()
-        && !real.starts_with(&root_c)
-    {
-        return Err(format!("路径 {raw} 经符号链接逃逸工作区根"));
-    }
-    Ok(norm)
+    Ok(resolved)
 }
 
-/// `execute` 旁路封堵：递归扫描命令 JSON 中全部写盘键并过白名单
-const WRITE_PATH_KEYS: &[&str] = &["path", "output_dir", "output_md_path"];
-
-fn scan_command_paths(val: &Value) -> Result<(), String> {
-    match val {
-        Value::Object(map) => {
-            for (k, v) in map {
-                if WRITE_PATH_KEYS.contains(&k.as_str())
-                    && let Some(path_str) = v.as_str()
-                {
-                    resolve_workspace_path(path_str)?;
-                }
-                scan_command_paths(v)?;
-            }
-        }
-        Value::Array(arr) => {
-            for item in arr {
-                scan_command_paths(item)?;
-            }
-        }
-        _ => {}
+/// 最深的"存在"祖先（不跟随符号链接）及其后尚不存在的尾段（保持原顺序）
+fn split_deepest_existing(p: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
+    let mut ancestor = p.to_path_buf();
+    let mut rest = Vec::new();
+    while std::fs::symlink_metadata(&ancestor).is_err() {
+        let (Some(name), Some(parent)) = (ancestor.file_name(), ancestor.parent()) else {
+            break;
+        };
+        rest.push(name.to_os_string());
+        ancestor = parent.to_path_buf();
     }
-    Ok(())
+    rest.reverse();
+    (ancestor, rest)
+}
+
+/// 以当前工作区根校验路径
+fn resolve_workspace_path(raw: &str) -> Result<PathBuf, String> {
+    resolve_workspace_path_in(&workspace_root()?, raw)
+}
+
+/// `execute` 旁路封堵：点名命令内全部落盘/读取路径字段，供逐个过白名单。
+/// **穷举 match、无通配臂**——新增命令变体不入此函数即编译失败，不靠 JSON 键名扫描（换个字段名就绕过）。
+fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
+    match cmd {
+        // 落盘/读取路径字段（逐个点名，新增带路径的变体时必须在此登记）
+        EngineCommand::SaveDocument { path } | EngineCommand::ExportGhpv { path } | EngineCommand::LoadDocument { path } | EngineCommand::ExportSw6Transfer { path } | EngineCommand::ExportNozzleDataCsv { path } => vec![path.as_str()],
+        EngineCommand::LoadReferenceMesh { path, .. } | EngineCommand::ExportStep { path, .. } | EngineCommand::ExportDxf { path, .. } | EngineCommand::ExportFabricationDxf { path, .. } | EngineCommand::ExportVisibleProjectionDxf { path, .. } | EngineCommand::ExportFeaInp { path, .. } | EngineCommand::ExportPdmsMacro { path, .. } | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
+        EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
+        // 内嵌命令递归点名：BatchTransaction 的子命令可能携带路径字段
+        EngineCommand::BatchTransaction { commands, .. } => commands
+            .iter()
+            .flat_map(command_path_fields)
+            .collect(),
+        EngineCommand::GenerateCappCard { output_md_path } => vec![output_md_path.as_deref().unwrap_or_default()],
+        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
+        EngineCommand::NewEmptyDocument | EngineCommand::OpenPreset { .. } | EngineCommand::AddAssemblyPoint { .. } | EngineCommand::ToggleOrientation { .. } | EngineCommand::AppendMainComponent { .. } | EngineCommand::UpdateMainComponent { .. } |
+        EngineCommand::AttachToMain { .. } | EngineCommand::DeleteNode { .. } | EngineCommand::FlipEllipticalHead { .. } | EngineCommand::SetPartVisual { .. } | EngineCommand::SetMfgStage { .. } | EngineCommand::UpdateMfgStatus { .. } |
+        EngineCommand::SetWorkMode { .. } | EngineCommand::UpdateLining { .. } | EngineCommand::ToggleStressTubeBundle | EngineCommand::AddReviewNote { .. } | EngineCommand::ToggleNoteResolved { .. } | EngineCommand::SaveCheckpoint { .. } |
+        EngineCommand::RestoreCheckpoint { .. } | EngineCommand::ShowAllParts | EngineCommand::IsolatePart { .. } | EngineCommand::AutoAssignColors | EngineCommand::ComputeQuote { .. } | EngineCommand::UpdatePricingProfile { .. } |
+        EngineCommand::InspectWeldSummary | EngineCommand::BatchAddTowerPlatforms { .. } | EngineCommand::RunStorageTankCalc { .. } | EngineCommand::RunSphereTankCalc { .. } | EngineCommand::RunSiloCalc { .. } | EngineCommand::RunWoundTubeCalc { .. } |
+        EngineCommand::InsertMainComponent { .. } | EngineCommand::MoveMainComponent { .. } | EngineCommand::DuplicateNode { .. } | EngineCommand::UpdateAttachment { .. } | EngineCommand::UpdateAssemblyPoint { .. } | EngineCommand::DuplicateAssemblyPoint { .. } |
+        EngineCommand::DeleteAssemblyPoint { .. } | EngineCommand::BatchAttachNozzles { .. } | EngineCommand::ApplyNozzleSchedule { .. } | EngineCommand::GenerateFromWizard { .. } | EngineCommand::UpdateProjectMeta { .. } | EngineCommand::UpdateMaterialPreset { .. } |
+        EngineCommand::SetNodeCladAndDesignCond { .. } | EngineCommand::SetPlatformDetailSpec { .. } | EngineCommand::UpdateEnterpriseProfile { .. } | EngineCommand::InsertReusableComponent { .. } | EngineCommand::ApplyMaterialToNode { .. } | EngineCommand::ApplyMaterialToAllShells { .. } |
+        EngineCommand::ToggleReferenceMeshesVisible | EngineCommand::ClearReferenceMeshes | EngineCommand::Undo | EngineCommand::Redo => Vec::new(),
+    }
 }
 
 /// 处理单条 MCP JSON-RPC 请求（无 `id` 的通知返回 `None`）
@@ -330,7 +386,7 @@ fn report_summary(report: &pv_engine::selfcheck::SelfcheckReport) -> Value {
         "diffs": report.diffs.iter().map(|d| json!({
             "field_path": d.field_path, "expected": d.expected, "actual": d.actual,
         })).collect::<Vec<_>>(),
-        "drc_issues": report.drc_issues,
+        "drc_issues": report.drc_summaries(),
         "invariant_failures": report.invariant_failures,
     })
 }
@@ -518,7 +574,7 @@ fn dispatch_tool_call(
             let spec_val = args
                 .get("spec_json")
                 .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
-            let spec: pv_model::spec::DesignSpec = serde_json::from_value(spec_val.clone())
+            let spec = pv_model::spec::parse_spec_json(&spec_val.to_string())
                 .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
             let report = pv_engine::selfcheck::build_from_spec(engine, &spec)
                 .map_err(|e| (-32000, format!("构建失败: {e:?}")))?;
@@ -538,7 +594,7 @@ fn dispatch_tool_call(
             let spec_val = args
                 .get("spec_json")
                 .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
-            let spec: pv_model::spec::DesignSpec = serde_json::from_value(spec_val.clone())
+            let spec = pv_model::spec::parse_spec_json(&spec_val.to_string())
                 .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
             let idx = engine.active_tab;
             let report = pv_engine::selfcheck::run_selfcheck_on_tab(engine, &spec, idx);
@@ -603,10 +659,12 @@ fn dispatch_tool_call(
             let cmd_val = args
                 .get("command")
                 .ok_or_else(|| (-32602, "缺少 command 参数".to_string()))?;
-            // 旁路封堵：命令 JSON 内嵌的写盘 path 键同样过白名单
-            scan_command_paths(cmd_val).map_err(|e| (-32002, e))?;
             let cmd: EngineCommand = serde_json::from_value(cmd_val.clone())
                 .map_err(|e| (-32602, format!("EngineCommand 解析失败: {e}")))?;
+            // 旁路封堵：命令内全部路径字段由穷举 match 点名后逐个过白名单
+            for p in command_path_fields(&cmd) {
+                resolve_workspace_path(p).map_err(|e| (-32002, e))?;
+            }
             engine.dispatch(cmd);
             json!({ "status": engine.status_message })
         }
@@ -618,4 +676,85 @@ fn dispatch_tool_call(
     Ok(json!({
         "content": [{ "type": "text", "text": text }]
     }))
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> Result<PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!("pv_ws_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).map_err(|e| format!("建夹具失败: {e}"))?;
+        Ok(dir)
+    }
+
+    /// 工作区内的相对路径、含 `..` 但折返后仍在根内的路径、根内绝对路径：全部放行
+    #[test]
+    fn in_workspace_paths_are_accepted() -> Result<(), String> {
+        let root = temp_root("ok")?;
+        let canon = root.canonicalize().map_err(|e| e.to_string())?;
+        for raw in ["out/a.step", "out/../out/b.step", "out/./c.step"] {
+            let got = resolve_workspace_path_in(&root, raw)?;
+            assert!(got.starts_with(&canon), "{raw} → {} 不在根内", got.display());
+        }
+        let abs = root.join("out").join("d.step").display().to_string();
+        let got = resolve_workspace_path_in(&root, &abs)?;
+        assert!(got.starts_with(&canon));
+        Ok(())
+    }
+
+    /// `..` 逃逸与根外绝对路径一律拒绝
+    #[test]
+    fn escapes_are_rejected() -> Result<(), String> {
+        let root = temp_root("esc")?;
+        for raw in ["../evil.step", "out/../../../evil.step", "/tmp/evil.step"] {
+            assert!(resolve_workspace_path_in(&root, raw).is_err(), "{raw} 应被拒绝");
+        }
+        Ok(())
+    }
+
+    /// 符号链接逃逸：根内 link → 根外目录。**目标文件尚不存在时也必须拒绝**——
+    /// 否则 create_dir_all 会顺着链接把文件写到根外（第 1 代只在目标已存在时复核）。
+    /// 指向根内的正常符号链接放行；失效链接拒绝。
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_directory_escape_is_rejected_even_for_new_files() -> Result<(), String> {
+        let root = temp_root("sym")?;
+        let outside = std::env::temp_dir().join(format!("pv_ws_sym_{}_outside", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
+        std::fs::write(outside.join("existing.step"), "x").map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(&outside, root.join("link")).map_err(|e| e.to_string())?;
+
+        assert!(resolve_workspace_path_in(&root, "link/existing.step").is_err(), "已有目标经链接逃逸应拒绝");
+        assert!(
+            resolve_workspace_path_in(&root, "link/new.step").is_err(),
+            "目标尚不存在时同样必须拒绝（否则会写到根外）"
+        );
+        assert!(resolve_workspace_path_in(&root, "link").is_err(), "链接目录本身指向根外，应拒绝");
+
+        std::os::unix::fs::symlink(root.join("out"), root.join("alias")).map_err(|e| e.to_string())?;
+        assert!(resolve_workspace_path_in(&root, "alias/new.step").is_ok(), "指向根内的链接应放行");
+
+        std::os::unix::fs::symlink(outside.join("missing"), root.join("dangling")).map_err(|e| e.to_string())?;
+        assert!(resolve_workspace_path_in(&root, "dangling/new.step").is_err(), "失效链接应拒绝");
+        let _ = std::fs::remove_dir_all(&outside);
+        Ok(())
+    }
+
+    /// `execute` 旁路：命令内全部路径字段由穷举 match 点名（无通配臂，新增变体不入此函数即编译失败）
+    #[test]
+    fn command_path_fields_are_enumerated() {
+        let cmd = EngineCommand::GenerateCappCard {
+            output_md_path: Some("../x.md".to_string()),
+        };
+        assert_eq!(command_path_fields(&cmd), vec!["../x.md"]);
+        assert!(command_path_fields(&EngineCommand::NewEmptyDocument).is_empty());
+        assert!(command_path_fields(&EngineCommand::ExportStep {
+            path: "a.step".to_string(),
+            options: Default::default(),
+        })
+        .len() == 1);
+    }
 }

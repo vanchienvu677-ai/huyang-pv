@@ -1,0 +1,20 @@
+{
+  "id": "bench-015",
+  "kind": "HorizontalVessel",
+  "input": {
+    "nl": "卧式容器 V-402，内径1800，长5000，壁厚12，设计压力1.0MPa，设计温度100℃，顶部人孔，侧面DN80接管",
+    "csv": null
+  },
+  "expected_spec": {
+    "kind": "HorizontalVessel",
+    "nozzles.{M1}.is_manhole": true,
+    "nozzles.{M1}.dn_mm": 450.0,
+    "nozzles.{N1}.dn_mm": 80.0,
+    "nozzles.{N1}.angle_deg": 90.0
+  },
+  "invariants": {
+    "node_count_min": 6,
+    "nozzle_count": 2
+  },
+  "tbd_expected": false
+}

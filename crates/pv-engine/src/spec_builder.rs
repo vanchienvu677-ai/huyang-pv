@@ -8,11 +8,10 @@
 //! - `UpdateProjectMeta` 采用读-改-写合并，保住向导已写入的 design_code 等字段。
 
 use crate::{
-    AttachmentKind, BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind,
-    PartVisual, PvEngine, WizardEquipmentType,
+    BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind, PartVisual, PvEngine,
+    WizardEquipmentType,
 };
 use pv_model::spec::{self, DesignSpec, EquipmentKind, SpecIssue};
-use pv_model::{Attachment, MainComponent, MfgStatus};
 
 /// 构建计划步骤
 #[derive(Debug, Clone)]
@@ -28,7 +27,6 @@ pub enum BuildStep {
     /// 对齐第 N 个封头的厚度与材料（index 在执行时绑定已定位的封头清单）
     AlignHeadThickness {
         /// 规格侧封头序号
-        index: usize,
         /// 名义厚度（mm）
         thickness_mm: f64,
         /// 材料牌号
@@ -168,7 +166,6 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
         steps.push(BuildStep::LocateHeads);
         for head in &spec.heads {
             steps.push(BuildStep::AlignHeadThickness {
-                index: 0,
                 thickness_mm: head.thickness_mm.value,
                 material: head.material.value.clone(),
             });
@@ -331,11 +328,9 @@ pub fn run_plan(
                     });
                 }
                 BuildStep::AlignHeadThickness {
-                    index,
                     thickness_mm,
                     material,
                 } => {
-                    let _ = index;
                     let Some(tab) = engine.current() else {
                         return Err(BuildFailure::DispatchStalled {
                             step: i,
@@ -366,6 +361,7 @@ pub fn run_plan(
                     let Some(tab) = engine.current() else {
                         return Err(BuildFailure::LocateFailed { step: i });
                     };
+                    // 主壳体定位委托 pv_model::spec::primary_shell_id（与反提同一约定：换热器取内径最大、同径取最长）
                     let id = locate_shell_id(&tab.doc, spec.kind)
                         .ok_or(BuildFailure::LocateFailed { step: i })?;
                     shell_id = Some(id);
@@ -507,9 +503,3 @@ fn to_wizard_type(kind: EquipmentKind) -> WizardEquipmentType {
         }
     }
 }
-
-// 防未用导入告警（Attachment/MainComponent/MfgStatus 供后续扩展切片使用）
-#[allow(dead_code)]
-fn _type_witness(_: Option<Attachment>, _: Option<MainComponent>, _: MfgStatus) {}
-#[allow(dead_code)]
-fn _kind_witness(_: Option<AttachmentKind>) {}
