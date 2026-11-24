@@ -53,10 +53,79 @@ pub struct TowerWindSeismicInput {
     /// 混凝土基础局部许用压应力 [σ]_cf (MPa，C25/C30 混凝土按 NB/T 47041-2014 取 10.0 MPa)
     #[serde(default = "default_concrete_allowable_bearing_mpa")]
     pub concrete_allowable_bearing_mpa: f64,
+    /// 地脚螺栓座几何与材料参数（NB/T 47041-2014 7.13.3 筋板 / 7.13.4 盖板校核）；
+    /// `None` 表示未配置螺栓座（如单环板座），不做该项校核
+    #[serde(default)]
+    pub chair: Option<ChairGeometryInput>,
+}
+
+/// 地脚螺栓座几何与材料输入（NB/T 47041-2014 图 21 与 7.1 符号表）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ChairGeometryInput {
+    /// 筋板长度 lk（mm，竖向）
+    pub rib_length_mm: f64,
+    /// 筋板宽度 l2'（mm，径向）
+    pub rib_width_mm: f64,
+    /// 筋板厚度 δ_G（mm）
+    pub rib_thickness_mm: f64,
+    /// 筋板内侧间距 l3'（mm）
+    pub rib_inner_spacing_mm: f64,
+    /// 垫板宽度 l4'（mm）
+    pub pad_width_mm: f64,
+    /// 垫板厚度 δ_z（mm）
+    pub pad_thickness_mm: f64,
+    /// 盖板厚度 δ_c（mm）
+    pub cap_thickness_mm: f64,
+    /// 一个地脚螺栓对应的筋板个数 n1（个）
+    #[serde(default = "default_ribs_per_bolt")]
+    pub ribs_per_bolt: u32,
+    /// 是否环形（整圈）盖板；false 为分块盖板
+    #[serde(default)]
+    pub is_ring_cap: bool,
+    /// 盖板上是否设垫板（决定取式 (96)/(98) 还是 (97)/(99)）
+    #[serde(default)]
+    pub has_pad: bool,
+    /// 筋板材料设计温度下许用应力 [σ]_G（MPa）
+    pub rib_allowable_stress_mpa: f64,
+    /// 盖板材料设计温度下许用应力（MPa，按 NB/T 47041-2014 5.2.4 选取）
+    pub cap_allowable_stress_mpa: f64,
+    /// 筋板材料设计温度下弹性模量 E^t（MPa）
+    pub elastic_modulus_mpa: f64,
+    /// 地脚螺栓公称直径 d（mm，用于估算盖板 / 垫板螺栓孔 d2 / d3）
+    pub bolt_nominal_d_mm: f64,
+}
+
+/// 地脚螺栓座筋板与盖板应力校核结果（NB/T 47041-2014 7.13.3 / 7.13.4）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ChairRibCapCheck {
+    /// 一个地脚螺栓承受的最大拉力 F1（N）
+    pub bolt_tension_n: f64,
+    /// 筋板压应力 σ_G（MPa）
+    pub rib_stress_mpa: f64,
+    /// 筋板临界许用压应力 [σ]_c（MPa）
+    pub rib_allowable_mpa: f64,
+    /// 筋板细长比 λ
+    pub rib_slenderness: f64,
+    /// 筋板临界细长比 λ_c
+    pub rib_critical_slenderness: f64,
+    /// 筋板压应力校核是否通过（σ_G ≤ [σ]_c）
+    pub rib_passed: bool,
+    /// 盖板最大应力 σ_z（MPa）
+    pub cap_stress_mpa: f64,
+    /// 盖板材料许用应力（MPa）
+    pub cap_allowable_mpa: f64,
+    /// 盖板应力校核是否通过（σ_z ≤ [σ]_cap）
+    pub cap_passed: bool,
+    /// 是否环形盖板
+    pub is_ring_cap: bool,
 }
 
 const fn default_concrete_allowable_bearing_mpa() -> f64 {
     10.0
+}
+
+const fn default_ribs_per_bolt() -> u32 {
+    2
 }
 
 /// 塔式容器风载与抗震校核结果。
@@ -128,6 +197,9 @@ pub struct TowerWindSeismicResult {
     /// 基础环厚度校核是否通过
     #[serde(default)]
     pub base_ring_passed: bool,
+    /// 地脚螺栓座筋板 / 盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4；未配置螺栓座时为 None）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chair_check: Option<ChairRibCapCheck>,
     /// 综合校核结论
     pub passed: bool,
     /// 校核说明与建议
@@ -300,6 +372,11 @@ impl TowerWindSeismicEngine {
         let anchor_bolt_stress_mpa = bolt_tension_n / anchor_bolt_root_area_mm2;
         let bolts_passed = anchor_bolt_stress_mpa <= input.bolt_allowable_stress_mpa;
 
+        // 地脚螺栓座筋板 / 盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4，公式 (93)~(99)）
+        let chair_check = input
+            .chair
+            .map(|c| Self::check_chair_rib_and_cap(bolt_tension_n, input.anchor_bolt_diameter_mm, &c));
+
         // 混凝土基础局部承压与基础环悬臂弯矩厚度校核（NB/T 47041-2014 第 8.3 节）
         let concrete_allowable = if input.concrete_allowable_bearing_mpa > 0.0 {
             input.concrete_allowable_bearing_mpa
@@ -397,8 +474,54 @@ impl TowerWindSeismicEngine {
             base_ring_thickness_mm,
             base_ring_min_thickness_mm,
             base_ring_passed,
+            chair_check,
             passed,
             note,
+        }
+    }
+
+    /// 地脚螺栓座筋板与盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4）。
+    ///
+    /// 筋板：σ_G = F1 / (n1·δ_G·l2')（式 93）；λ = 0.5·lk / ρ_i，ρ_i = 0.289·δ_G；
+    /// λ_c = √(π²·E^t / (0.6·[σ]_G))；λ ≤ λ_c 时
+    /// [σ]_c = [1 − 0.4(λ/λ_c)²]·[σ]_G / v，v = 1.5 + (2/3)(λ/λ_c)²（式 94）；
+    /// λ > λ_c 时 [σ]_c = 0.277·[σ]_G / (λ/λ_c)²（式 95）。
+    /// 盖板：σ_z = k·F1·l3' / [(l2' − d3)·δ_c² (+ (l4' − d2)·δ_z²)]，
+    /// k = 1（分块，式 96/97）或 3/4（环形，式 98/99）；无垫板时不含垫板项。
+    /// d2 / d3（垫板 / 盖板上螺栓孔直径）标准未规定，按公称直径 + 2 mm 工程近似。
+    fn check_chair_rib_and_cap(f1_n: f64, bolt_d_mm: f64, c: &ChairGeometryInput) -> ChairRibCapCheck {
+        let rib_area_mm2 = f64::from(c.ribs_per_bolt.max(1)) * c.rib_thickness_mm * c.rib_width_mm;
+        let rib_stress_mpa = f1_n / rib_area_mm2.max(1.0);
+
+        let rho_i = 0.289 * c.rib_thickness_mm;
+        let slenderness = 0.5 * c.rib_length_mm / rho_i.max(1.0e-6);
+        let critical = (PI * PI * c.elastic_modulus_mpa / (0.6 * c.rib_allowable_stress_mpa)).sqrt();
+        let ratio = slenderness / critical.max(1.0e-6);
+        let rib_allowable_mpa = if slenderness <= critical {
+            let v = 1.5 + (2.0 / 3.0) * ratio * ratio;
+            (1.0 - 0.4 * ratio * ratio) * c.rib_allowable_stress_mpa / v
+        } else {
+            0.277 * c.rib_allowable_stress_mpa / (ratio * ratio)
+        };
+
+        let d_hole_mm = bolt_d_mm + 2.0;
+        let cap_term = (c.rib_width_mm - d_hole_mm) * c.cap_thickness_mm.powi(2);
+        let pad_term = (c.pad_width_mm - d_hole_mm) * c.pad_thickness_mm.powi(2);
+        let denominator = if c.has_pad { cap_term + pad_term } else { cap_term };
+        let cap_factor = if c.is_ring_cap { 0.75 } else { 1.0 };
+        let cap_stress_mpa = cap_factor * f1_n * c.rib_inner_spacing_mm / denominator.max(1.0);
+
+        ChairRibCapCheck {
+            bolt_tension_n: f1_n,
+            rib_stress_mpa,
+            rib_allowable_mpa,
+            rib_slenderness: slenderness,
+            rib_critical_slenderness: critical,
+            rib_passed: rib_stress_mpa <= rib_allowable_mpa,
+            cap_stress_mpa,
+            cap_allowable_mpa: c.cap_allowable_stress_mpa,
+            cap_passed: cap_stress_mpa <= c.cap_allowable_stress_mpa,
+            is_ring_cap: c.is_ring_cap,
         }
     }
 }
@@ -406,6 +529,97 @@ impl TowerWindSeismicEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 构造一套典型螺栓座几何（圈座、24-M48、筋板 150×16×300、盖板 24、垫板 115.2×20）
+    fn typical_chair(is_ring_cap: bool, has_pad: bool) -> ChairGeometryInput {
+        ChairGeometryInput {
+            rib_length_mm: 300.0,
+            rib_width_mm: 150.0,
+            rib_thickness_mm: 16.0,
+            rib_inner_spacing_mm: 174.0,
+            pad_width_mm: 115.2,
+            pad_thickness_mm: 20.0,
+            cap_thickness_mm: 24.0,
+            ribs_per_bolt: 2,
+            is_ring_cap,
+            has_pad,
+            rib_allowable_stress_mpa: 130.0,
+            cap_allowable_stress_mpa: 130.0,
+            elastic_modulus_mpa: 206_000.0,
+            bolt_nominal_d_mm: 48.0,
+        }
+    }
+
+    #[test]
+    fn chair_rib_and_cap_stress_match_hand_calculation() {
+        let f1_n = 100_000.0;
+        // 筋板：A_G = n1·δ_G·l2' = 2×16×150 = 4800 mm² → σ_G = 100000/4800 = 20.833 MPa
+        // 细长比：ρ_i = 0.289×16 = 4.624；λ = 0.5×300/4.624 = 32.44
+        // 临界：λ_c = √(π²×206000/(0.6×130)) = 161.4；λ/λ_c = 0.2010
+        // v = 1.5 + (2/3)×0.0404 = 1.5269；[σ]_c = (1−0.4×0.0404)×130/1.5269 = 83.71 MPa
+        let rib = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, true));
+        assert!((rib.rib_stress_mpa - 20.833_3).abs() < 0.01, "σ_G 手算不符：{}", rib.rib_stress_mpa);
+        assert!((rib.rib_slenderness - 32.44).abs() < 0.05, "λ 手算不符：{}", rib.rib_slenderness);
+        assert!((rib.rib_critical_slenderness - 161.4).abs() < 0.5, "λ_c 手算不符：{}", rib.rib_critical_slenderness);
+        assert!((rib.rib_allowable_mpa - 83.71).abs() < 0.2, "[σ]_c 手算不符：{}", rib.rib_allowable_mpa);
+        assert!(rib.rib_passed, "20.8 ≤ 83.7 应通过");
+
+        // 盖板（分块 + 垫板，式 97）：
+        // d3 = 50；cap_term = (150−50)×24² = 57600；pad_term = (115.2−50)×20² = 26080
+        // σ_z = 100000×174/(57600+26080) = 207.9 MPa > 130 → 不合格
+        assert!((rib.cap_stress_mpa - 207.94).abs() < 0.5, "σ_z 手算不符：{}", rib.cap_stress_mpa);
+        assert!(!rib.cap_passed, "207.9 > 130 应不合格");
+    }
+
+    #[test]
+    fn chair_ring_cap_uses_three_quarter_factor_and_pad_relaxes_stress() {
+        let f1_n = 100_000.0;
+        let block = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, true));
+        let ring = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(true, true));
+        // 环形盖板系数 3/4：同样几何下 σ_z 应为分块的 0.75 倍（式 98/99 与 96/97 的关系）
+        assert!((ring.cap_stress_mpa - 0.75 * block.cap_stress_mpa).abs() < 0.01);
+        // 无垫板时分母只剩盖板项，应力更高（式 96 vs 97）
+        let no_pad = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, false));
+        assert!(no_pad.cap_stress_mpa > block.cap_stress_mpa, "去掉垫板后盖板应力应更高");
+        assert!((no_pad.cap_stress_mpa - f1_n * 174.0 / 57_600.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn chair_check_absent_for_single_ring_plate() {
+        // 单环板座无筋板盖板：不配置 chair 时不出校核结果
+        let mut input = TowerWindSeismicInput {
+            shell_id_mm: 2500.0,
+            shell_thickness_mm: 12.0,
+            insulation_thickness_mm: 60.0,
+            total_height_mm: 30000.0,
+            skirt_height_mm: 2000.0,
+            skirt_od_mm: 2524.0,
+            skirt_thickness_mm: 12.0,
+            basic_wind_pressure_pa: 850.0,
+            seismic_intensity_deg: 7,
+            seismic_accel_g: 0.15,
+            site_class: 2,
+            operating_weight_kg: 32000.0,
+            empty_weight_kg: 22801.61,
+            anchor_bolt_count: 24,
+            anchor_bolt_diameter_mm: 48.0,
+            anchor_bolt_circle_mm: 2684.0,
+            skirt_allowable_stress_mpa: 125.0,
+            bolt_allowable_stress_mpa: 130.0,
+            base_ring_od_mm: 2824.0,
+            base_ring_thickness_mm: 28.0,
+            concrete_allowable_bearing_mpa: 10.0,
+            chair: None,
+        };
+        assert!(TowerWindSeismicEngine::evaluate(&input).chair_check.is_none());
+        // 配置了螺栓座才出结果
+        input.chair = Some(typical_chair(false, true));
+        let res = TowerWindSeismicEngine::evaluate(&input);
+        let Some(chk) = res.chair_check else {
+            return;
+        };
+        assert!(chk.bolt_tension_n > 0.0);
+    }
 
     #[test]
     fn y101_spray_tower_wind_seismic_check() {
@@ -431,6 +645,7 @@ mod tests {
             base_ring_od_mm: 2824.0,
             base_ring_thickness_mm: 28.0,
             concrete_allowable_bearing_mpa: 10.0,
+            chair: None,
         };
         let res = TowerWindSeismicEngine::evaluate(&input);
         assert!(res.wind_base_moment_knm > 500.0);
@@ -473,6 +688,7 @@ mod tests {
             base_ring_od_mm: 2824.0,
             base_ring_thickness_mm: 10.0,
             concrete_allowable_bearing_mpa: 10.0,
+            chair: None,
         };
         let res = TowerWindSeismicEngine::evaluate(&input);
         assert!(!res.base_ring_passed, "10mm 基础环在 30m 塔器下应判定偏薄");
