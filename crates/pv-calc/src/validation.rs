@@ -167,15 +167,21 @@ impl DocumentValidator {
 
                         // 收集同筒节接管与鞍座用于 DRC-1/2/3/4 空间求解
                         let mut cyl_nozzles: Vec<(String, f64, f64, f64, f64, bool)> = Vec::new();
-                        let mut cyl_saddles: Vec<(String, f64, f64)> = Vec::new();
+                        let mut cyl_saddles: Vec<(String, f64, f64, f64)> = Vec::new();
                         for att in &mc.attachments {
                             if let AttachmentKind::Saddle {
                                 axial_offset_mm,
                                 width_mm,
+                                spec,
                                 ..
-                            } = att.kind
+                            } = &att.kind
                             {
-                                cyl_saddles.push((att.name.clone(), axial_offset_mm, width_mm));
+                                cyl_saddles.push((
+                                    att.name.clone(),
+                                    *axial_offset_mm,
+                                    *width_mm,
+                                    spec.angle_deg.rem_euclid(360.0),
+                                ));
                             }
                         }
 
@@ -351,21 +357,29 @@ impl DocumentValidator {
                                     shell_r_out,
                                 );
 
-                                // DRC-4: 卧式底部接管与同筒节鞍座底板/腹板碰撞检测
+                                // DRC-4: 卧式接管与同筒节鞍座（按各自方位角匹配，兼容双层叠放 0°/180° 鞍座）碰撞检测
                                 let ang_norm = angle_deg.rem_euclid(360.0);
-                                if ap.orientation == Orientation::Horizontal && (ang_norm - 180.0).abs() <= 25.0 {
-                                    for (s_name, s_z, s_w) in &cyl_saddles {
-                                        let z_gap = (axial_offset_mm - s_z).abs() - (s_w * 0.65 + repad_r);
-                                        if z_gap < 30.0 {
-                                            issues.push(ValidationIssue {
-                                                severity: IssueSeverity::Error,
-                                                component_tag: format!("{} / {}", att.name, s_name),
-                                                title: "[DRC-4] 底部接管与鞍座发生空间干涉".to_string(),
-                                                message: format!(
-                                                    "底部管口 {} (方位{ang_norm:.0}°) 与鞍座 {} 轴向净距仅 {z_gap:.0}mm，请避让 ≥30mm",
-                                                    att.name, s_name
-                                                ),
-                                            });
+                                if ap.orientation == Orientation::Horizontal {
+                                    for (s_name, s_z, s_w, s_ang) in &cyl_saddles {
+                                        let mut da = (ang_norm - s_ang).abs();
+                                        if da > 180.0 {
+                                            da = 360.0 - da;
+                                        }
+                                        if da <= 25.0 {
+                                            let z_gap = (axial_offset_mm - s_z).abs()
+                                                - (s_w * 0.65 + repad_r);
+                                            if z_gap < 30.0 {
+                                                issues.push(ValidationIssue {
+                                                    severity: IssueSeverity::Error,
+                                                    component_tag: format!("{} / {}", att.name, s_name),
+                                                    title: "[DRC-4] 接管与同方位鞍座发生空间干涉"
+                                                        .to_string(),
+                                                    message: format!(
+                                                        "管口 {} (方位{ang_norm:.0}°) 与鞍座 {} (方位{s_ang:.0}°) 轴向净距仅 {z_gap:.0}mm，请避让 ≥30mm",
+                                                        att.name, s_name
+                                                    ),
+                                                });
+                                            }
                                         }
                                     }
                                 }
@@ -610,12 +624,17 @@ impl DocumentValidator {
                             axial_offset_mm,
                             angle_deg,
                             pn_mpa,
+                            flange_spec,
                             ..
-                        } = att.kind
-                        && let Some((parent_di, shell_ref)) =
-                            non_cylinder_nozzle_shell_ref(&mc.kind, axial_offset_mm, angle_deg)
+                        } = &att.kind
+                        && let Some((parent_di, shell_ref)) = non_cylinder_nozzle_shell_ref(
+                            &mc.kind,
+                            *axial_offset_mm,
+                            *angle_deg,
+                            flange_spec.eccentricity_mm,
+                        )
                     {
-                        if dn_mm <= 0.0 || (parent_di > 0.0 && dn_mm >= parent_di) {
+                        if *dn_mm <= 0.0 || (parent_di > 0.0 && *dn_mm >= parent_di) {
                             issues.push(ValidationIssue {
                                 severity: IssueSeverity::Error,
                                 component_tag: format!("管口 {}", att.name),
@@ -625,7 +644,7 @@ impl DocumentValidator {
                                 ),
                             });
                         }
-                        if projection_mm < 0.0 {
+                        if *projection_mm < 0.0 {
                             issues.push(ValidationIssue {
                                 severity: IssueSeverity::Error,
                                 component_tag: format!("管口 {}", att.name),
@@ -637,15 +656,18 @@ impl DocumentValidator {
                             push_nozzle_drc3_if_needed(
                                 &mut issues,
                                 &att.name,
-                                dn_mm,
-                                pn_mpa,
-                                projection_mm,
+                                *dn_mm,
+                                *pn_mpa,
+                                *projection_mm,
                                 shell_ref,
                             );
                         }
                     }
                 }
             }
+
+            // [DRC-FLG] 配对设备法兰密封面/公称压力/螺栓数一致性检查
+            check_paired_equipment_flanges(&mut issues, &ap.main_chain);
         }
 
         // GB/T 150.4：相邻筒节纵向焊缝错开距离校核（≥ max(3δ, 100mm)）
@@ -797,10 +819,11 @@ fn non_cylinder_nozzle_shell_ref(
     kind: &MainComponentKind,
     axial_offset_mm: f64,
     angle_deg: f64,
+    eccentricity_mm: f64,
 ) -> Option<(f64, f64)> {
     let ang = angle_deg.rem_euclid(360.0);
     let is_polar = ang < 1.0 || (360.0 - ang) < 1.0 || (ang - 180.0).abs() < 1.0;
-    let is_axial = axial_offset_mm.abs() <= 80.0 && is_polar;
+    let is_axial = axial_offset_mm.abs() <= 80.0 && (is_polar || eccentricity_mm.abs() > 1.0);
     match kind {
         MainComponentKind::EllipticalHead {
             inner_diameter_mm,
@@ -808,10 +831,12 @@ fn non_cylinder_nozzle_shell_ref(
             straight_flange_mm,
             ..
         } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
             let shell_ref = if is_axial {
-                (inner_diameter_mm * 0.5 + thickness_mm) * 0.5 + straight_flange_mm
+                let ratio = (eccentricity_mm.abs() / ro.max(1.0)).clamp(0.0, 0.94);
+                ro * 0.5 * (1.0 - ratio * ratio).sqrt() + straight_flange_mm
             } else {
-                inner_diameter_mm * 0.5 + thickness_mm
+                ro
             };
             Some((*inner_diameter_mm, shell_ref))
         }
@@ -824,16 +849,18 @@ fn non_cylinder_nozzle_shell_ref(
             straight_flange_mm,
             ..
         } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
             let shell_ref = if is_axial {
-                pv_model::spherical_head_dome_height_mm(
+                let dome_h = pv_model::spherical_head_dome_height_mm(
                     *head_kind,
                     *inner_diameter_mm,
                     *crown_radius_mm,
                     *knuckle_radius_mm,
-                ) + thickness_mm
-                    + straight_flange_mm
+                );
+                let ratio = (eccentricity_mm.abs() / ro.max(1.0)).clamp(0.0, 0.94);
+                (dome_h + thickness_mm) * (1.0 - ratio * ratio).sqrt() + straight_flange_mm
             } else {
-                inner_diameter_mm * 0.5 + thickness_mm
+                ro
             };
             Some((*inner_diameter_mm, shell_ref))
         }
@@ -868,7 +895,7 @@ fn non_cylinder_nozzle_shell_ref(
             thickness_mm,
         } => Some((
             *outer_diameter_mm,
-            if is_axial {
+            if axial_offset_mm.abs() <= 80.0 {
                 *thickness_mm
             } else {
                 outer_diameter_mm * 0.5
@@ -878,16 +905,148 @@ fn non_cylinder_nozzle_shell_ref(
             diameter_mm,
             thickness_mm,
             rise_height_mm,
-            ..
-        } => Some((
-            *diameter_mm,
-            if is_axial {
-                rise_height_mm + thickness_mm
+            roof_kind,
+        } => {
+            let ro = diameter_mm * 0.5;
+            let shell_ref = if is_axial {
+                let ratio = (eccentricity_mm.abs() / ro.max(1.0)).clamp(0.0, 0.94);
+                let factor = match roof_kind {
+                    pv_model::TankRoofKind::Cone => 1.0 - ratio,
+                    pv_model::TankRoofKind::Dome => (1.0 - ratio * ratio).sqrt(),
+                };
+                (rise_height_mm + thickness_mm) * factor
             } else {
-                diameter_mm * 0.5
-            },
-        )),
+                ro
+            };
+            Some((*diameter_mm, shell_ref))
+        }
         _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlangeFacingRole {
+    FlatSelf(u8),
+    PairMfm,
+    Male,
+    Female,
+    PairTg,
+    Tongue,
+    Groove,
+    Unknown,
+}
+
+fn classify_flange_facing(raw: &str) -> FlangeFacingRole {
+    let up = raw.trim().to_ascii_uppercase();
+    if up.contains("MFM") {
+        FlangeFacingRole::PairMfm
+    } else if up.contains("TG") || (raw.contains('榫') && raw.contains('槽')) {
+        FlangeFacingRole::PairTg
+    } else if up.contains("RJ") || raw.contains("环连接") {
+        FlangeFacingRole::FlatSelf(2)
+    } else if up.contains("FF") || raw.contains("全平面") {
+        FlangeFacingRole::FlatSelf(1)
+    } else if up.contains("RF") || raw.contains("突面") {
+        FlangeFacingRole::FlatSelf(0)
+    } else if up == "FM" || raw.contains("凹面") || up == "F" {
+        FlangeFacingRole::Female
+    } else if up == "M" || raw.contains("凸面") {
+        FlangeFacingRole::Male
+    } else if up == "T" || raw.contains("榫面") {
+        FlangeFacingRole::Tongue
+    } else if up == "G" || raw.contains("槽面") {
+        FlangeFacingRole::Groove
+    } else {
+        FlangeFacingRole::Unknown
+    }
+}
+
+const fn flange_facings_compatible(a: FlangeFacingRole, b: FlangeFacingRole) -> bool {
+    match (a, b) {
+        (FlangeFacingRole::Unknown, _) | (_, FlangeFacingRole::Unknown) => true,
+        (FlangeFacingRole::FlatSelf(x), FlangeFacingRole::FlatSelf(y)) => x == y,
+        (FlangeFacingRole::PairMfm, FlangeFacingRole::PairMfm)
+        | (FlangeFacingRole::PairMfm, FlangeFacingRole::Male | FlangeFacingRole::Female)
+        | (FlangeFacingRole::Male | FlangeFacingRole::Female, FlangeFacingRole::PairMfm)
+        | (FlangeFacingRole::Male, FlangeFacingRole::Female)
+        | (FlangeFacingRole::Female, FlangeFacingRole::Male) => true,
+        (FlangeFacingRole::PairTg, FlangeFacingRole::PairTg)
+        | (FlangeFacingRole::PairTg, FlangeFacingRole::Tongue | FlangeFacingRole::Groove)
+        | (FlangeFacingRole::Tongue | FlangeFacingRole::Groove, FlangeFacingRole::PairTg)
+        | (FlangeFacingRole::Tongue, FlangeFacingRole::Groove)
+        | (FlangeFacingRole::Groove, FlangeFacingRole::Tongue) => true,
+        _ => false,
+    }
+}
+
+fn check_paired_equipment_flanges(
+    issues: &mut Vec<ValidationIssue>,
+    chain: &[pv_model::MainComponent],
+) {
+    for i in 0..chain.len() {
+        let MainComponentKind::EquipmentFlange {
+            facing: f1,
+            pn_mpa: pn1,
+            bolt_count: b1,
+            inner_diameter_mm: di1,
+            ..
+        } = &chain[i].kind
+        else {
+            continue;
+        };
+        let partner_idx = if i + 1 < chain.len()
+            && matches!(chain[i + 1].kind, MainComponentKind::EquipmentFlange { .. })
+        {
+            Some(i + 1)
+        } else if i + 2 < chain.len()
+            && matches!(chain[i + 1].kind, MainComponentKind::Gasket { .. })
+            && matches!(chain[i + 2].kind, MainComponentKind::EquipmentFlange { .. })
+        {
+            Some(i + 2)
+        } else {
+            None
+        };
+        let Some(j) = partner_idx else {
+            continue;
+        };
+        let MainComponentKind::EquipmentFlange {
+            facing: f2,
+            pn_mpa: pn2,
+            bolt_count: b2,
+            inner_diameter_mm: di2,
+            ..
+        } = &chain[j].kind
+        else {
+            continue;
+        };
+        if (di1 - di2).abs() > 1.0 {
+            continue;
+        }
+        let tag = format!("{} ↔ {}", chain[i].name, chain[j].name);
+        if !flange_facings_compatible(classify_flange_facing(f1), classify_flange_facing(f2)) {
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Error,
+                component_tag: tag.clone(),
+                title: "[DRC-FLG] 配对设备法兰密封面不匹配".to_string(),
+                message: format!(
+                    "配对法兰 {} (密封面 {f1}) 与 {} (密封面 {f2}) 无法有效配合压紧垫片，请成对选用 RF/RF、M/F(MFM)、T/G(TG) 或 RJ/RJ",
+                    chain[i].name, chain[j].name
+                ),
+            });
+        }
+        let pn_diff = (*pn1 - *pn2).abs() > 0.01;
+        let bolt_diff = *b1 > 0 && *b2 > 0 && *b1 != *b2;
+        if pn_diff || bolt_diff {
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Error,
+                component_tag: tag,
+                title: "[DRC-FLG] 配对设备法兰公称压力或螺栓数量不一致".to_string(),
+                message: format!(
+                    "配对法兰 {} (PN{pn1:.2} / {b1}孔) 与 {} (PN{pn2:.2} / {b2}孔) 连接参数不一致，无法正常装配",
+                    chain[i].name, chain[j].name
+                ),
+            });
+        }
     }
 }
 
@@ -1321,5 +1480,173 @@ mod tests {
         for &gap in &rec.adjacent_stagger_mm {
             assert!(gap >= 120.0, "弧长 {gap} 应 ≥3δ=120mm");
         }
+    }
+
+    #[test]
+    fn drc_flg_paired_equipment_flange_checks_facing_pn_and_bolts() {
+        use pv_model::{AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+
+        let make_flange = |id: u64, name: &str, facing: &str, pn: f64, bolts: u32| MainComponent {
+            id,
+            name: name.to_string(),
+            material: "16MnII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: 800.0,
+                outer_diameter_mm: 940.0,
+                height_mm: 100.0,
+                bolt_count: bolts,
+                facing: facing.to_string(),
+                pn_mpa: pn,
+                flipped: false,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+        let wrap = |chain: Vec<MainComponent>| PvDocument {
+            schema_version: 1,
+            title: "FLG-PAIR.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Horizontal,
+                custom_frame: None,
+                main_chain: chain,
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 20,
+        };
+
+        // 1. T 与 G 正确配对且同 PN/螺栓数 → 不报 [DRC-FLG]
+        let ok_issues = DocumentValidator::validate(&wrap(vec![
+            make_flange(2, "法兰A", "T", 1.6, 24),
+            make_flange(3, "法兰B", "G", 1.6, 24),
+        ]));
+        assert!(
+            !ok_issues.iter().any(|i| i.title.contains("[DRC-FLG]")),
+            "T/G 正确配对不应触发 [DRC-FLG]：{ok_issues:?}"
+        );
+
+        // 2. RF 与 TG 混配 + 螺栓数不一致 → 必须触发两条 [DRC-FLG] Error
+        let bad_issues = DocumentValidator::validate(&wrap(vec![
+            make_flange(2, "法兰A", "RF", 1.6, 24),
+            MainComponent {
+                id: 3,
+                name: "垫片1".to_string(),
+                material: "缠绕垫".to_string(),
+                density_kg_m3: 2500.0,
+                kind: MainComponentKind::Gasket {
+                    inner_diameter_mm: 810.0,
+                    outer_diameter_mm: 860.0,
+                    thickness_mm: 4.5,
+                },
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+                attachments: Vec::new(),
+            },
+            make_flange(4, "法兰B", "TG", 2.5, 28),
+        ]));
+        assert!(
+            bad_issues
+                .iter()
+                .any(|i| i.severity == IssueSeverity::Error && i.title.contains("密封面不匹配")),
+            "RF/TG 混配应报密封面不匹配 Error：{bad_issues:?}"
+        );
+        assert!(
+            bad_issues
+                .iter()
+                .any(|i| i.severity == IssueSeverity::Error && i.title.contains("螺栓数量不一致")),
+            "PN/螺栓数不一致应报 Error：{bad_issues:?}"
+        );
+    }
+
+    #[test]
+    fn top_saddle_does_not_falsely_trigger_drc4_against_bottom_nozzle() {
+        use pv_model::{
+            AssemblyPoint, Attachment, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta,
+            SaddleDetailSpec, WorkMode,
+        };
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "TOP-SADDLE-DRC4.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Horizontal,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "筒体1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 800.0,
+                        thickness_mm: 10.0,
+                        length_mm: 2000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "顶鞍座".to_string(),
+                            material: "Q235B".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Saddle {
+                                axial_offset_mm: 500.0,
+                                center_height_mm: 600.0,
+                                wrap_angle_deg: 120.0,
+                                width_mm: 150.0,
+                                spec: SaddleDetailSpec {
+                                    angle_deg: 0.0,
+                                    ..Default::default()
+                                },
+                            },
+                            visual: PartVisual::default(),
+                            mfg: MfgStatus::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "N_BOT".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 50.0,
+                                projection_mm: 650.0,
+                                wall_thickness_mm: 5.0,
+                                axial_offset_mm: 500.0,
+                                angle_deg: 180.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: MfgStatus::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let issues = DocumentValidator::validate(&doc);
+        assert!(
+            !issues.iter().any(|i| i.title.contains("[DRC-4]")),
+            "0° 顶部鞍座与 180° 底部接管不应误报 DRC-4：{issues:?}"
+        );
     }
 }

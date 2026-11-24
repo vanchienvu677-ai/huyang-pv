@@ -39,7 +39,7 @@ pub use compliance::{
     ChamberClassificationInput, ChamberPlotPoint, MediumHazardGroup, MediumPhase,
     PressureTestBasis, PressureTestEngine, PressureTestResult, StrengthEstimator,
     ThicknessEstimationResult, Tsg21ClassificationResult, Tsg21Classifier, VacuumStabilityResult,
-    VesselCategory,
+    VesselCategory, infer_medium_hazard_group,
 };
 pub use handbook::{
     FlangeMatGroup, InsulationPaintEstimate, MaterialPropertyQueryResult, PIPE_SCHEDULE_TABLE,

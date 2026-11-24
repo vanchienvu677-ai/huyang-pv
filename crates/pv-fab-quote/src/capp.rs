@@ -10,7 +10,7 @@ use crate::material::MaterialGroup;
 use crate::ndt_pwht::NdtPwhtEngine;
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldClass, WeldExtractionConfig, WeldExtractor};
-use pv_calc::{MediumHazardGroup, MediumPhase, Tsg21Classifier};
+use pv_calc::{MediumPhase, Tsg21Classifier, infer_medium_hazard_group};
 use pv_kernel::EvaluatedScene;
 use pv_model::{LiningKind, MainComponentKind, PvDocument};
 use schemars::JsonSchema;
@@ -91,7 +91,7 @@ impl CappEngine {
         let tsg21 = Tsg21Classifier::classify_document(
             doc,
             doc.meta.design_pressure_a_mpa,
-            MediumHazardGroup::Group2General,
+            infer_medium_hazard_group(doc),
             MediumPhase::GasOrLiquefiedGas,
         );
         let ndt = NdtPwhtEngine::evaluate(

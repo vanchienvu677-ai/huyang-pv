@@ -517,6 +517,15 @@ impl ProjectMeta {
         map.insert("地面粗糙度类别".to_string(), "B类".to_string());
         map.insert("抗震设防烈度".to_string(), "7度(0.10g)".to_string());
         map.insert("保温层厚度(mm)".to_string(), "0".to_string());
+        map.insert("场地类别".to_string(), "Ⅱ类".to_string());
+        map.insert("基本雪压(Pa)".to_string(), "450".to_string());
+        map.insert("充装系数".to_string(), "0.9".to_string());
+        map.insert("焊后热处理".to_string(), "不需要".to_string());
+        map.insert("介质特性".to_string(), "无毒不易爆".to_string());
+        map.insert(
+            "安全技术规范".to_string(),
+            "TSG 21-2016 《固定式压力容器安全技术监察规程》".to_string(),
+        );
         map.insert("焊接规程".to_string(), "NB/T 47015-2023".to_string());
         map.insert("焊材标准".to_string(), "NB/T 47018".to_string());
         map.insert(
@@ -548,6 +557,12 @@ impl ProjectMeta {
             ("地面粗糙度类别", "B类"),
             ("抗震设防烈度", "7度(0.10g)"),
             ("保温层厚度(mm)", "0"),
+            ("场地类别", "Ⅱ类"),
+            ("基本雪压(Pa)", "450"),
+            ("充装系数", "0.9"),
+            ("焊后热处理", "不需要"),
+            ("介质特性", "无毒不易爆"),
+            ("安全技术规范", "TSG 21-2016 《固定式压力容器安全技术监察规程》"),
         ] {
             self.extra_params
                 .entry(k.to_string())
@@ -1266,6 +1281,10 @@ fn default_saddle_repad_material() -> String {
     "Q345R".to_string()
 }
 
+const fn default_saddle_angle_deg() -> f64 {
+    180.0
+}
+
 /// 卧式鞍座标准细部规格（NB/T 47065.1-2018，持久化并驱动 BOM/GHPV/二次编辑）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SaddleDetailSpec {
@@ -1284,6 +1303,9 @@ pub struct SaddleDetailSpec {
     /// 是否为立式塔器卧放时的临时运输鞍座
     #[serde(default)]
     pub is_transport_saddle: bool,
+    /// 鞍座安装方位角（度，默认 180.0 为常规底部承重鞍座；双层叠放卧式容器顶部鞍座为 0.0）
+    #[serde(default = "default_saddle_angle_deg")]
+    pub angle_deg: f64,
 }
 
 impl Default for SaddleDetailSpec {
@@ -1294,6 +1316,7 @@ impl Default for SaddleDetailSpec {
             web_on_left: true,
             repad_material: default_saddle_repad_material(),
             is_transport_saddle: false,
+            angle_deg: default_saddle_angle_deg(),
         }
     }
 }
@@ -4105,5 +4128,43 @@ mod tests {
             meta.extra_params.get("基本风压Po(Pa)").map(String::as_str),
             Some("850")
         );
+        // 第二阶段高惠新增默认工程配置键完整到位
+        assert_eq!(
+            meta.extra_params.get("场地类别").map(String::as_str),
+            Some("Ⅱ类")
+        );
+        assert_eq!(
+            meta.extra_params.get("基本雪压(Pa)").map(String::as_str),
+            Some("450")
+        );
+        assert_eq!(
+            meta.extra_params.get("充装系数").map(String::as_str),
+            Some("0.9")
+        );
+        assert_eq!(
+            meta.extra_params.get("焊后热处理").map(String::as_str),
+            Some("不需要")
+        );
+        assert_eq!(
+            meta.extra_params.get("介质特性").map(String::as_str),
+            Some("无毒不易爆")
+        );
+        assert!(
+            meta.extra_params
+                .get("安全技术规范")
+                .is_some_and(|v| v.contains("TSG 21"))
+        );
+    }
+
+    #[test]
+    fn saddle_detail_spec_angle_deg_defaults_to_bottom_180_and_deserializes() {
+        let def = SaddleDetailSpec::default();
+        assert!((def.angle_deg - 180.0).abs() < 1e-9);
+        let legacy_json = r#"{"saddle_type":"BI","is_sliding":true,"web_on_left":true,"repad_material":"Q345R","is_transport_saddle":false}"#;
+        let parsed: Result<SaddleDetailSpec, _> = serde_json::from_str(legacy_json);
+        assert!(parsed.is_ok());
+        if let Ok(spec) = parsed {
+            assert!((spec.angle_deg - 180.0).abs() < 1e-9);
+        }
     }
 }

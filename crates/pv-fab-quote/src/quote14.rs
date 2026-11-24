@@ -13,7 +13,7 @@ use crate::ndt_pwht::{NdtPwhtEngine, NdtPwhtReport};
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldExtractionConfig, WeldExtractor};
 use pv_calc::{
-    MediumHazardGroup, MediumPhase, Tsg21Classifier, evaluate_document_lining_area,
+    MediumPhase, Tsg21Classifier, evaluate_document_lining_area, infer_medium_hazard_group,
 };
 use pv_kernel::EvaluatedScene;
 use pv_model::{LiningKind, PvDocument};
@@ -167,17 +167,8 @@ impl Quote14Engine {
         let welds = ConsumableCalculator::calculate(&seams, profile)?;
         warnings.extend(welds.warnings.iter().cloned());
 
-        // 3. TSG 21 划类（常规第二组介质，若介质含剧毒/易爆关键字切第一组）
-        let med_l = doc.meta.medium.to_lowercase();
-        let hazard = if med_l.contains("液氨")
-            || med_l.contains("氯")
-            || med_l.contains("h2s")
-            || med_l.contains("氢")
-        {
-            MediumHazardGroup::Group1ToxicOrExplosive
-        } else {
-            MediumHazardGroup::Group2General
-        };
+        // 3. TSG 21 划类（委托给全库统一介质危害分组推断）
+        let hazard = infer_medium_hazard_group(doc);
         let tsg21 = Tsg21Classifier::classify_document(
             doc,
             doc.meta.design_pressure_a_mpa,
