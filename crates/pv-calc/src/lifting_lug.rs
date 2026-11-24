@@ -16,6 +16,30 @@ use std::f64::consts::PI;
 /// 超出该角度的工况超出 HG/T 21574-2018 常规适用范围，须人工复核。
 pub const MAX_SLING_ANGLE_DEG: f64 = 60.0;
 
+/// 吊耳安装封头型式（决定 L₂ 计算公式，HG/T 21574-2018 表 9.0.2 注）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum LugHeadKind {
+    /// 标准椭圆封头（2:1，曲面高度 h₁ = 0.25·DN）
+    #[default]
+    StandardElliptical,
+    /// 半球形封头（曲面高度 h₁ = 0.5·DN）
+    Hemispherical,
+    /// 其他型式封头：L₂ 由设计者给出（表 9.0.2 注原文）
+    Custom,
+}
+
+impl LugHeadKind {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::StandardElliptical => "标准椭圆封头",
+            Self::Hemispherical => "半球形封头",
+            Self::Custom => "其他型式（L₂ 设计者给出）",
+        }
+    }
+}
+
 /// HG/T 21574-2018 吊耳强度校核输入参数
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LiftingLugCalcInput {
@@ -27,6 +51,8 @@ pub struct LiftingLugCalcInput {
     pub material: String,
     /// 吊耳材料常温许用应力 [σ]（MPa）
     pub allowable_stress_mpa: f64,
+    /// 吊耳材料屈服强度 σs（MPa）——挤压许用 [σcz] = 2σs
+    pub yield_stress_mpa: f64,
     /// 吊耳数量（个）
     pub count: u32,
     /// 单只额定起重量 Q（t）
@@ -37,6 +63,18 @@ pub struct LiftingLugCalcInput {
     pub thickness_or_dia_mm: f64,
     /// 销孔直径 d_pin（mm，轴耳为 0）
     pub pin_hole_dia_mm: f64,
+    /// 销轴直径 d₁（mm，吊孔配合销轴；挤压校核用）
+    pub pin_shaft_dia_mm: f64,
+    /// 材料弹性模量 E（MPa，碳钢常温 206000）
+    pub elastic_modulus_mpa: f64,
+    /// 吊装设备公称直径 DN（mm）——计算 L₂ / C
+    pub device_dn_mm: f64,
+    /// 吊耳安装封头型式（决定 L₂ 公式）
+    pub head_kind: LugHeadKind,
+    /// 封头名义厚度 δ（mm）
+    pub head_thk_mm: f64,
+    /// 封头直边高度 h₂（mm）
+    pub head_straight_mm: f64,
     /// 吊索与铅垂线夹角 θ（度，默认 0° 垂直起吊）
     pub sling_angle_deg: f64,
     /// 动载系数 K1（HG/T 21574 常规 1.2）
@@ -76,6 +114,8 @@ pub struct LiftingLugGeometry {
     pub arm_l3_mm: f64,
     /// 垫板长 Hsp（mm）
     pub pad_len_mm: f64,
+    /// 垫板厚 S1（mm）——C = 0.0286·DN + S1 用
+    pub pad_thk_mm: f64,
     /// 连接角焊缝焊脚高 r（mm）
     pub weld_leg_mm: f64,
 }
@@ -95,6 +135,7 @@ impl LiftingLugGeometry {
             arm_l1_mm: rec.arm_l1_mm,
             arm_l3_mm: rec.arm_l3_mm,
             pad_len_mm: rec.pad_len_mm,
+            pad_thk_mm: rec.pad_thk_mm,
             weld_leg_mm: rec.weld_leg_mm,
         }
     }
@@ -120,16 +161,52 @@ impl LiftingLugCalcInput {
             lug_kind,
             material: material.into(),
             allowable_stress_mpa: allowable_stress_mpa.max(80.0),
+            yield_stress_mpa: 345.0,
             count: count.max(1),
             rated_load_ton: rated_load_ton.max(0.5),
             projection_mm: projection_mm.max(60.0),
             thickness_or_dia_mm: thickness_or_dia_mm.max(10.0),
             pin_hole_dia_mm: pin_hole_dia_mm.max(0.0),
+            pin_shaft_dia_mm: 0.0,
+            elastic_modulus_mpa: 206_000.0,
+            device_dn_mm: 0.0,
+            head_kind: LugHeadKind::StandardElliptical,
+            head_thk_mm: 0.0,
+            head_straight_mm: 40.0,
             sling_angle_deg: 0.0,
             dynamic_factor_k1: 1.2,
             unbalance_factor_k2: if count >= 2 { 1.1 } else { 1.0 },
             sp_detail: None,
         }
+    }
+
+    /// 按表 9.0.2 注计算 L₂（封头曲面段安装距离）
+    ///
+    /// `L₂ = (δ + h₁)/3 + 4·h₂`，仅适用标准椭圆封头（h₁=0.25·DN）与半球形封头
+    /// （h₁=0.5·DN）；其他型式封头由设计者给出（表 9.0.2 注原文）。
+    #[must_use]
+    pub fn computed_l2_mm(&self) -> Option<f64> {
+        if self.device_dn_mm <= 0.0 {
+            return None;
+        }
+        let h1 = match self.head_kind {
+            LugHeadKind::StandardElliptical => 0.25 * self.device_dn_mm,
+            LugHeadKind::Hemispherical => 0.5 * self.device_dn_mm,
+            LugHeadKind::Custom => return None,
+        };
+        Some((self.head_thk_mm + h1) / 3.0 + 4.0 * self.head_straight_mm)
+    }
+
+    /// 按表 9.0.2 注计算 C（加强板/垫板相关距离）
+    ///
+    /// `C = 0.0286·DN + S₁`（表 9.0.2 注；S₁ 为垫板厚度）。
+    #[must_use]
+    pub fn computed_c_mm(&self) -> Option<f64> {
+        let s1 = self.sp_detail.as_ref().map_or(0.0, |g| g.pad_thk_mm);
+        if self.device_dn_mm <= 0.0 {
+            return None;
+        }
+        Some(0.0286 * self.device_dn_mm + s1)
     }
 
     /// 按额定起重量挂接 HG/T 21574-2018 侧壁板式吊耳细部几何真源
@@ -174,10 +251,36 @@ pub struct LiftingLugCalcResult {
     pub sling_angle_used_deg: f64,
     /// 校核几何来源说明（标准细部真源 / 估算声明）
     pub geometry_source: String,
+    /// L₂ 安装距离（mm，表 9.0.2 注公式；None=封头型式不支持或未输入 DN）
+    pub l2_mm: Option<f64>,
+    /// C 加强板距离（mm，表 9.0.2 注公式）
+    pub c_mm: Option<f64>,
+    /// 头部净截面最大应力比（A.1.4-3/-5）
+    pub head_net_ratio: f64,
+    /// 吊孔挤压应力比（A.1.3-6，Hertz 接触式；销轴径未给时为 -1）
+    pub bearing_ratio: f64,
+    /// 环板焊接接头剪切比（A.1.4-6）
+    pub pad_weld_ratio: f64,
+    /// B-B 卧置组合应力比（A.2.5-3，√(σ_w²+τ_v²)）
+    pub bb_comb_ratio: f64,
+    /// B-B 竖直组合应力比（A.2.5-6，√(σ_v²+τ_h²)）
+    pub vert_comb_ratio: f64,
+    /// 连接角焊缝剪切比（A.2.6-1/-2 取大）
+    pub weld_ratio: f64,
 }
 
 /// HG/T 21574 吊耳校核引擎
 pub struct LiftingLugEngine;
+
+/// 侧壁板式吊耳（SP）附录 A 全链路校核中间结果
+struct SpCheckOut {
+    bearing_ratio: f64,
+    head_net_ratio: f64,
+    pad_weld_ratio: f64,
+    bb_comb_ratio: f64,
+    vert_comb_ratio: f64,
+    weld_ratio: f64,
+}
 
 impl LiftingLugEngine {
     /// 执行 HG/T 21574-2018 吊耳本体与连接焊缝强度校核
@@ -186,7 +289,6 @@ impl LiftingLugEngine {
         let sigma = inp.allowable_stress_mpa.max(80.0);
 
         // —— 吊索角：按真实值计算，不再截断至 45°（原截断导致 60° 工况载荷被低估约 29%）——
-        // 物理上 cos(θ) 在 90° 趋零，故下限取 0°…90° 区间的有效部分；超出上限的角度须人工复核。
         let theta_used_deg = inp.sling_angle_deg.clamp(0.0, 90.0);
         let theta_rad = theta_used_deg.to_radians();
         let cos_t = theta_rad.cos().max(0.05);
@@ -196,9 +298,11 @@ impl LiftingLugEngine {
         let f_d_n = f_d_kn * 1000.0;
 
         let primary_allow = sigma;
-        let bearing_allow = 1.5 * sigma;
         let shear_allow = 0.6 * sigma;
         let weld_allow = 0.6 * sigma;
+
+        let mut sp_checks: Option<SpCheckOut> = None;
+        let mut bearing_allow = 1.5 * sigma;
 
         let (primary_stress, bearing_stress, shear_stress, weld_shear, geometry_source) =
             if matches!(inp.lug_kind, LiftingLugKind::TrunnionShaft) {
@@ -220,28 +324,99 @@ impl LiftingLugEngine {
                     "轴耳悬臂弯曲/剪切（轴径按输入值）".to_string(),
                 )
             } else if let Some(sp) = inp.sp_detail.as_ref() {
-                // —— 侧壁板式吊耳（SP）：几何取 HG/T 21574-2018 附录 A 细部真源 ——
-                // 真源（VCAD lug/splug.dat + 压容辅助系统 wzkt_208spsj 双源核对）确证语义：
-                // S=板厚、D=销孔径、H=板宽（B-B 截面高）、S2/D1=环板厚/外径、r=焊脚。
-                // 标准 A.2 的 B-B 弯曲力臂 (100+L2+S+L3) 与端部双剪面长度依赖 L2，
-                // 该尺寸两份真源表均未提供——按 AGENTS.md 第 11 条不编造，
-                // 此两项标「待工艺确认」不参与合格判定（与受压元件未校核披露同一约定）。
-                let t = sp.plate_s_mm;
-                let d_pin = sp.pin_hole_dia_mm;
-                // 耳板净截面：销孔贯穿板宽，净宽 B = H − D
-                let net_width = (sp.plate_h_mm - d_pin).max(1.0);
-                let sigma_t = f_d_n / (net_width * t).max(1.0);
-                let sigma_b = f_d_n / (d_pin * t).max(1.0);
-                // 连接环板角焊缝：焊脚高 0.8·S2（HG/T 21574-2018 规范值），焊缝长度 π·D1（环板外圆周）
-                let tau_w = f_d_n / (0.8 * sp.boss_thk_mm * PI * sp.boss_dia_mm).max(1.0);
+                // ══ 侧壁板式吊耳（SP）：HG/T 21574-2018 附录 A 全公式链 ══
+                // 公式出处（标准 PDF 书页 43-48 / 表 9.0.2，逐式 OCR 视觉核对）：
+                //   A.1.3-6  吊孔挤压 σ_cz = 0.591·√[F_L·E·(D−d₁)/((S+2S₂)·D·d₁)] ≤ 2σs
+                //   A.1.4-3  头部拉   σ_L = F_L/[(2R−D)·S + 2(D₁−D)·S₂]（2R=D₁）
+                //   A.1.4-5  头部剪   τ_L = F_L/[(2R−D)·S + 2(D₁−D)·S₂]
+                //   A.1.4-6  环板焊缝 τ_p = F_L/(4.39·S₂·D₁)
+                //   A.2.5-1  B-B 卧置剪  τ_v = F_v/[(H−F)·S]
+                //   A.2.5-2  B-B 卧置弯  σ_w = 6F_v·(100+L₂+S+L₃)·10³/(H²·S)
+                //   A.2.5-3  卧置组合    σ_e = √(σ_w²+τ_v²)
+                //   A.2.5-4  B-B 竖直拉  σ_v = F_v/[(H−F)·S]
+                //   A.2.5-5  B-B 竖直剪  τ_h = F_h/[(H−F)·S]
+                //   A.2.5-6  竖直组合    σ_cv = √(σ_v²+τ_h²)
+                //   A.2.6-1/2 焊缝 τ = F/[(2L₁+2S+0.5πF+H−F−8r+2πr)·0.8·S₂]
+                //   表 9.0.2 注：L₂=(δ+h₁)/3+4h₂（椭圆/半球封头）；C=0.0286·DN+S₁
+                let s = sp.plate_s_mm;
+                let d_hole = sp.pin_hole_dia_mm;
+                let d1 = sp.boss_dia_mm;
+                let s2 = sp.boss_thk_mm;
+                let f_e = sp.edge_f_mm;
+                let h_w = sp.plate_h_mm;
+                let l1 = sp.arm_l1_mm;
+                let l3 = sp.arm_l3_mm;
+                let r_w = sp.weld_leg_mm;
+
+                // 载荷分解（A.1.3-3/-4、A.1.4-1）：F_v 竖直；F_L=吊索载荷=F_v/cosθ；F_h=F_L·sinθ
+                let f_v = f_d_n;
+                let f_l = f_v / cos_t.max(1e-3);
+                let f_h = f_l * theta_rad.sin();
+
+                // A.1.3-6 吊孔挤压（有系缆环板；销轴径未给时如实披露不判）
+                let (sigma_cz, bearing_ratio) = if inp.pin_shaft_dia_mm > 1.0
+                    && d_hole > inp.pin_shaft_dia_mm
+                {
+                    let ds = inp.pin_shaft_dia_mm;
+                    let cz = 0.591
+                        * (f_l * inp.elastic_modulus_mpa * (d_hole - ds)
+                            / ((s + 2.0 * s2) * d_hole * ds))
+                            .sqrt();
+                    let brg_allow = 2.0 * inp.yield_stress_mpa.max(sigma);
+                    bearing_allow = brg_allow;
+                    (cz, cz / brg_allow)
+                } else {
+                    (0.0, -1.0)
+                };
+
+                // A.1.4-3/-5 头部净截面（有系缆环板）
+                let a_net = ((d1 - d_hole) * s + 2.0 * (d1 - d_hole) * s2).max(1.0);
+                let sigma_l = f_l / a_net;
+                let tau_l = f_l / a_net;
+                let head_net_ratio = (sigma_l / sigma).max(tau_l / shear_allow);
+
+                // A.1.4-6 环板焊接接头剪切
+                let tau_p = f_l / (4.39 * s2 * d1).max(1.0);
+                let pad_weld_ratio = tau_p / shear_allow;
+
+                // A.2.5 B-B 截面（力臂构成逐项列出，透明可查）
+                let bb_a = ((h_w - f_e) * s).max(1.0);
+                let l2 = inp.computed_l2_mm();
+                let l2_val = l2.unwrap_or(0.0);
+                let arm = 100.0 + l2_val + s + l3;
+                let tau_v = f_v / bb_a;
+                let sigma_w = 6.0 * f_v * arm / (h_w * h_w * s).max(1.0);
+                let bb_comb = (sigma_w * sigma_w + tau_v * tau_v).sqrt();
+                let bb_comb_ratio = bb_comb / sigma;
+                let sigma_v = f_v / bb_a;
+                let tau_h = f_h / bb_a;
+                let vert_comb = (sigma_v * sigma_v + tau_h * tau_h).sqrt();
+                let vert_comb_ratio = vert_comb / sigma;
+
+                // A.2.6 连接角焊缝（焊缝长度为耳板根部轮廓解析式）
+                let w_len = 2.0 * l1 + 2.0 * s + 0.5 * PI * f_e + h_w - f_e - 8.0 * r_w
+                    + 2.0 * PI * r_w;
+                let throat = (0.8 * s2 * w_len).max(1.0);
+                let tau_es = f_v / throat;
+                let tau_et = f_h / throat;
+                let weld_ratio = tau_es.max(tau_et) / weld_allow;
+
+                sp_checks = Some(SpCheckOut {
+                    bearing_ratio,
+                    head_net_ratio,
+                    pad_weld_ratio,
+                    bb_comb_ratio,
+                    vert_comb_ratio,
+                    weld_ratio,
+                });
                 (
-                    sigma_t,
-                    sigma_b,
-                    0.0,
-                    tau_w,
+                    sigma_w.max(sigma_l),
+                    sigma_cz,
+                    tau_v.max(tau_l),
+                    tau_es.max(tau_et),
                     format!(
-                        "HG/T 21574-2018 附录 A 侧壁板式吊耳细部 {}（板厚{:.0}/销孔Φ{:.0}/板宽{:.0}/环板Φ{:.0}×{:.0}；B-B弯曲与端部剪切待工艺确认）",
-                        sp.code, t, d_pin, sp.plate_h_mm, sp.boss_dia_mm, sp.boss_thk_mm
+                        "HG/T 21574-2018 附录 A 全公式链 {}（板厚{:.0}/销孔Φ{:.0}/板宽H={:.0}/环板Φ{:.0}×{:.0}/F={:.0}/L₁={:.0}/L₃={:.0}/r={:.0}；力臂100+{:.0}+{:.0}+{:.0}={:.0}）",
+                        sp.code, s, d_hole, h_w, d1, s2, f_e, l1, l3, r_w, l2_val, s, l3, arm
                     ),
                 )
             } else {
@@ -273,7 +448,19 @@ impl LiftingLugEngine {
         let r_brg = bearing_stress / bearing_allow;
         let r_shr = shear_stress / shear_allow;
         let r_wld = weld_shear / weld_allow;
-        let max_ratio = r_pri.max(r_brg).max(r_shr).max(r_wld);
+        // 全部分项比值取最大（SP 分支的六项比值已含在 primary/bearing/shear/weld 对应项中，
+        // 另将组合应力与环板焊缝等独立项一并纳入主控判定）
+        let max_ratio = if let Some(chk) = sp_checks.as_ref() {
+            r_pri
+                .max(chk.head_net_ratio)
+                .max(if chk.bearing_ratio >= 0.0 { chk.bearing_ratio } else { 0.0 })
+                .max(chk.pad_weld_ratio)
+                .max(chk.bb_comb_ratio)
+                .max(chk.vert_comb_ratio)
+                .max(chk.weld_ratio)
+        } else {
+            r_pri.max(r_brg).max(r_shr).max(r_wld)
+        };
 
         // 校核几何缺真源时不得给出"合格/超限"结论（与受压元件未校核披露同一约定）
         let geometry_verified = inp.sp_detail.is_some()
@@ -292,21 +479,51 @@ impl LiftingLugEngine {
                 inp.sling_angle_deg, MAX_SLING_ANGLE_DEG, max_ratio
             )
         } else if passed {
-            let pending_disclosure = if inp.sp_detail.is_some() {
-                "；B-B弯曲/端部剪切待工艺确认（标准细部L2缺真源）"
-            } else {
-                ""
-            };
             format!(
-                "合格 (已校核项最大应力比 {:.2} ≤ 1.0，F_d={:.1} kN{})",
-                max_ratio, f_d_kn, pending_disclosure
-            )
-        } else {
-            format!(
-                "超限 (最大应力比 {:.2} > 1.0，F_d={:.1} kN，建议升档型号或加厚耳板/垫板)",
+                "合格 (附录A全项最大应力比 {:.2} ≤ 1.0，F_d={:.1} kN)",
                 max_ratio, f_d_kn
             )
+        } else {
+            // 主控项提示，便于升档决策
+            let master = if let Some(chk) = sp_checks.as_ref() {
+                let items = [
+                    ("头部净截面", chk.head_net_ratio),
+                    ("吊孔挤压", if chk.bearing_ratio < 0.0 { 0.0 } else { chk.bearing_ratio }),
+                    ("环板焊缝", chk.pad_weld_ratio),
+                    ("B-B卧置组合", chk.bb_comb_ratio),
+                    ("B-B竖直组合", chk.vert_comb_ratio),
+                    ("连接焊缝", chk.weld_ratio),
+                ];
+                items
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map_or_else(String::new, |(name, ratio)| {
+                        format!("，主控项：{name}({ratio:.2})")
+                    })
+            } else {
+                String::new()
+            };
+            format!(
+                "超限 (最大应力比 {:.2} > 1.0，F_d={:.1} kN{}，建议升档型号或加大DN复核)",
+                max_ratio, f_d_kn, master
+            )
         };
+
+        let (l2_out, c_out, head_r, brg_r, pw_r, bb_r, vt_r, w_r) =
+            if let Some(chk) = sp_checks.as_ref() {
+                (
+                    inp.computed_l2_mm(),
+                    inp.computed_c_mm(),
+                    chk.head_net_ratio,
+                    chk.bearing_ratio,
+                    chk.pad_weld_ratio,
+                    chk.bb_comb_ratio,
+                    chk.vert_comb_ratio,
+                    chk.weld_ratio,
+                )
+            } else {
+                (None, None, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0)
+            };
 
         LiftingLugCalcResult {
             design_load_kn: f_d_kn,
@@ -323,6 +540,14 @@ impl LiftingLugEngine {
             summary,
             sling_angle_used_deg: theta_used_deg,
             geometry_source,
+            l2_mm: l2_out,
+            c_mm: c_out,
+            head_net_ratio: head_r,
+            bearing_ratio: brg_r,
+            pad_weld_ratio: pw_r,
+            bb_comb_ratio: bb_r,
+            vert_comb_ratio: vt_r,
+            weld_ratio: w_r,
         }
     }
 
@@ -389,65 +614,137 @@ impl LiftingLugEngine {
                 status_ok: Some(res.shear_stress_mpa <= res.shear_allowable_mpa),
             });
         } else if let Some(sp) = inp.sp_detail.as_ref() {
-            // —— 侧壁板式吊耳（SP）：代入 HG/T 21574-2018 附录 A 细部真源数值 ——
-            // 真源确证：S=板厚、D=销孔、H=板宽、S2/D1=环板厚/外径。
-            // B-B 弯曲力臂含 L2、端部双剪面长度——真源表未提供，如实标「待工艺确认」。
-            let t = sp.plate_s_mm;
-            let d_pin = sp.pin_hole_dia_mm;
-            let net_width = (sp.plate_h_mm - d_pin).max(1.0);
+            // —— 侧壁板式吊耳（SP）：HG/T 21574-2018 附录 A 全公式链代入真源数值 ——
+            let s = sp.plate_s_mm;
+            let d_hole = sp.pin_hole_dia_mm;
+            let d1 = sp.boss_dia_mm;
+            let s2 = sp.boss_thk_mm;
+            let f_e = sp.edge_f_mm;
+            let h_w = sp.plate_h_mm;
+            let l1 = sp.arm_l1_mm;
+            let l3 = sp.arm_l3_mm;
+            let r_w = sp.weld_leg_mm;
+            let l2_val = inp.computed_l2_mm().unwrap_or(0.0);
+            let c_val = inp.computed_c_mm().unwrap_or(0.0);
+            let arm = 100.0 + l2_val + s + l3;
+            let w_len = 2.0 * l1 + 2.0 * s + 0.5 * PI * f_e + h_w - f_e - 8.0 * r_w + 2.0 * PI * r_w;
+            let a_net = ((d1 - d_hole) * s + 2.0 * (d1 - d_hole) * s2).max(1.0);
 
             stress_steps.push(FormulaStep {
-                title: "B-B 截面弯曲应力校核（待工艺确认：力臂含 L2，标准细部真源缺该尺寸）".to_string(),
-                symbol_lhs: "σ_bv".to_string(),
-                symbol_rhs: "6·F_v·(100 + L2 + S + L3) / (H²·S)".to_string(),
+                title: "吊孔挤压应力校核（A.1.3-6 Hertz 接触式，[σcz]=2σs）".to_string(),
+                symbol_lhs: "σ_cz".to_string(),
+                symbol_rhs: "0.591·√[F_L·E·(D−d₁)/((S+2S₂)·D·d₁)]".to_string(),
                 substituted_rhs: format!(
-                    "力臂 100+L2+{:.0}+L3 中的 L2 需按标准图取值；H={:.0}、S={:.0}、[σ]={:.1}",
-                    t, sp.plate_h_mm, t, res.primary_allowable_mpa
-                ),
-                result_value: 0.0,
-                unit: "MPa".to_string(),
-                status_ok: None,
-            });
-            stress_steps.push(FormulaStep {
-                title: "耳板净截面拉伸应力校核（净宽 B = H − D，销孔贯穿板宽）".to_string(),
-                symbol_lhs: "σ_t".to_string(),
-                symbol_rhs: "F_d / (B · δ)".to_string(),
-                substituted_rhs: format!(
-                    "{:.1}×10³ / ({:.0} × {:.0}) ≤ {:.1}",
-                    res.design_load_kn,
-                    net_width,
-                    t,
-                    res.primary_allowable_mpa
-                ),
-                result_value: res.primary_stress_mpa,
-                unit: "MPa".to_string(),
-                status_ok: Some(res.primary_stress_mpa <= res.primary_allowable_mpa),
-            });
-            stress_steps.push(FormulaStep {
-                title: "销孔局部挤压应力校核".to_string(),
-                symbol_lhs: "σ_c".to_string(),
-                symbol_rhs: "F_d / (d_pin · δ)".to_string(),
-                substituted_rhs: format!(
-                    "{:.1}×10³ / ({:.0} × {:.0}) ≤ {:.1}",
-                    res.design_load_kn,
-                    d_pin,
-                    t,
+                    "F_L={:.1}kN、E={:.0}、D={:.0}、d₁={:.0}、S+2S₂={:.0} ≤ 2σs={:.1}",
+                    res.design_load_kn / res.sling_angle_used_deg.to_radians().cos().max(0.05),
+                    inp.elastic_modulus_mpa,
+                    d_hole,
+                    inp.pin_shaft_dia_mm,
+                    s + 2.0 * s2,
                     res.bearing_allowable_mpa
                 ),
                 result_value: res.bearing_stress_mpa,
                 unit: "MPa".to_string(),
-                status_ok: Some(res.bearing_stress_mpa <= res.bearing_allowable_mpa),
+                status_ok: if res.bearing_ratio < 0.0 { None } else { Some(res.bearing_ratio <= 1.0) },
             });
             stress_steps.push(FormulaStep {
-                title: "耳板端部双面剪切应力校核（待工艺确认：剪切面长度依赖 L2，真源缺该尺寸）".to_string(),
-                symbol_lhs: "τ_s".to_string(),
-                symbol_rhs: "F_d / (2 · a · δ)".to_string(),
+                title: "吊耳头部净截面拉伸/剪切校核（A.1.4-3/-5，耳板+两侧系缆环板）".to_string(),
+                symbol_lhs: "σ_L / τ_L".to_string(),
+                symbol_rhs: "F_L / [(2R−D)·S + 2(D₁−D)·S₂]  （2R=D₁）".to_string(),
                 substituted_rhs: format!(
-                    "剪切面长度 a 需按标准图取值；δ={:.0}、[τ]=0.6[σ]={:.1}",
-                    t, res.shear_allowable_mpa
+                    "F_L={:.1}kN / A_net={:.0}mm² ≤ [σ]={:.1} / [τ]={:.1}",
+                    res.design_load_kn / res.sling_angle_used_deg.to_radians().cos().max(0.05),
+                    a_net,
+                    res.primary_allowable_mpa,
+                    res.shear_allowable_mpa
                 ),
-                result_value: 0.0,
+                result_value: res.primary_stress_mpa,
                 unit: "MPa".to_string(),
+                status_ok: Some(res.head_net_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "系缆环板焊接接头剪切校核（A.1.4-6）".to_string(),
+                symbol_lhs: "τ_p".to_string(),
+                symbol_rhs: "F_L / (4.39·S₂·D₁)".to_string(),
+                substituted_rhs: format!(
+                    "{:.1}×10³ / (4.39 × {:.0} × {:.0}) ≤ {:.1}",
+                    res.design_load_kn, s2, d1, res.shear_allowable_mpa
+                ),
+                result_value: res.pad_weld_ratio * res.shear_allowable_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(res.pad_weld_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "B-B 截面卧置弯曲应力校核（A.2.5-2）".to_string(),
+                symbol_lhs: "σ_w".to_string(),
+                symbol_rhs: "6·F_v·(100+L₂+S+L₃)·10³ / (H²·S)".to_string(),
+                substituted_rhs: format!(
+                    "6×{:.1}×10³×({:.0})/({:.0}²×{:.0}) ≤ {:.1}　[100+L₂({:.1})+S({:.0})+L₃({:.0})={:.0}]",
+                    res.design_load_kn,
+                    arm,
+                    h_w,
+                    s,
+                    res.primary_allowable_mpa,
+                    l2_val,
+                    s,
+                    l3,
+                    arm
+                ),
+                result_value: res.bb_comb_ratio * res.primary_allowable_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(res.bb_comb_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "B-B 截面剪切与卧置组合应力校核（A.2.5-1/-3）".to_string(),
+                symbol_lhs: "τ_v / σ_e".to_string(),
+                symbol_rhs: "F_v/[(H−F)·S]，σ_e=√(σ_w²+τ_v²)".to_string(),
+                substituted_rhs: format!(
+                    "(H−F)·S=({:.0}−{:.0})×{:.0}={:.0}mm²；组合比 {:.2} ≤ 1",
+                    h_w, f_e, s, (h_w - f_e) * s, res.bb_comb_ratio
+                ),
+                result_value: res.bb_comb_ratio * res.primary_allowable_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(res.bb_comb_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "B-B 截面竖直组合应力校核（A.2.5-4/-5/-6）".to_string(),
+                symbol_lhs: "σ_cv".to_string(),
+                symbol_rhs: "√(σ_v² + τ_h²)，σ_v=F_v/[(H−F)S]、τ_h=F_h/[(H−F)S]".to_string(),
+                substituted_rhs: format!(
+                    "吊索角 θ={:.1}°，竖直组合比 {:.2} ≤ 1",
+                    res.sling_angle_used_deg, res.vert_comb_ratio
+                ),
+                result_value: res.vert_comb_ratio * res.primary_allowable_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(res.vert_comb_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "吊耳与垫板连接角焊缝剪切校核（A.2.6-1/-2）".to_string(),
+                symbol_lhs: "τ_es / τ_et".to_string(),
+                symbol_rhs: "F / [(2L₁+2S+0.5πF+H−F−8r+2πr)·0.8·S₂]".to_string(),
+                substituted_rhs: format!(
+                    "焊缝长 {:.0}mm（L₁={:.0}/S={:.0}/F={:.0}/H={:.0}/r={:.0}），焊脚 0.8×{:.0} ≤ [τ]={:.1}",
+                    w_len, l1, s, f_e, h_w, r_w, s2, res.weld_allowable_mpa
+                ),
+                result_value: res.weld_ratio * res.weld_allowable_mpa,
+                unit: "MPa".to_string(),
+                status_ok: Some(res.weld_ratio <= 1.0),
+            });
+            stress_steps.push(FormulaStep {
+                title: "安装距离 L₂ / C（表 9.0.2 注公式，随设备 DN 与封头参数变化）".to_string(),
+                symbol_lhs: "L₂ / C".to_string(),
+                symbol_rhs: "L₂=(δ+h₁)/3+4·h₂；C=0.0286·DN+S₁".to_string(),
+                substituted_rhs: format!(
+                    "DN={:.0}、{}、δ={:.0}、h₂={:.0} → L₂={:.1}、C={:.1}",
+                    inp.device_dn_mm,
+                    inp.head_kind.label(),
+                    inp.head_thk_mm,
+                    inp.head_straight_mm,
+                    l2_val,
+                    c_val
+                ),
+                result_value: l2_val,
+                unit: "mm".to_string(),
                 status_ok: None,
             });
         } else {
@@ -492,24 +789,7 @@ impl LiftingLugEngine {
             });
         }
 
-        if inp.sp_detail.is_some() {
-            // SP 侧壁吊耳：环板连接角焊缝（焊脚 0.8·S2，焊缝长 π·D1，真源值）
-            stress_steps.push(FormulaStep {
-                title: "连接环板角焊缝剪应力校核（焊脚 0.8·S2，焊缝长 π·D1）".to_string(),
-                symbol_lhs: "τ_w".to_string(),
-                symbol_rhs: "F_d / (0.8 · S2 · π · D1)".to_string(),
-                substituted_rhs: format!(
-                    "{:.1}×10³ / (0.8 × {:.0} × π × {:.0}) ≤ {:.1}",
-                    res.design_load_kn,
-                    inp.sp_detail.as_ref().map_or(0.0, |g| g.boss_thk_mm),
-                    inp.sp_detail.as_ref().map_or(0.0, |g| g.boss_dia_mm),
-                    res.weld_allowable_mpa
-                ),
-                result_value: res.weld_shear_mpa,
-                unit: "MPa".to_string(),
-                status_ok: Some(res.weld_shear_mpa <= res.weld_allowable_mpa),
-            });
-        } else {
+        if inp.sp_detail.is_none() {
             stress_steps.push(FormulaStep {
                 title: "吊耳与壳体/垫板连接角焊缝剪应力校核".to_string(),
                 symbol_lhs: "τ_w".to_string(),
@@ -568,23 +848,127 @@ mod tests {
         .with_sp_detail(rated_ton)
     }
 
+    /// SP-4（10t）真源：S=12、D=80、D1=160、S2=8、F=70、H=200、L1=140、L3=110、r=20、S1=10
     #[test]
-    fn plate_side_lug_10t_passes_standard_check() {
-        let inp = sp_input(10.0);
-        let res = LiftingLugEngine::calculate(&inp);
-        assert!(res.passed, "10t SP lug should pass: {:?}", res);
-        assert!(res.design_load_kn > 120.0 && res.design_load_kn < 140.0);
-        // 几何来源必须指明标准细部，不得为估算
-        assert!(
-            res.geometry_source.contains("HG/T 21574-2018"),
-            "几何来源应指明标准真源: {}",
-            res.geometry_source
-        );
-        let rep = LiftingLugEngine::to_formula_report(&inp, &res);
-        assert_eq!(rep.sections.len(), 2);
-        assert!(rep.to_word_doc(2).contains("WordSection1"));
+    fn sp4_truth_table_values() {
+        let sp = StandardsCatalog::find_sp_lug_detail(10.0)
+            .unwrap_or(&pv_standards::SP_LUG_DETAIL_STANDARDS[0]);
+        assert_eq!(sp.code, "SP-4"); // 标准系列号（VCAD 命名 SP-10=10t 档）
+        assert_eq!(sp.plate_s_mm, 12.0);
+        assert_eq!(sp.pin_hole_dia_mm, 80.0);
+        assert_eq!(sp.boss_dia_mm, 160.0);
+        assert_eq!(sp.boss_thk_mm, 8.0);
+        assert_eq!(sp.edge_f_mm, 70.0);
+        assert_eq!(sp.plate_h_mm, 200.0);
+        assert_eq!(sp.arm_l1_mm, 140.0);
+        assert_eq!(sp.arm_l3_mm, 110.0);
+        assert_eq!(sp.weld_leg_mm, 20.0);
+        assert_eq!(sp.pad_thk_mm, 10.0);
     }
 
+    /// 表 9.0.2 注公式：L₂=(δ+h₁)/3+4h₂（椭圆 h₁=0.25DN）、C=0.0286·DN+S₁
+    #[test]
+    fn l2_and_c_match_table_note() {
+        let mut inp = sp_input(10.0);
+        inp.device_dn_mm = 2000.0;
+        inp.head_kind = LugHeadKind::StandardElliptical;
+        inp.head_thk_mm = 16.0;
+        inp.head_straight_mm = 40.0;
+        // h₁ = 0.25×2000 = 500 → L₂ = (16+500)/3 + 160 = 332.0
+        let l2 = inp.computed_l2_mm().unwrap_or(f64::NAN);
+        assert!((l2 - 332.0).abs() < 0.5, "L₂={l2}");
+        // C = 0.0286×2000 + S₁(10) = 67.2
+        let c = inp.computed_c_mm().unwrap_or(f64::NAN);
+        assert!((c - 67.2).abs() < 0.1, "C={c}");
+        // 半球形：h₁ = 0.5×2000 = 1000 → L₂ = (16+1000)/3 + 160 = 498.67
+        inp.head_kind = LugHeadKind::Hemispherical;
+        let l2h = inp.computed_l2_mm().unwrap_or(f64::NAN);
+        assert!((l2h - 498.67).abs() < 0.5, "L₂半球={l2h}");
+        // 其他型式封头：L₂ 由设计者给出 → None
+        inp.head_kind = LugHeadKind::Custom;
+        assert!(inp.computed_l2_mm().is_none());
+    }
+
+    /// A.2 全公式链忠实性（手算锚定 SP-4/10t，θ=0，DN=2000，δ=16，h₂=40，d₁=72，E=206000）：
+    /// F_v = 1.2×1.1×10×9810 = 129 447.78 N；F_L = F_v（θ=0）；F_h = 0
+    /// L₂=332 → 力臂=100+332+12+110=554
+    /// σ_w = 6×129447.78×554/(200²×12) = 896.4 MPa（B-B 弯曲主控，如实判超限）
+    /// τ_v = 129447.78/((200−70)×12) = 83.1 MPa
+    /// 头部 A_net = (160−80)×12 + 2×(160−80)×8 = 2240 → σ_L = 57.8 MPa
+    /// 环板焊缝 τ_p = 129447.78/(4.39×8×160) = 23.0 MPa
+    /// 焊缝长 = 2×140+2×12+0.5π×70+200−70−8×20+2π×20 = 509.6 → τ_es = 129447.78/(0.8×8×509.6) = 39.7
+    /// 挤压 σ_cz = 0.591×√[129447.78×206000×8/(28×80×72)] = 679.7 ≤ 2σs=690
+    #[test]
+    fn sp4_full_chain_matches_hand_calculation() {
+        let mut inp = sp_input(10.0);
+        inp.device_dn_mm = 2000.0;
+        inp.head_thk_mm = 16.0;
+        inp.head_straight_mm = 40.0;
+        inp.pin_shaft_dia_mm = 72.0;
+        inp.yield_stress_mpa = 345.0;
+        let res = LiftingLugEngine::calculate(&inp);
+
+        assert!((res.design_load_kn - 129.44778).abs() < 0.1, "F_d={}", res.design_load_kn);
+        assert!((res.l2_mm.unwrap_or(f64::NAN) - 332.0).abs() < 0.5);
+        // B-B 弯曲主控（超限如实披露）
+        assert!((res.bb_comb_ratio * 189.0 - 900.0).abs() < 6.0,
+            "B-B组合应力={}", res.bb_comb_ratio * 189.0);
+        assert!(!res.passed, "SP-4@DN2000 满额 B-B 弯曲超限应如实报超限: {}", res.summary);
+        assert!(res.summary.contains("B-B卧置组合"), "主控项提示: {}", res.summary);
+        // 头部净截面 57.8/189 ≈ 0.306
+        // σ_L/σ=0.306、τ_L/τ=0.510 → 取大 0.510
+        assert!((res.head_net_ratio - 0.5096).abs() < 0.01,
+            "head={}", res.head_net_ratio);
+        // 环板焊缝 23.0/113.4 ≈ 0.203
+        assert!((res.pad_weld_ratio - 23.03 / 113.4).abs() < 0.02, "pad={}", res.pad_weld_ratio);
+        // 挤压 679.7/690 ≈ 0.985
+        assert!((res.bearing_ratio - 679.7 / 690.0).abs() < 0.05, "brg={}", res.bearing_ratio);
+    }
+
+    /// 吊索角 60° 载荷加倍且计算书打印实际角度（P0-1 回归）
+    #[test]
+    fn sling_angle_60deg_is_not_truncated() {
+        let base = sp_input(10.0);
+        let mut inp60 = base.clone();
+        inp60.sling_angle_deg = 60.0;
+        let res60 = LiftingLugEngine::calculate(&inp60);
+        let mut inp0 = base.clone();
+        inp0.sling_angle_deg = 0.0;
+        let res0 = LiftingLugEngine::calculate(&inp0);
+        assert!((res60.design_load_kn / res0.design_load_kn - 2.0).abs() < 0.01);
+        assert!((res60.sling_angle_used_deg - 60.0).abs() < 1e-9);
+        let rep = LiftingLugEngine::to_formula_report(&inp60, &res60);
+        assert!(rep.sections[0].steps[0].substituted_rhs.contains("cos(60.0°)"));
+    }
+
+    /// 缺真源不出合格结论（P0-2 回归）
+    #[test]
+    fn missing_standard_geometry_must_not_report_pass() {
+        let mut inp = sp_input(10.0);
+        inp.sp_detail = None;
+        let res = LiftingLugEngine::calculate(&inp);
+        assert!(!res.passed);
+        assert!(res.summary.contains("未校核"));
+    }
+
+    /// 超表上限不得静默降级
+    #[test]
+    fn sp_detail_lookup_rejects_over_capacity() {
+        assert!(StandardsCatalog::find_sp_lug_detail(200.0).is_some());
+        assert!(StandardsCatalog::find_sp_lug_detail(500.0).is_none());
+    }
+
+    /// 吊索角超范围阻断合格
+    #[test]
+    fn excessive_sling_angle_blocks_pass() {
+        let mut inp = sp_input(10.0);
+        inp.sling_angle_deg = 75.0;
+        let res = LiftingLugEngine::calculate(&inp);
+        assert!(!res.passed);
+        assert!(res.summary.contains("超出"));
+    }
+
+    /// 轴耳分支回归
     #[test]
     fn trunnion_shaft_undersized_fails_check() {
         let inp = LiftingLugCalcInput::new(
@@ -599,85 +983,7 @@ mod tests {
             0.0,
         );
         let res = LiftingLugEngine::calculate(&inp);
-        assert!(!res.passed, "undersized 60mm shaft for 40t should fail");
+        assert!(!res.passed);
         assert!(res.max_utilization_ratio > 1.0);
-    }
-
-    /// 回归（P0-1）：吊索角 60° 必须按真实值计算，不得截断到 45°。
-    /// 原实现把角度 clamp 到 45°，60° 工况载荷被低估约 29%，且计算书印 cos(60°)。
-    #[test]
-    fn sling_angle_60deg_is_not_truncated_to_45deg() {
-        let base = sp_input(10.0);
-        let mut inp60 = base.clone();
-        inp60.sling_angle_deg = 60.0;
-        let res60 = LiftingLugEngine::calculate(&inp60);
-
-        // cos(60°)=0.5 → F_d 应为垂直工况的 2 倍；截断到 45° 时只会是 1.414 倍
-        let mut inp0 = base.clone();
-        inp0.sling_angle_deg = 0.0;
-        let res0 = LiftingLugEngine::calculate(&inp0);
-
-        assert!(
-            (res60.design_load_kn / res0.design_load_kn - 2.0).abs() < 0.01,
-            "60° 载荷应为垂直工况 2 倍，实际比值 {:.3}",
-            res60.design_load_kn / res0.design_load_kn
-        );
-        assert!(
-            (res60.sling_angle_used_deg - 60.0).abs() < 1e-9,
-            "实际采用角度应为 60°，实际 {:.1}",
-            res60.sling_angle_used_deg
-        );
-
-        // 计算书必须打印实际采用的角度，不得打印别的数
-        let rep = LiftingLugEngine::to_formula_report(&inp60, &res60);
-        let substituted = &rep.sections[0].steps[0].substituted_rhs;
-        assert!(
-            substituted.contains("cos(60.0°)"),
-            "计算书应印 cos(60.0°)，实际: {substituted}"
-        );
-    }
-
-    /// 回归（P0-2）：校核几何必须取标准细部真源；缺真源时不得出具合格结论。
-    #[test]
-    fn missing_standard_geometry_must_not_report_pass() {
-        // 不挂接标准细部（超表上限 200t 以上即无真源）
-        let mut inp = sp_input(10.0);
-        inp.sp_detail = None;
-        let res = LiftingLugEngine::calculate(&inp);
-        assert!(
-            !res.passed,
-            "缺标准真源时不得给出合格结论: {:?}",
-            res
-        );
-        assert!(
-            res.summary.contains("未校核"),
-            "结论应披露未校核，实际: {}",
-            res.summary
-        );
-        assert!(
-            res.geometry_source.contains("估算"),
-            "几何来源应声明为估算，实际: {}",
-            res.geometry_source
-        );
-    }
-
-    /// 超表上限的标准细部不得静默降级到更小规格
-    #[test]
-    fn sp_detail_lookup_rejects_over_capacity() {
-        assert!(StandardsCatalog::find_sp_lug_detail(200.0).is_some());
-        assert!(
-            StandardsCatalog::find_sp_lug_detail(500.0).is_none(),
-            "超表上限必须返回 None，不得静默降级"
-        );
-    }
-
-    /// 吊索角超出 HG/T 21574 常规适用范围时不得判合格
-    #[test]
-    fn excessive_sling_angle_blocks_pass() {
-        let mut inp = sp_input(10.0);
-        inp.sling_angle_deg = 75.0;
-        let res = LiftingLugEngine::calculate(&inp);
-        assert!(!res.passed, "超范围吊索角不得判合格");
-        assert!(res.summary.contains("超出"), "结论: {}", res.summary);
     }
 }

@@ -154,6 +154,14 @@ pub enum ActiveDialog {
         projection_mm: f64,
         /// 吊索与铅垂线夹角 θ（度，默认 0° 垂直起吊）
         sling_angle_deg: f64,
+        /// 吊装设备公称直径 DN（mm）
+        device_dn_mm: f64,
+        /// 封头名义厚度 δ（mm）
+        head_thk_mm: f64,
+        /// 销轴直径 d₁（mm）
+        pin_shaft_dia_mm: f64,
+        /// 封头型式（0=标准椭圆 1=半球 2=其他）
+        head_kind_idx: usize,
     },
     /// 圆形 / 长圆形视镜参数对话框（HG/T 21619~21620）
     SightGlass {

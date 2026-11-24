@@ -271,6 +271,10 @@ pub(super) fn try_show_attachment_dialog(
             start_angle_deg,
             projection_mm,
             sling_angle_deg,
+            device_dn_mm,
+            head_thk_mm,
+            pin_shaft_dia_mm,
+            head_kind_idx,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let code = match lug_kind {
@@ -381,6 +385,29 @@ pub(super) fn try_show_attachment_dialog(
                                             .color(theme::TEXT_SECONDARY),
                                     );
                                     ui.end_row();
+                                    ui.label("设备DN / 封头δ:");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.add(egui::DragValue::new(device_dn_mm).range(0.0..=10000.0).speed(50.0));
+                                        ui.add(egui::DragValue::new(head_thk_mm).range(0.0..=120.0).speed(1.0));
+                                    });
+                                    ui.end_row();
+                                    ui.label("封头型式 / 销轴Φ:");
+                                    ui.horizontal_wrapped(|ui| {
+                                        egui::ComboBox::from_id_salt("lug_head_kind")
+                                            .selected_text(match *head_kind_idx {
+                                                1 => "半球形封头",
+                                                2 => "其他型式(L₂自定)",
+                                                _ => "标准椭圆封头",
+                                            })
+                                            .width(120.0)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(head_kind_idx, 0, "标准椭圆封头");
+                                                ui.selectable_value(head_kind_idx, 1, "半球形封头");
+                                                ui.selectable_value(head_kind_idx, 2, "其他型式(L₂自定)");
+                                            });
+                                        ui.add(egui::DragValue::new(pin_shaft_dia_mm).range(0.0..=400.0).speed(2.0));
+                                    });
+                                    ui.end_row();
                                 });
                             });
                         });
@@ -465,6 +492,15 @@ pub(super) fn try_show_attachment_dialog(
                     let mut lug_inp = lug_inp;
                     lug_inp.sp_detail = sp_detail.map(pv_engine::LiftingLugGeometry::from_standard);
                     lug_inp.sling_angle_deg = *sling_angle_deg;
+                    lug_inp.device_dn_mm = *device_dn_mm;
+                    lug_inp.head_thk_mm = *head_thk_mm;
+                    lug_inp.head_straight_mm = 40.0;
+                    lug_inp.pin_shaft_dia_mm = *pin_shaft_dia_mm;
+                    lug_inp.head_kind = match *head_kind_idx {
+                        1 => pv_engine::LugHeadKind::Hemispherical,
+                        2 => pv_engine::LugHeadKind::Custom,
+                        _ => pv_engine::LugHeadKind::StandardElliptical,
+                    };
                     let lug_res = pv_engine::LiftingLugEngine::calculate(&lug_inp);
                     ui.horizontal(|ui| {
                         let col = if lug_res.passed {
@@ -501,6 +537,12 @@ pub(super) fn try_show_attachment_dialog(
                             "起重量 {:.0}t 超出 HG/T 21574-2018 附录 A 侧壁板式吊耳细部表上限（200t），校核几何无标准真源，须人工核定",
                             *rated_load_ton
                         ));
+                    }
+                    if *pin_shaft_dia_mm <= 1.0 && matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug) {
+                        warnings.push("未填销轴直径 d₁，吊孔挤压应力（A.1.3-6）未校核，请补销轴规格".to_string());
+                    }
+                    if *device_dn_mm <= 0.0 && matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug) {
+                        warnings.push("未填设备公称直径 DN，安装距离 L₂/C 未计算，B-B 弯曲力臂偏小，请补设备规格".to_string());
                     }
                     if *sling_angle_deg > pv_engine::MAX_SLING_ANGLE_DEG {
                         warnings.push(format!(

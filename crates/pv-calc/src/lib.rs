@@ -53,7 +53,7 @@ pub use ladder_platform::{
 };
 pub use lifting_lug::{
     LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry,
-    MAX_SLING_ANGLE_DEG,
+    LugHeadKind, MAX_SLING_ANGLE_DEG,
 };
 pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
 pub use liquid::{

@@ -270,6 +270,10 @@ impl ActiveDialog {
             start_angle_deg: 90.0,
             projection_mm: 220.0,
             sling_angle_deg: 0.0,
+            device_dn_mm: 0.0,
+            head_thk_mm: 16.0,
+            pin_shaft_dia_mm: 0.0,
+            head_kind_idx: 0,
         }
     }
 
@@ -967,6 +971,10 @@ impl ActiveDialog {
                 start_angle_deg: *start_angle_deg,
                 projection_mm: *projection_mm,
                 sling_angle_deg: 0.0,
+                device_dn_mm: 0.0,
+                head_thk_mm: 16.0,
+                pin_shaft_dia_mm: 0.0,
+                head_kind_idx: 0,
             }),
             AttachmentKind::SightGlass {
                 glass_kind,
