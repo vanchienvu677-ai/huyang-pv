@@ -258,13 +258,18 @@ pub fn show_cad_viewport(
                         let fill = if is_sel {
                             theme::ACCENT_BLUE
                         } else {
-                            Color32::from_rgba_unmultiplied(255, 250, 214, 240)
+                            // 对标 GHPV View 清晰浅白半透明圆角位号标牌（叠加彩色模型前高对比不粘连）
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 232)
                         };
                         let stroke = Stroke::new(
-                            1.0,
-                            if is_sel { theme::ACCENT_DARK } else { theme::NOZZLE_PILL_BORDER },
+                            0.9,
+                            if is_sel {
+                                theme::ACCENT_DARK
+                            } else {
+                                Color32::from_rgba_unmultiplied(168, 184, 202, 220)
+                            },
                         );
-                        painter.rect(tag_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                        painter.rect(tag_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
                         painter.galley(
                             pos2(tag_rect.left() + 5.0, tag_rect.top() + 2.0),
                             galley,
@@ -498,18 +503,22 @@ pub fn show_cad_viewport(
         if dock_ui.selectable_label(is_exp, "爆炸图").clicked() {
             vp_state.explode_factor = if is_exp { 0.0 } else { 0.45 };
         }
-        let tri_active = vp_state.tri_clip.enabled_count() > 0;
-        if dock_ui.selectable_label(tri_active, "三向剖切").clicked() {
+        let tri_active = vp_state.tri_clip.enabled_count() > 0
+            || vp_state.clip_axis != pv_viewport::ClipAxis::Off;
+        if dock_ui.selectable_label(tri_active, "剖切").clicked() {
             events.open_tri_clip = true;
         }
         if dock_ui.selectable_label(vp_state.measure_mode, "测距").clicked() {
             vp_state.measure_mode = !vp_state.measure_mode;
             vp_state.pending_measure_start = None;
         }
-        if dock_ui.selectable_label(vp_state.show_overall_dims, "外形尺寸").clicked() {
+        if dock_ui.selectable_label(vp_state.show_overall_dims, "尺寸").clicked() {
             vp_state.show_overall_dims = !vp_state.show_overall_dims;
         }
-        if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口黄牌").clicked() {
+        if dock_ui.selectable_label(vp_state.show_cg_marker, "重心").clicked() {
+            vp_state.show_cg_marker = !vp_state.show_cg_marker;
+        }
+        if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口标牌").clicked() {
             if vp_state.show_nozzle_labels && vp_state.nozzle_label_pill {
                 vp_state.show_nozzle_labels = false;
             } else {

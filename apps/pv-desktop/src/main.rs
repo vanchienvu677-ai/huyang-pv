@@ -2,6 +2,7 @@
 
 #![allow(clippy::collapsible_if)]
 
+mod ai_modeling_panel;
 mod dialog_helpers;
 mod dialogs;
 mod drawing_2d_preview;
@@ -67,6 +68,8 @@ pub struct PvStudioApp {
     last_auto_backup: std::time::Instant,
     /// 底部状态栏 DRC 门禁统计缓存 `(active_tab, scene_revision, err_count, total_count)`
     drc_bar_cache: Option<(usize, u64, usize, usize)>,
+    /// 右侧停靠「AI 工艺建模」会话与本地指令状态
+    pub ai_modeling: ai_modeling_panel::AiModelingState,
 }
 
 impl PvStudioApp {
@@ -103,6 +106,7 @@ impl PvStudioApp {
             auto_backup_enabled: true,
             last_auto_backup: std::time::Instant::now(),
             drc_bar_cache: None,
+            ai_modeling: ai_modeling_panel::AiModelingState::default(),
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -989,6 +993,57 @@ impl PvStudioApp {
                     self.active_dialog = Some(dlg);
                 }
             }
+            "ai.modeling_panel" => {
+                self.show_inspector_panel = true;
+                self.inspector_tab = InspectorTab::AiModeling;
+            }
+            "edit.batch_material" => {
+                let default_mat = dialog_helpers::primary_shell_material(self)
+                    .unwrap_or_else(|| "Q345R".to_string());
+                self.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                    scope: 1,
+                    target_material: default_mat,
+                    last_result: String::new(),
+                });
+            }
+            "edit.batch_liquid_insulation" => {
+                let cur_liq = self
+                    .engine
+                    .current()
+                    .map(|t| t.viewport.liquid_level)
+                    .unwrap_or(0.0);
+                self.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
+                    liquid_ratio: cur_liq,
+                    insulation_thk_mm: 80.0,
+                    insulation_density_kg_m3: 120.0,
+                });
+            }
+            "calc.custom_formula" => {
+                let (p, c, phi) = self
+                    .engine
+                    .current()
+                    .map(|t| {
+                        (
+                            t.doc.meta.design_pressure_a_mpa.max(0.6),
+                            t.doc.meta.corr_allow_a_mm + 0.8,
+                            t.doc.meta.weld_joint_efficiency,
+                        )
+                    })
+                    .unwrap_or((1.6, 2.8, 0.85));
+                let di = self.suggested_diameter_mm();
+                self.active_dialog = Some(ActiveDialog::CustomCalc {
+                    title: "圆筒内压计算厚度".to_string(),
+                    formula_expr: "P * D / (2 * S * phi - P) + C".to_string(),
+                    unit: "mm".to_string(),
+                    vars: vec![
+                        ("P".to_string(), p),
+                        ("D".to_string(), di),
+                        ("S".to_string(), 170.0),
+                        ("phi".to_string(), phi),
+                        ("C".to_string(), c),
+                    ],
+                });
+            }
             _ => {}
         }
     }
@@ -1207,8 +1262,16 @@ impl eframe::App for PvStudioApp {
         //      PANEL-DEBUG 实测中央面板 [255..1411.6] 覆盖检查器 [1177..1479] 内容），
         //      故左树 255 / 右检查器 305 / 中央自适应全部以显式矩形 new_child 分配，不走 Panel 状态机。
         let avail = ui.available_rect_before_wrap();
-        let tree_w = if self.show_tree_panel { 255.0 } else { 0.0 };
-        let insp_w = if self.show_inspector_panel { 305.0 } else { 0.0 };
+        let tree_w = if self.show_tree_panel {
+            (avail.width() * 0.17).clamp(215.0, 232.0)
+        } else {
+            0.0
+        };
+        let insp_w = if self.show_inspector_panel {
+            (avail.width() * 0.20).clamp(256.0, 276.0)
+        } else {
+            0.0
+        };
         let tree_rect = egui::Rect::from_min_max(
             avail.left_top(),
             egui::pos2(avail.left() + tree_w, avail.bottom()),
@@ -1224,32 +1287,34 @@ impl eframe::App for PvStudioApp {
 
         if self.show_tree_panel {
             ui.painter().rect_filled(tree_rect, 0.0, theme::SURFACE_WHITE);
-            ui.painter().rect_stroke(
-                tree_rect,
-                0.0,
+            ui.painter().line_segment(
+                [tree_rect.right_top(), tree_rect.right_bottom()],
                 egui::Stroke::new(1.0, theme::BORDER_LIGHT),
-                egui::StrokeKind::Inside,
             );
             let mut tree_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt("ghpv_tree_manual")
-                    .max_rect(tree_rect.shrink(1.0)),
+                    .max_rect(egui::Rect::from_min_max(
+                        tree_rect.left_top(),
+                        egui::pos2(tree_rect.right() - 1.0, tree_rect.bottom()),
+                    )),
             );
             show_tree_panel(self, &mut tree_ui);
         }
 
         if self.show_inspector_panel {
             ui.painter().rect_filled(insp_rect, 0.0, theme::SURFACE_WHITE);
-            ui.painter().rect_stroke(
-                insp_rect,
-                0.0,
+            ui.painter().line_segment(
+                [insp_rect.left_top(), insp_rect.left_bottom()],
                 egui::Stroke::new(1.0, theme::BORDER_LIGHT),
-                egui::StrokeKind::Inside,
             );
             let mut insp_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt("ghpv_inspector_manual")
-                    .max_rect(insp_rect.shrink(1.0)),
+                    .max_rect(egui::Rect::from_min_max(
+                        egui::pos2(insp_rect.left() + 1.0, insp_rect.top()),
+                        insp_rect.right_bottom(),
+                    )),
             );
             show_inspector_panel(self, &mut insp_ui);
         }
@@ -1476,6 +1541,7 @@ impl eframe::App for PvStudioApp {
         // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S) & 软件说明
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx);
+        ai_modeling_panel::show_detached_ai_window(self, &ctx);
         show_project_dialog(self, &ctx);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);

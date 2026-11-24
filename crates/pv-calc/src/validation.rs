@@ -301,6 +301,7 @@ impl DocumentValidator {
                                         if let Some(conf) = nozzle_drc::check_coil_nozzle_avoidance(
                                             &att.name,
                                             axial_offset_mm,
+                                            angle_deg,
                                             dn_mm,
                                             has_repad,
                                             &other.name,

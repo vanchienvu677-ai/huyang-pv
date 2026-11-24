@@ -1216,6 +1216,416 @@ pub(super) fn try_show_tool_dialog(
                         });
                 });
         }
+        ActiveDialog::BatchMaterialEdit {
+            scope,
+            target_material,
+            last_result,
+        } => {
+            egui::Window::new("批量修改材料 — 按构件类别一键换材（自动联动密度与重算）")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 520.0, 290.0))
+                .show(ctx, |ui| {
+                    gh_group_box(ui, "1. 选择换材范围", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (idx, lbl) in [
+                                (0_u8, "全部构件"),
+                                (1, "仅主壳体(筒/封/锥/球)"),
+                                (2, "仅接管/人孔"),
+                                (3, "仅法兰/管板"),
+                                (4, "仅支座/梯台"),
+                            ] {
+                                ui.radio_value(scope, idx, lbl);
+                            }
+                        });
+                    });
+                    ui.add_space(5.0);
+                    gh_group_box(ui, "2. 指定目标材料牌号（GB/T 150 材料库）", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("目标材料:");
+                            material_picker_ui(ui, "batch_mat_pick", target_material, shell_mat.as_deref(), 150.0);
+                            for qm in ["Q345R", "S30408", "S31603", "16MnDR", "Q235B"] {
+                                if ui.small_button(qm).clicked() {
+                                    *target_material = qm.to_string();
+                                }
+                            }
+                        });
+                    });
+
+                    // 统计本次匹配受影响的构件数量
+                    let mut preview_main: Vec<(NodeId, String, MainComponentKind)> = Vec::new();
+                    let mut preview_att: Vec<(NodeId, String, AttachmentKind)> = Vec::new();
+                    if let Some(tab) = app.engine.current() {
+                        for ap in &tab.doc.assemblies {
+                            for mc in &ap.main_chain {
+                                let mc_hit = match *scope {
+                                    0 => true,
+                                    1 => matches!(
+                                        mc.kind,
+                                        MainComponentKind::Cylinder { .. }
+                                            | MainComponentKind::EllipticalHead { .. }
+                                            | MainComponentKind::SphericalDishedHead { .. }
+                                            | MainComponentKind::Cone { .. }
+                                            | MainComponentKind::SphereShell { .. }
+                                            | MainComponentKind::TankBottom { .. }
+                                            | MainComponentKind::TankRoof { .. }
+                                    ),
+                                    3 => matches!(
+                                        mc.kind,
+                                        MainComponentKind::EquipmentFlange { .. }
+                                            | MainComponentKind::Tubesheet { .. }
+                                            | MainComponentKind::FlatCover { .. }
+                                    ),
+                                    4 => matches!(mc.kind, MainComponentKind::Skirt { .. }),
+                                    _ => false,
+                                };
+                                if mc_hit {
+                                    preview_main.push((mc.id, mc.name.clone(), mc.kind.clone()));
+                                }
+                                for att in &mc.attachments {
+                                    let att_hit = match *scope {
+                                        0 => true,
+                                        2 => matches!(
+                                            att.kind,
+                                            AttachmentKind::Nozzle { .. }
+                                                | AttachmentKind::Handhole { .. }
+                                                | AttachmentKind::SightGlass { .. }
+                                                | AttachmentKind::LevelGauge { .. }
+                                                | AttachmentKind::DrainAndVentSet { .. }
+                                        ),
+                                        4 => matches!(
+                                            att.kind,
+                                            AttachmentKind::Saddle { .. }
+                                                | AttachmentKind::SupportLug { .. }
+                                                | AttachmentKind::SupportLeg { .. }
+                                                | AttachmentKind::BracketSupport { .. }
+                                                | AttachmentKind::SphereColumns { .. }
+                                                | AttachmentKind::Platform { .. }
+                                                | AttachmentKind::Ladder { .. }
+                                        ),
+                                        _ => false,
+                                    };
+                                    if att_hit {
+                                        preview_att.push((att.id, att.name.clone(), att.kind.clone()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let total_hits = preview_main.len() + preview_att.len();
+                    ui.add_space(5.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "当前范围匹配 {} 个构件（主构件 {} 个，附属件 {} 个），点击确定将批量换材并入栈 Undo",
+                            total_hits,
+                            preview_main.len(),
+                            preview_att.len()
+                        ))
+                        .size(11.0)
+                        .color(theme::ACCENT_DARK),
+                    );
+                    if !last_result.is_empty() {
+                        ui.label(RichText::new(last_result.as_str()).size(10.8).color(theme::WORKSHOP_GREEN));
+                    }
+
+                    let can_ok = total_hits > 0 && !target_material.trim().is_empty();
+                    let act = dialog_footer_checked_ui(ui, false, false, "一键批量换材", can_ok);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if act == DialogAction::ConfirmClose {
+                        let mat_clean = target_material.trim().to_string();
+                        let mut batch_cmds = Vec::with_capacity(total_hits);
+                        for (id, nm, kind) in preview_main {
+                            batch_cmds.push(EngineCommand::UpdateMainComponent {
+                                node_id: id,
+                                name: nm,
+                                material: mat_clean.clone(),
+                                kind,
+                            });
+                        }
+                        for (id, nm, kind) in preview_att {
+                            batch_cmds.push(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: nm,
+                                material: mat_clean.clone(),
+                                kind,
+                            });
+                        }
+                        if !batch_cmds.is_empty() {
+                            submit_cmd = Some(EngineCommand::BatchTransaction {
+                                label: format!("批量修改 {total_hits} 个构件材料为 {mat_clean}"),
+                                commands: batch_cmds,
+                            });
+                        }
+                        *last_result = format!("已提交 {total_hits} 个构件换材为 {mat_clean}");
+                        close_clicked = true;
+                    }
+                });
+        }
+        ActiveDialog::BatchLiquidInsulation {
+            liquid_ratio,
+            insulation_thk_mm,
+            insulation_density_kg_m3,
+        } => {
+            egui::Window::new("批量液体与保温估算 — 3D 液位联动 + GB/T 8175 保温涂装")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 560.0, 395.0))
+                .show(ctx, |ui| {
+                    let (max_h_mm, liq_res, ins_est, fluid_rho) = if let Some(tab) = app.engine.current() {
+                        let mh = tab.max_liquid_level_mm();
+                        let cur_h = mh * f64::from(*liquid_ratio);
+                        let lr = tab.compute_liquid_level(cur_h);
+                        let ie = pv_engine::estimate_document_insulation_paint(
+                            &tab.doc,
+                            *insulation_thk_mm,
+                            *insulation_density_kg_m3,
+                        );
+                        (mh, Some(lr), Some(ie), tab.doc.meta.fluid_density_kg_m3)
+                    } else {
+                        (0.0, None, None, 1000.0)
+                    };
+
+                    gh_group_box(ui, "1. 3D 充液液位与装料重量实时联动", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("液位高度比例:");
+                            if ui
+                                .add(
+                                    egui::Slider::new(liquid_ratio, 0.0..=1.0)
+                                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                                )
+                                .changed()
+                                && let Some(tab) = app.engine.current_mut()
+                            {
+                                tab.viewport.liquid_level = *liquid_ratio;
+                            }
+                            for (lbl, r) in [("空", 0.0_f32), ("50%", 0.5), ("80%", 0.8), ("满", 1.0)] {
+                                if ui.small_button(lbl).clicked() {
+                                    *liquid_ratio = r;
+                                    if let Some(tab) = app.engine.current_mut() {
+                                        tab.viewport.liquid_level = r;
+                                    }
+                                }
+                            }
+                        });
+                        if let Some(lr) = liq_res {
+                            ui.label(
+                                RichText::new(format!(
+                                    "液位高: {:.0} / {:.0} mm | 充液体积: {:.3} m³ (充满率 {:.1}%) | 介质密度 {:.0} kg/m³ → 充液重: {:.1} kg",
+                                    lr.level_mm,
+                                    max_h_mm,
+                                    lr.volume_m3,
+                                    lr.fill_ratio * 100.0,
+                                    fluid_rho,
+                                    lr.mass_kg
+                                ))
+                                .size(10.8)
+                                .color(theme::ACCENT_DARK),
+                            );
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    gh_group_box(ui, "2. 整机保温层与防腐涂装批量估算", |ui| {
+                        Grid::new("batch_ins_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                            ui.label("保温层厚度 δ(mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(insulation_thk_mm).range(0.0..=300.0).speed(5.0));
+                                for t in [50.0, 80.0, 100.0, 150.0] {
+                                    if ui.small_button(format!("{t:.0}")).clicked() {
+                                        *insulation_thk_mm = t;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("保温材密度(kg/m³):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(insulation_density_kg_m3).range(20.0..=500.0).speed(5.0));
+                                for (lbl, d) in [("岩棉120", 120.0), ("硅酸铝140", 140.0), ("气凝胶180", 180.0)] {
+                                    if ui.small_button(lbl).clicked() {
+                                        *insulation_density_kg_m3 = d;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                        });
+                        if let Some(ie) = ins_est {
+                            ui.add_space(4.0);
+                            gh_bottom_summary_bar(ui, "整机估算", &[
+                                ("裸壳油漆面", format!("{:.2} m²", ie.paint_outer_area_m2), false),
+                                ("保温外护皮", format!("{:.2} m²", ie.insulation_outer_area_m2), false),
+                                ("保温体积/重", format!("{:.2} m³ / {:.0} kg", ie.insulation_volume_m3, ie.insulation_weight_kg), true),
+                                ("油漆用量", format!("{:.1} kg", ie.estimated_paint_kg), false),
+                            ]);
+                        }
+                    });
+
+                    let act = dialog_footer_ui(ui, false, false, "关闭");
+                    if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                        close_clicked = true;
+                    }
+                });
+        }
+        ActiveDialog::CustomCalc {
+            title,
+            formula_expr,
+            unit,
+            vars,
+        } => {
+            egui::Window::new("自定义工程计算器 — 自定义公式求值与 Word/PDF 计算书生成")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 590.0, 430.0))
+                .show(ctx, |ui| {
+                    gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.small_button("筒体内压壁厚").clicked() {
+                                *title = "圆筒内压计算厚度".to_string();
+                                *formula_expr = "P * D / (2 * S * phi - P) + C".to_string();
+                                *unit = "mm".to_string();
+                                *vars = vec![
+                                    ("P".to_string(), design_p.max(0.6)),
+                                    ("D".to_string(), app.suggested_diameter_mm()),
+                                    ("S".to_string(), 170.0),
+                                    ("phi".to_string(), weld_phi),
+                                    ("C".to_string(), corr_a + 0.8),
+                                ];
+                            }
+                            if ui.small_button("球壳内压壁厚").clicked() {
+                                *title = "球壳内压计算厚度".to_string();
+                                *formula_expr = "P * D / (4 * S * phi - P) + C".to_string();
+                                *unit = "mm".to_string();
+                                *vars = vec![
+                                    ("P".to_string(), design_p.max(1.6)),
+                                    ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
+                                    ("S".to_string(), 189.0),
+                                    ("phi".to_string(), 1.0),
+                                    ("C".to_string(), corr_a + 0.8),
+                                ];
+                            }
+                            if ui.small_button("水压试验压力").clicked() {
+                                *title = "液压试验压力 PT".to_string();
+                                *formula_expr = "1.25 * P * (S20 / St)".to_string();
+                                *unit = "MPa".to_string();
+                                *vars = vec![
+                                    ("P".to_string(), design_p.max(1.0)),
+                                    ("S20".to_string(), 189.0),
+                                    ("St".to_string(), 170.0),
+                                ];
+                            }
+                            if ui.small_button("热膨胀伸长量").clicked() {
+                                *title = "筒体轴向热膨胀量".to_string();
+                                *formula_expr = "alpha * L * (T - 20) / 1000000".to_string();
+                                *unit = "mm".to_string();
+                                *vars = vec![
+                                    ("alpha".to_string(), 12.2),
+                                    ("L".to_string(), 6000.0),
+                                    ("T".to_string(), design_t.max(150.0)),
+                                ];
+                            }
+                        });
+                    });
+
+                    ui.add_space(5.0);
+                    gh_group_box(ui, "公式与变量表（支持 + - * / ^ 及括号）", |ui| {
+                        Grid::new("custom_calc_hdr").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                            ui.label("计算项名称:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(title).desired_width(240.0));
+                                ui.label("单位:");
+                                ui.add(egui::TextEdit::singleline(unit).desired_width(64.0));
+                            });
+                            ui.end_row();
+                            ui.label("计算表达式:");
+                            ui.add(egui::TextEdit::singleline(formula_expr).desired_width(370.0));
+                            ui.end_row();
+                        });
+                        ui.add_space(4.0);
+                        let mut remove_idx: Option<usize> = None;
+                        egui::ScrollArea::vertical().max_height(135.0).show(ui, |ui| {
+                            Grid::new("custom_calc_vars").num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
+                                for (idx, (k, v)) in vars.iter_mut().enumerate() {
+                                    ui.add(egui::TextEdit::singleline(k).desired_width(90.0));
+                                    ui.add(egui::DragValue::new(v).speed(0.5));
+                                    if ui.small_button("删除").clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        });
+                        if let Some(rm) = remove_idx
+                            && rm < vars.len()
+                        {
+                            vars.remove(rm);
+                        }
+                        if ui.small_button("+ 添加变量").clicked() {
+                            vars.push((format!("x{}", vars.len() + 1), 1.0));
+                        }
+                    });
+
+                    ui.add_space(5.0);
+                    match eval_custom_expr(formula_expr, vars) {
+                        Ok(val) => {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("计算结果：{val:.4} {unit}"))
+                                        .size(13.0)
+                                        .strong()
+                                        .color(theme::WORKSHOP_GREEN),
+                                );
+                                if ui
+                                    .small_button("📐 打开公式计算书 (导出 Word/PDF)")
+                                    .clicked()
+                                {
+                                    let sub = substitute_identifier_tokens(formula_expr, vars);
+                                    app.active_dialog = Some(ActiveDialog::FormulaCalcView {
+                                        report: pv_engine::FormulaReport {
+                                            title: format!("自定义工程计算书 — {title}"),
+                                            standard_ref: "用户自定义工程公式计算".to_string(),
+                                            summary_line: format!("{title} = {val:.4} {unit}"),
+                                            sections: vec![pv_engine::FormulaSection {
+                                                heading: "一、自定义参数代入与计算结果".to_string(),
+                                                steps: vec![pv_engine::FormulaStep {
+                                                    title: title.clone(),
+                                                    symbol_lhs: "Result".to_string(),
+                                                    symbol_rhs: formula_expr.clone(),
+                                                    substituted_rhs: sub,
+                                                    result_value: val,
+                                                    unit: unit.clone(),
+                                                    status_ok: None,
+                                                }],
+                                            }],
+                                        },
+                                        math_mode: true,
+                                        decimals: 3,
+                                        export_hint: String::new(),
+                                    });
+                                    close_clicked = true;
+                                }
+                            });
+                        }
+                        Err(err) => {
+                            ui.label(
+                                RichText::new(format!("表达式语法错误：{err}"))
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(198, 46, 46)),
+                            );
+                        }
+                    }
+
+                    let act = dialog_footer_ui(ui, false, false, "关闭");
+                    if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
+                        close_clicked = true;
+                    }
+                });
+        }
         _ => {
             handled = false;
         }
@@ -1234,4 +1644,164 @@ pub(super) fn try_show_tool_dialog(
         state.apply_scheme = apply_scheme;
     }
     handled
+}
+
+/// 按完整标识符词边界替换公式中的变量值（防止 `P` 误替换 `PI` 或 `PT`）
+fn substitute_identifier_tokens(expr: &str, vars: &[(String, f64)]) -> String {
+    let bytes = expr.as_bytes();
+    let mut out = String::with_capacity(expr.len() + 32);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &expr[start..i];
+            if let Some((_, val)) = vars.iter().find(|(k, _)| k.trim() == ident) {
+                out.push_str(&format!("{val:.3}"));
+            } else {
+                out.push_str(ident);
+            }
+        } else {
+            let ch = expr[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// 零依赖递归下降四则与幂次表达式求值器（供自定义工程计算器使用，支持变量名与括号）
+fn eval_custom_expr(expr: &str, vars: &[(String, f64)]) -> Result<f64, String> {
+    let bytes = expr.as_bytes();
+    let mut pos = 0_usize;
+    let val = parse_add_sub(bytes, &mut pos, vars)?;
+    skip_ws(bytes, &mut pos);
+    if pos < bytes.len() {
+        return Err(format!("第 {} 字符附近存在多余符号", pos + 1));
+    }
+    if !val.is_finite() {
+        return Err("计算结果溢出或除以 0".to_string());
+    }
+    Ok(val)
+}
+
+fn skip_ws(b: &[u8], pos: &mut usize) {
+    while *pos < b.len() && b[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn parse_add_sub(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f64, String> {
+    let mut lhs = parse_mul_div(b, pos, vars)?;
+    loop {
+        skip_ws(b, pos);
+        if *pos >= b.len() {
+            break;
+        }
+        match b[*pos] {
+            b'+' => {
+                *pos += 1;
+                lhs += parse_mul_div(b, pos, vars)?;
+            }
+            b'-' => {
+                *pos += 1;
+                lhs -= parse_mul_div(b, pos, vars)?;
+            }
+            _ => break,
+        }
+    }
+    Ok(lhs)
+}
+
+fn parse_mul_div(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f64, String> {
+    let mut lhs = parse_power(b, pos, vars)?;
+    loop {
+        skip_ws(b, pos);
+        if *pos >= b.len() {
+            break;
+        }
+        match b[*pos] {
+            b'*' => {
+                *pos += 1;
+                lhs *= parse_power(b, pos, vars)?;
+            }
+            b'/' => {
+                *pos += 1;
+                let rhs = parse_power(b, pos, vars)?;
+                if rhs.abs() < 1e-12 {
+                    return Err("除数不能为 0".to_string());
+                }
+                lhs /= rhs;
+            }
+            _ => break,
+        }
+    }
+    Ok(lhs)
+}
+
+fn parse_power(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f64, String> {
+    let base = parse_unary(b, pos, vars)?;
+    skip_ws(b, pos);
+    if *pos < b.len() && b[*pos] == b'^' {
+        *pos += 1;
+        let exp = parse_power(b, pos, vars)?;
+        Ok(base.powf(exp))
+    } else {
+        Ok(base)
+    }
+}
+
+fn parse_unary(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f64, String> {
+    skip_ws(b, pos);
+    if *pos < b.len() && b[*pos] == b'-' {
+        *pos += 1;
+        return Ok(-parse_unary(b, pos, vars)?);
+    }
+    if *pos < b.len() && b[*pos] == b'+' {
+        *pos += 1;
+        return parse_unary(b, pos, vars);
+    }
+    parse_primary(b, pos, vars)
+}
+
+fn parse_primary(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f64, String> {
+    skip_ws(b, pos);
+    if *pos >= b.len() {
+        return Err("表达式未完整结束".to_string());
+    }
+    if b[*pos] == b'(' {
+        *pos += 1;
+        let v = parse_add_sub(b, pos, vars)?;
+        skip_ws(b, pos);
+        if *pos >= b.len() || b[*pos] != b')' {
+            return Err("缺少右括号 ')'".to_string());
+        }
+        *pos += 1;
+        return Ok(v);
+    }
+    if b[*pos].is_ascii_digit() || b[*pos] == b'.' {
+        let start = *pos;
+        while *pos < b.len() && (b[*pos].is_ascii_digit() || b[*pos] == b'.') {
+            *pos += 1;
+        }
+        let s = std::str::from_utf8(&b[start..*pos]).map_err(|_| "数字编码无效".to_string())?;
+        return s.parse::<f64>().map_err(|_| format!("非法数字 '{s}'"));
+    }
+    if b[*pos].is_ascii_alphabetic() || b[*pos] == b'_' {
+        let start = *pos;
+        while *pos < b.len() && (b[*pos].is_ascii_alphanumeric() || b[*pos] == b'_') {
+            *pos += 1;
+        }
+        let name = std::str::from_utf8(&b[start..*pos]).map_err(|_| "变量名编码无效".to_string())?;
+        if name.eq_ignore_ascii_case("pi") {
+            return Ok(std::f64::consts::PI);
+        }
+        if let Some((_, val)) = vars.iter().find(|(k, _)| k.trim() == name) {
+            return Ok(*val);
+        }
+        return Err(format!("未定义变量 '{name}'"));
+    }
+    Err(format!("无法识别的字符 '{}'", b[*pos] as char))
 }
