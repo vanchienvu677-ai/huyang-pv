@@ -420,6 +420,19 @@ pub fn render_material_mech_card(
                 .size(10.5)
                 .color(theme::TEXT_MUTED),
             );
+            if !q.exact_match {
+                ui.label(
+                    RichText::new("⚠ 材料牌号未命中 GB/T 150.2 标准表（数值为默认回退参考）")
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            } else if let Some(reason) = &q.range_violation {
+                ui.label(
+                    RichText::new(format!("⚠ {reason}"))
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            }
         });
 }
 
