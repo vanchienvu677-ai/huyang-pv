@@ -767,7 +767,8 @@ pub(super) fn try_show_tool_dialog(
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
-                .fixed_size(gh_window_clamp_size(ctx, 460.0, 260.0))
+                .resizable(true)
+                .default_size(gh_window_clamp_size(ctx, 540.0, 360.0))
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current() {
                         if tab.scene.clash_alerts.is_empty() {
@@ -777,23 +778,47 @@ pub(super) fn try_show_tool_dialog(
                                     .strong(),
                             );
                         } else {
+                            let hard_count = tab
+                                .scene
+                                .clash_alerts
+                                .iter()
+                                .filter(|a| a.is_hard_clash)
+                                .count();
+                            let soft_count = tab.scene.clash_alerts.len() - hard_count;
                             ui.label(
                                 RichText::new(format!(
-                                    "共发现 {} 处干涉 / 净距提醒：",
-                                    tab.scene.clash_alerts.len()
+                                    "共发现 {} 处：红线硬干涉 {} 处，50mm 安全净距预警 {} 处",
+                                    tab.scene.clash_alerts.len(),
+                                    hard_count,
+                                    soft_count
                                 ))
                                 .strong(),
                             );
                             ui.add_space(4.0);
-                            for alert in &tab.scene.clash_alerts {
-                                let col = if alert.is_hard_clash {
-                                    Color32::from_rgb(208, 42, 42)
-                                } else {
-                                    Color32::from_rgb(198, 128, 18)
-                                };
-                                let prefix = if alert.is_hard_clash { "[红线干涉]" } else { "[净距预警]" };
-                                ui.label(RichText::new(format!("{prefix} {}", alert.message)).color(col));
-                            }
+                            let mut ordered: Vec<&pv_kernel::ClashAlert> =
+                                tab.scene.clash_alerts.iter().collect();
+                            ordered.sort_by_key(|a| !a.is_hard_clash);
+                            egui::ScrollArea::vertical()
+                                .id_salt("clash_report_scroll")
+                                .max_height(280.0)
+                                .show(ui, |ui| {
+                                    for alert in ordered {
+                                        let col = if alert.is_hard_clash {
+                                            Color32::from_rgb(208, 42, 42)
+                                        } else {
+                                            Color32::from_rgb(198, 128, 18)
+                                        };
+                                        let prefix = if alert.is_hard_clash {
+                                            "[红线干涉]"
+                                        } else {
+                                            "[净距预警]"
+                                        };
+                                        ui.label(
+                                            RichText::new(format!("{prefix} {}", alert.message))
+                                                .color(col),
+                                        );
+                                    }
+                                });
                         }
                     }
                 });

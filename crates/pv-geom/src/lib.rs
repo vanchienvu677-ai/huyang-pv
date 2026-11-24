@@ -15,7 +15,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
+pub mod clearance;
 pub mod mesh_io;
+pub use clearance::mesh_pair_clearance_mm;
 pub use mesh_io::{load_reference_mesh_file, parse_obj_str, parse_stl_bytes};
 
 /// 渲染与拾取用三维网格顶点（与 WGSL 布局严格对齐）

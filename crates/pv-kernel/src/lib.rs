@@ -4709,7 +4709,7 @@ fn classify_tsg21(p_mpa: f64, v_m3: f64) -> String {
     }
 }
 
-/// 管口 / 鞍座 / 平台 / 螺旋盘梯 / 吊耳三维安全净距与干涉检查（红线阈值 50mm）
+/// 管口 / 鞍座 / 平台 / 螺旋盘梯 / 吊耳三维安全净距与干涉检查（基于三角网格精确净距，红线阈值 50mm）
 fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> {
     let mut alerts = Vec::new();
     let is_platform = |p: &RenderPart| p.type_label == "塔器平台" || p.type_label == "卧式平台";
@@ -4730,27 +4730,42 @@ fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> {
         for j in (i + 1)..targets.len() {
             let a = targets[i];
             let b = targets[j];
-            // 平台与直连梯子、以及两段连续盘梯之间允许正常搭接
+            // 同一节点拆分出的多个子部件（如接管+法兰+补强圈）允许相连，不计为干涉
+            if a.node_id == b.node_id {
+                continue;
+            }
+            // 平台与直连梯子、同标高分段拼接平台之间、以及两段连续盘梯之间允许正常搭接
             let is_normal_access_join = (is_platform(a) && is_ladder(b))
                 || (is_ladder(a) && is_platform(b))
+                || (is_platform(a) && is_platform(b))
                 || (is_ladder(a) && is_ladder(b));
             if is_normal_access_join {
                 continue;
             }
-            if a.aabb.intersects_with_clearance(&b.aabb, 0.0) {
-                alerts.push(ClashAlert {
-                    part_a: a.name.clone(),
-                    part_b: b.name.clone(),
-                    message: format!("{} 与 {} 存在三维实体干涉", a.name, b.name),
-                    is_hard_clash: true,
-                });
-            } else if a.aabb.intersects_with_clearance(&b.aabb, 50.0) {
-                alerts.push(ClashAlert {
-                    part_a: a.name.clone(),
-                    part_b: b.name.clone(),
-                    message: format!("{} 与 {} 净距不足 50mm（扳手/焊缝/梯子避让提醒）", a.name, b.name),
-                    is_hard_clash: false,
-                });
+            if !a.aabb.intersects_with_clearance(&b.aabb, 50.0) {
+                continue;
+            }
+            if let Some(dist_mm) =
+                pv_geom::mesh_pair_clearance_mm(&a.mesh, &a.aabb, &b.mesh, &b.aabb, 50.0)
+            {
+                if dist_mm <= 0.5 {
+                    alerts.push(ClashAlert {
+                        part_a: a.name.clone(),
+                        part_b: b.name.clone(),
+                        message: format!("{} 与 {} 存在三维实体干涉", a.name, b.name),
+                        is_hard_clash: true,
+                    });
+                } else {
+                    alerts.push(ClashAlert {
+                        part_a: a.name.clone(),
+                        part_b: b.name.clone(),
+                        message: format!(
+                            "{} 与 {} 实测最小净距 {:.1}mm（不足 50mm，扳手/焊缝/梯子避让提醒）",
+                            a.name, b.name, dist_mm
+                        ),
+                        is_hard_clash: false,
+                    });
+                }
             }
         }
     }
@@ -8494,5 +8509,179 @@ mod tests {
                 n.aabb.max[2]
             );
         }
+    }
+
+    #[test]
+    fn ring_platform_opposite_nozzle_has_no_false_clash() {
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "PLAT-NOZ.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1(立)".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "塔筒".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 2000.0,
+                        thickness_mm: 20.0,
+                        length_mm: 6000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "PF1".to_string(),
+                            material: "Q235B".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Platform {
+                                elevation_mm: 3000.0,
+                                start_angle_deg: 315.0,
+                                sweep_angle_deg: 270.0,
+                                width_mm: 900.0,
+                                guardrail_height_mm: 1050.0,
+                                is_horizontal_vessel: false,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "N_OPP".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 1400.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 3200.0,
+                                angle_deg: 270.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+
+        let scene = evaluate_document(&doc);
+        let plat_part = scene.parts.iter().find(|p| p.name == "PF1");
+        let noz_part = scene.parts.iter().find(|p| p.name == "N_OPP");
+        assert!(plat_part.is_some() && noz_part.is_some());
+        if let (Some(p), Some(n)) = (plat_part, noz_part) {
+            assert!(
+                p.aabb.intersects_with_clearance(&n.aabb, 0.0),
+                "前置条件：270° 环形平台与缺口方位管口整体 AABB 应有重叠区"
+            );
+        }
+        assert!(
+            scene.clash_alerts.is_empty(),
+            "270° 环形平台与 270° 缺口方位管口实际不干涉，实测 {:?}",
+            scene.clash_alerts
+        );
+    }
+
+    #[test]
+    fn close_nozzles_distinguish_hard_clash_and_measured_clearance() {
+        let make_doc = |axial_b: f64| PvDocument {
+            schema_version: 1,
+            title: "NOZ-DIST.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1(立)".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "筒体".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 1600.0,
+                        thickness_mm: 16.0,
+                        length_mm: 3000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "NA".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 1100.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 1000.0,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 0.0,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "NB".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 100.0,
+                                projection_mm: 1100.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: axial_b,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 0.0,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+
+        // 管外壁半径 56mm，两管中心距 132mm => 净距约 20mm（触发净距预警）
+        let near_scene = evaluate_document(&make_doc(1132.0));
+        assert_eq!(near_scene.clash_alerts.len(), 1);
+        assert!(!near_scene.clash_alerts[0].is_hard_clash);
+        assert!(near_scene.clash_alerts[0].message.contains("实测最小净距"));
+
+        // 两管中心距 40mm => 硬干涉
+        let hard_scene = evaluate_document(&make_doc(1040.0));
+        assert_eq!(hard_scene.clash_alerts.len(), 1);
+        assert!(hard_scene.clash_alerts[0].is_hard_clash);
     }
 }

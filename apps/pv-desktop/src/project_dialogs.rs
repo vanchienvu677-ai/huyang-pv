@@ -322,6 +322,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         ui.add(egui::DragValue::new(&mut meta.weld_joint_efficiency).range(0.6..=1.0).speed(0.05));
                                         ui.end_row();
                                     });
+                                cols_extra_ui(ui, meta);
                             });
 
                         // 右栏：GB/T 150 材料库选择器
@@ -443,8 +444,11 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                     ui.horizontal(|ui| {
                         if ui.button("导出技术特性表 CSV").clicked() {
                             let path = format!("output/{}_技术特性表.csv", meta.equipment_tag);
+                            let get_extra = |k: &str| {
+                                meta.extra_params.get(k).map(String::as_str).unwrap_or("")
+                            };
                             let csv = format!(
-                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n",
+                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n基本风压Po(Pa),{}\n地面粗糙度类别,{}\n抗震设防烈度,{}\n保温层厚度(mm),{}\n焊接规程,{}\n焊材标准,{}\n无损检测要求,{}\n油漆包装运输,{}\n",
                                 csv_escape(&meta.equipment_tag),
                                 csv_escape(&meta.equipment_name),
                                 csv_escape(&meta.client),
@@ -461,6 +465,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 csv_escape(&meta.medium),
                                 meta.fluid_density_kg_m3,
                                 meta.weld_joint_efficiency,
+                                csv_escape(get_extra("基本风压Po(Pa)")),
+                                csv_escape(get_extra("地面粗糙度类别")),
+                                csv_escape(get_extra("抗震设防烈度")),
+                                csv_escape(get_extra("保温层厚度(mm)")),
+                                csv_escape(get_extra("焊接规程")),
+                                csv_escape(get_extra("焊材标准")),
+                                csv_escape(get_extra("无损检测要求")),
+                                csv_escape(get_extra("油漆包装运输")),
                             );
                             toast_msg = Some(write_utf8_csv(&path, &csv));
                         }
@@ -2671,6 +2683,67 @@ pub fn scan_model_files_in_dir(root: &std::path::Path, max_depth: usize) -> Vec<
     found.sort();
     found.dedup();
     found
+}
+
+/// 渲染并编辑技术特性表左栏的「制造检验与环境载荷参数（对齐高惠 V2.1 规范）」子分区
+fn cols_extra_ui(ui: &mut egui::Ui, meta: &mut ProjectMeta) {
+    ui.add_space(6.0);
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("制造检验与环境载荷参数（高惠 V2.1 规范）")
+                .size(11.5)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
+    });
+    ui.add_space(3.0);
+    if ui
+        .small_button("一键套用高惠行业推荐规范 (C=3mm / φ=1.0 / 100%RT)")
+        .clicked()
+    {
+        meta.apply_ghpv_industry_defaults();
+    }
+    ui.add_space(4.0);
+    Grid::new("tech_spec_ghpv_extra_grid")
+        .num_columns(2)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            for (label, key, hint) in [
+                ("基本风压 Po (Pa):", "基本风压Po(Pa)", "如 550 / 850"),
+                ("地面粗糙度类别:", "地面粗糙度类别", "A类 / B类 / C类"),
+                ("抗震设防烈度:", "抗震设防烈度", "如 7度(0.10g)"),
+                ("保温层厚度 (mm):", "保温层厚度(mm)", "0 或 50 / 80"),
+                ("焊接规程:", "焊接规程", "NB/T 47015-2023"),
+                ("焊材标准:", "焊材标准", "NB/T 47018"),
+                (
+                    "无损检测要求:",
+                    "无损检测要求",
+                    "RT 100% | NB/T 47013.2-2015 AB级 II级合格",
+                ),
+                ("油漆包装运输:", "油漆包装运输", "NB/T 10558-2021"),
+            ] {
+                ui.label(label);
+                let mut val = meta
+                    .extra_params
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut val)
+                        .hint_text(hint)
+                        .desired_width(190.0),
+                );
+                if resp.changed() {
+                    if val.trim().is_empty() {
+                        meta.extra_params.remove(key);
+                    } else {
+                        meta.extra_params.insert(key.to_string(), val);
+                    }
+                }
+                ui.end_row();
+            }
+        });
 }
 
 /// 从给定导出/保存路径推导 `.ghpv` 输出路径（大小写不敏感剥离 `.stp` / `.step` / `.pvdoc`，已为 `.ghpv` 时保持原路径）
