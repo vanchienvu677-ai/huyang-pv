@@ -1039,51 +1039,10 @@ impl DocumentTab {
         DocumentValidator::validate(&self.doc)
     }
 
-    /// SEC-27：生成当前文档的 GB/T 150 逐件强度校核报告（SW6 比对的自研侧基准）
-    ///
-    /// 介质组按第二组常规介质、不做全负压外压校核——与导出技术特性表的既有口径一致，
-    /// 确保 CAD 侧数值和 SW6 比对时不会因口径漂移产生假阳性。
-    /// 根据介质名称与附加参数自动推断 TSG 21-2016 介质分组（未知介质按 fail-safe 偏保守归入第一组）
+    /// 根据介质名称、TSG 21 介质分组标记及高惠介质特性自动推断 TSG 21-2016 介质分组（委托给 `pv_calc::infer_medium_hazard_group` 唯一真源）
     #[must_use]
     pub fn infer_hazard_group(&self) -> MediumHazardGroup {
-        let m = self.doc.meta.medium.to_ascii_lowercase();
-        let extra_grp = self
-            .doc
-            .meta
-            .extra_params
-            .get("介质分组")
-            .or_else(|| self.doc.meta.extra_params.get("TSG21介质分组"))
-            .map(String::as_str)
-            .unwrap_or("");
-        if extra_grp.contains("第一组") || extra_grp.contains('1') || m.contains("第一组") {
-            return MediumHazardGroup::Group1ToxicOrExplosive;
-        }
-        if extra_grp.contains("第二组") || extra_grp.contains('2') || m.contains("第二组") {
-            return MediumHazardGroup::Group2General;
-        }
-        if [
-            "氯", "氨", "硫化氢", "h2s", "氢气", "h2", "苯", "一氧化碳", "甲醇", "丙烷",
-            "液化石油气", "lpg", "盐酸", "hcl", "氰", "光气", "环氧乙烷", "乙烯", "天然气",
-            "可燃", "易爆", "极度", "高度",
-        ]
-        .iter()
-        .any(|kw| m.contains(kw))
-        {
-            return MediumHazardGroup::Group1ToxicOrExplosive;
-        }
-        // 仅明确属于常见无毒非易爆第二组介质白名单时放行至第二组，其余未知介质按 fail-safe 保守归入第一组
-        if [
-            "水", "蒸汽", "氮气", "空气", "烟气", "废气", "烧碱", "氢氧化钠", "盐水",
-            "乙二醇", "导热油", "循环油", "润滑油", "二氧化碳", "co2", "n2", "air",
-            "h2o", "脱硫", "浆液", "粉粒料",
-        ]
-        .iter()
-        .any(|kw| m.contains(kw))
-        {
-            MediumHazardGroup::Group2General
-        } else {
-            MediumHazardGroup::Group1ToxicOrExplosive
-        }
+        pv_calc::infer_medium_hazard_group(&self.doc)
     }
 
     /// 提取主受压壳体（首段圆筒或球壳）在设计温度/常温下的许用应力 `([σ]^t, [σ]^20)`（MPa）
@@ -5199,6 +5158,36 @@ mod tests {
         assert!(
             tab_after.scene.summary.dry_weight_kg > dry_before,
             "换为高密度 S31603 后整机净重应同步升高"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn infer_hazard_group_uses_ghpv_medium_property_from_extra_params() -> Result<(), &'static str> {
+        let mut engine = PvEngine::new();
+        {
+            let tab = engine.current_mut().ok_or("expected default tab")?;
+            tab.doc.meta.medium = "未命名专有溶剂".to_string();
+            tab.doc
+                .meta
+                .extra_params
+                .insert("介质特性".to_string(), "无毒不易爆".to_string());
+        }
+        assert_eq!(
+            engine.current().ok_or("tab")?.infer_hazard_group(),
+            MediumHazardGroup::Group2General
+        );
+
+        {
+            let tab = engine.current_mut().ok_or("expected default tab")?;
+            tab.doc
+                .meta
+                .extra_params
+                .insert("介质特性".to_string(), "高度危害，易燃".to_string());
+        }
+        assert_eq!(
+            engine.current().ok_or("tab")?.infer_hazard_group(),
+            MediumHazardGroup::Group1ToxicOrExplosive
         );
         Ok(())
     }

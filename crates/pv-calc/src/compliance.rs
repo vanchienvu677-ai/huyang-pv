@@ -21,6 +21,77 @@ pub enum MediumHazardGroup {
     Group2General,
 }
 
+/// 根据项目介质分组标记、高惠介质特性及介质名称自动推断 TSG 21-2016 介质危害分组（全库唯一真源，未知非空介质按 fail-safe 偏保守归入第一组）
+#[must_use]
+pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
+    let med = doc.meta.medium.trim().to_ascii_lowercase();
+    let extra_grp = doc
+        .meta
+        .extra_params
+        .get("介质分组")
+        .or_else(|| doc.meta.extra_params.get("TSG21介质分组"))
+        .map(|s| s.trim())
+        .unwrap_or("");
+    if extra_grp.contains("第一组") || extra_grp.contains('1') || med.contains("第一组") {
+        return MediumHazardGroup::Group1ToxicOrExplosive;
+    }
+    if extra_grp.contains("第二组") || extra_grp.contains('2') || med.contains("第二组") {
+        return MediumHazardGroup::Group2General;
+    }
+
+    let prop = doc
+        .meta
+        .extra_params
+        .get("介质特性")
+        .or_else(|| doc.meta.extra_params.get("FLUIDPROPERTYANDTYPEA"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && *s != "/");
+    if let Some(p) = prop {
+        if p.contains("无毒不易爆") || p.contains("无毒非易燃") || p.contains("非易燃无毒") {
+            return MediumHazardGroup::Group2General;
+        }
+        if p.contains("极度")
+            || p.contains("高度")
+            || p.contains("中度危害")
+            || p.contains("剧毒")
+            || p.contains("易爆")
+            || p.contains("易燃")
+            || p.contains("可燃")
+        {
+            return MediumHazardGroup::Group1ToxicOrExplosive;
+        }
+    }
+
+    if [
+        "氯", "氨", "硫化氢", "h2s", "h2", "苯", "一氧化碳", "甲醇", "乙醇", "甲烷", "乙烷",
+        "丙烷", "丁烷", "液化石油气", "液化气", "煤气", "lpg", "盐酸", "hcl", "氰", "光气",
+        "环氧乙烷", "乙烯", "丙烯", "天然气", "可燃", "易爆", "极度", "高度", "nh3", "cl2",
+    ]
+    .iter()
+    .any(|kw| med.contains(kw))
+        || (med.contains('氢') && !med.contains("氢氧化"))
+    {
+        return MediumHazardGroup::Group1ToxicOrExplosive;
+    }
+
+    if [
+        "水", "蒸汽", "氮气", "空气", "烟气", "废气", "烧碱", "氢氧化钠", "盐水", "乙二醇",
+        "导热油", "循环油", "润滑油", "二氧化碳", "co2", "n2", "air", "h2o", "脱硫", "浆液",
+        "粉粒料",
+    ]
+    .iter()
+    .any(|kw| med.contains(kw))
+    {
+        return MediumHazardGroup::Group2General;
+    }
+
+    if med.is_empty() || med == "/" {
+        MediumHazardGroup::Group2General
+    } else {
+        MediumHazardGroup::Group1ToxicOrExplosive
+    }
+}
+
 /// TSG 21-2016 第 1.3 条介质相态与沸点条件
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -951,5 +1022,72 @@ mod tests {
             assert!(res.design_thickness_mm.is_finite());
             assert!(res.recommended_nominal_mm.is_finite());
         }
+    }
+
+    #[test]
+    fn infer_medium_hazard_group_respects_ghpv_property_and_medium_name() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        // 1. 显式分组优先于介质名
+        doc.meta
+            .extra_params
+            .insert("介质分组".to_string(), "第一组".to_string());
+        doc.meta.medium = "工业水".to_string();
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group1ToxicOrExplosive
+        );
+
+        doc.meta.extra_params.clear();
+        doc.meta.medium = "特种液体 (第二组)".to_string();
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        // 2. 高惠介质特性优先级
+        doc.meta.extra_params.clear();
+        doc.meta.medium = "未知混合液".to_string();
+        doc.meta
+            .extra_params
+            .insert("介质特性".to_string(), "无毒不易爆".to_string());
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        doc.meta
+            .extra_params
+            .insert("介质特性".to_string(), "轻度危害，易爆".to_string());
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group1ToxicOrExplosive
+        );
+
+        doc.meta.extra_params.clear();
+        doc.meta
+            .extra_params
+            .insert("FLUIDPROPERTYANDTYPEA".to_string(), "极度危害".to_string());
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group1ToxicOrExplosive
+        );
+
+        // 3. 介质名第一组黑名单与第二组白名单（含氢氧化钠不被 "氢" 误伤）
+        doc.meta.extra_params.clear();
+        doc.meta.medium = "液氨 (NH3)".to_string();
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group1ToxicOrExplosive
+        );
+
+        doc.meta.medium = "工业水".to_string();
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        doc.meta.medium = "30% 氢氧化钠".to_string();
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        // 4. 兜底：空或 "/" → Group2；未知非空介质 fail-safe → Group1
+        doc.meta.medium = "/".to_string();
+        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+
+        doc.meta.medium = "某专有有机中间体 X-99".to_string();
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group1ToxicOrExplosive
+        );
     }
 }

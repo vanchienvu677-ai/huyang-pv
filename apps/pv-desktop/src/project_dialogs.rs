@@ -448,7 +448,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 meta.extra_params.get(k).map(String::as_str).unwrap_or("")
                             };
                             let csv = format!(
-                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n基本风压Po(Pa),{}\n地面粗糙度类别,{}\n抗震设防烈度,{}\n保温层厚度(mm),{}\n焊接规程,{}\n焊材标准,{}\n无损检测要求,{}\n油漆包装运输,{}\n",
+                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n基本风压Po(Pa),{}\n地面粗糙度类别,{}\n抗震设防烈度,{}\n保温层厚度(mm),{}\n场地类别,{}\n基本雪压(Pa),{}\n工作压力(MPa),{}\n工作温度(℃),{}\n充装系数,{}\n焊后热处理,{}\n介质特性,{}\n安全技术规范,{}\n焊接规程,{}\n焊材标准,{}\n无损检测要求,{}\n油漆包装运输,{}\n",
                                 csv_escape(&meta.equipment_tag),
                                 csv_escape(&meta.equipment_name),
                                 csv_escape(&meta.client),
@@ -469,6 +469,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                 csv_escape(get_extra("地面粗糙度类别")),
                                 csv_escape(get_extra("抗震设防烈度")),
                                 csv_escape(get_extra("保温层厚度(mm)")),
+                                csv_escape(get_extra("场地类别")),
+                                csv_escape(get_extra("基本雪压(Pa)")),
+                                csv_escape(get_extra("工作压力(MPa)")),
+                                csv_escape(get_extra("工作温度(℃)")),
+                                csv_escape(get_extra("充装系数")),
+                                csv_escape(get_extra("焊后热处理")),
+                                csv_escape(get_extra("介质特性")),
+                                csv_escape(get_extra("安全技术规范")),
                                 csv_escape(get_extra("焊接规程")),
                                 csv_escape(get_extra("焊材标准")),
                                 csv_escape(get_extra("无损检测要求")),
@@ -2714,6 +2722,14 @@ fn cols_extra_ui(ui: &mut egui::Ui, meta: &mut ProjectMeta) {
                 ("地面粗糙度类别:", "地面粗糙度类别", "A类 / B类 / C类"),
                 ("抗震设防烈度:", "抗震设防烈度", "如 7度(0.10g)"),
                 ("保温层厚度 (mm):", "保温层厚度(mm)", "0 或 50 / 80"),
+                ("场地类别:", "场地类别", "Ⅰ类 / Ⅱ类 / Ⅲ类 / Ⅳ类"),
+                ("基本雪压 (Pa):", "基本雪压(Pa)", "如 450 / 600"),
+                ("工作压力 (MPa):", "工作压力(MPa)", "如 0.1 / 0.4"),
+                ("工作温度 (℃):", "工作温度(℃)", "如 20 / 80"),
+                ("充装系数:", "充装系数", "0.85 ~ 0.90"),
+                ("焊后热处理:", "焊后热处理", "不需要 / 需要"),
+                ("介质特性:", "介质特性", "无毒不易爆 / 易燃易爆 / 极度危害"),
+                ("安全技术规范:", "安全技术规范", "TSG 21-2016"),
                 ("焊接规程:", "焊接规程", "NB/T 47015-2023"),
                 ("焊材标准:", "焊材标准", "NB/T 47018"),
                 (

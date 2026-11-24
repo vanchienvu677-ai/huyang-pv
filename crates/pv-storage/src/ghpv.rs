@@ -846,7 +846,63 @@ const ROOT_CONTRAST_TYPED_KEYS: &[&str] = &[
     "FLUIDnameA",
     "JOINTEFFA",
     "PV_LINING_JSON",
+    "BASEWINDPRESSURE",
+    "GROUNDROUGHNESSCLASS",
+    "SEISMICINTENSITY",
+    "insuthicknessA",
+    "InsulationLayerA",
+    "siteclass",
+    "SNOWLOAD",
+    "WorkingPressureA",
+    "WorkingTemperatureA",
+    "fillfactorA",
+    "pwhtA",
+    "FLUIDPROPERTYANDTYPEA",
+    "REGULATIONCN",
+    "WELDMATERIALSPEC1",
+    "WELDMATERIALSPEC2",
+    "PAINTINGTRANSPORTATION",
+    "ProjectName",
+    "Unit",
+    "workarea",
+    "jobno",
+    "drawingNO",
+    "dwgdesign",
+    "dwgckd",
+    "dwgdiscapp",
+    "dwgdescription",
+    "mtplatenameA",
+    "mtpipenameA",
+    "mtforgingnameA",
+    "mtvessleflangenameA",
+    "mtforgingclassA",
+    "mtstudnameA",
+    "mtgasketnameA",
+    "mtstructureplatenameA",
+    "mtTube_Name",
 ];
+
+/// 解析高惠卧式平台多边形轮廓字符串 `x|y|flag*...` 的横向净宽（`y_max - y_min`）
+fn parse_hcp_platform_width(raw: &str) -> Option<f64> {
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut count = 0_usize;
+    for seg in raw.split('*') {
+        let mut parts = seg.trim().split('|');
+        let _x = parts.next()?.trim().parse::<f64>().ok()?;
+        let y = parts.next()?.trim().parse::<f64>().ok()?;
+        if y.is_finite() {
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            count += 1;
+        }
+    }
+    if count >= 2 && (max_y - min_y) >= 100.0 {
+        Some(max_y - min_y)
+    } else {
+        None
+    }
+}
 
 /// 解析高惠 `att_gbfl_tpandface`（如 `WN+RF` / `LWN+RF` / `大直径B系列WN+RF` / `PL+FF`）→ (法兰型式, 密封面)
 fn split_flange_type_and_face(raw: &str) -> Option<(String, String)> {
@@ -1125,7 +1181,10 @@ fn audit_ghpv_root(
                 has_explicit_design_p_a,
             );
             for att in chain_children.iter().filter(|n| n.kind == Some(3)) {
-                audit_attachment_node(&mut report, &chain_path, att);
+                let is_parent_head = matches!(main_sub.part_type, Some(1020 | 1130 | 1190 | 1280))
+                    || (main_sub.part_type == Some(1030)
+                        && !main_sub.name.as_deref().unwrap_or("").contains("球壳"));
+                audit_attachment_node(&mut report, &chain_path, att, is_parent_head);
             }
         }
     }
@@ -1484,7 +1543,12 @@ fn audit_main_node(
 }
 
 /// 审计附件节点（kind=3）：未识别类型 / 字段默认值 / 假定常数
-fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: &GhpvNode) {
+fn audit_attachment_node(
+    report: &mut GhpvImportReport,
+    chain_path: &str,
+    node: &GhpvNode,
+    is_parent_head: bool,
+) {
     report.stats.attachment_count += 1;
     let part_type = node.part_type.unwrap_or(3030);
     let empty = HashMap::new();
@@ -1531,8 +1595,9 @@ fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: 
                     AuditField::text("弯头", NOZZLE_ELBOW_KEYS, "false"),
                 ],
             );
-            let is_head_nozzle = extract_str_any(props, contrast, &["rgNozzleFlangePosition"], &[])
-                .is_some_and(|v| v == "1");
+            let is_head_nozzle = is_parent_head
+                || extract_str_any(props, contrast, &["rgNozzleFlangePosition"], &[])
+                    .is_some_and(|v| v == "1");
             if extract_nozzle_axial_offset(props, contrast, is_head_nozzle).is_none() {
                 push_warning(
                     report,
@@ -1684,14 +1749,18 @@ fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: 
                 props,
                 contrast,
                 &[
-                    AuditField::num("支腿高度", &["l_leg_H0", "leg_h", "height"], "1000"),
-                    AuditField::num("支腿数量", &["leg_count", "count"], "4"),
-                    AuditField::num("支腿型材规格", &["section_size"], "114"),
-                    AuditField::num("支腿轴向位置", &["axial_offset"], "200"),
-                    AuditField::num("支腿起始角度", &["ga_StartAngle", "start_angle"], "45"),
+                    AuditField::num("支腿高度", &["leg_H0", "l_leg_H0", "leg_h", "height"], "1000"),
+                    AuditField::num("支腿数量", &["leg_num", "leg_count", "count"], "4"),
+                    AuditField::num("支腿型材规格", &["leg_aq", "leg_ax", "leg_bb", "section_size"], "114"),
+                    AuditField::num("支腿轴向位置", &["leg_toweldline", "axial_offset"], "200"),
+                    AuditField::num("支腿起始角度", &["leg_startangle", "ga_StartAngle", "start_angle"], "45"),
                 ],
             );
-            constants(report, "支腿型式按名称含 C/槽钢 判定；垫板固定 true");
+            let has_type = extract_str_any(props, contrast, &["LegType", "leg_type"], &[]).is_some();
+            let has_pad = extract_str_any(props, contrast, &["leg_withPad", "has_repad"], &["带垫板"]).is_some();
+            if !(has_type && has_pad) {
+                constants(report, "支腿型式或垫板未命中真实键，按名称/默认值回退");
+            }
         }
         3020 => {
             audit_fields(
@@ -1700,11 +1769,12 @@ fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: 
                 props,
                 contrast,
                 &[
-                    AuditField::num("耳座定位", &["gb_EarPosition", "axial_loc"], "800"),
-                    AuditField::num("耳座起始角度", &["ga_StartAngle", "start_angle"], "45"),
+                    AuditField::num("耳座定位", &["ear_lug_position", "gb_EarPosition", "axial_loc"], "800"),
+                    AuditField::num("耳座数量", &["ear_lug_count", "lug_count", "count"], "4"),
+                    AuditField::num("耳座起始角度", &["ear_lug_start_angle", "ga_StartAngle", "start_angle"], "45"),
                 ],
             );
-            constants(report, "耳座数量固定 4、无长圆孔");
+            constants(report, "耳座默认无长圆孔");
         }
         3060 | 3110 | 3340 | 3350 => {
             audit_fields(
@@ -1718,13 +1788,16 @@ fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: 
                     "10",
                 )],
             );
-            let has_loc = extract_f64_any(
+            let has_direct_loc = extract_f64_any(
                 props,
                 contrast,
                 &["ax_loc", "lp_startl", "tl_startl", "sp_startl", "axial_offset"],
                 &["轴向位置", "安装位置"],
             )
             .is_some();
+            let has_shh_loc = extract_f64_any(props, contrast, &["sp_h"], &[]).is_some()
+                && extract_f64_any(props, contrast, &["sp_shh"], &[]).is_some();
+            let has_loc = has_direct_loc || has_shh_loc;
             let has_ang = extract_f64_any(
                 props,
                 contrast,
@@ -1791,26 +1864,53 @@ fn audit_attachment_node(report: &mut GhpvImportReport, chain_path: &str, node: 
                     AuditField::num("梯宽", &["ld_W", "width"], "500"),
                 ],
             );
-            constants(report, "梯子角度/安全笼按规则推断（高差>2200 设安全笼）");
+            let has_ang = if part_type == 3270 {
+                extract_f64_any(props, contrast, &["ec_Yp", "ld_Yp"], &[]).is_some()
+            } else {
+                extract_f64_any(props, contrast, &["ed_angle", "ld_angle", "angle"], &["起始角度", "角度"])
+                    .is_some()
+            };
+            let has_cage = extract_str_any(props, contrast, &["ld_isHavePCH", "has_safety_cage"], &[]).is_some();
+            if !(has_ang && has_cage) {
+                constants(report, "梯子角度或安全笼未命中真实键，按高差/默认值推断");
+            }
         }
         3250 | 3260 | 3520 => {
-            audit_fields(
-                report,
-                &node_path,
+            let is_horizontal_vessel = part_type == 3520;
+            let mut fields = vec![AuditField::num(
+                "平台标高",
+                &["g_startHeight", "f_Distance", "HCP_H", "hc_height", "hd_EL", "platform_h"],
+                if is_horizontal_vessel { "700" } else { "3000" },
+            )];
+            if !is_horizontal_vessel {
+                fields.push(AuditField::num("平台起始角度", &["ed_angle", "j_angle", "start_angle"], "0"));
+                fields.push(AuditField::num("平台结束角度", &["eda_endAngle", "end_angle"], "起始+135"));
+            }
+            let width_hit = (is_horizontal_vessel
+                && extract_str_any(props, contrast, &["HCP_platformInformation"], &[])
+                    .and_then(|s| parse_hcp_platform_width(&s))
+                    .is_some())
+                || AuditField::num("平台宽度", &["i_W", "g_W1", "HCP_dpLength", "width"], "1000")
+                    .hit(props, contrast);
+            audit_fields(report, &node_path, props, contrast, &fields);
+            if !width_hit {
+                push_warning(
+                    report,
+                    GhpvImportWarningKind::FieldDefaulted,
+                    &node_path,
+                    "平台宽度 落默认值 1000（HCP_platformInformation/i_W/g_W1 未命中）".to_string(),
+                );
+            }
+            if extract_f64_any(
                 props,
                 contrast,
-                &[
-                    AuditField::num(
-                        "平台标高",
-                        &["g_startHeight", "f_Distance", "HCP_H", "hc_height", "hd_EL", "platform_h"],
-                        "3000/700",
-                    ),
-                    AuditField::num("平台起始角度", &["ed_angle", "j_angle", "start_angle"], "0"),
-                    AuditField::num("平台结束角度", &["eda_endAngle", "end_angle"], "起始+135"),
-                    AuditField::num("平台宽度", &["i_W", "g_W1", "HCP_dpLength", "width"], "1000"),
-                ],
-            );
-            constants(report, "平台护栏高度固定 1050");
+                &["ld_hrHeight", "guardrail_h"],
+                &["护栏高度"],
+            )
+            .is_none()
+            {
+                constants(report, "平台护栏高度固定 1050");
+            }
         }
         3310 | 3510 => audit_fields(
             report,
@@ -2197,12 +2297,101 @@ fn bridge_ghpv_root_engineering_params(
         meta.extra_params
             .insert("抗震设防烈度".to_string(), seis.to_string());
     }
-    if let Some(insul) = get("InsulationLayerA")
-        && let Some(thk) = parse_first_f64_str(insul)
-        && thk > 0.0
+    if let Some(thk) = get("insuthicknessA")
+        .and_then(parse_first_f64_str)
+        .filter(|&v| v > 0.0)
+        .or_else(|| {
+            get("InsulationLayerA")
+                .and_then(parse_first_f64_str)
+                // 仅当数值 >= 10mm 时视作毫米厚度，规避高惠 "0"/"1" 保温开关
+                .filter(|&v| v >= 10.0)
+        })
     {
         meta.extra_params
             .insert("保温层厚度(mm)".to_string(), format!("{thk}"));
+    }
+    if let Some(sc) = get("siteclass")
+        && sc != "/"
+    {
+        let normalized = if sc.ends_with('类') || sc.contains('0') {
+            sc.to_string()
+        } else {
+            format!("{sc}类")
+        };
+        meta.extra_params.insert("场地类别".to_string(), normalized);
+    }
+    for (gh_key, cn_key) in [
+        ("WorkingPressureA", "工作压力(MPa)"),
+        ("WorkingTemperatureA", "工作温度(℃)"),
+        ("fillfactorA", "充装系数"),
+        ("pwhtA", "焊后热处理"),
+        ("FLUIDPROPERTYANDTYPEA", "介质特性"),
+        ("REGULATIONCN", "安全技术规范"),
+        ("SNOWLOAD", "基本雪压(Pa)"),
+        ("ProjectName", "项目名称"),
+        ("Unit", "装置名称"),
+        ("workarea", "工段"),
+        ("jobno", "工程号"),
+        ("drawingNO", "图号"),
+        ("dwgdesign", "设计人"),
+        ("dwgckd", "校核人"),
+        ("dwgdiscapp", "审核人"),
+        ("dwgdescription", "出图阶段"),
+    ] {
+        if let Some(v) = get(gh_key)
+            && v != "/"
+        {
+            meta.extra_params.insert(cn_key.to_string(), v.to_string());
+        }
+    }
+    // 从高惠根 contrast 自动同步设备主材预设（壳体/接管/锻件/紧固件/垫片/支座/换热管）
+    if let Some(v) = get("mtplatenameA")
+        && v != "/"
+    {
+        meta.material_preset.shell_plate = v.to_string();
+    }
+    if let Some(v) = get("mtpipenameA")
+        && v != "/"
+    {
+        meta.material_preset.nozzle_pipe = v.to_string();
+    }
+    if let Some(name) = get("mtforgingnameA").or_else(|| get("mtvessleflangenameA"))
+        && name != "/"
+    {
+        let mut forging = name.to_string();
+        if let Some(cls) = get("mtforgingclassA") {
+            let has_roman = forging.contains('I')
+                || forging.contains('Ⅰ')
+                || forging.contains('Ⅱ')
+                || forging.contains('Ⅲ');
+            let is_ss_or_asme = forging.starts_with("S304")
+                || forging.starts_with("S316")
+                || forging.starts_with("SA-");
+            if !has_roman && !is_ss_or_asme && matches!(cls, "Ⅰ" | "Ⅱ" | "Ⅲ") {
+                forging.push_str(cls);
+            }
+        }
+        meta.material_preset.flange_forging = forging;
+    }
+    if let Some(v) = get("mtstudnameA")
+        && v != "/"
+    {
+        meta.material_preset.fastener_bolt = v.to_string();
+    }
+    if let Some(v) = get("mtgasketnameA")
+        && v != "/"
+    {
+        meta.material_preset.gasket = v.to_string();
+    }
+    if let Some(v) = get("mtstructureplatenameA")
+        && v != "/"
+    {
+        meta.material_preset.support_steel = v.to_string();
+    }
+    if let Some(v) = get("mtTube_Name")
+        && v != "/"
+    {
+        meta.material_preset.internal_part = v.to_string();
     }
     if let Some(weld_mat) = get("WELDMATERIALSPEC1") {
         meta.extra_params
@@ -3259,7 +3448,10 @@ fn convert_component_node_full<F: FnMut() -> NodeId>(
     };
     let is_parent_head = matches!(
         kind,
-        MainComponentKind::EllipticalHead { .. } | MainComponentKind::SphericalDishedHead { .. }
+        MainComponentKind::EllipticalHead { .. }
+            | MainComponentKind::SphericalDishedHead { .. }
+            | MainComponentKind::FlatCover { .. }
+            | MainComponentKind::TankRoof { .. }
     );
 
     // 收集挂载在当前主构件链上的全部附属构件 (kind == 3)
@@ -3384,6 +3576,10 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             )
             .unwrap_or(0.0);
 
+            let is_head_nozzle = is_parent_head
+                || extract_str_any(&props, contrast, &["rgNozzleFlangePosition"], &[])
+                    .is_some_and(|v| v == "1");
+
             let projection_mm = if let Some(center_proj) = extract_f64_any(
                 &props,
                 contrast,
@@ -3399,8 +3595,10 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                     &["外伸长度L1", "外伸长度", "外伸长"],
                 )
                 .unwrap_or(250.0);
-                // 高惠原生 .ghpv 的 L1/att_gbfl_outl 为从筒壁起算的接管净外伸，需结合母壳外半径换算为中心轴外伸 H
-                if let Some(r) = parent_radius
+                // 封头轴向接管的 att_gbfl_outl / L1 原生即自封头切线起算；仅筒体等径向接管需叠加母壳外半径
+                if is_head_nozzle {
+                    raw_outl
+                } else if let Some(r) = parent_radius
                     && r > 50.0
                     && raw_outl <= r + 50.0
                 {
@@ -3431,10 +3629,6 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                     )
                 })
                 .unwrap_or(6.0);
-
-            let is_head_nozzle = is_parent_head
-                || extract_str_any(&props, contrast, &["rgNozzleFlangePosition"], &[])
-                    .is_some_and(|v| v == "1");
 
             let direct_axial = extract_nozzle_axial_offset(&props, contrast, is_head_nozzle)
                 .map(|ax| {
@@ -3676,6 +3870,14 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             if let Some(pad_mt) = extract_str_any(&props, contrast, &["az_padmt"], &["垫板材料"]) {
                 spec.repad_material = pad_mt;
             }
+            if let Some(az_ang) = extract_f64_any(
+                &props,
+                contrast,
+                &["az_angle", "saddle_angle"],
+                &["方位角", "角度"],
+            ) {
+                spec.angle_deg = az_ang;
+            }
 
             AttachmentKind::Saddle {
                 axial_offset_mm,
@@ -3788,30 +3990,57 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let leg_height_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["l_leg_H0", "leg_h", "height"],
+                &["leg_H0", "l_leg_H0", "leg_h", "height"],
                 &["支腿高度", "高度"],
             )
             .unwrap_or(1000.0);
-            let leg_type = if name.contains('C') || name.contains("槽钢") {
+            let leg_type_raw =
+                extract_str_any(&props, contrast, &["LegType", "leg_type"], &["支腿型式"])
+                    .unwrap_or_default();
+            let leg_type = if leg_type_raw.contains('C')
+                || leg_type_raw.contains("槽")
+                || name.contains('C')
+                || name.contains("槽钢")
+            {
                 LegType::TypeC
             } else {
                 LegType::TypeA
             };
-            let count = extract_f64_any(&props, contrast, &["leg_count", "count"], &["支腿数量"])
-                .map_or(4u32, |v| (v.round() as u32).clamp(2, 24));
-            let section_size_mm = extract_f64_any(&props, contrast, &["section_size"], &["型材规格"])
-                .unwrap_or(114.0);
-            let axial_offset_mm = extract_f64_any(&props, contrast, &["axial_offset"], &["轴向位置"])
-                .unwrap_or(200.0);
+            let count = extract_f64_any(
+                &props,
+                contrast,
+                &["leg_num", "leg_count", "count"],
+                &["支腿数量"],
+            )
+            .map_or(4u32, |v| (v.round() as u32).clamp(2, 24));
+            let section_size_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["leg_aq", "leg_ax", "leg_bb", "section_size"],
+                &["型材规格"],
+            )
+            .unwrap_or(114.0);
+            let axial_offset_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["leg_toweldline", "axial_offset"],
+                &["轴向位置"],
+            )
+            .unwrap_or(200.0);
             let start_angle_deg = extract_f64_any(
                 &props,
                 contrast,
-                &["ga_StartAngle", "start_angle"],
+                &["leg_startangle", "ga_StartAngle", "start_angle"],
                 &["起始角度", "角度"],
             )
             .unwrap_or(45.0);
-            let has_repad = extract_str_any(&props, contrast, &["has_repad"], &["带垫板"])
-                .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
+            let has_repad = extract_str_any(
+                &props,
+                contrast,
+                &["leg_withPad", "has_repad"],
+                &["带垫板"],
+            )
+            .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
             AttachmentKind::SupportLeg {
                 leg_type,
                 count,
@@ -3827,20 +4056,27 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
             let axial_offset_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["gb_EarPosition", "axial_loc"],
+                &["ear_lug_position", "gb_EarPosition", "axial_loc"],
                 &["耳座定位", "安装位置"],
             )
             .unwrap_or(800.0);
+            let count = extract_f64_any(
+                &props,
+                contrast,
+                &["ear_lug_count", "lug_count", "count"],
+                &["耳座数量"],
+            )
+            .map_or(4u32, |v| (v.round() as u32).clamp(1, 16));
             let start_angle_deg = extract_f64_any(
                 &props,
                 contrast,
-                &["ga_StartAngle", "start_angle"],
+                &["ear_lug_start_angle", "ga_StartAngle", "start_angle"],
                 &["起始角度", "角度"],
             )
             .unwrap_or(45.0);
             AttachmentKind::SupportLug {
                 axial_offset_mm,
-                count: 4,
+                count,
                 start_angle_deg,
                 slotted_hole: false,
             }
@@ -4154,13 +4390,18 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["数量"],
             )
             .map_or(default_count, |v| (v.round() as u32).clamp(1, 16));
-            let axial_offset_mm = extract_f64_any(
+            let direct_axial = extract_f64_any(
                 &props,
                 contrast,
                 &["ax_loc", "lp_startl", "tl_startl", "sp_startl", "axial_offset"],
                 &["轴向位置", "安装位置"],
-            )
-            .unwrap_or(600.0);
+            );
+            let shh_derived = extract_f64_any(&props, contrast, &["sp_h"], &[]).and_then(|sp_h| {
+                extract_f64_any(&props, contrast, &["sp_shh"], &[])
+                    .or(parent_cylinder_len)
+                    .map(|shh| (shh - sp_h).max(0.0))
+            });
+            let axial_offset_mm = direct_axial.or(shh_derived).unwrap_or(600.0);
             let start_angle_deg = extract_f64_any(
                 &props,
                 contrast,
@@ -4321,13 +4562,22 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 extract_f64_any(&props, contrast, &["ed_angle", "ld_angle", "angle"], &["起始角度", "角度"])
                     .unwrap_or(0.0)
             };
+            let has_safety_cage = extract_str_any(
+                &props,
+                contrast,
+                &["ld_isHavePCH", "has_safety_cage"],
+                &[],
+            )
+            .map_or(end_elevation_mm - start_elevation_mm > 2200.0, |v| {
+                v == "1" || v.eq_ignore_ascii_case("true")
+            });
             AttachmentKind::Ladder {
                 start_elevation_mm,
                 end_elevation_mm,
                 angle_deg,
                 width_mm,
                 is_spiral: name.contains("盘梯"),
-                has_safety_cage: end_elevation_mm - start_elevation_mm > 2200.0,
+                has_safety_cage,
             }
         }
         // 3250 / 3260 / 3520: 立式操作平台 & 卧式容器平台 (Platform)
@@ -4371,20 +4621,41 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 let sw = (end_angle - raw_start).rem_euclid(360.0).max(45.0);
                 (raw_start, sw)
             };
-            let width_mm = extract_f64_any(
+            let width_mm = if is_horizontal_vessel {
+                extract_str_any(&props, contrast, &["HCP_platformInformation"], &[])
+                    .and_then(|s| parse_hcp_platform_width(&s))
+                    .or_else(|| {
+                        extract_f64_any(
+                            &props,
+                            contrast,
+                            &["i_W", "g_W1", "HCP_dpLength", "width"],
+                            &["实际宽度", "平台宽", "宽度"],
+                        )
+                    })
+                    .map(|w| w.clamp(600.0, 2600.0))
+                    .unwrap_or(1000.0)
+            } else {
+                extract_f64_any(
+                    &props,
+                    contrast,
+                    &["i_W", "g_W1", "HCP_dpLength", "width"],
+                    &["实际宽度", "平台宽", "宽度"],
+                )
+                .unwrap_or(1000.0)
+            };
+            let guardrail_height_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["i_W", "g_W1", "HCP_dpLength", "width"],
-                &["实际宽度", "平台宽", "宽度"],
+                &["ld_hrHeight", "guardrail_h"],
+                &["护栏高度"],
             )
-            .map(|w| if is_horizontal_vessel { w.clamp(600.0, 2200.0) } else { w })
-            .unwrap_or(1000.0);
+            .unwrap_or(1050.0);
             AttachmentKind::Platform {
                 elevation_mm,
                 start_angle_deg,
                 sweep_angle_deg,
                 width_mm,
-                guardrail_height_mm: 1050.0,
+                guardrail_height_mm,
                 is_horizontal_vessel,
             }
         }
@@ -4988,7 +5259,15 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
         ("基本风压Po(Pa)", "BASEWINDPRESSURE"),
         ("地面粗糙度类别", "GROUNDROUGHNESSCLASS"),
         ("抗震设防烈度", "SEISMICINTENSITY"),
-        ("保温层厚度(mm)", "InsulationLayerA"),
+        ("保温层厚度(mm)", "insuthicknessA"),
+        ("场地类别", "siteclass"),
+        ("基本雪压(Pa)", "SNOWLOAD"),
+        ("工作压力(MPa)", "WorkingPressureA"),
+        ("工作温度(℃)", "WorkingTemperatureA"),
+        ("充装系数", "fillfactorA"),
+        ("焊后热处理", "pwhtA"),
+        ("介质特性", "FLUIDPROPERTYANDTYPEA"),
+        ("安全技术规范", "REGULATIONCN"),
         ("焊材标准", "WELDMATERIALSPEC1"),
         ("焊接规程", "WELDMATERIALSPEC2"),
         ("油漆包装运输", "PAINTINGTRANSPORTATION"),
@@ -4998,6 +5277,28 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
             && !val.trim().is_empty()
         {
             contrast.insert(en_key.to_string(), val.trim().to_string());
+        }
+    }
+    if !contrast.contains_key("InsulationLayerA")
+        && let Some(insul_val) = doc.meta.extra_params.get("保温层厚度(mm)")
+    {
+        let has_insul = parse_first_f64_str(insul_val).is_some_and(|v| v > 0.0);
+        contrast.insert(
+            "InsulationLayerA".to_string(),
+            if has_insul { "1" } else { "0" }.to_string(),
+        );
+    }
+    for (gh_key, val) in [
+        ("mtplatenameA", doc.meta.material_preset.shell_plate.as_str()),
+        ("mtpipenameA", doc.meta.material_preset.nozzle_pipe.as_str()),
+        ("mtforgingnameA", doc.meta.material_preset.flange_forging.as_str()),
+        ("mtstudnameA", doc.meta.material_preset.fastener_bolt.as_str()),
+        ("mtgasketnameA", doc.meta.material_preset.gasket.as_str()),
+        ("mtstructureplatenameA", doc.meta.material_preset.support_steel.as_str()),
+        ("mtTube_Name", doc.meta.material_preset.internal_part.as_str()),
+    ] {
+        if !contrast.contains_key(gh_key) && !val.trim().is_empty() {
+            contrast.insert(gh_key.to_string(), val.trim().to_string());
         }
     }
     if let Ok(lining_json) = serde_json::to_string(&doc.lining) {
@@ -5042,6 +5343,13 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
 
             let mut sub_nodes = Vec::with_capacity(1 + mc.attachments.len());
             let parent_radius_mm = Some(mc.kind.end_diameter_mm() * 0.5);
+            let is_parent_head = matches!(
+                mc.kind,
+                MainComponentKind::EllipticalHead { .. }
+                    | MainComponentKind::SphericalDishedHead { .. }
+                    | MainComponentKind::FlatCover { .. }
+                    | MainComponentKind::TankRoof { .. }
+            );
             let mc_std = doc.effective_standard(mc.id);
             sub_nodes.push(build_ghpv_main_subnode(mc, loc, dir, x_dir, &mc_std));
             for att in &mc.attachments {
@@ -5052,6 +5360,7 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
                     dir,
                     x_dir,
                     parent_radius_mm,
+                    is_parent_head,
                     &att_std,
                 ));
             }
@@ -5391,6 +5700,7 @@ fn build_ghpv_attachment_node(
     dir: GhpvPoint3,
     x_dir: GhpvPoint3,
     parent_radius_mm: Option<f64>,
+    is_parent_head: bool,
     effective_std: &str,
 ) -> GhpvNode {
     let mut props = HashMap::new();
@@ -5420,8 +5730,11 @@ fn build_ghpv_attachment_node(
             is_manhole,
             flange_spec,
         } => {
-            let net_l1 = parent_radius_mm
-                .map_or(*projection_mm, |r| (*projection_mm - r).max(100.0));
+            let net_l1 = if is_parent_head {
+                *projection_mm
+            } else {
+                parent_radius_mm.map_or(*projection_mm, |r| (*projection_mm - r).max(100.0))
+            };
             props.insert("dn".to_string(), ghpv_prop("DN", format!("{dn_mm}")));
             props.insert("pn".to_string(), ghpv_prop("PN", format!("{pn_mpa}")));
             props.insert("alf".to_string(), ghpv_prop("管口方位", format!("{angle_deg}")));
@@ -5491,6 +5804,7 @@ fn build_ghpv_attachment_node(
             props.insert("p_SaddleLoc".to_string(), ghpv_prop("鞍座定位尺寸", format!("{axial_offset_mm}")));
             props.insert("center_h".to_string(), ghpv_prop("鞍座中心高", format!("{center_height_mm}")));
             props.insert("wrap_angle".to_string(), ghpv_prop("包角", format!("{wrap_angle_deg}")));
+            props.insert("az_angle".to_string(), ghpv_prop("方位角", format!("{}", spec.angle_deg)));
             props.insert("saddle_type".to_string(), ghpv_prop("鞍座型式", format!("{}-{}", spec.saddle_type, if spec.is_sliding { "S" } else { "F" })));
             3050
         }
@@ -5544,20 +5858,24 @@ fn build_ghpv_attachment_node(
             3140
         }
         AttachmentKind::SupportLeg {
+            leg_type,
             leg_height_mm,
             count,
             section_size_mm,
             axial_offset_mm,
             start_angle_deg,
             has_repad,
-            ..
         } => {
-            props.insert("l_leg_H0".to_string(), ghpv_prop("支腿高度", format!("{leg_height_mm}")));
-            props.insert("leg_count".to_string(), ghpv_prop("支腿数量", format!("{count}")));
+            props.insert(
+                "LegType".to_string(),
+                ghpv_prop("支腿型式", match leg_type { LegType::TypeC => "C", LegType::TypeA => "A" }),
+            );
+            props.insert("leg_H0".to_string(), ghpv_prop("支腿高度", format!("{leg_height_mm}")));
+            props.insert("leg_num".to_string(), ghpv_prop("支腿数量", format!("{count}")));
             props.insert("section_size".to_string(), ghpv_prop("型材规格", format!("{section_size_mm}")));
-            props.insert("axial_offset".to_string(), ghpv_prop("轴向位置", format!("{axial_offset_mm}")));
-            props.insert("ga_StartAngle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
-            props.insert("has_repad".to_string(), ghpv_prop("带垫板", if *has_repad { "1" } else { "0" }));
+            props.insert("leg_toweldline".to_string(), ghpv_prop("轴向位置", format!("{axial_offset_mm}")));
+            props.insert("leg_startangle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
+            props.insert("leg_withPad".to_string(), ghpv_prop("带垫板", if *has_repad { "1" } else { "0" }));
             3010
         }
         AttachmentKind::SupportLug {
@@ -5566,9 +5884,9 @@ fn build_ghpv_attachment_node(
             count,
             ..
         } => {
-            props.insert("gb_EarPosition".to_string(), ghpv_prop("耳座定位", format!("{axial_offset_mm}")));
-            props.insert("ga_StartAngle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
-            props.insert("lug_count".to_string(), ghpv_prop("耳座数量", format!("{count}")));
+            props.insert("ear_lug_position".to_string(), ghpv_prop("耳座定位", format!("{axial_offset_mm}")));
+            props.insert("ear_lug_start_angle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
+            props.insert("ear_lug_count".to_string(), ghpv_prop("耳座数量", format!("{count}")));
             3020
         }
         AttachmentKind::LiftingLug {
@@ -5630,12 +5948,14 @@ fn build_ghpv_attachment_node(
             end_elevation_mm,
             angle_deg,
             width_mm,
+            has_safety_cage,
             ..
         } => {
             props.insert("g_startHeight".to_string(), ghpv_prop("起始标高", format!("{start_elevation_mm}")));
             props.insert("h_endHeight".to_string(), ghpv_prop("结束标高", format!("{end_elevation_mm}")));
             props.insert("ed_angle".to_string(), ghpv_prop("起始角度", format!("{angle_deg}")));
             props.insert("width".to_string(), ghpv_prop("梯宽", format!("{width_mm}")));
+            props.insert("ld_isHavePCH".to_string(), ghpv_prop("带安全笼", if *has_safety_cage { "1" } else { "0" }));
             3240
         }
         AttachmentKind::Platform {
@@ -5644,14 +5964,19 @@ fn build_ghpv_attachment_node(
             sweep_angle_deg,
             width_mm,
             guardrail_height_mm,
-            ..
+            is_horizontal_vessel,
         } => {
             props.insert("g_startHeight".to_string(), ghpv_prop("平台标高", format!("{elevation_mm}")));
             props.insert("ed_angle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
             props.insert("eda_endAngle".to_string(), ghpv_prop("结束角度", format!("{}", start_angle_deg + sweep_angle_deg)));
             props.insert("i_W".to_string(), ghpv_prop("实际宽度", format!("{width_mm}")));
             props.insert("guardrail_h".to_string(), ghpv_prop("护栏高度", format!("{guardrail_height_mm}")));
-            3250
+            props.insert("ld_hrHeight".to_string(), ghpv_prop("护栏高度", format!("{guardrail_height_mm}")));
+            if *is_horizontal_vessel {
+                3520
+            } else {
+                3250
+            }
         }
         AttachmentKind::InsulationSupportRing {
             axial_start_mm,
@@ -6637,6 +6962,268 @@ mod ghpv_import_tests {
             matches!(atts[1].kind, AttachmentKind::InternalBaffleOrPipe { axial_offset_mm: 2500.0, angle_deg: 30.0, .. }),
             "3460 内部斜梯应映射为容器内件，不得生成壳体外壁梯子"
         );
+        Ok(())
+    }
+
+    /// 第二阶段回归：根 contrast 主材预设与工况参数桥接、鞍座方位角/吊耳顶高/封头偏心外伸/平台护栏与梯子安全笼真值对齐
+    #[test]
+    fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result<(), StorageError> {
+        let head = chain(
+            "椭圆封头2",
+            node(
+                1020,
+                2,
+                "椭圆封头2",
+                "EllipHead",
+                &[("head_diameter", "2000"), ("head_nominal_thk", "16"), ("ellipskirtlen", "25")],
+                &[],
+                vec![],
+            ),
+            vec![node(
+                3030,
+                3,
+                "N6",
+                "NozzleFlange",
+                &[("dn", "100"), ("pn", "25"), ("L1", "666"), ("alf", "270")],
+                &[("att_gbfl_outl", "666"), ("att_gbfl_e", "600"), ("att_gbfl_alf", "270")],
+                vec![],
+            )],
+        );
+        let cyl = chain(
+            "筒体1",
+            node(
+                1070,
+                2,
+                "筒体1",
+                "Shell",
+                &[("f_shelldiameter", "2000"), ("g_shellthickness", "16"), ("h_shelllength", "3800")],
+                &[],
+                vec![],
+            ),
+            vec![
+                node(
+                    3060,
+                    3,
+                    "侧壁式吊耳1",
+                    "SideLug",
+                    &[],
+                    &[("sp_LiftingLoad", "10"), ("sp_shh", "3800"), ("sp_h", "200"), ("sp_start_angle", "0"), ("sp_l2", "197")],
+                    vec![],
+                ),
+                node(
+                    3050,
+                    3,
+                    "顶鞍座1",
+                    "Saddle",
+                    &[("p_SaddleLoc", "600"), ("j_BaseplateWidth", "170")],
+                    &[("az_angle", "0"), ("az_coverang", "120"), ("g_Specification", "BI 273-F")],
+                    vec![],
+                ),
+                node(
+                    3520,
+                    3,
+                    "卧式容器平台1",
+                    "HorizPlatform",
+                    &[("f_Distance", "700")],
+                    &[
+                        ("HCP_H", "700"),
+                        ("HCP_platformInformation", "0|750|1*4000|750|1*4000|-750|1*0|-750|1"),
+                        ("ld_hrHeight", "1190"),
+                    ],
+                    vec![],
+                ),
+                node(
+                    3240,
+                    3,
+                    "L1",
+                    "Ladder",
+                    &[("g_startHeight", "0"), ("h_endHeight", "3000"), ("ed_angle", "90")],
+                    &[("ld_W", "500"), ("ld_isHavePCH", "0")],
+                    vec![],
+                ),
+                node(
+                    3010,
+                    3,
+                    "A型支腿1",
+                    "Leg",
+                    &[],
+                    &[("LegType", "C"), ("leg_H0", "950"), ("leg_num", "6"), ("leg_aq", "200"), ("leg_toweldline", "50"), ("leg_startangle", "30"), ("leg_withPad", "1")],
+                    vec![],
+                ),
+                node(
+                    3020,
+                    3,
+                    "耳座1",
+                    "EarLug",
+                    &[],
+                    &[("ear_lug_position", "2350"), ("ear_lug_count", "2"), ("ear_lug_start_angle", "90")],
+                    vec![],
+                ),
+            ],
+        );
+
+        let mut root_json = document(vec![head, cyl]);
+        root_json["root"]["contrast"] = serde_json::json!({
+            "itemno": "V-202",
+            "Title": "精馏塔",
+            "DesignPressureA": "1.2",
+            "SEISMICINTENSITY": "不设防",
+            "InsulationLayerA": "1",
+            "insuthicknessA": "60",
+            "siteclass": "Ⅱ",
+            "SNOWLOAD": "450",
+            "WorkingPressureA": "0.9",
+            "WorkingTemperatureA": "85",
+            "fillfactorA": "0.88",
+            "pwhtA": "需要",
+            "FLUIDPROPERTYANDTYPEA": "轻度危害，易爆",
+            "REGULATIONCN": "TSG 21-2016",
+            "mtplatenameA": "S30408",
+            "mtpipenameA": "S30408",
+            "mtforgingnameA": "16Mn",
+            "mtforgingclassA": "Ⅲ",
+            "mtstudnameA": "35CrMoA",
+            "mtgasketnameA": "缠绕垫S30408+柔性石墨",
+            "mtstructureplatenameA": "Q235B",
+            "mtTube_Name": "S31603"
+        });
+        let bytes = fixture_zip(root_json)?;
+        let (doc, report) = parse_ghpv_bytes_with_report(&bytes, "V-202")?;
+
+        // 1. 根 contrast 主材预设与扩展工程键
+        assert_eq!(doc.meta.material_preset.shell_plate, "S30408");
+        assert_eq!(doc.meta.material_preset.flange_forging, "16MnⅢ");
+        assert_eq!(doc.meta.material_preset.internal_part, "S31603");
+        assert_eq!(doc.meta.extra_params.get("保温层厚度(mm)").map(String::as_str), Some("60"));
+        assert_eq!(doc.meta.extra_params.get("场地类别").map(String::as_str), Some("Ⅱ类"));
+        assert_eq!(doc.meta.extra_params.get("充装系数").map(String::as_str), Some("0.88"));
+        assert_eq!(doc.meta.extra_params.get("介质特性").map(String::as_str), Some("轻度危害，易爆"));
+
+        // 2. 封头接管 N6 不误加母壳半径 (1016)
+        let n6 = &doc.assemblies[0].main_chain[0].attachments[0];
+        assert!(
+            matches!(n6.kind, AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 666.0).abs() < 1e-6),
+            "封头接管 N6 外伸应保持 666mm：{:?}",
+            n6.kind
+        );
+
+        // 3. 筒体附件真值：吊耳 / 顶鞍座 / 卧式平台 / 梯子 / 支腿 / 耳座
+        let atts = &doc.assemblies[0].main_chain[1].attachments;
+        assert!(matches!(
+            atts[0].kind,
+            AttachmentKind::LiftingLug { axial_offset_mm, .. } if (axial_offset_mm - 3600.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            &atts[1].kind,
+            AttachmentKind::Saddle { spec, .. } if (spec.angle_deg - 0.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            atts[2].kind,
+            AttachmentKind::Platform { width_mm, guardrail_height_mm, is_horizontal_vessel: true, .. }
+                if (width_mm - 1500.0).abs() < 1e-6 && (guardrail_height_mm - 1190.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            atts[3].kind,
+            AttachmentKind::Ladder { has_safety_cage: false, .. }
+        ));
+        assert!(matches!(
+            atts[4].kind,
+            AttachmentKind::SupportLeg { leg_type: LegType::TypeC, count: 6, leg_height_mm, .. }
+                if (leg_height_mm - 950.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            atts[5].kind,
+            AttachmentKind::SupportLug { axial_offset_mm, count: 2, start_angle_deg, .. }
+                if (axial_offset_mm - 2350.0).abs() < 1e-6 && (start_angle_deg - 90.0).abs() < 1e-6
+        ));
+
+        // 审计：上述附件均已命中真实高惠键，不应再报对应字段默认/护栏高度/安全笼假定常数
+        assert!(!report.warnings.iter().any(|w| w.detail.contains("平台护栏高度固定 1050")));
+        assert!(!report.warnings.iter().any(|w| w.detail.contains("吊耳定位/角度/外伸")));
+        assert!(!report.warnings.iter().any(|w| w.detail.contains("梯子角度或安全笼")));
+
+        // 导出往返保留顶鞍座 0° / 护栏 1190 / 梯子无安全笼 / 主材预设
+        let exported = export_ghpv_bytes(&doc)?;
+        let (back, _) = parse_ghpv_bytes_with_report(&exported, "V-202")?;
+        let back_atts = &back.assemblies[0].main_chain[1].attachments;
+        assert!(matches!(
+            &back_atts[1].kind,
+            AttachmentKind::Saddle { spec, .. } if spec.angle_deg.abs() < 1e-6
+        ));
+        assert!(matches!(
+            back_atts[2].kind,
+            AttachmentKind::Platform { guardrail_height_mm, is_horizontal_vessel: true, .. }
+                if (guardrail_height_mm - 1190.0).abs() < 1e-6
+        ));
+        assert!(matches!(back_atts[3].kind, AttachmentKind::Ladder { has_safety_cage: false, .. }));
+
+        // 端盖/平盖 (1130) 与罐顶 (1190) 轴向接管导入导出对称保持外伸不误加/扣母壳半径
+        let cover_head = chain(
+            "平盖1",
+            node(
+                1130,
+                2,
+                "平盖1",
+                "FlatCover",
+                &[("fh_Dc", "1200"), ("fh_deth", "20")],
+                &[],
+                vec![],
+            ),
+            vec![node(
+                3030,
+                3,
+                "N_COVER",
+                "Nozzle",
+                &[("dn", "100"), ("att_gbfl_outl", "450")],
+                &[("att_gbfl_outl", "450"), ("att_gbfl_startl", "0")],
+                vec![],
+            )],
+        );
+        let roof_head = chain(
+            "罐顶1",
+            node(
+                1190,
+                2,
+                "罐顶1",
+                "TankRoof",
+                &[("TankRoof_Dome_D1", "2400"), ("TankRoof_Type", "自支撑拱顶")],
+                &[],
+                vec![],
+            ),
+            vec![node(
+                3030,
+                3,
+                "N_ROOF",
+                "Nozzle",
+                &[("dn", "150"), ("att_gbfl_outl", "520")],
+                &[("att_gbfl_outl", "520"), ("att_gbfl_startl", "0")],
+                vec![],
+            )],
+        );
+        let cap_bytes = fixture_zip(document(vec![cover_head, roof_head]))?;
+        let (cap_doc, _) = parse_ghpv_bytes_with_report(&cap_bytes, "CAP-SYM")?;
+        let cover_noz = &cap_doc.assemblies[0].main_chain[0].attachments[0];
+        let roof_noz = &cap_doc.assemblies[0].main_chain[1].attachments[0];
+        assert!(
+            matches!(cover_noz.kind, AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 450.0).abs() < 1e-6),
+            "平盖接管导入应保持 450mm：{:?}",
+            cover_noz.kind
+        );
+        assert!(
+            matches!(roof_noz.kind, AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 520.0).abs() < 1e-6),
+            "罐顶接管导入应保持 520mm：{:?}",
+            roof_noz.kind
+        );
+        let cap_exported = export_ghpv_bytes(&cap_doc)?;
+        let (cap_back, _) = parse_ghpv_bytes_with_report(&cap_exported, "CAP-SYM")?;
+        assert!(matches!(
+            cap_back.assemblies[0].main_chain[0].attachments[0].kind,
+            AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 450.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            cap_back.assemblies[0].main_chain[1].attachments[0].kind,
+            AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 520.0).abs() < 1e-6
+        ));
         Ok(())
     }
 }

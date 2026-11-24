@@ -1353,8 +1353,12 @@ fn shell_local_inner_radius_mm(
     }
 }
 
-/// 返回端盖/封头外顶顶点高度、全长及是否反向朝向（供极轴中心接管贴合与外法向拉伸）
-fn axial_head_outer_apex_mm(kind: &MainComponentKind) -> Option<(f32, f32, bool)> {
+/// 返回端盖/封头外表面在给定径向偏心半径处的局部轴向高度、全长及是否反向朝向（供极轴与偏心接管贴合及外法向拉伸）
+fn axial_head_outer_surface_z_mm(
+    kind: &MainComponentKind,
+    ecc_r_mm: f64,
+) -> Option<(f32, f32, bool)> {
+    let ecc_r = ecc_r_mm.abs();
     match kind {
         MainComponentKind::EllipticalHead {
             inner_diameter_mm,
@@ -1363,9 +1367,11 @@ fn axial_head_outer_apex_mm(kind: &MainComponentKind) -> Option<(f32, f32, bool)
             flipped,
             ..
         } => {
-            let ro = (inner_diameter_mm * 0.5 + thickness_mm) as f32;
-            let apex = ro * 0.5 + *straight_flange_mm as f32;
-            Some((apex, kind.axial_advance_mm() as f32, *flipped))
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let ho = ro * 0.5;
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let surf_z = (*straight_flange_mm + ho * (1.0 - ratio * ratio).sqrt()) as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, *flipped))
         }
         MainComponentKind::SphericalDishedHead {
             head_kind,
@@ -1377,24 +1383,34 @@ fn axial_head_outer_apex_mm(kind: &MainComponentKind) -> Option<(f32, f32, bool)
             flipped,
             ..
         } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
             let dome_h = spherical_head_dome_height_mm(
                 *head_kind,
                 *inner_diameter_mm,
                 *crown_radius_mm,
                 *knuckle_radius_mm,
-            ) as f32;
-            let apex = dome_h + *thickness_mm as f32 + *straight_flange_mm as f32;
-            Some((apex, kind.axial_advance_mm() as f32, *flipped))
+            );
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let surf_z =
+                (*straight_flange_mm + (dome_h + *thickness_mm) * (1.0 - ratio * ratio).sqrt())
+                    as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, *flipped))
         }
         MainComponentKind::TankRoof {
+            diameter_mm,
             thickness_mm,
             rise_height_mm,
-            ..
-        } => Some((
-            (*rise_height_mm + *thickness_mm) as f32,
-            kind.axial_advance_mm() as f32,
-            false,
-        )),
+            roof_kind,
+        } => {
+            let ro = diameter_mm * 0.5;
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let factor = match roof_kind {
+                pv_model::TankRoofKind::Cone => 1.0 - ratio,
+                pv_model::TankRoofKind::Dome => (1.0 - ratio * ratio).sqrt(),
+            };
+            let surf_z = ((*rise_height_mm + *thickness_mm) * factor) as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, false))
+        }
         MainComponentKind::FlatCover { thickness_mm, .. } => {
             Some((*thickness_mm as f32, *thickness_mm as f32, false))
         }
@@ -1531,12 +1547,18 @@ fn build_attachment(
             let r_out = r_in + (*wall_thickness_mm as f32);
             let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
 
-            // 方位判定：封头/球壳/罐顶/平盖极轴接管按轴向伸出，其余按母壳局部外半径径向发射
+            // 方位判定：封头/罐顶/平盖极轴或带偏心平行接管按轴向伸出，其余按母壳局部外半径径向发射
             let ang_norm = angle_deg.rem_euclid(360.0);
             let is_polar_angle =
                 ang_norm < 1.0 || (360.0 - ang_norm) < 1.0 || (ang_norm - 180.0).abs() < 1.0;
-            let head_axial = if is_polar_angle && axial_offset_mm.abs() <= 80.0 {
-                axial_head_outer_apex_mm(&parent.kind)
+            let ecc_max = (parent_radius_mm * 0.90).max(0.0);
+            let ecc_signed = flange_spec.eccentricity_mm.clamp(-ecc_max, ecc_max);
+            let ecc_r = ecc_signed.abs();
+            let is_flat_cover = matches!(parent.kind, MainComponentKind::FlatCover { .. });
+            let head_axial = if axial_offset_mm.abs() <= 80.0
+                && (is_polar_angle || flange_spec.eccentricity_mm.abs() > 1.0 || is_flat_cover)
+            {
+                axial_head_outer_surface_z_mm(&parent.kind, ecc_r)
             } else {
                 None
             };
@@ -1563,15 +1585,15 @@ fn build_attachment(
             let shell_r_out = shell_r_in + shell_thk;
 
             let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
-                if let Some((head_apex_h, _, _)) = head_axial {
-                    let p = (*projection_mm as f32).max(head_apex_h + 120.0);
-                    let sr = (head_apex_h - 45.0).max(0.0);
-                    let len = (f64::from(p) - f64::from(head_apex_h) + 25.0).max(100.0);
+                if let Some((head_surf_z, _, _)) = head_axial {
+                    let p = (*projection_mm as f32).max(head_surf_z + 100.0);
+                    let sr = (head_surf_z - 45.0).max(0.0);
+                    let len = (f64::from(p) - f64::from(head_surf_z) + 25.0).max(100.0);
                     (
                         p,
                         sr,
-                        head_apex_h,
-                        head_apex_h + shell_thk.clamp(8.0, 20.0),
+                        head_surf_z,
+                        head_surf_z + shell_thk.clamp(8.0, 20.0),
                         parent_radius_mm as f32 + shell_thk,
                         len,
                     )
@@ -1667,7 +1689,12 @@ fn build_attachment(
                 0.0
             };
             let pipe_local = if l2_mm > 1.0 {
-                let inner_start = (shell_r_in - l2_mm as f32).max(0.0);
+                let inner_base = if is_axial_head_nozzle {
+                    (repad_z0 - shell_thk).max(0.0)
+                } else {
+                    shell_r_in
+                };
+                let inner_start = (inner_base - l2_mm as f32).max(0.0);
                 make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, pipe_end, segs, true)
             } else if is_radial_cyl_shell {
                 make_saddle_cut_nozzle_pipe(
@@ -1810,11 +1837,20 @@ fn build_attachment(
             };
 
             let local_xform = if let Some((_, total_adv, head_flipped)) = head_axial {
+                let ang_rad = (*angle_deg as f32).to_radians();
+                let (ex, ey) = if ecc_r > 1.0 {
+                    (
+                        ecc_signed as f32 * ang_rad.cos(),
+                        ecc_signed as f32 * ang_rad.sin(),
+                    )
+                } else {
+                    (0.0, 0.0)
+                };
                 if head_flipped {
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, total_adv))
+                    Mat4::from_translation(Vec3::new(ex, ey, total_adv))
                         * Mat4::from_rotation_x(std::f32::consts::PI)
                 } else {
-                    Mat4::IDENTITY
+                    Mat4::from_translation(Vec3::new(ex, ey, 0.0))
                 }
             } else if is_sphere_axial {
                 let sphere_center_z = parent_radius_mm as f32 + shell_thk;
@@ -2094,7 +2130,7 @@ fn build_attachment(
             center_height_mm,
             width_mm,
             wrap_angle_deg,
-            ..
+            spec,
         } => {
             let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
                 as f32;
@@ -2104,6 +2140,9 @@ fn build_attachment(
             let web_h = h - r * 0.52;
             let z_ax = *axial_offset_mm as f32;
             let wrap_rad = (*wrap_angle_deg as f32).clamp(90.0, 150.0).to_radians();
+            // 按鞍座真实方位角旋转（默认 180° 底部承重；双层叠放容器顶部鞍座 0° 自动转至顶侧）
+            let saddle_rot = Mat4::from_rotation_z(((spec.angle_deg - 180.0) as f32).to_radians());
+            let saddle_to_world = parent_to_world * saddle_rot;
 
             // 高惠 PV 风格：鞍座按「弧形包角垫板 / 腹板 / 4筋板 / 底板」四子件独立分色并分级向下爆炸
             // 1. 弧形包角垫板（紫色，连续光滑圆弧壳体贴合筒体下弧面）
@@ -2151,13 +2190,13 @@ fn build_attachment(
             );
 
             let mut pad_world = CadMesh::default();
-            pad_world.append_transformed(&pad_local, parent_to_world);
+            pad_world.append_transformed(&pad_local, saddle_to_world);
             let mut web_world = CadMesh::default();
-            web_world.append_transformed(&web_local, parent_to_world);
+            web_world.append_transformed(&web_local, saddle_to_world);
             let mut ribs_world = CadMesh::default();
-            ribs_world.append_transformed(&ribs_local, parent_to_world);
+            ribs_world.append_transformed(&ribs_local, saddle_to_world);
             let mut base_world = CadMesh::default();
-            base_world.append_transformed(&base_local, parent_to_world);
+            base_world.append_transformed(&base_local, saddle_to_world);
 
             let pad_aabb = pad_world.compute_aabb();
             let web_aabb = web_world.compute_aabb();
@@ -2210,7 +2249,7 @@ fn build_attachment(
                 + base_world.indices.len())
                 / 3;
 
-            let down = parent_to_world.transform_vector3(-Vec3::X).normalize_or_zero();
+            let down = saddle_to_world.transform_vector3(-Vec3::X).normalize_or_zero();
             scene.parts.push(RenderPart {
                 node_id: att.id,
                 sub_part_key: Some("垫板".to_string()),
@@ -2633,100 +2672,213 @@ fn build_attachment(
             sweep_angle_deg,
             width_mm,
             guardrail_height_mm,
-            ..
+            is_horizontal_vessel,
         } => {
             let r_shell = parent_radius_mm as f32;
-            let r_in = r_shell + 25.0;
-            let r_out = r_in + (*width_mm as f32).max(500.0);
-            let elev = *elevation_mm as f32;
             let rail_h = (*guardrail_height_mm as f32).max(900.0);
-            let segs = ((*sweep_angle_deg / 12.0).ceil() as usize).clamp(4, 36);
-            let start_rad = (*start_angle_deg as f32).to_radians();
-            let sweep_rad = (*sweep_angle_deg as f32).to_radians();
             let mut local_mesh = CadMesh::default();
-            let deck_bar_w = (r_out - r_in).max(200.0);
-            let r_mid = 0.5 * (r_in + r_out);
-            for i in 0..segs {
-                let a0 = start_rad + sweep_rad * (i as f32 / segs as f32);
-                let a1 = start_rad + sweep_rad * ((i + 1) as f32 / segs as f32);
-                let am = 0.5 * (a0 + a1);
-                let chord = (r_mid * (a1 - a0).abs()).max(80.0);
-                let outer_chord = (r_out * (a1 - a0).abs()).max(80.0);
-                // 平台格栅铺板
-                let seg_box = make_box(deck_bar_w, chord * 1.05, 45.0);
-                let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, elev))
-                    * Mat4::from_rotation_z(am)
-                    * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0));
-                local_mesh.append_transformed(&seg_box, xf);
-                // 外缘立柱
-                let post = make_box(42.0, 42.0, rail_h);
-                let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
-                    * Mat4::from_rotation_z(a0)
-                    * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                local_mesh.append_transformed(&post, xf_p);
-                // 顶部护栏 + 中部横杆 + 100mm 踢脚板（HG/T 21543-2018 LG-1/3）
-                let top_rail = make_box(38.0, outer_chord * 1.04, 38.0);
-                let xf_r = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
-                    * Mat4::from_rotation_z(am)
-                    * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                local_mesh.append_transformed(&top_rail, xf_r);
-                let mid_rail = make_box(30.0, outer_chord * 1.04, 30.0);
-                let xf_mr = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.52))
-                    * Mat4::from_rotation_z(am)
-                    * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                local_mesh.append_transformed(&mid_rail, xf_mr);
-                let kickplate = make_box(8.0, outer_chord * 1.04, 100.0);
-                let xf_kp = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + 50.0))
-                    * Mat4::from_rotation_z(am)
-                    * Mat4::from_translation(Vec3::new(r_out - 12.0, 0.0, 0.0));
-                local_mesh.append_transformed(&kickplate, xf_kp);
-            }
-            // 平台下方 SJ 系列三角形悬臂托架（每隔约 30° 一组，对标 HG/T 21543-2018）
-            let n_brackets = ((*sweep_angle_deg / 30.0).ceil() as usize).clamp(2, 16);
-            let brk_drop = (deck_bar_w * 0.72).clamp(450.0, 950.0);
-            let brace_len = (deck_bar_w * deck_bar_w + brk_drop * brk_drop).sqrt();
-            let brace_pitch = brk_drop.atan2(deck_bar_w);
-            for b in 0..n_brackets {
-                let t = if n_brackets <= 1 {
-                    0.5
+            let (deck_area, weight, unfold_len) = if *is_horizontal_vessel {
+                // 卧式容器局部系：+X 竖直向上、+Z 沿筒体轴向、Y 横向水平
+                let x_deck = r_shell + (*elevation_mm as f32).clamp(260.0, 1500.0);
+                let plat_w = (*width_mm as f32).clamp(600.0, 2600.0);
+                let parent_len = parent.kind.axial_advance_mm() as f32;
+                let plat_l = if parent_len > 600.0 {
+                    (parent_len * 0.80).clamp(1000.0, parent_len)
                 } else {
-                    b as f32 / (n_brackets - 1) as f32
+                    2000.0
                 };
-                let ab = start_rad + sweep_rad * t;
-                let rot = Mat4::from_rotation_z(ab);
-                // 水平悬臂主梁
-                let h_beam = make_box(deck_bar_w, 65.0, 90.0);
-                local_mesh.append_transformed(
-                    &h_beam,
-                    rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 65.0)),
-                );
-                // 贴壳竖向垫板/立柱
-                let v_pad = make_box(18.0, 120.0, brk_drop);
-                local_mesh.append_transformed(
-                    &v_pad,
-                    rot * Mat4::from_translation(Vec3::new(r_shell + 12.0, 0.0, elev - brk_drop * 0.5)),
-                );
-                // 三角形斜撑
-                let diag = make_box(brace_len, 55.0, 65.0);
-                local_mesh.append_transformed(
-                    &diag,
-                    rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - brk_drop * 0.5))
-                        * Mat4::from_rotation_y(-brace_pitch),
-                );
-            }
+                let z_center = parent_len * 0.5;
+                let deck = make_box(45.0, plat_w, plat_l);
+                local_mesh
+                    .append_transformed(&deck, Mat4::from_translation(Vec3::new(x_deck, 0.0, z_center)));
+
+                // 纵向双侧护栏 + 踢脚板
+                let top_side = make_box(38.0, 38.0, plat_l);
+                let mid_side = make_box(30.0, 30.0, plat_l);
+                let kick_side = make_box(100.0, 8.0, plat_l);
+                let y_rail = plat_w * 0.5 - 22.0;
+                for side in [-1.0_f32, 1.0] {
+                    local_mesh.append_transformed(
+                        &top_side,
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h, side * y_rail, z_center)),
+                    );
+                    local_mesh.append_transformed(
+                        &mid_side,
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h * 0.52, side * y_rail, z_center)),
+                    );
+                    local_mesh.append_transformed(
+                        &kick_side,
+                        Mat4::from_translation(Vec3::new(
+                            x_deck + 50.0,
+                            side * (plat_w * 0.5 - 12.0),
+                            z_center,
+                        )),
+                    );
+                }
+
+                // 两端横向护栏 + 踢脚板
+                let top_end = make_box(38.0, plat_w, 38.0);
+                let mid_end = make_box(30.0, plat_w, 30.0);
+                let kick_end = make_box(100.0, plat_w, 8.0);
+                let z_half = plat_l * 0.5 - 22.0;
+                for side in [-1.0_f32, 1.0] {
+                    local_mesh.append_transformed(
+                        &top_end,
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h, 0.0, z_center + side * z_half)),
+                    );
+                    local_mesh.append_transformed(
+                        &mid_end,
+                        Mat4::from_translation(Vec3::new(
+                            x_deck + rail_h * 0.52,
+                            0.0,
+                            z_center + side * z_half,
+                        )),
+                    );
+                    local_mesh.append_transformed(
+                        &kick_end,
+                        Mat4::from_translation(Vec3::new(
+                            x_deck + 50.0,
+                            0.0,
+                            z_center + side * (plat_l * 0.5 - 12.0),
+                        )),
+                    );
+                }
+
+                // 护栏立柱
+                let post = make_box(rail_h, 42.0, 42.0);
+                let n_spans = ((plat_l / 1000.0).ceil() as usize).clamp(1, 12);
+                for si in 0..=n_spans {
+                    let pz = z_center - z_half + (plat_l - 44.0) * (si as f32 / n_spans as f32);
+                    for side in [-1.0_f32, 1.0] {
+                        local_mesh.append_transformed(
+                            &post,
+                            Mat4::from_translation(Vec3::new(
+                                x_deck + rail_h * 0.5,
+                                side * y_rail,
+                                pz,
+                            )),
+                        );
+                    }
+                }
+
+                // 筒体肩部双排支撑腿（避开 0° 顶部接管中心及 180° 底部鞍座）
+                let leg_y = (r_shell * 0.65).min(plat_w * 0.45);
+                let shoulder_x = (r_shell * r_shell - leg_y * leg_y).max(0.0).sqrt();
+                let leg_h = (x_deck - 22.5 - shoulder_x).max(60.0);
+                let leg_box = make_box(leg_h, 75.0, 75.0);
+                let n_legs = ((plat_l / 1400.0).ceil() as usize).clamp(2, 6);
+                for li in 0..n_legs {
+                    let lz = z_center - plat_l * 0.36
+                        + (plat_l * 0.72) * (li as f32 / (n_legs - 1).max(1) as f32);
+                    for side in [-1.0_f32, 1.0] {
+                        local_mesh.append_transformed(
+                            &leg_box,
+                            Mat4::from_translation(Vec3::new(
+                                shoulder_x + leg_h * 0.5,
+                                side * leg_y,
+                                lz,
+                            )),
+                        );
+                    }
+                }
+
+                let area_m2 = (f64::from(plat_l) / 1000.0) * (f64::from(plat_w) / 1000.0);
+                let perim_m = 2.0 * (f64::from(plat_l) + f64::from(plat_w)) / 1000.0;
+                let wt = (area_m2 * 64.0 + perim_m * 24.0 + f64::from(n_legs as u32 * 2) * 32.0)
+                    .max(65.0);
+                (area_m2, wt, f64::from(plat_l))
+            } else {
+                let r_in = r_shell + 25.0;
+                let r_out = r_in + (*width_mm as f32).max(500.0);
+                let elev = *elevation_mm as f32;
+                let segs = ((*sweep_angle_deg / 12.0).ceil() as usize).clamp(4, 36);
+                let start_rad = (*start_angle_deg as f32).to_radians();
+                let sweep_rad = (*sweep_angle_deg as f32).to_radians();
+                let deck_bar_w = (r_out - r_in).max(200.0);
+                let r_mid = 0.5 * (r_in + r_out);
+                for i in 0..segs {
+                    let a0 = start_rad + sweep_rad * (i as f32 / segs as f32);
+                    let a1 = start_rad + sweep_rad * ((i + 1) as f32 / segs as f32);
+                    let am = 0.5 * (a0 + a1);
+                    let chord = (r_mid * (a1 - a0).abs()).max(80.0);
+                    let outer_chord = (r_out * (a1 - a0).abs()).max(80.0);
+                    // 平台格栅铺板
+                    let seg_box = make_box(deck_bar_w, chord * 1.05, 45.0);
+                    let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, elev))
+                        * Mat4::from_rotation_z(am)
+                        * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0));
+                    local_mesh.append_transformed(&seg_box, xf);
+                    // 外缘立柱
+                    let post = make_box(42.0, 42.0, rail_h);
+                    let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
+                        * Mat4::from_rotation_z(a0)
+                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
+                    local_mesh.append_transformed(&post, xf_p);
+                    // 顶部护栏 + 中部横杆 + 100mm 踢脚板（HG/T 21543-2018 LG-1/3）
+                    let top_rail = make_box(38.0, outer_chord * 1.04, 38.0);
+                    let xf_r = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
+                        * Mat4::from_rotation_z(am)
+                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
+                    local_mesh.append_transformed(&top_rail, xf_r);
+                    let mid_rail = make_box(30.0, outer_chord * 1.04, 30.0);
+                    let xf_mr = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.52))
+                        * Mat4::from_rotation_z(am)
+                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
+                    local_mesh.append_transformed(&mid_rail, xf_mr);
+                    let kickplate = make_box(8.0, outer_chord * 1.04, 100.0);
+                    let xf_kp = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + 50.0))
+                        * Mat4::from_rotation_z(am)
+                        * Mat4::from_translation(Vec3::new(r_out - 12.0, 0.0, 0.0));
+                    local_mesh.append_transformed(&kickplate, xf_kp);
+                }
+                // 平台下方 SJ 系列三角形悬臂托架（每隔约 30° 一组，对标 HG/T 21543-2018）
+                let n_brackets = ((*sweep_angle_deg / 30.0).ceil() as usize).clamp(2, 16);
+                let brk_drop = (deck_bar_w * 0.72).clamp(450.0, 950.0);
+                let brace_len = (deck_bar_w * deck_bar_w + brk_drop * brk_drop).sqrt();
+                let brace_pitch = brk_drop.atan2(deck_bar_w);
+                for b in 0..n_brackets {
+                    let t = if n_brackets <= 1 {
+                        0.5
+                    } else {
+                        b as f32 / (n_brackets - 1) as f32
+                    };
+                    let ab = start_rad + sweep_rad * t;
+                    let rot = Mat4::from_rotation_z(ab);
+                    // 水平悬臂主梁
+                    let h_beam = make_box(deck_bar_w, 65.0, 90.0);
+                    local_mesh.append_transformed(
+                        &h_beam,
+                        rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 65.0)),
+                    );
+                    // 贴壳竖向垫板/立柱
+                    let v_pad = make_box(18.0, 120.0, brk_drop);
+                    local_mesh.append_transformed(
+                        &v_pad,
+                        rot * Mat4::from_translation(Vec3::new(r_shell + 12.0, 0.0, elev - brk_drop * 0.5)),
+                    );
+                    // 三角形斜撑
+                    let diag = make_box(brace_len, 55.0, 65.0);
+                    local_mesh.append_transformed(
+                        &diag,
+                        rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - brk_drop * 0.5))
+                            * Mat4::from_rotation_y(-brace_pitch),
+                    );
+                }
+                // 校准平台工程算重（格栅+边框 + SJ 悬臂托架 + LG 护栏 + 踢脚板，对标 Y-101-04 ~1518 kg）
+                let arc_len_m = (f64::from(r_mid) * f64::from(sweep_rad)) / 1000.0;
+                let outer_arc_m = (f64::from(r_out) * f64::from(sweep_rad)) / 1000.0;
+                let width_m = (*width_mm / 1000.0).max(0.5);
+                let area_m2 = arc_len_m * width_m;
+                let bracket_wt = (n_brackets as f64) * 58.0 * (width_m / 1.0).clamp(0.65, 1.5);
+                let deck_wt = area_m2 * 64.0;
+                let guardrail_wt = outer_arc_m * 24.0;
+                let wt = (deck_wt + bracket_wt + guardrail_wt).max(65.0);
+                (area_m2, wt, arc_len_m * 1000.0)
+            };
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            // 校准平台工程算重（格栅+边框 + SJ 悬臂托架 + LG 护栏 + 踢脚板，对标 Y-101-04 ~1518 kg）
-            let arc_len_m = (f64::from(r_mid) * f64::from(sweep_rad)) / 1000.0;
-            let outer_arc_m = (f64::from(r_out) * f64::from(sweep_rad)) / 1000.0;
-            let width_m = (*width_mm / 1000.0).max(0.5);
-            let deck_area = arc_len_m * width_m;
-            let bracket_wt = (n_brackets as f64) * 58.0 * (width_m / 1.0).clamp(0.65, 1.5);
-            let deck_wt = deck_area * 64.0;
-            let guardrail_wt = outer_arc_m * 24.0;
-            let weight = (deck_wt + bracket_wt + guardrail_wt).max(65.0);
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
@@ -2736,7 +2888,7 @@ fn build_attachment(
                 inner_area_m2: 0.0,
                 cg_offset_mm: *elevation_mm,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: arc_len_m * 1000.0,
+                unfold_length_mm: unfold_len,
             };
             *dry_weight += weight;
             *total_outer += props.outer_area_m2;
@@ -5130,9 +5282,13 @@ fn collect_polar_head_opening_radius(mc: &MainComponent) -> f32 {
                 dn_mm,
                 axial_offset_mm,
                 angle_deg,
+                flange_spec,
                 ..
             } => {
-                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                if is_polar_opening_angle(*angle_deg)
+                    && axial_offset_mm.abs() <= 80.0
+                    && flange_spec.eccentricity_mm.abs() <= 1.0
+                {
                     max_r = max_r.max((*dn_mm * 0.5) as f32);
                 }
             }
@@ -5196,7 +5352,9 @@ fn collect_head_radial_openings(mc: &MainComponent, r_ref: f32) -> Vec<ShellOpen
                 flange_spec,
                 ..
             } => {
-                if is_polar_opening_angle(*angle_deg) && axial_offset_mm.abs() <= 80.0 {
+                if axial_offset_mm.abs() <= 80.0
+                    && (is_polar_opening_angle(*angle_deg) || flange_spec.eccentricity_mm.abs() > 1.0)
+                {
                     continue;
                 }
                 let hole_r = (*dn_mm * 0.5) as f32;
@@ -8683,5 +8841,304 @@ mod tests {
         let hard_scene = evaluate_document(&make_doc(1040.0));
         assert_eq!(hard_scene.clash_alerts.len(), 1);
         assert!(hard_scene.clash_alerts[0].is_hard_clash);
+    }
+
+    #[test]
+    fn eccentric_head_nozzles_separate_cleanly_along_axial_direction() {
+        let fs_a = pv_model::NozzleFlangeSpec {
+            eccentricity_mm: 500.0,
+            ..Default::default()
+        };
+        let fs_b = pv_model::NozzleFlangeSpec {
+            eccentricity_mm: 500.0,
+            ..Default::default()
+        };
+        let fs_c = pv_model::NozzleFlangeSpec {
+            eccentricity_mm: 500.0,
+            ..Default::default()
+        };
+
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "HEAD-ECC.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1(立)".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Vertical,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "顶封头".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EllipticalHead {
+                        inner_diameter_mm: 1600.0,
+                        thickness_mm: 14.0,
+                        blank_thickness_mm: 16.0,
+                        min_formed_thickness_mm: 12.6,
+                        straight_flange_mm: 25.0,
+                        flipped: false,
+                        standard: "GB/T 25198-2023".to_string(),
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "H_0".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 80.0,
+                                projection_mm: 550.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 0.0,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: fs_a,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "H_180".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 80.0,
+                                projection_mm: 550.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 0.0,
+                                angle_deg: 180.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: fs_b,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 5,
+                            name: "H_90".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 80.0,
+                                projection_mm: 550.0,
+                                wall_thickness_mm: 6.0,
+                                axial_offset_mm: 0.0,
+                                angle_deg: 90.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: fs_c,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let scene = evaluate_document(&doc);
+        let p0 = scene.parts.iter().find(|p| p.name == "H_0");
+        let p180 = scene.parts.iter().find(|p| p.name == "H_180");
+        let p90 = scene.parts.iter().find(|p| p.name == "H_90");
+        assert!(p0.is_some() && p180.is_some() && p90.is_some());
+        if let (Some(a), Some(b), Some(c)) = (p0, p180, p90) {
+            assert!(a.aabb.center().x > 400.0, "0° E=500 应位于 +X≈500");
+            assert!(b.aabb.center().x < -400.0, "180° E=500 应位于 -X≈-500");
+            assert!(c.aabb.center().y > 400.0 && c.aabb.max[2] > 500.0, "90° E=500 应沿 +Z 伸出且在 +Y≈500");
+        }
+        assert!(scene.clash_alerts.is_empty(), "三只封头偏心管口不应碰撞：{:?}", scene.clash_alerts);
+    }
+
+    #[test]
+    fn stacked_top_and_bottom_saddles_have_zero_clash() {
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "STACK-SADDLE.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1(卧)".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Horizontal,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "筒体1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 400.0,
+                        thickness_mm: 10.0,
+                        length_mm: 3000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "底部鞍座".to_string(),
+                            material: "Q345R".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Saddle {
+                                axial_offset_mm: 600.0,
+                                center_height_mm: 400.0,
+                                wrap_angle_deg: 120.0,
+                                width_mm: 140.0,
+                                spec: pv_model::SaddleDetailSpec::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "顶部鞍座".to_string(),
+                            material: "Q345R".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Saddle {
+                                axial_offset_mm: 600.0,
+                                center_height_mm: 400.0,
+                                wrap_angle_deg: 120.0,
+                                width_mm: 140.0,
+                                spec: pv_model::SaddleDetailSpec {
+                                    angle_deg: 0.0,
+                                    ..Default::default()
+                                },
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let scene = evaluate_document(&doc);
+        let bot = scene.parts.iter().find(|p| p.name == "底部鞍座");
+        let top = scene.parts.iter().find(|p| p.name == "顶部鞍座");
+        assert!(bot.is_some() && top.is_some());
+        if let (Some(b), Some(t)) = (bot, top) {
+            assert!(b.aabb.min[2] < -150.0, "180° 鞍座应在卧式容器底部(-Z)");
+            assert!(t.aabb.max[2] > 150.0, "0° 鞍座应在卧式容器顶部(+Z)");
+        }
+        assert!(scene.clash_alerts.is_empty(), "上下双层鞍座不应互碰：{:?}", scene.clash_alerts);
+    }
+
+    #[test]
+    fn horizontal_vessel_top_platform_clears_top_nozzle_and_bottom_saddle() {
+        let doc = PvDocument {
+            schema_version: 1,
+            title: "HORIZ-PLAT.pvdoc".to_string(),
+            dirty: false,
+            work_mode: pv_model::WorkMode::Design,
+            meta: pv_model::ProjectMeta::default(),
+            lining: pv_model::LiningSpec::default(),
+            assemblies: vec![AssemblyPoint {
+                id: 1,
+                name: "装配点1(卧)".to_string(),
+                origin_mm: [0.0, 0.0, 0.0],
+                orientation: Orientation::Horizontal,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: 2,
+                    name: "筒体1".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 1000.0,
+                        thickness_mm: 10.0,
+                        length_mm: 2400.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: Default::default(),
+                    attachments: vec![
+                        Attachment {
+                            id: 3,
+                            name: "N1".to_string(),
+                            material: "20#".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Nozzle {
+                                dn_mm: 50.0,
+                                projection_mm: 710.0,
+                                wall_thickness_mm: 5.0,
+                                axial_offset_mm: 600.0,
+                                angle_deg: 0.0,
+                                has_repad: false,
+                                pn_mpa: 1.6,
+                                is_manhole: false,
+                                flange_spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 4,
+                            name: "S1".to_string(),
+                            material: "Q345R".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Saddle {
+                                axial_offset_mm: 400.0,
+                                center_height_mm: 800.0,
+                                wrap_angle_deg: 120.0,
+                                width_mm: 170.0,
+                                spec: Default::default(),
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                        Attachment {
+                            id: 5,
+                            name: "卧式平台".to_string(),
+                            material: "Q235B".to_string(),
+                            density_kg_m3: 7850.0,
+                            kind: AttachmentKind::Platform {
+                                elevation_mm: 700.0,
+                                start_angle_deg: 0.0,
+                                sweep_angle_deg: 180.0,
+                                width_mm: 1000.0,
+                                guardrail_height_mm: 1050.0,
+                                is_horizontal_vessel: true,
+                            },
+                            visual: PartVisual::default(),
+                            mfg: Default::default(),
+                        },
+                    ],
+                }],
+            }],
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 10,
+        };
+        let scene = evaluate_document(&doc);
+        let plat = scene.parts.iter().find(|p| p.name == "卧式平台");
+        assert!(plat.is_some());
+        if let Some(p) = plat {
+            assert!(p.aabb.min[2] > 350.0, "卧式平台应位于筒体上方，实测 min.z={}", p.aabb.min[2]);
+        }
+        assert!(
+            scene.clash_alerts.is_empty(),
+            "卧式顶部平台应完全避开 0° 接管与 180° 鞍座：{:?}",
+            scene.clash_alerts
+        );
     }
 }

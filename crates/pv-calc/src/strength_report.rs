@@ -2601,8 +2601,16 @@ fn evaluate_tower_wind_if_applicable(
         .or_else(|| {
             doc.meta
                 .extra_params
+                .get("insuthicknessA")
+                .and_then(|s| parse_first_f64(s))
+        })
+        .or_else(|| {
+            doc.meta
+                .extra_params
                 .get("InsulationLayerA")
                 .and_then(|s| parse_first_f64(s))
+                // 高惠原生 InsulationLayerA 常为 "0"/"1" 布尔开关，仅 ≥10 时视作毫米厚度
+                .filter(|&v| v >= 10.0)
         })
         .unwrap_or(0.0);
     let (seismic_intensity_deg, seismic_accel_g) = doc
@@ -2611,16 +2619,24 @@ fn evaluate_tower_wind_if_applicable(
         .get("抗震设防烈度")
         .or_else(|| doc.meta.extra_params.get("SEISMICINTENSITY"))
         .map(|s| {
-            let deg = parse_first_f64(s).map_or(7, |v| (v.round() as u8).clamp(6, 9));
-            let accel = if s.contains("0.30") || s.contains("0.3g") {
+            let trimmed = s.trim();
+            if trimmed.contains("不设防")
+                || trimmed.contains("不考虑")
+                || trimmed == "无"
+                || parse_first_f64(trimmed).is_some_and(|v| v <= 0.0)
+            {
+                return (0_u8, 0.0_f64);
+            }
+            let deg = parse_first_f64(trimmed).map_or(7, |v| (v.round() as u8).clamp(6, 9));
+            let accel = if trimmed.contains("0.30") || trimmed.contains("0.3g") {
                 0.30
-            } else if s.contains("0.20") || s.contains("0.2g") {
+            } else if trimmed.contains("0.20") || trimmed.contains("0.2g") {
                 0.20
-            } else if s.contains("0.15") {
+            } else if trimmed.contains("0.15") {
                 0.15
-            } else if s.contains("0.10") || s.contains("0.1g") {
+            } else if trimmed.contains("0.10") || trimmed.contains("0.1g") {
                 0.10
-            } else if s.contains("0.05") {
+            } else if trimmed.contains("0.05") {
                 0.05
             } else {
                 match deg {
@@ -2633,6 +2649,26 @@ fn evaluate_tower_wind_if_applicable(
             (deg, accel)
         })
         .unwrap_or((7, 0.10));
+    let site_class: u8 = doc
+        .meta
+        .extra_params
+        .get("场地类别")
+        .or_else(|| doc.meta.extra_params.get("siteclass"))
+        .map(|s| {
+            let t = s.trim();
+            if t.contains('Ⅳ') || t.contains('4') || t.contains("IV") {
+                4
+            } else if t.contains('Ⅲ') || t.contains('3') || t.contains("III") {
+                3
+            } else if t.contains('Ⅱ') || t.contains('2') || t.contains("II") {
+                2
+            } else if t.contains('Ⅰ') || t.contains('1') || t.starts_with('I') {
+                1
+            } else {
+                2
+            }
+        })
+        .unwrap_or(2);
 
     // 空塔质量（主壳体 + 全部附属件 + 内衬 + 5% 焊缝/紧固件裕量）
     let empty_weight_kg = ((main_mass_kg + attachment_mass_kg + lining_mass_kg) * 1.05).max(2000.0);
@@ -2644,7 +2680,7 @@ fn evaluate_tower_wind_if_applicable(
     } else {
         0.0
     };
-    // 操作介质质量：基于真实几何内腔容积，区分气液/喷淋/塔盘塔（12% 塔底液封+持液）与满液立式储罐（85% 充装）
+    // 操作介质质量：基于真实几何内腔容积，区分气液/喷淋/塔盘塔（12% 塔底液封+持液）与满液立式储罐（充装系数，默认 0.85）
     let (internal_vol_m3, _) = crate::document_internal_volume_and_max_di(doc);
     let medium_and_name = format!("{} {}", doc.meta.medium, doc.meta.equipment_name);
     let is_gas_or_spray_tower = has_tower_internals
@@ -2654,7 +2690,14 @@ fn evaluate_tower_wind_if_applicable(
         ]
         .iter()
         .any(|kw| medium_and_name.contains(kw));
-    let holdup_ratio = if is_gas_or_spray_tower { 0.12 } else { 0.85 };
+    let fill_factor = doc
+        .meta
+        .extra_params
+        .get("充装系数")
+        .or_else(|| doc.meta.extra_params.get("fillfactorA"))
+        .and_then(|s| parse_first_f64(s))
+        .map_or(0.85, |v| v.clamp(0.1, 1.0));
+    let holdup_ratio = if is_gas_or_spray_tower { 0.12 } else { fill_factor };
     let fluid_rho = doc.meta.fluid_density_kg_m3.max(1000.0);
     let operating_fluid_kg = internal_vol_m3 * holdup_ratio * fluid_rho;
     let operating_weight_kg = empty_weight_kg + insulation_mass_kg + operating_fluid_kg;
@@ -2679,7 +2722,7 @@ fn evaluate_tower_wind_if_applicable(
         basic_wind_pressure_pa,
         seismic_intensity_deg,
         seismic_accel_g,
-        site_class: 2,
+        site_class,
         operating_weight_kg,
         empty_weight_kg,
         anchor_bolt_count: (*anchor_bolt_count).max(8),
@@ -3225,6 +3268,28 @@ mod tests {
                 (gh.wind_base_moment_knm - cn.wind_base_moment_knm).abs() < 1e-6
                     && (gh.seismic_base_moment_knm - cn.seismic_base_moment_knm).abs() < 1e-6,
                 "高惠原生英文键与中文标准键计算结果必须严格一致"
+            );
+        }
+
+        // 高惠常见的 SEISMICINTENSITY="不设防" + InsulationLayerA="1"(开关) + insuthicknessA="0" 不得误按 7 度设防
+        doc.meta.extra_params.clear();
+        doc.meta
+            .extra_params
+            .insert("SEISMICINTENSITY".to_string(), "不设防".to_string());
+        doc.meta
+            .extra_params
+            .insert("InsulationLayerA".to_string(), "1".to_string());
+        doc.meta
+            .extra_params
+            .insert("insuthicknessA".to_string(), "0".to_string());
+        let rep_nonseismic =
+            StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        if let Some(tw) = rep_nonseismic.tower_wind.as_ref() {
+            assert_eq!(tw.seismic_alpha_max, 0.0, "SEISMICINTENSITY=不设防 时地震影响系数必须为 0");
+            assert_eq!(tw.seismic_base_moment_knm, 0.0, "不设防时地震弯矩必须为 0");
+            assert!(
+                (tw.effective_wind_diameter_m - rep_base.tower_wind.as_ref().map_or(0.0, |b| b.effective_wind_diameter_m)).abs() < 1e-6,
+                "InsulationLayerA=1 开关不得被当成 1mm 保温层"
             );
         }
     }
