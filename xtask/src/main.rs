@@ -26,7 +26,33 @@ fn crate_layer(name: &str) -> Option<u8> {
 /// 禁止 L0~L4 核心引擎与无头服务端依赖的桌面 GUI/GPU 外部库
 const FORBIDDEN_HEADLESS_DEPS: &[&str] = &["egui", "eframe", "egui-wgpu", "wgpu", "winit", "rfd"];
 
+/// 无头纯净关键 crate：L0~L4 全部核心引擎 + L5 中的无头服务端/CLI（pv-server、pv-cli）
+/// —— 这些成员禁止依赖桌面 GUI/GPU 库（Linux 服务器无头编译与部署红线，审查中危2）
+#[must_use]
+fn is_headless_critical(name: &str, layer: u8) -> bool {
+    layer <= 4 || name == "pv-server" || name == "pv-cli"
+}
+
 /// 解析某个 Cargo.toml 的 `[dependencies]` 键名
+/// 是否为参与分层/无头校验的依赖段（普通 / dev / target cfg 三类）
+fn is_dependency_section(section: &str) -> bool {
+    section == "dependencies"
+        || section == "dev-dependencies"
+        || (section.starts_with("target.") && section.ends_with(".dependencies"))
+}
+
+/// 从 `foo = { package = "bar", ... }` 值中提取真实依赖名；普通写法返回 None
+fn extract_package_name(value: &str) -> Option<&str> {
+    let re = value.find("package")?;
+    let rest = &value[re + "package".len()..];
+    let eq = rest.find('=')?;
+    let after = rest[eq + 1..].trim_start();
+    let quote = after.find('"')?;
+    let tail = &after[quote + 1..];
+    let end = tail.find('"')?;
+    Some(&tail[..end])
+}
+
 fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), String> {
     let text = fs::read_to_string(manifest_path)
         .map_err(|e| format!("无法读取 {}: {e}", manifest_path.display()))?;
@@ -49,10 +75,17 @@ fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), Str
         {
             pkg_name = v.trim().trim_matches('"').to_string();
         }
-        if section == "dependencies"
-            && let Some((k, _)) = line.split_once('=')
+        // 审查中危1：依赖段必须覆盖 [dependencies] / [dev-dependencies] / [target.*.dependencies]，
+        // 并解析 foo = { package = "bar" } 改名写法，堵住三类绕过（CI 按 --all-targets 构建时均生效）
+        if is_dependency_section(&section)
+            && let Some((k, v)) = line.split_once('=')
         {
-            deps.push(k.trim().to_string());
+            let key = k.trim();
+            if key.is_empty() || key.starts_with('#') {
+                continue;
+            }
+            let real_name = extract_package_name(v).unwrap_or(key);
+            deps.push(real_name.to_string());
         }
     }
 
@@ -104,8 +137,9 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
         };
 
         for dep in &deps {
-            // 规则 1：L0~L4 核心引擎严禁引入桌面 GUI / GPU 依赖，保障 Linux 服务器无头编译
-            if layer <= 4 && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
+            // 规则 1：核心引擎与无头服务端（pv-server/pv-cli）严禁引入桌面 GUI / GPU 依赖，
+            // 保障 Linux 服务器无头编译（此前注释声称覆盖无头服务端但实现只查 L<=4，注释与实现不符）
+            if is_headless_critical(&name, layer) && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
                 violations.push(format!(
                     "[无头纯净违反] L{layer} crate `{name}` 禁止依赖桌面/GPU 库 `{dep}`"
                 ));
@@ -339,6 +373,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "metrics" => match run_metrics(root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("❌ 指标采集失败: {e}");
+                ExitCode::FAILURE
+            }
+        },
         "bump" => match run_bump(root, &args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -350,10 +391,275 @@ fn main() -> ExitCode {
             println!("PVStudio 工作区工程工具 (xtask):");
             println!("  cargo run -p xtask -- layers           校验 L0→L5 架构分层与服务器端无头边界");
             println!("  cargo run -p xtask -- bump [--dry-run] 依据 Git Conventional Commits 自动计算升版");
+            println!("  cargo run -p xtask -- metrics            输出全部可机器采集指标（采集不到的标 manual）");
             println!("  cargo run -p xtask -- bump --patch     显式升级补丁版本 (Z+1)");
             println!("  cargo run -p xtask -- bump --minor     显式升级次版本 (Y+1)");
             println!("  cargo run -p xtask -- bump --major     显式升级主版本 (X+1)");
             ExitCode::SUCCESS
         }
+    }
+}
+
+
+/// 采集全部可机器采集指标并输出（设计 §10：采集不到的如实标 manual）
+fn run_metrics(root: &Path) -> Result<(), String> {
+    let mut out = BTreeMap::<String, String>::new();
+
+    // ① 源扫描类指标
+    let walker = |p: &Path| -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        collect_rs_files(p, &mut files, 0);
+        files
+    };
+    let rs_files = walker(root);
+    let mut csv_escape_defs = 0usize;
+    for f in &rs_files {
+        // 排除 xtask 自身（扫描器源码含该字符串，自引用会虚增计数）
+        if f.to_string_lossy().contains("/xtask/") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(f) {
+            csv_escape_defs += text
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .filter(|l| l.contains("fn csv_escape"))
+                .count();
+        }
+    }
+    out.insert("csv_escape_definitions".into(), csv_escape_defs.to_string());
+
+    // ② 命令注册表覆盖率（pv-engine lib.rs：enum 变体数 vs registry id 数）
+    let engine_lib = root.join("crates/pv-engine/src/lib.rs");
+    if let Ok(text) = fs::read_to_string(&engine_lib) {
+        let variants = count_engine_variants(&text);
+        let registry = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| l.trim_start().starts_with("id: \""))
+            .count();
+        out.insert("engine_command_variants".into(), variants.to_string());
+        out.insert("registry_entries".into(), registry.to_string());
+    } else {
+        out.insert("engine_command_variants".into(), "manual".into());
+    }
+
+    // ③ golden 用例数
+    let golden_dir = root.join("crates/pv-calc/tests/golden");
+    let golden_count = count_test_fns(&golden_dir);
+    out.insert("golden_cases".into(), golden_count.to_string());
+
+    // ④ ai-bench 用例数与最近成绩
+    let cases_dir = root.join("ai-bench/cases");
+    let bench_count = fs::read_dir(&cases_dir)
+        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "json")).count())
+        .unwrap_or(0);
+    out.insert("ai_bench_cases".into(), bench_count.to_string());
+    for (key, file) in [
+        ("ai_bench_baseline_field_accuracy", "last_run_baseline.json"),
+        ("ai_bench_template_field_accuracy", "last_run_template.json"),
+    ] {
+        let p = root.join("ai-bench").join(file);
+        match fs::read_to_string(&p) {
+            Ok(text) => {
+                if let Some(pos) = text.find("\"field_accuracy\"") {
+                    let rest = &text[pos + 18..];
+                    let num: String = rest.trim_start_matches([' ', ':', ' ']).chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                    out.insert(key.into(), num);
+                } else {
+                    out.insert(key.into(), "manual".into());
+                }
+            }
+            Err(_) => {
+                out.insert(key.into(), "未跑".into());
+            }
+        }
+    }
+
+    // ⑤ 测试总数（跑 cargo test 计数——耗时项放最后）
+    let test_total = run_test_count();
+    out.insert("test_total".into(), test_total);
+
+    println!("=== PVStudio 可机器采集指标 ===");
+    for (k, v) in &out {
+        println!("{k}: {v}");
+    }
+    println!("four_piece: manual（四件套需逐项实跑，本命令不代跑避免双重计时）");
+    Ok(())
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 6 {
+        return;
+    }
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                collect_rs_files(&p, out, depth + 1);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+}
+
+/// 数 EngineCommand 变体（顶层 4 空格缩进的大写标识符行）
+#[must_use]
+pub fn count_engine_variants(text: &str) -> usize {
+    let in_enum = text.find("pub enum EngineCommand {").map(|pos| &text[pos..]);
+    let Some(body) = in_enum else { return 0 };
+    let end = body.find("\n}").unwrap_or(body.len());
+    let body = &body[..end];
+    body.lines()
+        .filter(|l| l.starts_with("    ") && !l.starts_with("        "))
+        .filter_map(|l| l.trim().split('{').next().map(str::trim))
+        .filter(|n| n.chars().next().is_some_and(char::is_uppercase))
+        .count()
+}
+
+fn count_test_fns(dir: &Path) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "rs")
+            && let Ok(text) = fs::read_to_string(&p)
+        {
+            n += text.matches("#[test]").count();
+        }
+    }
+    n
+}
+
+fn run_test_count() -> String {
+    let out = env::var("PVSTUDIO_METRICS_SKIP_TESTS")
+        .map(|_| String::new())
+        .unwrap_or_default();
+    if !out.is_empty() {
+        return "manual".into();
+    }
+    let Ok(output) = std::process::Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["test", "--workspace", "--", "--list"])
+        .output()
+    else {
+        return "manual".into();
+    };
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let n: usize = text.lines().filter(|l| l.contains(": test")).count();
+    if n == 0 { "manual".into() } else { n.to_string() }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(tag: &str, content: &str) -> Result<(String, Vec<String>), String> {
+        let path = env::temp_dir().join(format!(
+            "xtask_manifest_test_{tag}_{}",
+            std::process::id()
+        ));
+        fs::write(&path, content).map_err(|e| format!("写夹具失败: {e}"))?;
+        parse_dependencies(&path)
+    }
+
+    /// 审查中危1：三类绕过写法必须被解析进依赖图
+    #[test]
+    fn parser_catches_dev_target_and_rename_bypasses() -> Result<(), String> {
+        let (name, deps) = manifest(
+            "bypass",
+            r#"
+[package]
+name = "sneaky-crate"
+
+[dependencies]
+serde = "1"
+# 注释掉的 fake-dep = "1" 不算
+bar = { package = "gui-secret", version = "0.1" }
+
+[dev-dependencies]
+pv-desktop = { path = "../apps/pv-desktop" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+pv-viewport-egui = "2"
+"#,
+        )?;
+        assert_eq!(name, "sneaky-crate");
+        for expect in ["serde", "gui-secret", "pv-desktop", "pv-viewport-egui"] {
+            assert!(
+                deps.iter().any(|d| d == expect),
+                "依赖 {expect} 未被解析，实际: {deps:?}"
+            );
+        }
+        assert!(
+            !deps.iter().any(|d| d.contains("fake-dep")),
+            "注释行不得计入依赖"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parser_keeps_plain_dependencies_behavior() -> Result<(), String> {
+        let (name, deps) = manifest(
+            "plain",
+            r#"
+[package]
+name = "pv-plain"
+version = "0.1.0"
+
+[dependencies]
+pv-geom = { workspace = true }
+serde = { workspace = true }
+
+[features]
+sqlite = []
+"#,
+        )?;
+        assert_eq!(name, "pv-plain");
+        assert!(deps.contains(&"pv-geom".to_string()));
+        assert!(deps.contains(&"serde".to_string()));
+        assert!(!deps.contains(&"sqlite".to_string()), "features 段不得计入依赖");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::is_headless_critical;
+
+    /// 审查中危2：无头纯净禁令必须覆盖 pv-server / pv-cli（L5 无头成员）
+    #[test]
+    fn headless_critical_covers_l0_to_l4_and_headless_l5() {
+        assert!(is_headless_critical("pv-geom", 0));
+        assert!(is_headless_critical("pv-model", 1));
+        assert!(is_headless_critical("pv-kernel", 2));
+        assert!(is_headless_critical("pv-calc", 2));
+        assert!(is_headless_critical("pv-viewport", 3));
+        assert!(is_headless_critical("pv-engine", 4));
+        assert!(is_headless_critical("pv-server", 5));
+        assert!(is_headless_critical("pv-cli", 5));
+        // 桌面/GUI 成员不受该禁令约束（本就允许 GUI 依赖）
+        assert!(!is_headless_critical("pv-desktop", 5));
+        assert!(!is_headless_critical("pv-viewport-egui", 5));
+        assert!(!is_headless_critical("pv-ui-kit", 5));
+    }
+}
+
+#[cfg(test)]
+mod metrics_tests {
+    use super::count_engine_variants;
+
+    /// metrics 扫描口径：变体计数须与 exhaustive 注册表测试一致
+    #[test]
+    fn counts_variants_correctly() {
+        let src = "pub enum EngineCommand {\n    NewEmptyDocument,\n    OpenPreset { key: String },\n    Undo,\n}\n";
+        assert_eq!(count_engine_variants(src), 3);
+        // 深缩进行不计
+        let nested = "pub enum EngineCommand {\n    Undo,\n        Inner,\n}\n";
+        assert_eq!(count_engine_variants(nested), 1);
     }
 }

@@ -1,0 +1,112 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "V-330",
+    "equipment_name": "立式容器",
+    "client": "合成基准",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "VerticalVessel",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 20.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": "水"
+  },
+  "shell": {
+    "di_mm": {
+      "value": 1400,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "straight_length_mm": {
+      "value": 3600,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "thickness_mm": {
+      "value": 12,
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "UserGiven"
+      }
+    }
+  },
+  "heads": [
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    },
+    {
+      "kind": "Elliptical",
+      "thickness_mm": {
+        "value": 14,
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      },
+      "material": {
+        "value": "Q345R",
+        "provenance": {
+          "kind": "UserGiven"
+        }
+      }
+    }
+  ],
+  "nozzles": [],
+  "supports": {
+    "kind": "SupportLug",
+    "count": 4,
+    "material": {
+      "value": "Q235B",
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    }
+  },
+  "lining": null,
+  "template_ref": null,
+  "open_questions": []
+}

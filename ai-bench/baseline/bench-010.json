@@ -1,0 +1,79 @@
+{
+  "spec_version": 1,
+  "identity": {
+    "equipment_tag": "V-310",
+    "equipment_name": "",
+    "client": "",
+    "company_name": null,
+    "design_code": null
+  },
+  "kind": "HorizontalVessel",
+  "conditions": {
+    "design_pressure_a_mpa": {
+      "value": 0.0,
+      "provenance": {
+        "kind": "Tbd"
+      }
+    },
+    "design_temp_a_c": {
+      "value": 0.0,
+      "provenance": {
+        "kind": "Tbd"
+      }
+    },
+    "corr_allow_a_mm": {
+      "value": 1.0,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "weld_joint_efficiency": {
+      "value": 0.85,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "medium": ""
+  },
+  "shell": {
+    "di_mm": {
+      "value": 0.0,
+      "provenance": {
+        "kind": "Tbd"
+      }
+    },
+    "straight_length_mm": {
+      "value": 0.0,
+      "provenance": {
+        "kind": "Tbd"
+      }
+    },
+    "thickness_mm": {
+      "value": 12.0,
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    },
+    "material": {
+      "value": "Q345R",
+      "provenance": {
+        "kind": "EngineeringDefault",
+        "needs_confirm": true
+      }
+    }
+  },
+  "heads": [],
+  "nozzles": [],
+  "supports": null,
+  "lining": null,
+  "template_ref": null,
+  "open_questions": [
+    "主壳体内径未提供（TBD）",
+    "直段长度未提供（TBD）",
+    "设计压力未提供（TBD）",
+    "设计温度未提供（TBD）"
+  ]
+}

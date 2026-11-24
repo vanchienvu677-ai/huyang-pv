@@ -1,0 +1,22 @@
+{
+  "id": "bench-009",
+  "kind": "VerticalVessel",
+  "input": {
+    "nl": null,
+    "csv": "型式 = 立式容器\n位号 = V-204\n内径 = 1400\n直段长 = 3600\n壁厚 = 12\n设计压力 = 1.0\n设计温度 = 100\n\nN1,100,150,4,600,0,0,1.0,20#\nN2,50,120,3.5,1800,90,0,1.0,20#\nN3,200,180,6,3000,270,1,1.0,20#\n"
+  },
+  "expected_spec": {
+    "kind": "VerticalVessel",
+    "shell.di_mm": 1400.0,
+    "shell.straight_length_mm": 3600.0,
+    "shell.thickness_mm": 12.0,
+    "nozzles.{N3}.dn_mm": 200.0,
+    "nozzles.{N3}.has_repad": true,
+    "supports.kind": "SupportLug"
+  },
+  "invariants": {
+    "nozzle_count": 3,
+    "node_count_min": 6
+  },
+  "tbd_expected": false
+}
