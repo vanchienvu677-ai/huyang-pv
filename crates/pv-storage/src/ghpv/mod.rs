@@ -10,7 +10,9 @@
 mod audit;
 mod export;
 mod import;
+mod import_components;
 mod import_attachments;
+mod import_attachments_ext;
 #[cfg(test)]
 mod tests;
 

@@ -6,6 +6,7 @@
 //! - 内衬法兰翻边自动联动 `pv-lining::compute_extended_bolt_length` 核算加长螺栓
 
 mod builder;
+mod builder_attachments;
 mod helpers;
 mod render;
 #[cfg(test)]

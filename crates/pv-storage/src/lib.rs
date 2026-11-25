@@ -20,7 +20,8 @@ pub use ghpv::{
 };
 pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc};
 pub use repository::{
-    StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog, WorkspaceStore,
+    ProjectRepository, StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog,
+    WorkspaceStore,
 };
 
 #[cfg(test)]

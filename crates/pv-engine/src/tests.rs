@@ -1,4 +1,5 @@
 use super::*;
+use pv_model::NodeId;
 
 #[test]
 fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {

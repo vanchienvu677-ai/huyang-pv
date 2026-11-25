@@ -1,4 +1,4 @@
-# HuyangPV 开发守则（多 AI 会话唯一真源）
+# PVStudio 开发守则（多 AI 会话唯一真源）
 
 本仓库由多个 AI 应用（Claude Code / Gemini / Cursor / Codex / Antigravity / ZCode 等）**并行开发**。以下规则为强制约束，与 pre-commit 钩子配合执行。`GEMINI.md`、`CLAUDE.md`、`.cursorrules`、`.cursor/rules/huyang-pv.mdc` 均以本文件为准。
 
@@ -19,5 +19,5 @@
 
 ## 三、领域约束（工业设备）
 11. **标准件数据可溯源**：法兰/封头/鞍座/管口等标准件参数必须有官方标准原文（PDF/JSON）依据，无依据字段不得编造数值，留 `TODO` 待补。
-12. **UI 风格锁定**：严格 1:1 复刻 GHPV V2.1 亮色浅蓝经典风格（9 大 Ribbon + 多文档 + 三段式弹窗），不维护深色主题。
+12. **UI 风格锁定**：采用经典工业 CAD 亮色浅蓝专业风格（9 大 Ribbon + 多文档 + 三段式弹窗），不维护深色主题。
 13. **产品边界**：仅面向压力容器/储罐/换热器/内衬防腐设备；**不做 FRP/玻璃钢设备**。

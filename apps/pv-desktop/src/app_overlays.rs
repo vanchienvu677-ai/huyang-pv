@@ -1,0 +1,379 @@
+//! 桌面端浮层窗口与上下文菜单（3D 视口短右键菜单、未保存关闭确认弹窗、关于软件说明）
+
+use crate::{PendingCloseAction, PvStudioApp};
+use crate::dialogs::ActiveDialog;
+use eframe::egui;
+use pv_engine::EngineCommand;
+use pv_ui_kit::theme;
+
+impl PvStudioApp {
+    /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
+    #[allow(deprecated)]
+    pub(crate) fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
+        let Some((hit_id, pos)) = self.viewport_context_menu else {
+            return;
+        };
+        let mut close_menu = false;
+        let mut pending_cmd: Option<EngineCommand> = None;
+        let mut open_edit = false;
+        let mut open_insert: Option<(usize, usize, f64)> = None;
+        let mut open_attach: Option<(pv_model::NodeId, ActiveDialog)> = None;
+        let mut fit_view = false;
+
+        let area_resp = egui::Area::new(egui::Id::new("ghpv_3d_context_menu"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(172.0);
+                    if let Some(id) = hit_id {
+                        let (title, flip_cmd, main_pos) = self
+                            .engine
+                            .current()
+                            .map(|tab| {
+                                if let Some(mc) = tab.doc.find_main(id) {
+                                    let loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
+                                        ap.main_chain
+                                            .iter()
+                                            .position(|m| m.id == id)
+                                            .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
+                                    });
+                                    let flip = if matches!(
+                                        mc.kind,
+                                        pv_model::MainComponentKind::EllipticalHead { .. }
+                                    ) {
+                                        Some(EngineCommand::FlipEllipticalHead { node_id: id })
+                                    } else {
+                                        mc.kind.with_flipped_head().map(|kind| {
+                                            EngineCommand::UpdateMainComponent {
+                                                node_id: id,
+                                                name: mc.name.clone(),
+                                                material: mc.material.clone(),
+                                                kind,
+                                            }
+                                        })
+                                    };
+                                    (mc.name.clone(), flip, loc)
+                                } else if let Some(att) = tab.doc.find_attachment(id) {
+                                    (att.name.clone(), None, None)
+                                } else {
+                                    ("选中构件".to_string(), None, None)
+                                }
+                            })
+                            .unwrap_or_else(|| ("选中构件".to_string(), None, None));
+
+                        ui.label(egui::RichText::new(title).size(11.5).strong().color(theme::ACCENT_DARK));
+                        ui.separator();
+                        if ui.button("编辑详细参数...").clicked() {
+                            open_edit = true;
+                            close_menu = true;
+                        }
+                        if let Some((_, _, di)) = main_pos {
+                            let mc_di = di.max(300.0);
+                            ui.menu_button("在此构件上添加附属件", |ui| {
+                                if ui.button("工艺接管...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, false)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("法兰人孔...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, true)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("批量管口表...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_batch_nozzles(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("卧式鞍座...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_saddle(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("A/C 型支腿...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_support_leg()));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("吊耳/轴耳...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_lifting_lug()));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("视镜...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_sight_glass(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                                if ui.button("塔盘/填料...").clicked() {
+                                    open_attach = Some((id, ActiveDialog::new_tower_internal(mc_di)));
+                                    close_menu = true;
+                                    ui.close();
+                                }
+                            });
+                        }
+                        if let Some(loc) = main_pos
+                            && ui.button("在此之前插入筒节...").clicked()
+                        {
+                            open_insert = Some(loc);
+                            close_menu = true;
+                        }
+                        if ui.button("复制该构件").clicked() {
+                            pending_cmd = Some(EngineCommand::DuplicateNode { node_id: id });
+                            close_menu = true;
+                        }
+                        if let Some(cmd) = flip_cmd
+                            && ui.button("翻转封头朝向").clicked()
+                        {
+                            pending_cmd = Some(cmd);
+                            close_menu = true;
+                        }
+                        ui.separator();
+                        if ui.button("隔离仅显示此构件").clicked() {
+                            pending_cmd = Some(EngineCommand::IsolatePart { node_id: id });
+                            close_menu = true;
+                        }
+                        if ui.button("标记制造完工（变绿）").clicked() {
+                            pending_cmd = Some(EngineCommand::SetMfgStage {
+                                node_id: id,
+                                stage: pv_model::MfgStage::Completed,
+                            });
+                            close_menu = true;
+                        }
+                        if ui.button("删除该构件").clicked() {
+                            pending_cmd = Some(EngineCommand::DeleteNode { node_id: id });
+                            close_menu = true;
+                        }
+                        ui.separator();
+                    }
+                    if ui.button("显示全部构件").clicked() {
+                        pending_cmd = Some(EngineCommand::ShowAllParts);
+                        close_menu = true;
+                    }
+                    if ui.button("缩放适配全机 (F)").clicked() {
+                        fit_view = true;
+                        close_menu = true;
+                    }
+                });
+            });
+
+        if ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape)
+                || (i.pointer.primary_clicked()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !area_resp.response.rect.contains(p)))
+        }) {
+            close_menu = true;
+        }
+
+        if close_menu {
+            self.viewport_context_menu = None;
+        }
+        if let Some(cmd) = pending_cmd {
+            self.engine.dispatch(cmd);
+        }
+        if fit_view {
+            self.engine.fit_current_view();
+        }
+        if let Some((parent_id, dlg)) = open_attach {
+            if let Some(tab) = self.engine.current_mut() {
+                tab.selected_node = Some(parent_id);
+            }
+            self.open_new_dialog(dlg);
+        } else if let Some((ai, mi, di)) = open_insert {
+            self.open_new_dialog(ActiveDialog::new_cylinder_insert_before(di, ai, mi));
+        } else if open_edit {
+            self.open_edit_dialog_for_selected();
+        }
+    }
+
+
+    /// 渲染未保存修改关闭标签/退出软件的二次确认保护弹窗
+    pub(crate) fn show_pending_close_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending_close_action else {
+            return;
+        };
+        let mut keep_dialog = true;
+        let mut clear_action = false;
+        let title_str = match action {
+            PendingCloseAction::CloseTab(_) => "关闭未保存文档确认",
+            PendingCloseAction::ExitApp => "退出软件 — 未保存文档确认",
+        };
+        egui::Window::new(title_str)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([430.0, 185.0])
+            .open(&mut keep_dialog)
+            .show(ctx, |ui| {
+                match action {
+                    PendingCloseAction::CloseTab(idx) => {
+                        let doc_title = self
+                            .engine
+                            .tabs
+                            .get(idx)
+                            .map(|t| t.doc.title.as_str())
+                            .unwrap_or("当前文档");
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "文档「{doc_title}」存在尚未保存的修改，直接关闭将丢失本次编辑内容。"
+                            ))
+                            .size(12.5),
+                        );
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("保存并关闭").clicked() {
+                                self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
+                                if self.quick_save_current_document() {
+                                    self.engine.close_tab(idx);
+                                    self.active_dialog = None;
+                                    self.project_dialog = None;
+                                    self.viewport_context_menu = None;
+                                }
+                                clear_action = true;
+                            }
+                            if ui.button("放弃更改并关闭").clicked() {
+                                self.engine.close_tab(idx);
+                                self.active_dialog = None;
+                                self.project_dialog = None;
+                                self.viewport_context_menu = None;
+                                clear_action = true;
+                            }
+                            if ui.button("取消").clicked() {
+                                clear_action = true;
+                            }
+                        });
+                    }
+                    PendingCloseAction::ExitApp => {
+                        let dirty_titles: Vec<String> = self
+                            .engine
+                            .tabs
+                            .iter()
+                            .filter(|t| t.doc.dirty)
+                            .map(|t| format!("• {}", t.doc.title))
+                            .collect();
+                        ui.label(
+                            egui::RichText::new("以下文档存在尚未保存的修改，是否确定退出软件？")
+                                .size(12.5),
+                        );
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical().max_height(70.0).show(ui, |ui| {
+                            for line in &dirty_titles {
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .size(11.5)
+                                        .color(theme::ACCENT_DARK),
+                                );
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("前往保存").clicked() {
+                                if let Some(first_dirty) =
+                                    self.engine.tabs.iter().position(|t| t.doc.dirty)
+                                {
+                                    self.engine.active_tab = first_dirty;
+                                }
+                                if !self.quick_save_current_document() {
+                                    clear_action = true;
+                                } else if !self.engine.tabs.iter().any(|t| t.doc.dirty) {
+                                    self.allow_force_exit = true;
+                                    clear_action = true;
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
+                            if ui.button("放弃更改并退出").clicked() {
+                                self.allow_force_exit = true;
+                                clear_action = true;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            if ui.button("取消").clicked() {
+                                clear_action = true;
+                            }
+                        });
+                    }
+                }
+            });
+        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pending_close_action = None;
+        }
+    }
+
+    /// 渲染「关于 PVStudio / 软件说明」弹窗
+    pub(crate) fn show_about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about_dialog {
+            return;
+        }
+        let mut open = self.show_about_dialog;
+        let version = env!("CARGO_PKG_VERSION");
+        egui::Window::new(format!("关于 PVStudio v{version} — 软件说明"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size([540.0, 410.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("PVStudio v{version}"))
+                            .size(18.0)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
+                    ui.label(
+                        egui::RichText::new("压力容器三维参数化与数字化交付平台")
+                            .size(12.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new("版权所有 © 2026 PVStudio Software. 保留所有权利。（专有商业许可）")
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.separator();
+
+                ui.label(egui::RichText::new("一、核心功能模块").size(12.5).strong().color(theme::ACCENT_DARK));
+                for line in [
+                    "• 三维参数化建模：筒体、封头、锥壳、设备法兰、接管人孔、鞍座/裙座/支腿、换热器管束（2 万管 GPU 实例化渲染）与梯子平台",
+                    "• 2D 工程图与制造排板：自动图幅/比例、主视图、管口方位图、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览及 AC1009 DXF 导出",
+                    "• 工程校核与特种防腐：GB/T 150-2024 强度初算、TSG 21 划类、开孔等面积补强与工业特种防腐内衬门禁",
+                    "• 报价与制造协同：14 列精细报价、标准化三视图 BOM、CAPP 工艺过程卡、STEP AP214 / FEA / PDMS / 离线 HTML 交付包与双轨插件扩展",
+                ] {
+                    ui.label(egui::RichText::new(line).size(11.5));
+                }
+
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("二、常用操作与快捷键").size(12.5).strong().color(theme::ACCENT_DARK));
+                ui.label(
+                    egui::RichText::new(
+                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/O 打开/文件夹导入（亦支持直接拖入）",
+                    )
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+                );
+
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(theme::SURFACE_TOP)
+                    .stroke(egui::Stroke::new(0.8, theme::BORDER_LIGHT))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "工程免责声明：本软件生成的强度计算书、报价测算与 2D 排板图供前期方案设计与成本估算参考；正式压力容器设计及制造须由具备相应特种设备设计资质的单位依据现行国家标准及法定审图程序复核签章。",
+                            )
+                            .size(10.8)
+                            .color(theme::TEXT_MUTED),
+                        );
+                    });
+            });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
+        self.show_about_dialog = open;
+    }
+}

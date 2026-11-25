@@ -1,12 +1,13 @@
 //! 典型工程设备预置模板入口（按设备品系分模块组织，保持 `pv_model::presets::*` 公共接口完全兼容）
 
 mod heat_exchangers;
+mod heat_exchangers_ext;
 mod tanks_and_silos;
 mod vessels_and_towers;
 
-pub use heat_exchangers::{
-    preset_3e_128_kettle_exchanger, preset_aes_floating_head_exchanger,
-    preset_e301_spiral_wound_exchanger, preset_u_tube_exchanger,
+pub use heat_exchangers::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
+pub use heat_exchangers_ext::{
+    preset_aes_floating_head_exchanger, preset_e301_spiral_wound_exchanger,
 };
 pub use tanks_and_silos::{
     preset_s401_industrial_silo, preset_spherical_tank, preset_t301_atmospheric_storage_tank,
