@@ -1,4 +1,4 @@
-//! HuyangPV 工业流水线 CLI 与 MCP Server 入口（纯无头，零 GUI/GPU 依赖）
+//! PVStudio 工业流水线 CLI 与 MCP Server 入口（纯无头，零 GUI/GPU 依赖）
 
 pub mod ai_bench;
 
@@ -31,6 +31,8 @@ fn print_usage() {
     println!("  pv-cli export-fea --out <out.inp> [--preset ...]");
     println!("  pv-cli export-pdms --out <out.mac> [--preset ...]");
     println!("  pv-cli screenshot --out <out.png> [--width 800] [--height 600] [--preset ...]");
+    println!("  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]");
+    println!("  pv-cli ai-bench promote --correction <id>");
     println!("  pv-cli mcp [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server");
 }
 

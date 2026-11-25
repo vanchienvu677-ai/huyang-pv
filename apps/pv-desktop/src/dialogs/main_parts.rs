@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
 use super::*;
@@ -373,11 +371,11 @@ pub(super) fn try_show_main_part_dialog(
             clad,
             design_cond,
         } => {
-            let eh_tab_id = egui::Id::new("pv_eh_gh_tab");
+            let eh_tab_id = egui::Id::NULL.with("pv_eh_gh_tab");
             let mut eh_tab = ctx.data_mut(|d| d.get_temp::<usize>(eh_tab_id)).unwrap_or(0);
-            let eh_form_id = egui::Id::new("pv_eh_form_method");
+            let eh_form_id = egui::Id::NULL.with("pv_eh_form_method");
             let mut form_method = ctx.data_mut(|d| d.get_temp::<u8>(eh_form_id)).unwrap_or(0);
-            egui::Window::new("椭圆封头 — GB/T 25198-2023（高惠双页签：几何信息与复层 / 设计条件）")
+            egui::Window::new("椭圆封头 — GB/T 25198-2023（双页签：几何信息与复层 / 设计条件）")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
@@ -698,14 +696,14 @@ pub(super) fn try_show_main_part_dialog(
             clad,
             design_cond,
         } => {
-            let cyl_tab_id = egui::Id::new("pv_cyl_gh_tab");
+            let cyl_tab_id = egui::Id::NULL.with("pv_cyl_gh_tab");
             let mut cyl_tab = ctx.data_mut(|d| d.get_temp::<usize>(cyl_tab_id)).unwrap_or(0);
-            let cyl_type_id = egui::Id::new("pv_cyl_gh_type");
+            let cyl_type_id = egui::Id::NULL.with("pv_cyl_gh_type");
             let mut cyl_type = ctx.data_mut(|d| d.get_temp::<u8>(cyl_type_id)).unwrap_or(0);
             let title = if insert_before.is_some() {
                 "插入主构件（筒节）— 顺推后续构件"
             } else {
-                "筒体 — 高惠双页签：几何信息 / 设计条件与削边校核"
+                "筒体 — 双页签：几何信息 / 设计条件与削边校核"
             };
             egui::Window::new(title)
                 .open(&mut keep_open)
