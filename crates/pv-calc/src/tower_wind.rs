@@ -720,4 +720,39 @@ mod tests {
         assert!(!res.base_ring_passed, "10mm 基础环在 30m 塔器下应判定偏薄");
         assert!(!res.passed);
     }
+
+    /// 回归：螺栓座筋板或盖板校核超限时，塔器综合结论 passed 必须为 false
+    #[test]
+    fn failing_chair_check_marks_tower_result_failed() {
+        let mut chair = typical_chair(false, false);
+        chair.cap_thickness_mm = 6.0; // 极薄盖板触发超限
+        let input = TowerWindSeismicInput {
+            shell_id_mm: 2500.0,
+            shell_thickness_mm: 12.0,
+            insulation_thickness_mm: 60.0,
+            total_height_mm: 30000.0,
+            skirt_height_mm: 2000.0,
+            skirt_od_mm: 2524.0,
+            skirt_thickness_mm: 12.0,
+            basic_wind_pressure_pa: 850.0,
+            seismic_intensity_deg: 7,
+            seismic_accel_g: 0.15,
+            site_class: 2,
+            operating_weight_kg: 32000.0,
+            empty_weight_kg: 22801.61,
+            anchor_bolt_count: 24,
+            anchor_bolt_diameter_mm: 48.0,
+            anchor_bolt_circle_mm: 2684.0,
+            skirt_allowable_stress_mpa: 125.0,
+            bolt_allowable_stress_mpa: 130.0,
+            base_ring_od_mm: 2824.0,
+            base_ring_thickness_mm: 28.0,
+            concrete_allowable_bearing_mpa: 10.0,
+            chair: Some(chair),
+        };
+        let res = TowerWindSeismicEngine::evaluate(&input);
+        assert!(res.chair_check.is_some_and(|c| !c.cap_passed));
+        assert!(!res.passed, "螺栓座盖板超限时整机塔器校核不得判合格");
+        assert!(res.note.contains("螺栓座"), "结论说明应指出螺栓座超限");
+    }
 }

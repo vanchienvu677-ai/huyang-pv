@@ -996,4 +996,22 @@ mod tests {
         assert!(!res.passed);
         assert!(res.max_utilization_ratio > 1.0);
     }
+
+    /// 回归：SP 吊耳在 θ=60° 时 F_L = 2·F_v（不得二次除以 cosθ 变成 4 倍），且 B-B 卧置弯矩仅随竖直载荷 F_v
+    #[test]
+    fn sp_lug_60deg_does_not_double_divide_cos_theta() {
+        let mut inp0 = sp_input(10.0);
+        inp0.device_dn_mm = 2000.0;
+        inp0.sling_angle_deg = 0.0;
+        let res0 = LiftingLugEngine::calculate(&inp0);
+
+        let mut inp60 = inp0.clone();
+        inp60.sling_angle_deg = 60.0;
+        let res60 = LiftingLugEngine::calculate(&inp60);
+
+        // 头部净截面按 F_L = F_v / cos(60°) = 2·F_v，比值应严格为 2.0
+        assert!((res60.head_net_ratio / res0.head_net_ratio - 2.0).abs() < 0.02);
+        // B-B 卧置组合应力按 F_v，与吊索角无关，应与 θ=0° 一致
+        assert!((res60.bb_comb_ratio - res0.bb_comb_ratio).abs() < 1e-6);
+    }
 }

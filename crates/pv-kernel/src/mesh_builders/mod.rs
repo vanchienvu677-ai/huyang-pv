@@ -1,8 +1,16 @@
 //! 基础参数化 CAD 网格原语、壳体开孔收集与相贯裁剪生成器
 
+mod fasteners;
 mod perforated;
 mod primitives;
 
+pub(crate) use fasteners::{
+    compute_equipment_flange_bolt_plan, infer_standard_metric_dia_from_hole_mm,
+    make_standard_anchor_bolt_assembly, make_standard_hex_bolt_assembly,
+    make_standard_stud_bolt_assembly, parse_metric_bolt_dia_mm,
+};
+#[cfg(test)]
+pub(crate) use fasteners::make_hex_prism;
 pub(crate) use perforated::{
     build_revolved_shell_with_openings, make_hollow_frustum_with_openings,
     make_perforated_disc_with_openings, make_saddle_cut_nozzle_pipe, make_saddle_cut_repad,

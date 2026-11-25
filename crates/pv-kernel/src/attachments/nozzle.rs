@@ -2,13 +2,15 @@
 
 use crate::main_parts::{axial_head_outer_surface_z_mm, shell_local_inner_radius_mm};
 use crate::mesh_builders::{
+    infer_standard_metric_dia_from_hole_mm,
     make_hollow_elbow_90,
     make_hollow_frustum,
     make_perforated_blind_flange,
     make_perforated_flange_ring,
     make_saddle_cut_nozzle_pipe,
     make_saddle_cut_repad,
-    make_solid_cylinder,
+    make_standard_stud_bolt_assembly,
+    parse_metric_bolt_dia_mm,
 };
 use crate::{EvaluatedScene, RenderPart, bolt_hole_angle_deg};
 use glam::{Mat4, Vec3};
@@ -273,9 +275,9 @@ pub(super) fn build_nozzle_attachment(
                     segs,
                     true,
                 );
-                // 盲板法兰盖 (BL) 与 穿孔紧固螺柱/螺母组分别拆分独立子件
-                let (blind_opt, bolts_opt) = if flange_spec.has_blind_flange {
-                    let blind_mesh = make_perforated_blind_flange(
+                // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
+                let blind_opt = if flange_spec.has_blind_flange {
+                    Some(make_perforated_blind_flange(
                         flg_ro,
                         proj + 3.0,
                         proj + 3.0 + flg_thk,
@@ -283,25 +285,62 @@ pub(super) fn build_nozzle_attachment(
                         hole_r,
                         n_bolts,
                         true,
-                    );
-                    let stud_r = (hole_r * 0.78).max(4.5);
-                    let stud_len = flg_thk * 2.45 + 3.0;
-                    let bolt_mesh = make_solid_cylinder(stud_r, stud_len, 12);
-                    let mut bolts = CadMesh::default();
-                    for i in 0..n_bolts {
-                        let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                        let bxform = Mat4::from_translation(Vec3::new(
-                            bcd * a.cos(),
-                            bcd * a.sin(),
-                            proj - flg_thk * 1.2,
-                        ));
-                        bolts.append_transformed(&bolt_mesh, bxform);
-                    }
-                    (Some(blind_mesh), Some(bolts))
+                    ))
                 } else {
-                    (None, None)
+                    None
                 };
-                (Some(flg), Some(gasket_mesh), blind_opt, bolts_opt)
+                let series = if flange_spec.is_class_series() { "Class" } else { "PN" };
+                let p_rating = if flange_spec.is_class_series() {
+                    flange_spec.class_rating.unwrap_or(150)
+                } else {
+                    (*pn_mpa * 10.0).round().max(6.0) as u32
+                };
+                let dn_u32 = dn_mm.round().max(15.0) as u32;
+                let std_bolt_set =
+                    pv_standards::StandardsCatalog::find_flange_bolt_set(series, p_rating, dn_u32);
+                let bolt_dia_mm = std_flange
+                    .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
+                    .or_else(|| std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size)))
+                    .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
+                let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
+                let base_stud_len = std_bolt_set
+                    .map(|s| s.stud_length_for_facing(&flange_spec.facing))
+                    .unwrap_or_else(|| {
+                        pv_standards::StandardsCatalog::calc_nbt47027_stud(
+                            f64::from(bolt_dia_mm),
+                            f64::from(flg_thk),
+                            3.0,
+                            0.0,
+                        )
+                        .standard_length_mm
+                    });
+                let std_stud_len =
+                    if doc.lining.extend_bolts && doc.lining.kind != pv_model::LiningKind::None {
+                        pv_standards::StandardsCatalog::calc_lined_bolt_length_mm(
+                            base_stud_len,
+                            dn_u32,
+                        )
+                    } else {
+                        base_stud_len
+                    };
+                let bolts_spec_str = format!(
+                    "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
+                );
+                let grip_z0 = pipe_end;
+                let grip_z1 = if flange_spec.has_blind_flange {
+                    proj + 3.0 + flg_thk
+                } else {
+                    proj
+                };
+                let bolt_unit =
+                    make_standard_stud_bolt_assembly(bolt_dia_mm, grip_z0, grip_z1, true, false);
+                let mut bolts = CadMesh::default();
+                for i in 0..n_bolts {
+                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+                    let bxform = Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
+                    bolts.append_transformed(&bolt_unit, bxform);
+                }
+                (Some(flg), Some(gasket_mesh), blind_opt, Some((bolts, bolts_spec_str)))
             } else {
                 (None, None, None, None)
             };
@@ -511,7 +550,7 @@ pub(super) fn build_nozzle_attachment(
                 });
             }
 
-            if let Some(bolts) = bolts_local {
+            if let Some((bolts, bolts_spec_str)) = bolts_local {
                 let mut bolts_world = CadMesh::default();
                 bolts_world.append_transformed(&bolts, xform);
                 let bolts_aabb = bolts_world.compute_aabb();
@@ -523,7 +562,7 @@ pub(super) fn build_nozzle_attachment(
                     sub_part_key: Some(sk.to_string()),
                     name: format!("{}-螺柱/螺母组", att.name),
                     type_label: "紧固件".to_string(),
-                    spec: format!("DN{dn_mm:.0} 紧固件"),
+                    spec: bolts_spec_str,
                     is_shell: false,
                     visual: PartVisual {
                         r: 224,

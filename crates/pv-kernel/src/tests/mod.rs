@@ -832,3 +832,59 @@ fn perforated_flange_ring_punches_real_through_holes_at_sec17_angles() {
         );
     }
 }
+
+#[test]
+fn standard_fasteners_build_hex_nuts_washers_and_standard_specs() {
+    // 1. GB/T 6170-2015 M20 六角螺母：对边宽 S=30mm、厚度 m=18mm，严格 18 条工程硬边（36 端点）
+    let hex = make_hex_prism(30.0, 18.0);
+    assert_eq!(hex.edge_positions.len(), 36);
+    let hex_aabb = hex.compute_aabb();
+    let expected_r = 30.0_f32 / 3.0_f32.sqrt();
+    assert!((hex_aabb.max[0] - expected_r).abs() < 0.05);
+    assert!((hex_aabb.max[2] - 18.0).abs() < 0.05);
+
+    // 2. 规格解析与孔径反推
+    assert_eq!(parse_metric_bolt_dia_mm("M20"), Some(20));
+    assert_eq!(parse_metric_bolt_dia_mm("M24×160"), Some(24));
+    assert_eq!(infer_standard_metric_dia_from_hole_mm(18.0), 16);
+    assert_eq!(infer_standard_metric_dia_from_hole_mm(22.0), 20);
+    assert_eq!(infer_standard_metric_dia_from_hole_mm(26.0), 24);
+
+    // 3. 标准等长双头螺柱组件（NB/T 47027 重型六角螺母 H=d 无垫圈）与地脚双螺母组件外包络验证
+    let stud = make_standard_stud_bolt_assembly(20, 0.0, 24.0, true, false);
+    let stud_aabb = stud.compute_aabb();
+    assert!(stud_aabb.max[0] > 16.5, "M20 重型六角螺母外接圆半径应 ≈ 17.32mm");
+    assert!(stud_aabb.min[2] < -25.0 && stud_aabb.max[2] > 49.0);
+
+    let anchor = make_standard_anchor_bolt_assembly(36, 250.0, 0.0);
+    let anchor_aabb = anchor.compute_aabb();
+    assert!(anchor_aabb.max[0] > 32.0, "M36 地脚螺栓含垫圈/双螺母外半径应 > 32mm");
+    assert!(anchor_aabb.max[2] > 250.0 + 62.0);
+
+    // M10×35 接地板成套六角头螺栓（GB/T 5783 + GB/T 97.1 + GB/T 93 + GB/T 6170）
+    let ground_bolt = make_standard_hex_bolt_assembly(10, 35.0, -5.0, 5.0);
+    let gb_aabb = ground_bolt.compute_aabb();
+    assert!(gb_aabb.max[0] >= 9.9, "M10 平垫圈外半径应 ≈ 10mm");
+    assert!(gb_aabb.max[2] - gb_aabb.min[2] > 40.0);
+
+    // 4. 实盘预置：设备法兰与所有带法兰接管均须输出带国标号的重型六角螺母紧固件
+    let doc = preset_3e_128_kettle_exchanger();
+    let scene = evaluate_document(&doc);
+    let eq_bolts: Vec<&RenderPart> = scene
+        .parts
+        .iter()
+        .filter(|p| p.type_label == "法兰紧固件")
+        .collect();
+    assert!(!eq_bolts.is_empty());
+    assert!(eq_bolts
+        .iter()
+        .all(|p| p.spec.contains("NB/T 47027-2012") && p.spec.contains("重型六角螺母")));
+
+    let noz_bolts: Vec<&RenderPart> = scene
+        .parts
+        .iter()
+        .filter(|p| p.sub_part_key.as_deref() == Some("螺柱/螺母组") && p.type_label == "紧固件")
+        .collect();
+    assert!(!noz_bolts.is_empty());
+    assert!(noz_bolts.iter().all(|p| p.spec.contains("重型六角螺母")));
+}

@@ -3,11 +3,12 @@
 use crate::bolt_hole_angle_deg;
 use crate::mesh_builders::{
     collect_disc_openings, collect_head_radial_openings, collect_polar_head_opening_radius,
-    collect_shell_openings, collect_sphere_openings, equipment_flange_bolt_layout, make_box,
-    make_elliptical_head, make_expansion_joint_mesh, make_hollow_frustum,
-    make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
-    make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
-    make_uv_sphere_with_openings,
+    collect_shell_openings, collect_sphere_openings, equipment_flange_bolt_layout,
+    infer_standard_metric_dia_from_hole_mm, make_box, make_elliptical_head,
+    make_expansion_joint_mesh, make_hollow_frustum, make_hollow_frustum_with_openings,
+    make_perforated_disc_with_openings, make_perforated_flange_ring, make_solid_cylinder,
+    make_spherical_dished_head, make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings,
+    parse_metric_bolt_dia_mm,
 };
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
@@ -784,6 +785,7 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
         base_ring_od_mm,
         base_ring_thickness_mm,
         anchor_bolt_count,
+        anchor_bolt_size,
         anchor_bolt_circle_mm,
         chair_spec,
         ..
@@ -819,13 +821,18 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
         let rib_t = chair.rib_thickness_mm as f32;
         let cap_t = chair.cap_thickness_mm as f32;
         let rib_span_y = chair.rib_half_span_mm as f32;
-        let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
-        let bolt_len = if chair_kind == "单环板" {
-            br_t * 3.5
+        let anchor_dia_mm = pv_standards::StandardsCatalog::find_anchor_bolt(anchor_bolt_size)
+            .map(|s| s.dia_mm)
+            .or_else(|| parse_metric_bolt_dia_mm(anchor_bolt_size))
+            .unwrap_or_else(|| {
+                infer_standard_metric_dia_from_hole_mm((rib_span_y * 0.48).clamp(24.0, 52.0))
+            });
+        let seat_z = if chair_kind == "单环板" {
+            br_t
         } else {
-            chair_h + cap_t + br_t * 2.0
+            br_t + chair_h + cap_t
         };
-        let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 16);
+        let bolt_mesh = make_standard_anchor_bolt_assembly(anchor_dia_mm, seat_z, 0.0);
         let rib_mesh = make_box(rib_w, rib_t, chair_h);
         let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
         if chair_kind == "圈座" {

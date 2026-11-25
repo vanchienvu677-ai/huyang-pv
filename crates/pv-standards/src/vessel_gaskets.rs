@@ -223,7 +223,7 @@ pub struct SmallAccessoryRecord {
 /// 常用压力容器小附件标准件表
 pub const SMALL_ACCESSORY_STANDARDS: &[SmallAccessoryRecord] = &[
     SmallAccessoryRecord { code: "NAMEPLATE_BRACKET", name: "设备铭牌及铭牌座（带保温外伸）", dimensions: "210×140×δ1.5 铭牌 + 160×110 支架", default_material: "S30408/Q235B", unit_weight_kg: 2.6, standard: "HG/T 20583-2020" },
-    SmallAccessoryRecord { code: "GROUND_LUG", name: "静电接地极（成套含 M10 不锈钢螺栓）", dimensions: "65×45×δ10 接地片 + M10×35", default_material: "S30408", unit_weight_kg: 0.45, standard: "HG/T 20583-2020" },
+    SmallAccessoryRecord { code: "GROUND_LUG", name: "静电接地极（成套含 M10 不锈钢防松螺栓）", dimensions: "60/110×50×δ10 接地片 + M10×35", default_material: "S30408", unit_weight_kg: 0.45, standard: "SH/T 3097-2017 / HG/T 20583-2020" },
     SmallAccessoryRecord { code: "INSUL_PIN", name: "保温钉 / 绝热钩钉（每平方米约 8~12 个）", dimensions: "Φ6×120 焊钉 + 锁紧垫片", default_material: "Q235B/S30408", unit_weight_kg: 0.035, standard: "SH/T 3098-2011" },
     SmallAccessoryRecord { code: "INSUL_RING_60", name: "塔器保温支承圈（截面 60×6）", dimensions: "扁钢 -60×6 贴壁间断焊", default_material: "Q235B", unit_weight_kg: 2.83, standard: "SH/T 3098-2011" },
     SmallAccessoryRecord { code: "INSUL_RING_80", name: "塔器保温支承圈（截面 80×8）", dimensions: "扁钢 -80×8 贴壁间断焊", default_material: "Q235B", unit_weight_kg: 5.02, standard: "SH/T 3098-2011" },

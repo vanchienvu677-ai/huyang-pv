@@ -199,5 +199,13 @@ mod tests {
         assert!((sum_band_wt - res.shell_weight_kg).abs() < 1e-3);
         let csv = SphericalTankEngine::export_petals_csv(&res);
         assert!(csv.contains("赤道带"));
+        // 回归：赤道带跨 0° 纬线，最大纬向弧宽应按赤道 cos(0°)=1.0 计算
+        let eq = res.bands.iter().find(|b| b.band_name == "赤道带");
+        assert!(eq.is_some());
+        if let Some(eq_band) = eq {
+            let r_mid = (9100.0 + res.nominal_thickness_mm) * 0.5;
+            let expected_arc = (2.0 * PI * r_mid) / f64::from(eq_band.petal_count);
+            assert!((eq_band.max_latitude_arc_mm - expected_arc).abs() < 1e-3);
+        }
     }
 }

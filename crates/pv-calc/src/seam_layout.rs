@@ -381,4 +381,14 @@ mod tests {
         // 策略标签应可读
         assert!(!rec.strategy.label_zh().is_empty());
     }
+
+    /// 回归：不等厚相邻筒节（50mm 与 12mm）纵缝错开要求须取较大值 max(150, 100)=150mm
+    #[test]
+    fn unequal_thickness_courses_enforce_max_stagger_requirement() {
+        let courses = vec![course("厚筒1", 1200.0, 50.0), course("薄筒2", 1200.0, 12.0)];
+        // 12° 在 R_mid≈615.5 上的弧长 ≈ 128.9mm：大于 100mm 但小于厚筒要求的 150mm，必须判不合规
+        let violations = check_seam_stagger(&courses, &[0.0, 12.0]);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].3, 150.0);
+    }
 }
