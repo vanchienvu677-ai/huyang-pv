@@ -86,7 +86,7 @@ impl Drawing2DPreviewState {
 
 /// 渲染 2D 工程施工图 / 3D 直出环纵焊缝展开图 / 可见轮廓投影实时预览窗口
 pub fn show_drawing_2d_preview_window(
-    app: &PvStudioApp,
+    app: &mut PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     default_size: [f32; 2],
@@ -219,20 +219,23 @@ pub fn show_drawing_2d_preview_window(
                             .unwrap_or_else(|| "vessel".to_string());
                         match *mode {
                             PreviewMode::FabUnfold => {
+                                let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
                                 cmds.push(EngineCommand::ExportFabricationDxf {
-                                    path: format!("output/{tag}_环纵焊缝展开图.dxf"),
+                                    path,
                                     options: fab_opts.clone(),
                                 });
                             }
                             PreviewMode::VisibleProjection => {
+                                let path = app.export_file_path(&format!("{tag}_可见轮廓.dxf"));
                                 cmds.push(EngineCommand::ExportVisibleProjectionDxf {
-                                    path: format!("output/{tag}_可见轮廓.dxf"),
+                                    path,
                                     encoding: opts.encoding,
                                 });
                             }
                             PreviewMode::Engineering => {
+                                let path = app.export_file_path(&format!("{tag}.dxf"));
                                 cmds.push(EngineCommand::ExportDxf {
-                                    path: format!("output/{tag}.dxf"),
+                                    path,
                                     options: opts.clone(),
                                 });
                             }

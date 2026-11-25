@@ -472,3 +472,27 @@ fn infer_hazard_group_uses_ghpv_medium_property_from_extra_params() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn fit_selected_node_focuses_selected_part_and_rejects_empty_selection() -> Result<(), &'static str> {
+    let mut engine = PvEngine::new();
+    {
+        let tab = engine.current_mut().ok_or("expected default tab")?;
+        tab.selected_node = None;
+    }
+    assert!(!engine.fit_selected_node());
+
+    let first_main_id = engine
+        .current()
+        .and_then(|t| t.doc.assemblies.first())
+        .and_then(|ap| ap.main_chain.first())
+        .map(|mc| mc.id)
+        .ok_or("expected at least one main component in default tab")?;
+    {
+        let tab = engine.current_mut().ok_or("expected default tab")?;
+        tab.selected_node = Some(first_main_id);
+    }
+    assert!(engine.fit_selected_node());
+    assert!(engine.status_message.contains("已缩放到选中构件"));
+    Ok(())
+}

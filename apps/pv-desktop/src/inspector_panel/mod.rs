@@ -26,29 +26,100 @@ pub enum InspectorTab {
 }
 
 impl InspectorTab {
-    const ALL: [(Self, &'static str); 5] = [
-        (Self::Properties, "属性"),
-        (Self::AiModeling, "AI建模"),
-        (Self::LiningQuote, "报价"),
-        (Self::WorkshopMfg, "制造"),
-        (Self::NotesCheckpoints, "批注"),
+    const ALL: [(Self, &'static str, &'static str, &'static str); 5] = [
+        (Self::Properties, "属", "模型数据 / 属性", "构件工程属性、外观与详细参数"),
+        (Self::AiModeling, "AI", "AI 工艺建模", "自然语言建模与工艺条件表导入"),
+        (Self::LiningQuote, "报", "内衬与快估", "特种防腐内衬与 14 列快速报价"),
+        (Self::WorkshopMfg, "制", "车间制造报工", "制造进度追踪与完工变绿"),
+        (Self::NotesCheckpoints, "批", "审图批注与快照", "3D 审图批注与方案检查点"),
     ];
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Properties => "模型数据 / 属性",
+            Self::AiModeling => "AI 工艺建模",
+            Self::LiningQuote => "内衬与快估",
+            Self::WorkshopMfg => "车间制造报工",
+            Self::NotesCheckpoints => "审图批注与快照",
+        }
+    }
 }
 
-/// 渲染右侧模型数据面板
+/// 渲染右侧模型数据面板（固定内容区 + 最右缘 32px 竖向图标切换条）
 pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
-    let prev_item_y = ui.spacing().item_spacing.y;
-    ui.spacing_mut().item_spacing.y = 0.0;
+    let full_rect = ui.available_rect_before_wrap();
+    let strip_w = 32.0_f32;
+    let body_rect = egui::Rect::from_min_max(
+        full_rect.left_top(),
+        egui::pos2((full_rect.right() - strip_w).max(full_rect.left() + 180.0), full_rect.bottom()),
+    );
+    let strip_rect = egui::Rect::from_min_max(
+        egui::pos2(body_rect.right(), full_rect.top()),
+        full_rect.right_bottom(),
+    );
+
+    // 右侧最边缘 32px 竖向切换条（替代原 5 个横向页签，彻底解决窄栏拥挤）
+    ui.painter().rect_filled(strip_rect, 0.0, theme::SURFACE_SUBHEADER);
+    ui.painter().line_segment(
+        [strip_rect.left_top(), strip_rect.left_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
+    let mut strip_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("pv_inspector_vstrip")
+            .max_rect(strip_rect),
+    );
+    strip_ui.spacing_mut().item_spacing.y = 4.0;
+    strip_ui.add_space(6.0);
+    for (tab, short, _title, tip) in InspectorTab::ALL {
+        let active = app.inspector_tab == tab;
+        let (btn_rect, resp) = strip_ui.allocate_exact_size(
+            egui::vec2(strip_w - 2.0, 34.0),
+            egui::Sense::click(),
+        );
+        if active {
+            strip_ui.painter().rect_filled(btn_rect, 2.0, theme::SURFACE_WHITE);
+            strip_ui.painter().line_segment(
+                [
+                    egui::pos2(btn_rect.left() + 1.0, btn_rect.top() + 4.0),
+                    egui::pos2(btn_rect.left() + 1.0, btn_rect.bottom() - 4.0),
+                ],
+                Stroke::new(2.5, theme::ACCENT_BLUE),
+            );
+        } else if resp.hovered() {
+            strip_ui.painter().rect_filled(btn_rect, 2.0, theme::HOVER_FILL);
+        }
+        strip_ui.painter().text(
+            btn_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            short,
+            egui::FontId::proportional(11.5),
+            if active { theme::ACCENT_BLUE } else { theme::TEXT_SECONDARY },
+        );
+        if resp.on_hover_text(tip).clicked() {
+            app.inspector_tab = tab;
+        }
+    }
+
+    // 左侧内容区
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("pv_inspector_body")
+            .max_rect(body_rect),
+    );
+    let prev_item_y = content_ui.spacing().item_spacing.y;
+    content_ui.spacing_mut().item_spacing.y = 0.0;
+
     // 顶部标题栏（固定 28px 高度，与左树和中央文档页签栏严格平齐）
     let hdr_frame = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(10, 0))
-        .show(ui, |ui| {
+        .show(&mut content_ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.set_min_height(28.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("模型数据 / 属性")
+                    RichText::new(app.inspector_tab.title())
                         .size(12.5)
                         .strong()
                         .color(theme::TEXT_PRIMARY),
@@ -69,61 +140,27 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                 });
             });
         });
-    ui.painter().line_segment(
+    content_ui.painter().line_segment(
         [hdr_frame.response.rect.left_bottom(), hdr_frame.response.rect.right_bottom()],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
 
-    // 1. 当前选择构件头区（AI 建模页签下隐藏以留出最大对话区）
-    if app.inspector_tab != InspectorTab::AiModeling {
-        show_selection_header(app, ui);
+    // 1. 构件外观头区仅在「属性」页签内渲染，其余页签释放约 130px 有效高度
+    if app.inspector_tab == InspectorTab::Properties {
+        show_selection_header(app, &mut content_ui);
     }
 
-    // 2. 五联页签切换条（通栏洁白底 + 2px 蓝色下划线风格）
-    let tab_frame = Frame::new()
-        .fill(theme::SURFACE_WHITE)
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for (tab, label) in InspectorTab::ALL {
-                    let active = app.inspector_tab == tab;
-                    let txt = if active {
-                        RichText::new(label).size(11.6).strong().color(theme::ACCENT_BLUE)
-                    } else {
-                        RichText::new(label).size(11.6).color(theme::TEXT_SECONDARY)
-                    };
-                    let resp = ui.add(egui::Button::new(txt).frame(false));
-                    if active {
-                        let r = resp.rect;
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(r.left(), r.bottom() + 3.0),
-                                egui::pos2(r.right(), r.bottom() + 3.0),
-                            ],
-                            Stroke::new(2.0, theme::ACCENT_BLUE),
-                        );
-                    }
-                    if resp.clicked() {
-                        app.inspector_tab = tab;
-                    }
-                }
-            });
-        });
-    ui.painter().line_segment(
-        [tab_frame.response.rect.left_bottom(), tab_frame.response.rect.right_bottom()],
-        Stroke::new(1.0, theme::BORDER_LIGHT),
-    );
-
-    // 3. 页签主体内容（底部为常驻剖视图停靠区预留高度；AI 建模页签自带对话滚动区，避免双重嵌套滚动）
+    // 2. 页签主体内容（底部为常驻剖视图停靠区预留高度）
     let clip_open_id = egui::Id::NULL.with("pv_docked_clip_open");
-    let clip_open = ui.ctx().data_mut(|d| d.get_temp::<bool>(clip_open_id)).unwrap_or(false);
+    let clip_open = content_ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<bool>(clip_open_id))
+        .unwrap_or(false);
     let dock_reserve = if clip_open { 188.0 } else { 28.0 };
-    let body_max_h = (ui.available_height() - dock_reserve).max(140.0);
+    let body_max_h = (content_ui.available_height() - dock_reserve).max(140.0);
     if app.inspector_tab == InspectorTab::AiModeling {
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), body_max_h),
+        content_ui.allocate_ui_with_layout(
+            egui::vec2(content_ui.available_width(), body_max_h),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 ui.spacing_mut().item_spacing.y = prev_item_y;
@@ -139,7 +176,7 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             .id_salt("ghpv_inspector_scroll")
             .max_height(body_max_h)
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show(&mut content_ui, |ui| {
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 Frame::new()
                     .inner_margin(Margin::symmetric(9, 7))
@@ -153,8 +190,8 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             });
     }
 
-    // 4. 对标 GHPV 2.1 右下角常驻可折叠「剖视图」停靠区（双行布局，适配 256px 窄栏不截断）
-    show_docked_clip_panel(app, ui, clip_open_id);
+    // 3. 右下角常驻可折叠「剖视图」停靠区
+    show_docked_clip_panel(app, &mut content_ui, clip_open_id);
 }
 
 fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id) {

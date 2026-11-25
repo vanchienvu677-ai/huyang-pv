@@ -40,6 +40,9 @@ impl PvStudioApp {
                 self.engine.status_message = "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
             }
             "view.fit" => self.engine.fit_current_view(),
+            "view.fit_selected" => {
+                self.engine.fit_selected_node();
+            }
             "view.xray" => self.engine.toggle_xray(),
             "view.config_bg" => {
                 if let Some(tab) = self.engine.current() {
@@ -336,28 +339,91 @@ impl PvStudioApp {
             || self.show_about_dialog
             || self.show_palette
             || self.pending_close_action.is_some()
-            || self.pending_delete_action.is_some();
+            || self.pending_delete_action.is_some()
+            || self.viewport_context_menu.is_some();
         if modal_open || ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (press_s, press_f, press_x, press_w, press_undo, press_redo, press_new, press_save, press_open, press_close_tab, press_delete) = ctx.input(|i| {
+        let (
+            press_esc,
+            press_s,
+            press_f,
+            press_x,
+            press_w,
+            press_h,
+            press_shift_h,
+            press_home,
+            press_undo,
+            press_redo,
+            press_new,
+            press_save,
+            press_open,
+            press_close_tab,
+            press_dup,
+            press_delete,
+            std_view,
+        ) = ctx.input(|i| {
             let no_mod = !i.modifiers.any();
+            let shift_only = i.modifiers.shift && !i.modifiers.command && !i.modifiers.alt;
             let cmd_only = i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt;
             let cmd_shift = i.modifiers.command && i.modifiers.shift && !i.modifiers.alt;
+            let sv = if cmd_only {
+                if i.key_pressed(egui::Key::Num1) {
+                    Some(pv_viewport::StandardView::Front)
+                } else if i.key_pressed(egui::Key::Num2) {
+                    Some(pv_viewport::StandardView::Back)
+                } else if i.key_pressed(egui::Key::Num3) {
+                    Some(pv_viewport::StandardView::Left)
+                } else if i.key_pressed(egui::Key::Num4) {
+                    Some(pv_viewport::StandardView::Right)
+                } else if i.key_pressed(egui::Key::Num5) {
+                    Some(pv_viewport::StandardView::Top)
+                } else if i.key_pressed(egui::Key::Num6) {
+                    Some(pv_viewport::StandardView::Bottom)
+                } else if i.key_pressed(egui::Key::Num7) {
+                    Some(pv_viewport::StandardView::Isometric)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             (
+                no_mod && i.key_pressed(egui::Key::Escape),
                 no_mod && i.key_pressed(egui::Key::S),
                 no_mod && i.key_pressed(egui::Key::F),
                 no_mod && i.key_pressed(egui::Key::X),
                 no_mod && i.key_pressed(egui::Key::W),
+                no_mod && i.key_pressed(egui::Key::H),
+                shift_only && i.key_pressed(egui::Key::H),
+                no_mod && i.key_pressed(egui::Key::Home),
                 cmd_only && i.key_pressed(egui::Key::Z),
                 (cmd_shift && i.key_pressed(egui::Key::Z)) || (cmd_only && i.key_pressed(egui::Key::Y)),
                 cmd_only && i.key_pressed(egui::Key::N),
                 cmd_only && i.key_pressed(egui::Key::S),
                 cmd_only && i.key_pressed(egui::Key::O),
                 cmd_only && i.key_pressed(egui::Key::W),
+                cmd_only && i.key_pressed(egui::Key::D),
                 no_mod && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)),
+                sv,
             )
         });
+        // 单层 Esc 状态机：测距起点 → 退出测距模式 → 取消构件选中（顶层弹窗与右键菜单已提前拦截）
+        if press_esc {
+            if let Some(tab) = self.engine.current_mut() {
+                if tab.viewport.measure_mode {
+                    if tab.viewport.pending_measure_start.take().is_some() {
+                        self.engine.status_message = "已清除两点测距起点".to_string();
+                    } else {
+                        tab.viewport.measure_mode = false;
+                        self.engine.status_message = "已退出两点测距模式".to_string();
+                    }
+                } else if tab.selected_node.take().is_some() {
+                    self.engine.status_message = "已取消构件选中".to_string();
+                }
+            }
+            return;
+        }
         if press_s {
             self.show_palette = !self.show_palette;
             self.palette_query.clear();
@@ -365,8 +431,36 @@ impl PvStudioApp {
         if press_f {
             self.engine.fit_current_view();
         }
+        if press_home {
+            self.engine
+                .apply_standard_view(pv_viewport::StandardView::Isometric);
+            self.engine.fit_current_view();
+        }
+        if let Some(sv) = std_view {
+            self.engine.apply_standard_view(sv);
+        }
         if press_x {
             self.engine.toggle_xray();
+        }
+        if press_h {
+            if let Some((sel_id, mut vis)) = self.engine.current().and_then(|t| {
+                let id = t.selected_node?;
+                let v = t
+                    .doc
+                    .find_main(id)
+                    .map(|m| m.visual)
+                    .or_else(|| t.doc.find_attachment(id).map(|a| a.visual))?;
+                Some((id, v))
+            }) {
+                vis.visible = false;
+                self.engine.dispatch(EngineCommand::SetPartVisual {
+                    node_id: sel_id,
+                    visual: vis,
+                });
+            }
+        }
+        if press_shift_h {
+            self.engine.dispatch(EngineCommand::ShowAllParts);
         }
         if press_w {
             let next = self
@@ -397,8 +491,16 @@ impl PvStudioApp {
         if press_close_tab && self.engine.tabs.len() > 1 {
             self.request_close_tab(self.engine.active_tab);
         }
+        if press_dup
+            && let Some(sel_id) = self.engine.current().and_then(|t| t.selected_node)
+            && self.can_mutate_geometry("复制构件")
+        {
+            self.engine
+                .dispatch(EngineCommand::DuplicateNode { node_id: sel_id });
+        }
         if press_delete
             && let Some(sel_id) = self.engine.current().and_then(|t| t.selected_node)
+            && self.can_mutate_geometry("删除构件")
         {
             self.request_delete_node(sel_id);
         }

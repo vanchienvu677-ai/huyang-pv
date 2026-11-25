@@ -14,6 +14,7 @@ mod handbook_dialog;
 mod inspector_panel;
 mod plugins;
 mod project_dialogs;
+mod review_mode;
 mod ribbon;
 mod tree_panel;
 mod tube_layout_dialog;
@@ -120,6 +121,10 @@ pub struct PvStudioApp {
     last_status_seen: String,
     /// 最近打开的本地文件历史（持久化至 config/recent_files.json）
     pub recent_files: Vec<String>,
+    /// 会话级「审图批注只读模式」开关（不写入 .pvdoc 存档）
+    pub review_mode_active: bool,
+    /// 审图「AI 试改」受控预览态（未采纳前拦截 Ctrl+S 覆写源文件）
+    pub ai_trial_preview: Option<review_mode::AiTrialPreviewState>,
 }
 
 impl PvStudioApp {
@@ -163,13 +168,15 @@ impl PvStudioApp {
             pending_delete_action: None,
             allow_force_exit: false,
             tree_panel_width: 228.0,
-            inspector_panel_width: 276.0,
+            inspector_panel_width: 300.0,
             last_export_dir: None,
             inspector_meta_draft: None,
             inspector_tube_wt_draft: None,
             status_toast: None,
             last_status_seen: String::new(),
             recent_files: project_dialogs::load_recent_files(),
+            review_mode_active: false,
+            ai_trial_preview: None,
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -274,6 +281,9 @@ impl PvStudioApp {
 
     /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
     pub fn open_edit_dialog_for_selected(&mut self) {
+        if !self.can_mutate_geometry("编辑构件参数") {
+            return;
+        }
         let Some(tab) = self.engine.current() else {
             return;
         };
@@ -295,8 +305,11 @@ impl PvStudioApp {
         }
     }
 
-    /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设（借鉴 VCAD `mainmt`）
+    /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设
     pub fn open_new_dialog(&mut self, mut dlg: ActiveDialog) {
+        if !self.can_mutate_geometry("新建元件") {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
             let has_main = tab.doc.assemblies.iter().any(|a| !a.main_chain.is_empty());
             if dlg.requires_parent_main() && !has_main {
@@ -406,6 +419,11 @@ impl PvStudioApp {
 
     /// 快捷保存当前文档：已有 `.pvdoc` 原路径时直接写盘，未落盘或导入自 `.ghpv` 时弹窗另存（防覆写原模型）
     pub fn quick_save_current_document(&mut self) -> bool {
+        if self.ai_trial_preview.is_some() {
+            self.engine.status_message =
+                "AI 试改预览尚未确认：请先在顶部提示条点击「采纳并写入模型」或「一键还原改前」再保存".to_string();
+            return false;
+        }
         let direct_path = self.engine.current().and_then(|t| {
             t.source_path.as_ref().filter(|p| !p.to_ascii_lowercase().ends_with(".ghpv")).cloned()
         });
@@ -1033,11 +1051,7 @@ impl eframe::App for PvStudioApp {
         } else {
             0.0
         };
-        let insp_base = if self.inspector_tab == InspectorTab::AiModeling {
-            self.inspector_panel_width.max(350.0)
-        } else {
-            self.inspector_panel_width
-        };
+        let insp_base = self.inspector_panel_width;
         let insp_w = if self.show_inspector_panel {
             insp_base.clamp(240.0, max_side.min(520.0))
         } else {
@@ -1323,6 +1337,13 @@ impl eframe::App for PvStudioApp {
                             self.engine.status_message =
                                 format!("3D 拾取附属件「{}」— {}", a.name, a.kind.spec_description());
                         }
+                    }
+                } else if events.clear_selection {
+                    self.viewport_context_menu = None;
+                    if let Some(tab) = self.engine.current_mut()
+                        && tab.selected_node.take().is_some()
+                    {
+                        self.engine.status_message = "已取消构件选中".to_string();
                     }
                 }
                 if events.double_clicked_node.is_some() {

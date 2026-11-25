@@ -181,6 +181,49 @@ impl PvEngine {
         }
     }
 
+    /// 缩放到当前选中构件（合并其全部普通网格与实例化管束包围盒；无选中或无几何时回退提示）
+    pub fn fit_selected_node(&mut self) -> bool {
+        let Some(tab) = self.current_mut() else {
+            return false;
+        };
+        let Some(target_id) = tab.selected_node else {
+            self.status_message = "请先选中一个构件再执行缩放到选中构件".to_string();
+            return false;
+        };
+        let mut combined: Option<pv_geom::Aabb> = None;
+        for part in &tab.scene.parts {
+            if part.node_id == target_id && part.aabb.is_valid() {
+                if let Some(acc) = &mut combined {
+                    acc.union(&part.aabb);
+                } else {
+                    combined = Some(part.aabb);
+                }
+            }
+        }
+        for batch in &tab.scene.instanced_batches {
+            if batch.node_id == target_id && batch.aabb.is_valid() {
+                if let Some(acc) = &mut combined {
+                    acc.union(&batch.aabb);
+                } else {
+                    combined = Some(batch.aabb);
+                }
+            }
+        }
+        let Some(aabb) = combined else {
+            self.status_message = "当前选中构件无可聚焦的三维几何，请先确认其未被隐藏".to_string();
+            return false;
+        };
+        tab.viewport.camera.fit_aabb(&aabb);
+        let label = tab
+            .doc
+            .find_main(target_id)
+            .map(|m| m.name.as_str())
+            .or_else(|| tab.doc.find_attachment(target_id).map(|a| a.name.as_str()))
+            .unwrap_or("选中构件");
+        self.status_message = format!("已缩放到选中构件「{label}」");
+        true
+    }
+
     /// 切换壳体半透明
     pub fn toggle_xray(&mut self) {
         if let Some(tab) = self.current_mut() {
