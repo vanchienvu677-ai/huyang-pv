@@ -7,6 +7,7 @@ use crate::mesh_builders::{
     make_perforated_blind_flange,
     make_perforated_flange_ring,
     make_solid_cylinder,
+    make_standard_hex_bolt_assembly,
 };
 use crate::{EvaluatedScene, RenderPart};
 use glam::{Mat4, Quat, Vec3};
@@ -483,23 +484,78 @@ pub(super) fn build_process_attachment(
                 &plate,
                 rot * Mat4::from_translation(Vec3::new(r + standoff + 4.0, 0.0, z_pos)),
             );
+            // SH/T 3097-2017 第 4.4.4 d/e 款 & 第 5.1.2 条：
+            // - 截面不宜小于 50×10 mm；小设备有效长 60 mm，大设备(D≥2.5m 或 V≥50m³)有效长 110 mm
+            // - 有保温层时须伸出保温层外 60/110 mm
+            // - D≥2.5m 或 V≥50m³ 时接地点不少于 2 处沿外围均匀布置，且间距不大于 30 m
+            let mut max_dia_mm = parent_radius_mm * 2.0;
+            let mut est_vol_m3 = 0.0_f64;
+            for mc in &ap.main_chain {
+                max_dia_mm = max_dia_mm.max(mc.kind.end_diameter_mm());
+                match &mc.kind {
+                    MainComponentKind::Cylinder {
+                        inner_diameter_mm,
+                        length_mm,
+                        ..
+                    } => {
+                        let r_m = *inner_diameter_mm / 2000.0;
+                        est_vol_m3 += PI * r_m * r_m * (*length_mm / 1000.0);
+                    }
+                    MainComponentKind::Cone {
+                        d1_mm,
+                        d2_mm,
+                        length_mm,
+                        ..
+                    } => {
+                        let r_m = (*d1_mm + *d2_mm) / 4000.0;
+                        est_vol_m3 += PI * r_m * r_m * (*length_mm / 1000.0);
+                    }
+                    MainComponentKind::SphereShell {
+                        inner_diameter_mm, ..
+                    } => {
+                        let r_m = *inner_diameter_mm / 2000.0;
+                        est_vol_m3 += (4.0 / 3.0) * PI * r_m.powi(3);
+                    }
+                    _ => {}
+                }
+            }
+            let is_large_vessel = max_dia_mm >= 2500.0 || est_vol_m3 >= 50.0;
+            let insul_t = (*insulation_thickness_mm as f32).clamp(0.0, 200.0);
+            let lug_eff_len = if is_large_vessel { 110.0_f32 } else { 60.0_f32 };
+            let lug_len = insul_t + lug_eff_len;
+            let lug_count = if !*has_ground_lug {
+                0usize
+            } else if is_large_vessel {
+                let perim_count = ((PI * max_dia_mm) / 30_000.0).ceil() as usize;
+                perim_count.max(2)
+            } else {
+                1usize
+            };
+
             if *has_ground_lug {
-                let lug = make_box(65.0, 45.0, 10.0);
-                local_mesh.append_transformed(
-                    &lug,
-                    rot * Mat4::from_translation(Vec3::new(r + 32.0, 0.0, z_pos - 220.0)),
-                );
-                let bolt = make_solid_cylinder(6.0, 32.0, 8);
-                local_mesh.append_transformed(
-                    &bolt,
-                    rot * Mat4::from_translation(Vec3::new(r + 48.0, 0.0, z_pos - 236.0)),
-                );
+                let lug = make_box(lug_len, 50.0, 10.0);
+                let bolt = make_standard_hex_bolt_assembly(10, 35.0, -5.0, 5.0);
+                let bolt_x = r + lug_len - 22.0;
+                for i in 0..lug_count {
+                    let lug_ang = ang + (i as f32) * (TAU / lug_count as f32);
+                    let lug_rot = Mat4::from_rotation_z(lug_ang);
+                    local_mesh.append_transformed(
+                        &lug,
+                        lug_rot
+                            * Mat4::from_translation(Vec3::new(r + lug_len * 0.5, 0.0, z_pos - 220.0)),
+                    );
+                    local_mesh.append_transformed(
+                        &bolt,
+                        lug_rot * Mat4::from_translation(Vec3::new(bolt_x, 0.0, z_pos - 220.0)),
+                    );
+                }
             }
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            let weight = if *has_ground_lug { 3.2 } else { 2.4 };
+            let unit_lug_wt = if is_large_vessel { 0.85 } else { 0.45 };
+            let weight = 2.4 + (lug_count as f64) * unit_lug_wt;
             let solid_vol = weight / (if rho > 100.0 { rho } else { 7850.0 });
             let cg = aabb.center();
             let props = PhysicalProps {
@@ -519,12 +575,22 @@ pub(super) fn build_process_attachment(
             }
             scene.props_by_id.insert(att.id, props);
             scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            let spec_str = if *has_ground_lug {
+                format!(
+                    "{} [SH/T 3097-2017 {}处 {:.0}×50×δ10+M10×35]",
+                    att.kind.spec_description(),
+                    lug_count,
+                    lug_len
+                )
+            } else {
+                att.kind.spec_description()
+            };
             scene.parts.push(RenderPart {
                 node_id: att.id,
                 sub_part_key: None,
                 name: att.name.clone(),
                 type_label: att.kind.type_label().to_string(),
-                spec: att.kind.spec_description(),
+                spec: spec_str,
                 is_shell: false,
                 visual: att.visual,
                 mfg_stage: att.mfg.stage,

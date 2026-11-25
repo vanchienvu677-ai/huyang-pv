@@ -57,14 +57,23 @@ pub(super) fn collect_fabrication_items(
                             AttachmentKind::StiffeningRing {
                                 height_mm,
                                 thickness_mm: ring_t,
+                                section,
                                 ..
                             } => {
-                                let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
+                                let (ring_id, ring_od) = if section.on_inside {
+                                    (
+                                        (inner_diameter_mm - 2.0 * height_mm).max(50.0),
+                                        *inner_diameter_mm,
+                                    )
+                                } else {
+                                    let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
+                                    (shell_od, shell_od + 2.0 * height_mm)
+                                };
                                 rings.push(RingBlankItem {
                                     name: att.name.clone(),
                                     material: att.material.clone(),
-                                    inner_diameter_mm: shell_od,
-                                    outer_diameter_mm: shell_od + 2.0 * height_mm,
+                                    inner_diameter_mm: ring_id,
+                                    outer_diameter_mm: ring_od,
                                     thickness_mm: *ring_t,
                                     bolt_circle_mm: None,
                                     bolt_count: 0,

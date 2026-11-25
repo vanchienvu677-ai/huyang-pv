@@ -48,7 +48,7 @@ pub fn export_fea_inp_to_string(
     let mut nodes: Vec<[f64; 3]> = Vec::new();
     let mut sections: Vec<(String, f64, Vec<[usize; 4]>)> = Vec::new();
 
-    for ap in &doc.assemblies {
+    for (ap_idx, ap) in doc.assemblies.iter().enumerate() {
         let mut z_cursor = 0.0_f64;
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
             let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
@@ -59,7 +59,11 @@ pub fn export_fea_inp_to_string(
             } else {
                 z_cursor
             };
-            let set_name = format!("SHELL_PART_{}", mc_idx + 1);
+            let set_name = if ap_idx == 0 {
+                format!("SHELL_PART_{}", mc_idx + 1)
+            } else {
+                format!("AP{}_SHELL_PART_{}", ap_idx + 1, mc_idx + 1)
+            };
             match &mc.kind {
                 MainComponentKind::Cylinder {
                     inner_diameter_mm,
@@ -133,7 +137,46 @@ pub fn export_fea_inp_to_string(
                             seg_z0 + lz
                         }
                     };
-                    prof.push((r_mid, map_z(0.0)));
+                    if *straight_flange_mm > 1e-3 {
+                        prof.push((r_mid, map_z(0.0)));
+                    }
+                    for j in 0..=v_divs {
+                        let phi = (j as f64 / v_divs as f64) * (FRAC_PI_2 * 0.96);
+                        prof.push((r_mid * phi.cos(), map_z(straight_flange_mm + dome_h * phi.sin())));
+                    }
+                    let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
+                    sections.push((set_name, *thickness_mm, quads));
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let r_mid = inner_diameter_mm * 0.5 + thickness_mm * 0.5;
+                    let dome_h = pv_model::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    ) + thickness_mm * 0.5;
+                    let total_h = dome_h + straight_flange_mm;
+                    let v_divs = 8_usize;
+                    let mut prof = Vec::with_capacity(v_divs + 2);
+                    let map_z = |lz: f64| {
+                        if *flipped {
+                            seg_z0 + (total_h - lz)
+                        } else {
+                            seg_z0 + lz
+                        }
+                    };
+                    if *straight_flange_mm > 1e-3 {
+                        prof.push((r_mid, map_z(0.0)));
+                    }
                     for j in 0..=v_divs {
                         let phi = (j as f64 / v_divs as f64) * (FRAC_PI_2 * 0.96);
                         prof.push((r_mid * phi.cos(), map_z(straight_flange_mm + dome_h * phi.sin())));
@@ -299,6 +342,18 @@ mod tests {
         assert!(inp.contains("*ELEMENT, TYPE=S4R"));
         assert!(inp.contains("*SHELL SECTION"));
         assert!(report.stats.entity_count >= 500);
+        Ok(())
+    }
+
+    #[test]
+    fn fea_midsurface_deduplicates_multi_assembly_elsets() -> Result<(), ExportError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        if let Some(ap0) = doc.assemblies.first().cloned() {
+            doc.assemblies.push(ap0);
+        }
+        let (inp, _) = export_fea_inp_to_string(&doc, &FeaExportOptions::default())?;
+        assert!(inp.contains("ELSET=SHELL_PART_1"));
+        assert!(inp.contains("ELSET=AP2_SHELL_PART_1"));
         Ok(())
     }
 }

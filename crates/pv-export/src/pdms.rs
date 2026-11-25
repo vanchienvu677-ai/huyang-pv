@@ -47,6 +47,10 @@ fn sanitize_pdms_name(raw: &str) -> String {
     }
 }
 
+fn sanitize_pml_desc(raw: &str) -> String {
+    raw.replace('\'', "''").replace(['\r', '\n'], " ")
+}
+
 /// 内存生成 AVEVA PDMS / E3D `.mac` 设备与管口提资宏脚本
 pub fn export_pdms_macro_to_string(
     doc: &PvDocument,
@@ -76,7 +80,9 @@ pub fn export_pdms_macro_to_string(
     let _ = writeln!(
         out,
         "  DESC '{} | P={:.2}MPa T={:.1}C'",
-        doc.meta.equipment_name, doc.meta.design_pressure_a_mpa, doc.meta.design_temp_a_c
+        sanitize_pml_desc(&doc.meta.equipment_name),
+        doc.meta.design_pressure_a_mpa,
+        doc.meta.design_temp_a_c
     );
     let _ = writeln!(out, "  POS E 0 N 0 U 0");
 
@@ -130,6 +136,34 @@ pub fn export_pdms_macro_to_string(
                     let _ = writeln!(out, "  NEW DISH");
                     let _ = writeln!(out, "    $* Part {}: {}", idx + 1, mc.name);
                     let _ = writeln!(out, "    DIAM {od:.1} HEIG {h:.1} RADI {:.1}", od * 0.17);
+                    let _ = writeln!(out, "    POS {pos_str}");
+                    let _ = writeln!(out, "    {ori_str}");
+                    entity_count += 1;
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let od = inner_diameter_mm + 2.0 * thickness_mm;
+                    let h = pv_model::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    ) + straight_flange_mm;
+                    let kn_r = if *knuckle_radius_mm > 0.0 {
+                        *knuckle_radius_mm
+                    } else {
+                        od * 0.10
+                    };
+                    let _ = writeln!(out, "  NEW DISH");
+                    let _ = writeln!(out, "    $* {} {}: {}", head_kind.label(), idx + 1, mc.name);
+                    let _ = writeln!(out, "    DIAM {od:.1} HEIG {h:.1} RADI {kn_r:.1}");
                     let _ = writeln!(out, "    POS {pos_str}");
                     let _ = writeln!(out, "    {ori_str}");
                     entity_count += 1;
@@ -331,15 +365,44 @@ pub fn export_pdms_macro_to_string(
                     } else {
                         format!(" [{kind_note}]")
                     };
+                    let clean_att_name = sanitize_pml_desc(&att.name);
                     if pn_mpa <= 0.0 {
-                        let _ = writeln!(out, "    DESC '{} DN{:.0} 无焊法兰{suffix}'", att.name, dn_mm);
+                        let _ = writeln!(out, "    DESC '{clean_att_name} DN{:.0} 无焊法兰{suffix}'", dn_mm);
                     } else {
                         let _ = writeln!(
                             out,
-                            "    DESC '{} DN{:.0} PN{:.1}{suffix}'",
-                            att.name, dn_mm, pn_mpa
+                            "    DESC '{clean_att_name} DN{:.0} PN{:.1}{suffix}'",
+                            dn_mm, pn_mpa
                         );
                     }
+                    entity_count += 1;
+                } else if let AttachmentKind::CustomPart {
+                    shape,
+                    axial_offset_mm,
+                    angle_deg,
+                    radial_offset_mm,
+                    ..
+                } = &att.kind
+                {
+                    let z_cp = seg_cursor_mm + axial_offset_mm;
+                    let r_base = if *radial_offset_mm > 0.0 {
+                        *radial_offset_mm
+                    } else {
+                        mc.kind.end_diameter_mm() * 0.5 + 120.0
+                    };
+                    let ang_rad = angle_deg.to_radians();
+                    let dx = r_base * ang_rad.cos();
+                    let dy = r_base * ang_rad.sin();
+                    let cp_pos = if is_horizontal {
+                        format!("E {z_cp:.1} N {:.1} U {:.1}", -dy, dx)
+                    } else {
+                        format!("E {dx:.1} N {dy:.1} U {z_cp:.1}")
+                    };
+                    let [ex, ey, ez] = shape.bounding_extents_mm();
+                    let _ = writeln!(out, "  NEW BOX");
+                    let _ = writeln!(out, "    $* CustomPart: {}", sanitize_pml_desc(&att.name));
+                    let _ = writeln!(out, "    XLEN {ex:.1} YLEN {ey:.1} ZLEN {ez:.1}");
+                    let _ = writeln!(out, "    POS {cp_pos}");
                     entity_count += 1;
                 }
             }
@@ -409,6 +472,42 @@ mod tests {
         assert!(mac.contains("BaseRing"), "应导出裙座基础环 CYLI 实体");
         assert!(mac.contains("DIAM 2824.0 HEIG 28.0"), "基础环尺寸应为 Φ2824×28");
         assert!(mac.contains("排净/放空"), "应导出下封头排净弯管口作为 NOZZ");
+        Ok(())
+    }
+
+    #[test]
+    fn pdms_macro_exports_custom_part_box_and_escapes_quotes() -> Result<(), ExportError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.equipment_name = "PTFE'衬氟罐".to_string();
+        if let Some(mc) = doc.assemblies.first_mut().and_then(|a| a.main_chain.get_mut(1)) {
+            mc.attachments.push(pv_model::Attachment {
+                id: 99901,
+                name: "防爆接线箱".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::CustomPart {
+                    part_no: "JB-01".to_string(),
+                    shape: pv_model::CustomPartShape::Box {
+                        length_mm: 300.0,
+                        width_mm: 200.0,
+                        height_mm: 150.0,
+                    },
+                    axial_offset_mm: 500.0,
+                    angle_deg: 90.0,
+                    radial_offset_mm: 0.0,
+                    rot_deg: [0.0; 3],
+                    override_weight_kg: None,
+                    is_purchased: true,
+                    remark: String::new(),
+                },
+                visual: pv_model::PartVisual::default(),
+                mfg: pv_model::MfgStatus::default(),
+            });
+        }
+        let (mac, _) = export_pdms_macro_to_string(&doc, &PdmsExportOptions::default())?;
+        assert!(mac.contains("PTFE''衬氟罐"), "DESC 中的单引号应按 PML 规则转义");
+        assert!(mac.contains("NEW BOX"), "自定义部件应导出为 PDMS BOX 包络");
+        assert!(mac.contains("XLEN 300.0 YLEN 200.0 ZLEN 150.0"));
         Ok(())
     }
 }

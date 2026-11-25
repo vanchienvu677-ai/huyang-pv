@@ -808,4 +808,16 @@ mod tests {
         assert_eq!(jacket_hit.turn_index, 0);
         Ok(())
     }
+
+    /// 回归：中间压力级（如 PN20 / 2.0 MPa、PN32 / 3.2 MPa）必须向上归入相邻锚点，不得回退为 M16
+    #[test]
+    fn estimate_bolt_dia_snaps_intermediate_pn_upward() {
+        // DN600 PN20 → 归入 PN25 锚点，应为 M36（绝不能回退 M16）
+        assert!(estimate_bolt_dia_mm(600.0, 2.0) >= 33);
+        // DN200 PN32 → 归入 PN40 锚点，应为 M27
+        assert_eq!(estimate_bolt_dia_mm(200.0, 3.2), 27);
+        // NaN 输入安全兜底，不 panic
+        let safe = estimate_bolt_dia_mm(f64::NAN, f64::NAN);
+        assert!((12..=80).contains(&safe));
+    }
 }

@@ -28,7 +28,10 @@ use glam::{Mat4, Vec3};
 use main_parts::{
     assembly_frame_quat, build_clad_inner_mesh, build_main_component, build_skirt_chair_mesh,
 };
-use mesh_builders::{equipment_flange_bolt_layout, make_solid_cylinder};
+use mesh_builders::{
+    compute_equipment_flange_bolt_plan, equipment_flange_bolt_layout,
+    infer_standard_metric_dia_from_hole_mm, make_standard_stud_bolt_assembly,
+};
 use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps};
 use pv_model::{
     AttachmentKind, LiningKind, MainComponentKind, MfgStage, NodeId, Orientation, PartVisual,
@@ -355,6 +358,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             .sum();
         let half_len = (total_len * 0.5) as f32;
 
+        let eq_flange_bolt_plan = compute_equipment_flange_bolt_plan(&ap.main_chain);
         let mut cursor_mm = 0.0_f64;
 
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
@@ -556,22 +560,67 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     });
                 }
 
-                // 高惠 PV 风格：设备法兰螺栓圈独立成套分色并沿径向炸开成环（螺柱半径小于法兰孔半径以露出孔壁与间隙）
+                // 高惠 2.1 对齐：设备法兰按 NB/T 47027-2012 生成重型六角螺母(H=d，无平垫圈) + 配对法兰贯通单套螺柱
                 if let MainComponentKind::EquipmentFlange {
                     inner_diameter_mm,
                     outer_diameter_mm,
-                    height_mm,
                     bolt_count,
-                    flipped,
+                    pn_mpa,
                     ..
                 } = &mc.kind
+                    && let Some((grip_z0, grip_z1)) = eq_flange_bolt_plan.get(mc_idx).copied().flatten()
                 {
                     let ri = (*inner_diameter_mm * 0.5) as f32;
                     let ro = (*outer_diameter_mm * 0.5) as f32;
-                    let h = *height_mm as f32;
                     let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
-                    let bolt_r = (hole_r * 0.78).max(5.5);
-                    let bolt_unit = make_solid_cylinder(bolt_r, h * 1.15, 12);
+                    let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
+                    let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
+                    let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
+                        pv_standards::VesselFlangeType::LongWeldNeck,
+                        pn_bar,
+                        dn_u32,
+                    )
+                    .or_else(|| {
+                        pv_standards::StandardsCatalog::find_vessel_flange(
+                            pv_standards::VesselFlangeType::TypeBFlatWeld,
+                            pn_bar,
+                            dn_u32,
+                        )
+                    })
+                    .or_else(|| {
+                        pv_standards::StandardsCatalog::find_vessel_flange(
+                            pv_standards::VesselFlangeType::TypeAFlatWeld,
+                            pn_bar,
+                            dn_u32,
+                        )
+                    });
+                    let hole_dia_mm = std_vf
+                        .map(|vf| vf.bolt_hole_dia as f32)
+                        .unwrap_or(hole_r * 2.0);
+                    let bolt_dia_mm = infer_standard_metric_dia_from_hole_mm(hole_dia_mm);
+                    let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
+                    let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
+                        doc.lining.thickness_mm * 2.0
+                    } else {
+                        0.0
+                    };
+                    let stud_calc = pv_standards::StandardsCatalog::calc_nbt47027_stud(
+                        f64::from(bolt_dia_mm),
+                        f64::from(grip_span) * 0.5,
+                        3.0,
+                        lining_extra,
+                    );
+                    let bolt_unit = make_standard_stud_bolt_assembly(
+                        stud_calc.bolt_dia_mm,
+                        grip_z0,
+                        grip_z1,
+                        true,
+                        false,
+                    );
+                    let bolt_spec_label = format!(
+                        "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
+                        stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
+                    );
                     let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
                     let bolt_palette: [(u8, u8, u8); 4] = [
                         (228, 198, 56),
@@ -579,14 +628,13 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         (68, 196, 214),
                         (98, 206, 128),
                     ];
-                    let bz = if *flipped { h * 0.10 } else { -h * 0.25 };
                     for bi in 0..n_bolts {
                         // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布
                         let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
                         let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
                         let bx = bcd_r * local_dir.x;
                         let by = bcd_r * local_dir.y;
-                        let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, bz));
+                        let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, 0.0));
                         let mut bolt_world = CadMesh::default();
                         bolt_world.append_transformed(&bolt_unit, bolt_xform);
                         let bolt_aabb = bolt_world.compute_aabb();
@@ -599,7 +647,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                             sub_part_key: Some(bolt_sub_key.to_string()),
                             name: format!("{}-螺栓{}", mc.name, bi + 1),
                             type_label: "法兰紧固件".to_string(),
-                            spec: format!("M{:.0}×{n_bolts}", bolt_r * 2.0),
+                            spec: bolt_spec_label.clone(),
                             is_shell: false,
                             visual: PartVisual {
                                 r: br,
