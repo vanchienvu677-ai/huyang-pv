@@ -293,6 +293,11 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
                     app.open_new_dialog(ActiveDialog::new_helical_strake());
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("自定义非标部件 / 外购件...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_custom_part(di));
+                    ui.close();
+                }
             });
         });
     });
@@ -592,8 +597,9 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}.stp"));
             app.engine.dispatch(EngineCommand::ExportStep {
-                path: format!("output/{tag}.stp"),
+                path,
                 options: pv_engine::StepExportOptions::default(),
             });
         }
@@ -606,8 +612,9 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}_简化提资.stp"));
             app.engine.dispatch(EngineCommand::ExportStep {
-                path: format!("output/{tag}_简化提资.stp"),
+                path,
                 options: pv_engine::StepExportOptions {
                     mode: pv_engine::StepExportMode::PipingSimplified,
                     ..Default::default()
@@ -620,9 +627,8 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
-            app.engine.dispatch(EngineCommand::ExportGhpv {
-                path: format!("output/{tag}.ghpv"),
-            });
+            let path = app.export_file_path(&format!("{tag}.ghpv"));
+            app.engine.dispatch(EngineCommand::ExportGhpv { path });
         }
         if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D图预览", false, None).clicked() {
             app.open_dxf_preview_dialog();
@@ -633,8 +639,9 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}.dxf"));
             app.engine.dispatch(EngineCommand::ExportDxf {
-                path: format!("output/{tag}.dxf"),
+                path,
                 options: pv_engine::DxfExportOptions::default(),
             });
         }
@@ -642,7 +649,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_fab_unfold_preview_dialog();
         }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "可见轮廓DXF", false, None)
-            .on_hover_text("导出当前 3D 可见构件的正交投影轮廓 DXF（可先隔离/隐藏构件，对齐高惠 §3.9）")
+            .on_hover_text("导出当前 3D 可见构件的正交投影轮廓 DXF（可先隔离/隐藏构件）")
             .clicked()
         {
             app.trigger_registered_command("export.visible_projection_dxf");
@@ -653,8 +660,9 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}_midsurface.inp"));
             app.engine.dispatch(EngineCommand::ExportFeaInp {
-                path: format!("output/{tag}_midsurface.inp"),
+                path,
                 options: pv_engine::FeaExportOptions::default(),
             });
         }
@@ -665,9 +673,8 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
-            app.engine.dispatch(EngineCommand::ExportSw6Transfer {
-                path: format!("output/{tag}_sw6_transfer.json"),
-            });
+            let path = app.export_file_path(&format!("{tag}_sw6_transfer.json"));
+            app.engine.dispatch(EngineCommand::ExportSw6Transfer { path });
         }
         if ribbon_large_btn(ui, CadIcon::Settings, "SW6核对单", false, None).clicked() {
             let tag = app
@@ -710,13 +717,14 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}.mac"));
             app.engine.dispatch(EngineCommand::ExportPdmsMacro {
-                path: format!("output/{tag}.mac"),
+                path,
                 options: pv_engine::PdmsExportOptions::default(),
             });
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "管口提资CSV", false, None)
-            .on_hover_text("导出供 SP3D / PDMS / 管道专业对接的完整管口提资表 CSV（对齐高惠 §3.9）")
+            .on_hover_text("导出供 SP3D / PDMS / 管道专业对接的完整管口提资表 CSV")
             .clicked()
         {
             app.trigger_registered_command("export.nozzle_data_csv");

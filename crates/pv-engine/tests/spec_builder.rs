@@ -221,7 +221,7 @@ fn heat_exchanger_nozzles_attach_to_main_shell() -> Result<(), String> {
     Ok(())
 }
 
-/// 回灌循环的上限与清理：规划器改不动时最多回灌 3 轮即停，且每轮失败构建的标签页都被关闭、不累积
+/// 回灌循环的上限与清理：规划器改不动时最多执行 3 轮构建（即 2 次回灌）即停，且每轮未收敛构建的标签页都被关闭、不累积
 #[test]
 fn refine_loop_caps_at_three_rounds_and_cleans_tabs() -> Result<(), String> {
     let mut spec = full_spec(EquipmentKind::VerticalVessel);
@@ -236,7 +236,11 @@ fn refine_loop_caps_at_three_rounds_and_cleans_tabs() -> Result<(), String> {
     };
     let final_report = pv_engine::selfcheck::build_with_refine(&mut engine, &spec, &never_fixes)
         .map_err(|e| format!("构建失败: {e:?}"))?;
-    assert_eq!(refinements.get(), pv_engine::selfcheck::MAX_REFINE_ROUNDS, "回灌次数应恰为上限 3");
+    assert_eq!(
+        refinements.get(),
+        pv_engine::selfcheck::MAX_REFINE_ROUNDS - 1,
+        "3 轮构建上限对应恰调用 2 次回灌"
+    );
     assert!(!final_report.converged);
     assert_eq!(engine.tabs.len(), before + 1, "只应留下最后一次构建的标签页");
     Ok(())

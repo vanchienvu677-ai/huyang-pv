@@ -575,6 +575,13 @@ impl PvDocument {
             AttachmentKind::BreatherAndArrestor { .. } => "SY/T 0511.1-2010".to_string(),
             AttachmentKind::CathodicAnode { .. } => "GB/T 4948-2002".to_string(),
             AttachmentKind::DrainAndVentSet { .. } => "HG/T 20592-2009".to_string(),
+            AttachmentKind::CustomPart { part_no, .. } => {
+                if part_no.trim().is_empty() {
+                    "企业非标图".to_string()
+                } else {
+                    part_no.trim().to_string()
+                }
+            }
         }
     }
 

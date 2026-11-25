@@ -321,7 +321,12 @@ impl Quote14Engine {
         } else {
             false
         };
-        let ship_tons = (bom.total_net_weight_kg + lining_summary.lining_weight_kg) / 1000.0;
+        let lining_wt_kg = if doc.lining.kind == LiningKind::None {
+            0.0
+        } else {
+            lining_summary.lining_weight_kg
+        };
+        let ship_tons = (bom.total_net_weight_kg + lining_wt_kg) / 1000.0;
         let oversize_factor = if oversize_transport {
             profile.oversize_transport_factor.unwrap_or(1.0).max(1.0)
         } else {
@@ -451,6 +456,7 @@ impl Quote14Engine {
             || profile.rt_film_cny_each.is_none()
             || profile.pt_mt_cny_per_m.is_none()
             || (lining_net_area_m2 > 0.0 && profile.spark_test_cny_per_m2.is_none())
+            || (ndt_pwht.requires_vacuum_test && profile.vacuum_test_cny.is_none())
         {
             tbd_columns.push(7);
         }

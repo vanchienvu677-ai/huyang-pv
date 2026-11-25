@@ -97,3 +97,13 @@ pv-cli mcp [--preset <key> | --file <doc.pvdoc>]
 | `save_template` | — | 将当前激活文档保存为参数化参考底模（可选 `name`） |
 | `record_correction` | `field_path`, `suggested`, `confirmed` | 记录规划建议值的用户修正至本地 `corrections.jsonl` |
 | `execute` | `command` | 分派强类型 `EngineCommand` JSON 执行建模、切换模板、报工或导出 |
+
+
+## 批量建模与偏差统计扩展接口
+
+### REST API
+- `POST /api/v1/batch-build`：接收 `{ "csv": "<设备一览表>", "specs": [...], "save_to_repo": true }`（单次上限 100 台），调用 `pv-engine::batch_build` 批量建模并可选入库，返回 `report` 与 `saved_project_ids`。
+
+### CLI 命令
+- `pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-step]`：无头批量建机并输出 `.pvdoc`、可选 DXF/STEP 与 `batch_summary.csv` / `batch_summary.json`。
+- `pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]`：聚合分析桌面端与文件摄入沉淀的脱敏偏差日志，输出高频根因排行与近期样本。

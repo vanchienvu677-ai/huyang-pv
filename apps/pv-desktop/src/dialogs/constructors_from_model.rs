@@ -358,6 +358,74 @@ impl ActiveDialog {
                 pn_mpa: *pn_mpa,
                 has_siphon_or_elbow: *has_siphon_or_elbow,
             }),
+            AttachmentKind::CustomPart {
+                part_no,
+                shape,
+                axial_offset_mm,
+                angle_deg,
+                radial_offset_mm,
+                rot_deg,
+                override_weight_kg,
+                is_purchased,
+                remark,
+            } => {
+                let (shape_mode, length_mm, width_mm, height_mm, od_mm, id_mm, profile_text, mesh_path, mesh_scale) =
+                    match shape {
+                        pv_model::CustomPartShape::Box { length_mm, width_mm, height_mm } => (
+                            0, *length_mm, *width_mm, *height_mm, 220.0, 180.0,
+                            "60,0
+110,40
+90,140
+60,180".to_string(), String::new(), 1.0,
+                        ),
+                        pv_model::CustomPartShape::Cylinder { od_mm, id_mm, length_mm } => (
+                            1, *length_mm, 180.0, 160.0, *od_mm, *id_mm,
+                            "60,0
+110,40
+90,140
+60,180".to_string(), String::new(), 1.0,
+                        ),
+                        pv_model::CustomPartShape::RevolvedProfile { profile_rz_mm } => {
+                            let txt = profile_rz_mm
+                                .iter()
+                                .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
+                                .collect::<Vec<_>>()
+                                .join("
+");
+                            (2, 240.0, 180.0, 160.0, 220.0, 180.0, txt, String::new(), 1.0)
+                        }
+                        pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => (
+                            3, 240.0, 180.0, 160.0, 220.0, 180.0,
+                            "60,0
+110,40
+90,140
+60,180".to_string(), mesh_path.clone(), *scale,
+                        ),
+                    };
+                Some(Self::CustomPart {
+                    edit_id: Some(att.id),
+                    name: att.name.clone(),
+                    part_no: part_no.clone(),
+                    material: att.material.clone(),
+                    shape_mode,
+                    length_mm,
+                    width_mm,
+                    height_mm,
+                    od_mm,
+                    id_mm,
+                    profile_text,
+                    mesh_path,
+                    mesh_scale,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    radial_offset_mm: *radial_offset_mm,
+                    rot_deg: *rot_deg,
+                    use_override_weight: override_weight_kg.is_some(),
+                    override_weight_kg: override_weight_kg.unwrap_or(15.0),
+                    is_purchased: *is_purchased,
+                    remark: remark.clone(),
+                })
+            }
             AttachmentKind::SupportLug {
                 axial_offset_mm,
                 count,

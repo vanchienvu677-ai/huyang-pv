@@ -1023,7 +1023,7 @@ pub fn show_tube_layout_window(
                                 ui.label(format!("距圆心 R = {:.2} mm", r_mm));
                                 if ui
                                     .small_button("以此管 |Y| 设为折流板切口 E1")
-                                    .on_hover_text("按高惠 4.5d 技巧 3 自动反算弓形折流板切口率（对齐 3D 折流板半径）")
+                                    .on_hover_text("按弓形折流板几何约束自动反算切口率（对齐 3D 折流板半径）")
                                     .clicked()
                                 {
                                     let ratio = (0.5

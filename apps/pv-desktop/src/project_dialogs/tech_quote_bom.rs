@@ -1168,7 +1168,7 @@ fn cols_extra_ui(ui: &mut egui::Ui, meta: &mut ProjectMeta) {
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("制造检验与环境载荷参数（高惠 V2.1 规范）")
+            RichText::new("制造检验与环境载荷参数（压力容器通用规范）")
                 .size(11.5)
                 .strong()
                 .color(theme::ACCENT_DARK),
@@ -1176,7 +1176,7 @@ fn cols_extra_ui(ui: &mut egui::Ui, meta: &mut ProjectMeta) {
     });
     ui.add_space(3.0);
     if ui
-        .small_button("一键套用高惠行业推荐规范 (C=3mm / φ=1.0 / 100%RT)")
+        .small_button("一键套用行业推荐规范 (C=3mm / φ=1.0 / 100%RT)")
         .clicked()
     {
         meta.apply_ghpv_industry_defaults();

@@ -335,6 +335,31 @@ pub enum ActiveDialog {
         pn_mpa: f64,
         has_siphon_or_elbow: bool,
     },
+    /// 企业非标自定义部件 / 外购件参数对话框（长方体/圆柱管/2D回转截面/外部STL网格，正式计重进BOM）
+    CustomPart {
+        edit_id: Option<NodeId>,
+        name: String,
+        part_no: String,
+        material: String,
+        /// 0=长方体, 1=圆柱/管, 2=2D回转截面, 3=外部STL/OBJ网格
+        shape_mode: usize,
+        length_mm: f64,
+        width_mm: f64,
+        height_mm: f64,
+        od_mm: f64,
+        id_mm: f64,
+        profile_text: String,
+        mesh_path: String,
+        mesh_scale: f64,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        radial_offset_mm: f64,
+        rot_deg: [f64; 3],
+        use_override_weight: bool,
+        override_weight_kg: f64,
+        is_purchased: bool,
+        remark: String,
+    },
     /// 工艺接管 / 人孔对话框（HG/T 20592 / 20615 / 20623 管法兰与人孔/补强圈标准联动）
     Nozzle {
         edit_id: Option<NodeId>,
@@ -711,6 +736,7 @@ impl ActiveDialog {
                 | Self::BreatherAndArrestor { edit_id: None, .. }
                 | Self::CathodicAnode { edit_id: None, .. }
                 | Self::DrainAndVentSet { edit_id: None, .. }
+                | Self::CustomPart { edit_id: None, .. }
                 | Self::Nozzle { edit_id: None, .. }
                 | Self::SupportLug { edit_id: None, .. }
                 | Self::StiffeningRing { edit_id: None, .. }

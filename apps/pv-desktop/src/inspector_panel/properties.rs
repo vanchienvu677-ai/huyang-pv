@@ -10,6 +10,8 @@ use pv_ui_kit::{prop_row, theme};
 pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut open_edit = false;
     let mut quick_att_update: Option<(NodeId, String, String, AttachmentKind)> = None;
+    let mut tube_wt_draft_next: Option<(NodeId, f64)> = None;
+    let active_tab_idx = app.engine.active_tab;
     let Some(tab) = app.engine.current() else {
         return;
     };
@@ -31,8 +33,8 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .min_col_width(88.0)
             .max_col_width(172.0)
             .show(ui, |ui| {
-                ui.label(RichText::new("Property").size(11.5).strong().color(theme::TEXT_SECONDARY));
-                ui.label(RichText::new("Value").size(11.5).strong().color(theme::TEXT_SECONDARY));
+                ui.label(RichText::new("属性").size(11.5).strong().color(theme::TEXT_SECONDARY));
+                ui.label(RichText::new("数值").size(11.5).strong().color(theme::TEXT_SECONDARY));
                 ui.end_row();
 
                 if let Some(mc) = tab.doc.find_main(sel_id) {
@@ -213,10 +215,14 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             ..
                         } => {
                             let max_wt = (tube_od_mm * 0.4).clamp(0.8, 8.0);
-                            let mut wt = pv_model::effective_tube_wall_thickness_mm(
+                            let current_wt = pv_model::effective_tube_wall_thickness_mm(
                                 *tube_od_mm,
                                 *tube_wall_thickness_mm,
                             );
+                            let mut wt = match app.inspector_tube_wt_draft {
+                                Some((nid, v)) if nid == att.id => v,
+                                _ => current_wt,
+                            };
                             let tube_id = (tube_od_mm - 2.0 * wt).max(0.0);
                             prop_row(
                                 ui,
@@ -233,16 +239,21 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .size(12.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
-                            if ui
+                            let wt_resp = ui
                                 .add(
                                     egui::DragValue::new(&mut wt)
                                         .range(0.5..=max_wt)
                                         .speed(0.1)
                                         .max_decimals(1),
                                 )
-                                .on_hover_text("直接拖拽或输入换热管壁厚，实时联动 3D 空心管壁、算重、BOM 与 STEP 导出")
-                                .changed()
-                            {
+                                .on_hover_text("拖拽或输入换热管壁厚，松手/确认后一次性提交（防刷爆撤销栈）");
+                            if wt_resp.dragged() || wt_resp.has_focus() {
+                                tube_wt_draft_next = Some((att.id, wt));
+                            }
+                            let commit_wt = wt_resp.drag_stopped()
+                                || wt_resp.lost_focus()
+                                || (wt_resp.changed() && !wt_resp.dragged() && !wt_resp.has_focus());
+                            if commit_wt && (wt - current_wt).abs() > 1e-4 {
                                 let mut updated_kind = att.kind.clone();
                                 if let AttachmentKind::TubeBundle {
                                     tube_wall_thickness_mm: wt_slot,
@@ -257,6 +268,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     att.material.clone(),
                                     updated_kind,
                                 ));
+                                tube_wt_draft_next = None;
                             }
                             ui.end_row();
                             prop_row(
@@ -376,8 +388,12 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     });
     ui.add_space(4.0);
 
-    let mut meta = tab.doc.meta.clone();
-    let mut meta_changed = false;
+    let mut meta = match &app.inspector_meta_draft {
+        Some((tidx, draft)) if *tidx == active_tab_idx => draft.clone(),
+        _ => tab.doc.meta.clone(),
+    };
+    let mut meta_editing = false;
+    let mut meta_commit = false;
     let s = tab.scene.summary.clone();
     let input_w = (ui.available_width() - 108.0).clamp(96.0, 174.0);
     Grid::new("ghpv_doc_meta_grid")
@@ -388,29 +404,32 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         .max_col_width(174.0)
         .show(ui, |ui| {
             ui.label(RichText::new("设备位号").size(12.0).color(theme::TEXT_SECONDARY));
-            if ui
-                .add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(input_w))
-                .changed()
-            {
-                meta_changed = true;
+            let r_tag = ui.add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(input_w));
+            if r_tag.has_focus() {
+                meta_editing = true;
+            }
+            if r_tag.lost_focus() {
+                meta_commit = true;
             }
             ui.end_row();
 
             ui.label(RichText::new("设备名称").size(12.0).color(theme::TEXT_SECONDARY));
-            if ui
-                .add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(input_w))
-                .changed()
-            {
-                meta_changed = true;
+            let r_name = ui.add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(input_w));
+            if r_name.has_focus() {
+                meta_editing = true;
+            }
+            if r_name.lost_focus() {
+                meta_commit = true;
             }
             ui.end_row();
 
             ui.label(RichText::new("建设单位").size(12.0).color(theme::TEXT_SECONDARY));
-            if ui
-                .add(egui::TextEdit::singleline(&mut meta.client).desired_width(input_w))
-                .changed()
-            {
-                meta_changed = true;
+            let r_cli = ui.add(egui::TextEdit::singleline(&mut meta.client).desired_width(input_w));
+            if r_cli.has_focus() {
+                meta_editing = true;
+            }
+            if r_cli.lost_focus() {
+                meta_commit = true;
             }
             ui.end_row();
 
@@ -418,64 +437,71 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
 
             ui.label(RichText::new("壳/管压力(MPa)").size(12.0).color(theme::TEXT_SECONDARY));
             ui.horizontal(|ui| {
-                if ui
-                    .add(egui::DragValue::new(&mut meta.design_pressure_a_mpa).range(-0.1..=40.0).speed(0.05))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r1 = ui.add(egui::DragValue::new(&mut meta.design_pressure_a_mpa).range(-0.1..=40.0).speed(0.05));
+                if r1.dragged() || r1.has_focus() {
+                    meta_editing = true;
+                }
+                if r1.drag_stopped() || r1.lost_focus() || (r1.changed() && !r1.dragged() && !r1.has_focus()) {
+                    meta_commit = true;
                 }
                 ui.label("/");
-                if ui
-                    .add(egui::DragValue::new(&mut meta.design_pressure_b_mpa).range(-0.1..=40.0).speed(0.05))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r2 = ui.add(egui::DragValue::new(&mut meta.design_pressure_b_mpa).range(-0.1..=40.0).speed(0.05));
+                if r2.dragged() || r2.has_focus() {
+                    meta_editing = true;
+                }
+                if r2.drag_stopped() || r2.lost_focus() || (r2.changed() && !r2.dragged() && !r2.has_focus()) {
+                    meta_commit = true;
                 }
             });
             ui.end_row();
 
             ui.label(RichText::new("壳/管温度(℃)").size(12.0).color(theme::TEXT_SECONDARY));
             ui.horizontal(|ui| {
-                if ui
-                    .add(egui::DragValue::new(&mut meta.design_temp_a_c).range(-196.0..=650.0).speed(2.0))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r1 = ui.add(egui::DragValue::new(&mut meta.design_temp_a_c).range(-196.0..=650.0).speed(2.0));
+                if r1.dragged() || r1.has_focus() {
+                    meta_editing = true;
+                }
+                if r1.drag_stopped() || r1.lost_focus() || (r1.changed() && !r1.dragged() && !r1.has_focus()) {
+                    meta_commit = true;
                 }
                 ui.label("/");
-                if ui
-                    .add(egui::DragValue::new(&mut meta.design_temp_b_c).range(-196.0..=650.0).speed(2.0))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r2 = ui.add(egui::DragValue::new(&mut meta.design_temp_b_c).range(-196.0..=650.0).speed(2.0));
+                if r2.dragged() || r2.has_focus() {
+                    meta_editing = true;
+                }
+                if r2.drag_stopped() || r2.lost_focus() || (r2.changed() && !r2.dragged() && !r2.has_focus()) {
+                    meta_commit = true;
                 }
             });
             ui.end_row();
 
             ui.label(RichText::new("腐蚀裕量(mm)").size(12.0).color(theme::TEXT_SECONDARY));
             ui.horizontal(|ui| {
-                if ui
-                    .add(egui::DragValue::new(&mut meta.corr_allow_a_mm).range(0.0..=12.0).speed(0.5))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r1 = ui.add(egui::DragValue::new(&mut meta.corr_allow_a_mm).range(0.0..=12.0).speed(0.5));
+                if r1.dragged() || r1.has_focus() {
+                    meta_editing = true;
+                }
+                if r1.drag_stopped() || r1.lost_focus() || (r1.changed() && !r1.dragged() && !r1.has_focus()) {
+                    meta_commit = true;
                 }
                 ui.label("/");
-                if ui
-                    .add(egui::DragValue::new(&mut meta.corr_allow_b_mm).range(0.0..=12.0).speed(0.5))
-                    .changed()
-                {
-                    meta_changed = true;
+                let r2 = ui.add(egui::DragValue::new(&mut meta.corr_allow_b_mm).range(0.0..=12.0).speed(0.5));
+                if r2.dragged() || r2.has_focus() {
+                    meta_editing = true;
+                }
+                if r2.drag_stopped() || r2.lost_focus() || (r2.changed() && !r2.dragged() && !r2.has_focus()) {
+                    meta_commit = true;
                 }
             });
             ui.end_row();
 
             ui.label(RichText::new("工作介质").size(12.0).color(theme::TEXT_SECONDARY));
-            if ui
-                .add(egui::TextEdit::singleline(&mut meta.medium).desired_width(input_w))
-                .changed()
-            {
-                meta_changed = true;
+            let r_med = ui.add(egui::TextEdit::singleline(&mut meta.medium).desired_width(input_w));
+            if r_med.has_focus() {
+                meta_editing = true;
+            }
+            if r_med.lost_focus() {
+                meta_commit = true;
             }
             ui.end_row();
 
@@ -493,6 +519,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             );
         });
 
+    app.inspector_tube_wt_draft = tube_wt_draft_next;
     if let Some((node_id, name, material, kind)) = quick_att_update {
         app.engine.dispatch(EngineCommand::UpdateAttachment {
             node_id,
@@ -501,8 +528,29 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             kind,
         });
     }
-    if meta_changed {
+    let meta_actually_differs = app
+        .engine
+        .current()
+        .is_some_and(|t| {
+            let cur = &t.doc.meta;
+            cur.equipment_tag != meta.equipment_tag
+                || cur.equipment_name != meta.equipment_name
+                || cur.client != meta.client
+                || cur.medium != meta.medium
+                || (cur.design_pressure_a_mpa - meta.design_pressure_a_mpa).abs() > 1e-6
+                || (cur.design_pressure_b_mpa - meta.design_pressure_b_mpa).abs() > 1e-6
+                || (cur.design_temp_a_c - meta.design_temp_a_c).abs() > 1e-6
+                || (cur.design_temp_b_c - meta.design_temp_b_c).abs() > 1e-6
+                || (cur.corr_allow_a_mm - meta.corr_allow_a_mm).abs() > 1e-6
+                || (cur.corr_allow_b_mm - meta.corr_allow_b_mm).abs() > 1e-6
+        });
+    if meta_commit && meta_actually_differs {
         app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+        app.inspector_meta_draft = None;
+    } else if meta_editing {
+        app.inspector_meta_draft = Some((active_tab_idx, meta));
+    } else {
+        app.inspector_meta_draft = None;
     }
 
     // 实时 DRC 工程与制造门禁看板（支持一键定位违规构件与 DRC-3 外伸修复）

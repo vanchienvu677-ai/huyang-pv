@@ -292,9 +292,10 @@ impl LiftingLugEngine {
         let theta_used_deg = inp.sling_angle_deg.clamp(0.0, 90.0);
         let theta_rad = theta_used_deg.to_radians();
         let cos_t = theta_rad.cos().max(0.05);
-        // 单只吊耳计算载荷 F_d (kN)
-        let f_d_kn =
-            inp.dynamic_factor_k1 * inp.unbalance_factor_k2 * inp.rated_load_ton * 9.80665 / cos_t;
+        // 单只吊耳竖直计算载荷 F_v 与吊索拉力 F_L = F_d = F_v / cos(θ) (kN)
+        let f_v_kn = inp.dynamic_factor_k1 * inp.unbalance_factor_k2 * inp.rated_load_ton * 9.80665;
+        let f_d_kn = f_v_kn / cos_t;
+        let f_v_n = f_v_kn * 1000.0;
         let f_d_n = f_d_kn * 1000.0;
 
         let primary_allow = sigma;
@@ -348,9 +349,9 @@ impl LiftingLugEngine {
                 let l3 = sp.arm_l3_mm;
                 let r_w = sp.weld_leg_mm;
 
-                // 载荷分解（A.1.3-3/-4、A.1.4-1）：F_v 竖直；F_L=吊索载荷=F_v/cosθ；F_h=F_L·sinθ
-                let f_v = f_d_n;
-                let f_l = f_v / cos_t.max(1e-3);
+                // 载荷分解（A.1.3-3/-4、A.1.4-1）：F_v 竖直；F_L=吊索载荷=F_v/cosθ=F_d；F_h=F_L·sinθ
+                let f_v = f_v_n;
+                let f_l = f_d_n;
                 let f_h = f_l * theta_rad.sin();
 
                 // A.1.3-6 吊孔挤压（有系缆环板；销轴径未给时如实披露不判）
@@ -630,13 +631,14 @@ impl LiftingLugEngine {
             let w_len = 2.0 * l1 + 2.0 * s + 0.5 * PI * f_e + h_w - f_e - 8.0 * r_w + 2.0 * PI * r_w;
             let a_net = ((d1 - d_hole) * s + 2.0 * (d1 - d_hole) * s2).max(1.0);
 
+            let f_v_kn_disp = res.design_load_kn * res.sling_angle_used_deg.to_radians().cos().max(0.05);
             stress_steps.push(FormulaStep {
                 title: "吊孔挤压应力校核（A.1.3-6 Hertz 接触式，[σcz]=2σs）".to_string(),
                 symbol_lhs: "σ_cz".to_string(),
                 symbol_rhs: "0.591·√[F_L·E·(D−d₁)/((S+2S₂)·D·d₁)]".to_string(),
                 substituted_rhs: format!(
                     "F_L={:.1}kN、E={:.0}、D={:.0}、d₁={:.0}、S+2S₂={:.0} ≤ 2σs={:.1}",
-                    res.design_load_kn / res.sling_angle_used_deg.to_radians().cos().max(0.05),
+                    res.design_load_kn,
                     inp.elastic_modulus_mpa,
                     d_hole,
                     inp.pin_shaft_dia_mm,
@@ -653,7 +655,7 @@ impl LiftingLugEngine {
                 symbol_rhs: "F_L / [(2R−D)·S + 2(D₁−D)·S₂]  （2R=D₁）".to_string(),
                 substituted_rhs: format!(
                     "F_L={:.1}kN / A_net={:.0}mm² ≤ [σ]={:.1} / [τ]={:.1}",
-                    res.design_load_kn / res.sling_angle_used_deg.to_radians().cos().max(0.05),
+                    res.design_load_kn,
                     a_net,
                     res.primary_allowable_mpa,
                     res.shear_allowable_mpa
@@ -680,7 +682,7 @@ impl LiftingLugEngine {
                 symbol_rhs: "6·F_v·(100+L₂+S+L₃)·10³ / (H²·S)".to_string(),
                 substituted_rhs: format!(
                     "6×{:.1}×10³×({:.0})/({:.0}²×{:.0}) ≤ {:.1}　[100+L₂({:.1})+S({:.0})+L₃({:.0})={:.0}]",
-                    res.design_load_kn,
+                    f_v_kn_disp,
                     arm,
                     h_w,
                     s,
@@ -791,7 +793,11 @@ impl LiftingLugEngine {
 
         if inp.sp_detail.is_none() {
             stress_steps.push(FormulaStep {
-                title: "吊耳与壳体/垫板连接角焊缝剪应力校核".to_string(),
+                title: if is_ax {
+                    "吊耳与壳体/垫板连接角焊缝剪应力校核".to_string()
+                } else {
+                    "吊耳与壳体/垫板连接角焊缝剪应力校核（几何为估算，不可作为校核依据）".to_string()
+                },
                 symbol_lhs: "τ_w".to_string(),
                 symbol_rhs: "F_d / (0.7 · K · L_w)".to_string(),
                 substituted_rhs: format!(
@@ -800,7 +806,11 @@ impl LiftingLugEngine {
                 ),
                 result_value: res.weld_shear_mpa,
                 unit: "MPa".to_string(),
-                status_ok: Some(res.weld_shear_mpa <= res.weld_allowable_mpa),
+                status_ok: if is_ax {
+                    Some(res.weld_shear_mpa <= res.weld_allowable_mpa)
+                } else {
+                    None
+                },
             });
         }
 

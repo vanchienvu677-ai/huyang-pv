@@ -884,6 +884,140 @@ pub(super) fn build_process_attachment_ext(
                 nozzle_label: Some((tip_world, att.name.clone())),
             });
         }
+        AttachmentKind::CustomPart {
+            shape,
+            axial_offset_mm,
+            angle_deg,
+            radial_offset_mm,
+            rot_deg,
+            override_weight_kg,
+            ..
+        } => {
+            let local_mesh = match shape {
+                pv_model::CustomPartShape::Box {
+                    length_mm,
+                    width_mm,
+                    height_mm,
+                } => make_box(
+                    (*length_mm as f32).clamp(10.0, 20000.0),
+                    (*width_mm as f32).clamp(10.0, 20000.0),
+                    (*height_mm as f32).clamp(10.0, 20000.0),
+                ),
+                pv_model::CustomPartShape::Cylinder {
+                    od_mm,
+                    id_mm,
+                    length_mm,
+                } => {
+                    let ro = (*od_mm as f32 * 0.5).clamp(5.0, 10000.0);
+                    let len = (*length_mm as f32).clamp(10.0, 20000.0);
+                    if *id_mm > 0.5 && *id_mm < *od_mm - 1.0 {
+                        let ri = (*id_mm as f32 * 0.5).clamp(1.0, ro - 0.5);
+                        make_hollow_frustum(ri, ro, ri, ro, 0.0, len, 32, true)
+                    } else {
+                        make_solid_cylinder(ro, len, 32)
+                    }
+                }
+                pv_model::CustomPartShape::RevolvedProfile { profile_rz_mm } => {
+                    let mut m = CadMesh::default();
+                    for seg in profile_rz_mm.windows(2) {
+                        let r0 = (seg[0][0] as f32).clamp(1.0, 10000.0);
+                        let z0 = seg[0][1] as f32;
+                        let r1 = (seg[1][0] as f32).clamp(1.0, 10000.0);
+                        let z1 = seg[1][1] as f32;
+                        let dz = (z1 - z0).abs();
+                        if dz < 0.5 {
+                            continue;
+                        }
+                        let (rb, rt, z_min) = if z1 >= z0 { (r0, r1, z0) } else { (r1, r0, z1) };
+                        let piece = make_hollow_frustum(0.0, rb, 0.0, rt, 0.0, dz, 32, true);
+                        m.append_transformed(&piece, Mat4::from_translation(Vec3::new(0.0, 0.0, z_min)));
+                    }
+                    if m.vertices.is_empty() {
+                        make_solid_cylinder(80.0, 160.0, 24)
+                    } else {
+                        m
+                    }
+                }
+                pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => {
+                    let p = std::path::Path::new(mesh_path.trim());
+                    match pv_geom::load_reference_mesh_file(p) {
+                        Ok(loaded) if !loaded.vertices.is_empty() => {
+                            let s = (*scale as f32).clamp(0.001, 10000.0);
+                            if (s - 1.0).abs() < 1e-4 {
+                                loaded
+                            } else {
+                                let mut scaled = CadMesh::default();
+                                scaled.append_transformed(&loaded, Mat4::from_scale(Vec3::splat(s)));
+                                scaled
+                            }
+                        }
+                        _ => make_box(240.0, 240.0, 240.0),
+                    }
+                }
+            };
+
+            let ext = shape.bounding_extents_mm();
+            let rad_r = if *radial_offset_mm > 1.0 {
+                *radial_offset_mm as f32
+            } else {
+                parent_radius_mm as f32 + (ext[0] as f32 * 0.5)
+            };
+            let ang = (*angle_deg as f32).to_radians();
+            let local_rot = Mat4::from_quat(Quat::from_euler(
+                glam::EulerRot::XYZ,
+                (rot_deg[0] as f32).to_radians(),
+                (rot_deg[1] as f32).to_radians(),
+                (rot_deg[2] as f32).to_radians(),
+            ));
+            let local_xf = Mat4::from_translation(Vec3::new(
+                rad_r * ang.cos(),
+                rad_r * ang.sin(),
+                *axial_offset_mm as f32,
+            )) * Mat4::from_rotation_z(ang)
+                * local_rot;
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world * local_xf);
+            let aabb = world_mesh.compute_aabb();
+            let cg = aabb.center();
+            let solid_vol = shape.estimated_volume_m3();
+            let weight = override_weight_kg
+                .filter(|w| w.is_finite() && *w >= 0.0)
+                .unwrap_or(solid_vol * rho);
+            let outer_area = shape.estimated_outer_area_m2();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: outer_area,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: ext[0].max(ext[1]),
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: None,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh,
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
         _ => {}
     }
 }

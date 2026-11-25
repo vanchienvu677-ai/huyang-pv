@@ -323,6 +323,28 @@ pub enum ReusableComponentPayload {
         #[serde(default)]
         platform_spec: Option<PlatformDetailSpec>,
     },
+    /// 多件组合子装配模板（如「人孔+吊柱+补强」或「液位计+伴热接管」，插入时按目标壳体内径自动补偿外伸）
+    Composite {
+        /// 打包时的基准父壳体内径（mm，用于插入不同直径设备时自动直径补偿）
+        #[serde(default)]
+        reference_parent_di_mm: f64,
+        /// 组合模块包含的全部附属件成员
+        attachments: Vec<ReusableAttachmentMember>,
+    },
+}
+
+/// 组合子装配模板中的单个附属件成员
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReusableAttachmentMember {
+    pub name: String,
+    pub material: String,
+    #[serde(default = "default_steel_density")]
+    pub density_kg_m3: f64,
+    pub kind: AttachmentKind,
+    #[serde(default)]
+    pub visual: PartVisual,
+    #[serde(default)]
+    pub platform_spec: Option<PlatformDetailSpec>,
 }
 
 /// 企业自定义可复用元件条目（支持自定义图号、分类标签与一键插入当前设备）
@@ -416,6 +438,51 @@ impl ReusableComponentItem {
         None
     }
 
+    /// 将指定主构件下挂的全部附属件打包为可复用「组合模块」（记录基准壳体内径以支持跨直径自动补偿）
+    #[must_use]
+    pub fn from_main_attachments(
+        doc: &PvDocument,
+        main_node_id: NodeId,
+        code: String,
+        enterprise_drawing_no: String,
+        notes: String,
+    ) -> Option<Self> {
+        let mc = doc.find_main(main_node_id)?;
+        if mc.attachments.is_empty() {
+            return None;
+        }
+        let ref_di = mc.kind.end_diameter_mm();
+        let members: Vec<ReusableAttachmentMember> = mc
+            .attachments
+            .iter()
+            .map(|att| {
+                let pspec = matches!(att.kind, AttachmentKind::Platform { .. })
+                    .then(|| doc.get_platform_spec(att.id));
+                ReusableAttachmentMember {
+                    name: att.name.clone(),
+                    material: att.material.clone(),
+                    density_kg_m3: att.density_kg_m3,
+                    kind: att.kind.clone(),
+                    visual: att.visual,
+                    platform_spec: pspec,
+                }
+            })
+            .collect();
+        let cnt = members.len();
+        Some(Self {
+            code,
+            name: format!("{} 附属件组合模块({cnt}件)", mc.name),
+            category: "组合模块".to_string(),
+            enterprise_drawing_no,
+            tags: vec!["组合模块".to_string(), format!("Di{ref_di:.0}")],
+            notes,
+            payload: ReusableComponentPayload::Composite {
+                reference_parent_di_mm: ref_di,
+                attachments: members,
+            },
+        })
+    }
+
     /// 生成列表展示用的一行工程规格摘要
     #[must_use]
     pub fn summary_spec(&self) -> String {
@@ -435,6 +502,18 @@ impl ReusableComponentItem {
             }
             ReusableComponentPayload::Attachment { material, kind, .. } => {
                 format!("{material} | {}", kind.spec_description())
+            }
+            ReusableComponentPayload::Composite {
+                reference_parent_di_mm,
+                attachments,
+            } => {
+                let names: Vec<&str> = attachments.iter().take(4).map(|a| a.name.as_str()).collect();
+                let suffix = if attachments.len() > 4 { "…" } else { "" };
+                format!(
+                    "组合模块 ×{} 件 (基准Di={reference_parent_di_mm:.0}mm) | {}{suffix}",
+                    attachments.len(),
+                    names.join(" + ")
+                )
             }
         }
     }

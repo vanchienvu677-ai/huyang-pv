@@ -442,6 +442,205 @@ pub enum AttachmentKind {
         #[serde(default = "default_true")]
         has_siphon_or_elbow: bool,
     },
+    /// 企业非标自定义部件 / 外购件（支持长方体、圆柱/管、2D回转截面与外部 STL/OBJ 网格，正式计重进 BOM/报价/DXF/STEP）
+    CustomPart {
+        /// 企业图号或外购件型号（如 `STD-BOX-01`）
+        #[serde(default)]
+        part_no: String,
+        /// 几何形态定义
+        shape: CustomPartShape,
+        /// 轴向偏移（mm，距父主构件起点）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 径向偏移（mm，距壳体中心轴；<=0 时自动贴合父壳体外壁）
+        #[serde(default)]
+        radial_offset_mm: f64,
+        /// 局部欧拉旋转角 `[rx, ry, rz]`（度）
+        #[serde(default)]
+        rot_deg: [f64; 3],
+        /// 手填覆盖净重（kg，`None` 时按几何体积 × 密度自动计算）
+        #[serde(default)]
+        override_weight_kg: Option<f64>,
+        /// 是否为外购件（影响 BOM 采购标记与工艺路线）
+        #[serde(default)]
+        is_purchased: bool,
+        /// 工程备注
+        #[serde(default)]
+        remark: String,
+    },
+}
+
+const fn default_custom_scale() -> f64 {
+    1.0
+}
+
+/// 非标自定义部件几何形态
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "shape_kind")]
+pub enum CustomPartShape {
+    /// 长方体（仪表箱、消音器、非标支架盒等）
+    Box {
+        length_mm: f64,
+        width_mm: f64,
+        height_mm: f64,
+    },
+    /// 实心圆柱或空心圆管（`id_mm <= 0` 表示实心圆柱）
+    Cylinder {
+        od_mm: f64,
+        #[serde(default)]
+        id_mm: f64,
+        length_mm: f64,
+    },
+    /// 2D 回转截面轮廓（`[r_mm, z_mm]` 点列绕局部 Z 轴旋转 360°，适合非标锻件/异径过渡段）
+    RevolvedProfile {
+        profile_rz_mm: Vec<[f64; 2]>,
+    },
+    /// 外部 `.stl` / `.obj` 网格模型（绑定父主构件坐标系并正式计重进 BOM）
+    ExternalMesh {
+        mesh_path: String,
+        #[serde(default = "default_custom_scale")]
+        scale: f64,
+    },
+}
+
+impl CustomPartShape {
+    /// 形态中文名称
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Box { .. } => "长方体",
+            Self::Cylinder { .. } => "圆柱/管",
+            Self::RevolvedProfile { .. } => "回转截面",
+            Self::ExternalMesh { .. } => "外部网格",
+        }
+    }
+
+    /// 一行规格摘要
+    #[must_use]
+    pub fn spec_summary(&self) -> String {
+        match self {
+            Self::Box { length_mm, width_mm, height_mm } => {
+                format!("{length_mm:.0}×{width_mm:.0}×{height_mm:.0}")
+            }
+            Self::Cylinder { od_mm, id_mm, length_mm } => {
+                if *id_mm > 0.0 {
+                    format!("Φ{od_mm:.0}/Φ{id_mm:.0}×L{length_mm:.0}")
+                } else {
+                    format!("Φ{od_mm:.0}×L{length_mm:.0}")
+                }
+            }
+            Self::RevolvedProfile { profile_rz_mm } => {
+                format!("回转截面({}点)", profile_rz_mm.len())
+            }
+            Self::ExternalMesh { mesh_path, scale } => {
+                let fname = std::path::Path::new(mesh_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(mesh_path);
+                format!("{fname} ({scale:.1}×)")
+            }
+        }
+    }
+
+    /// 估算实体体积（m³，供无手填重量时按密度自动计重）
+    #[must_use]
+    pub fn estimated_volume_m3(&self) -> f64 {
+        use std::f64::consts::PI;
+        match self {
+            Self::Box { length_mm, width_mm, height_mm } => {
+                (length_mm.max(1.0) * width_mm.max(1.0) * height_mm.max(1.0)) * 1e-9
+            }
+            Self::Cylinder { od_mm, id_mm, length_mm } => {
+                let ro = od_mm.max(2.0) * 0.5;
+                let ri = id_mm.clamp(0.0, (ro - 0.5).max(0.0));
+                PI * (ro * ro - ri * ri) * length_mm.max(1.0) * 1e-9
+            }
+            Self::RevolvedProfile { profile_rz_mm } => {
+                let mut vol_mm3 = 0.0;
+                for w in profile_rz_mm.windows(2) {
+                    let r0 = w[0][0].max(0.0);
+                    let r1 = w[1][0].max(0.0);
+                    let dz = (w[1][1] - w[0][1]).abs();
+                    vol_mm3 += (PI / 3.0) * dz * (r0 * r0 + r0 * r1 + r1 * r1);
+                }
+                (vol_mm3 * 1e-9).max(1e-5)
+            }
+            Self::ExternalMesh { .. } => 0.006,
+        }
+    }
+
+    /// 估算外表面积（m²）
+    #[must_use]
+    pub fn estimated_outer_area_m2(&self) -> f64 {
+        use std::f64::consts::PI;
+        match self {
+            Self::Box { length_mm, width_mm, height_mm } => {
+                let (l, w, h) = (length_mm.max(1.0), width_mm.max(1.0), height_mm.max(1.0));
+                2.0 * (l * w + l * h + w * h) * 1e-6
+            }
+            Self::Cylinder { od_mm, length_mm, .. } => {
+                let d = od_mm.max(2.0);
+                let l = length_mm.max(1.0);
+                (PI * d * l + 0.5 * PI * d * d) * 1e-6
+            }
+            Self::RevolvedProfile { profile_rz_mm } => {
+                let mut area_mm2 = 0.0;
+                for w in profile_rz_mm.windows(2) {
+                    let r0 = w[0][0].max(0.0);
+                    let r1 = w[1][0].max(0.0);
+                    let ds = ((r1 - r0).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt();
+                    area_mm2 += PI * (r0 + r1) * ds;
+                }
+                (area_mm2 * 1e-6).max(0.05)
+            }
+            Self::ExternalMesh { .. } => 0.35,
+        }
+    }
+
+    /// 估算三向包络尺寸 `[dx, dy, dz]`（mm，供 2D DXF 投影轮廓使用）
+    #[must_use]
+    pub fn bounding_extents_mm(&self) -> [f64; 3] {
+        match self {
+            Self::Box { length_mm, width_mm, height_mm } => [
+                length_mm.max(20.0),
+                width_mm.max(20.0),
+                height_mm.max(20.0),
+            ],
+            Self::Cylinder { od_mm, length_mm, .. } => {
+                let d = od_mm.max(20.0);
+                [d, d, length_mm.max(20.0)]
+            }
+            Self::RevolvedProfile { profile_rz_mm } => {
+                let max_r = profile_rz_mm.iter().map(|p| p[0].abs()).fold(40.0_f64, f64::max);
+                let min_z = profile_rz_mm.iter().map(|p| p[1]).fold(0.0_f64, f64::min);
+                let max_z = profile_rz_mm.iter().map(|p| p[1]).fold(100.0_f64, f64::max);
+                [max_r * 2.0, max_r * 2.0, (max_z - min_z).max(20.0)]
+            }
+            Self::ExternalMesh { .. } => [240.0, 240.0, 240.0],
+        }
+    }
+
+    /// 从多行文本解析 2D 回转轮廓点（每行 `r,z`，单位 mm）
+    #[must_use]
+    pub fn parse_revolved_profile_text(raw: &str) -> Vec<[f64; 2]> {
+        let mut pts = Vec::new();
+        for line in raw.lines() {
+            let parts: Vec<&str> = line
+                .split([',', '，', ';', '；', '\t', ' '])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.len() >= 2
+                && let (Ok(r), Ok(z)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
+                && r.is_finite()
+                && z.is_finite()
+            {
+                pts.push([r.max(0.0), z]);
+            }
+        }
+        pts
+    }
 }
 
 pub(crate) const fn default_true() -> bool {
@@ -834,6 +1033,8 @@ impl AttachmentKind {
             Self::CathodicAnode { .. } => "牺牲阳极块组",
             Self::DrainAndVentSet { has_siphon_or_elbow: true, .. } => "排净弯管口",
             Self::DrainAndVentSet { has_siphon_or_elbow: false, .. } => "排净/放空口",
+            Self::CustomPart { is_purchased: true, .. } => "外购自定义件",
+            Self::CustomPart { is_purchased: false, .. } => "自定义非标件",
         }
     }
 
@@ -1137,6 +1338,17 @@ impl AttachmentKind {
                 "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
                 if *has_siphon_or_elbow { "排净弯管/虹吸口" } else { "排净/放空口" }
             ),
+            Self::CustomPart {
+                part_no,
+                shape,
+                angle_deg,
+                is_purchased,
+                ..
+            } => {
+                let tag = if part_no.trim().is_empty() { "非标" } else { part_no.trim() };
+                let src = if *is_purchased { "外购" } else { "自制" };
+                format!("{tag}({src}) {} {} @{angle_deg:.0}°", shape.label(), shape.spec_summary())
+            }
         }
     }
 
@@ -1175,6 +1387,12 @@ impl AttachmentKind {
                 outer_limit_dia_mm, ..
             } => {
                 *outer_limit_dia_mm = (*outer_limit_dia_mm + diff).max(150.0);
+                true
+            }
+            Self::CustomPart {
+                radial_offset_mm, ..
+            } if *radial_offset_mm > 0.0 => {
+                *radial_offset_mm = (*radial_offset_mm + delta_r).max(min_proj);
                 true
             }
             _ => false,

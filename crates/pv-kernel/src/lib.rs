@@ -701,6 +701,12 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         &mut att_outer,
                         &mut att_wcg,
                     );
+                    for p in &scratch.parts {
+                        scratch.total_aabb.union(&p.aabb);
+                    }
+                    for b in &scratch.instanced_batches {
+                        scratch.total_aabb.union(&b.aabb);
+                    }
                     let att_props = scratch.props_by_id.get(&att.id).copied();
                     scene.total_aabb.union(&scratch.total_aabb);
                     dry_weight += att_dry;

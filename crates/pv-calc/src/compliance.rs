@@ -586,16 +586,24 @@ impl StrengthEstimator {
         external_pressure_mpa: f64,
         elastic_modulus_mpa: f64,
     ) -> VacuumStabilityResult {
-        if outer_diameter_mm <= 0.0
+        if !outer_diameter_mm.is_finite()
+            || !effective_thickness_mm.is_finite()
+            || !unsupported_length_mm.is_finite()
+            || !external_pressure_mpa.is_finite()
+            || !elastic_modulus_mpa.is_finite()
+            || outer_diameter_mm <= 0.0
             || effective_thickness_mm <= 0.0
             || unsupported_length_mm <= 0.0
+            || external_pressure_mpa < 0.0
+            || elastic_modulus_mpa <= 0.0
         {
             return VacuumStabilityResult {
                 critical_pressure_mpa: 0.0,
                 allowable_external_pressure_mpa: 0.0,
                 is_stable: false,
                 max_unsupported_length_mm: 0.0,
-                recommendation: "输入几何参数无效，无法校核外压稳定性".to_string(),
+                recommendation: "输入几何或材料参数无效（非有限值或非正参数），无法校核外压稳定性"
+                    .to_string(),
             };
         }
 
@@ -709,12 +717,13 @@ impl PressureTestResult {
         // 外压/真空容器以内压试验（4.7.1.6/4.7.2.3）
         if self.is_external {
             let mut base = format!(
-                "{}：外压容器以内压试验（GB 150.1 4.7.1.6/4.7.2.3），液压 {:.2} MPa（1.25×|p|）",
+                "{}：外压容器以内压试验（GB 150.1 4.7.1.6/4.7.2.3），液压 {:.2} MPa（{:.2}×|p|）",
                 self.basis.label(),
-                self.hydraulic_mpa
+                self.hydraulic_mpa,
+                self.basis.hydraulic_factor()
             );
-            if let Some(p) = self.pneumatic_mpa {
-                base.push_str(&format!("，气压 {p:.2} MPa（1.10×|p|）"));
+            if let (Some(p), Some(pf)) = (self.pneumatic_mpa, self.basis.pneumatic_factor()) {
+                base.push_str(&format!("，气压 {p:.2} MPa（{pf:.2}×|p|）"));
             }
             if self.liquid_static_head_mpa > 0.001 {
                 base.push_str(&format!(
@@ -781,6 +790,23 @@ impl PressureTestEngine {
         joint_efficiency: f64,
         rel_mpa: f64,
     ) -> HydraulicMembraneStressCheck {
+        if !p_test_mpa.is_finite()
+            || !inner_diameter_mm.is_finite()
+            || !effective_thickness_mm.is_finite()
+            || !joint_efficiency.is_finite()
+            || !rel_mpa.is_finite()
+            || p_test_mpa < 0.0
+            || inner_diameter_mm <= 0.0
+            || effective_thickness_mm <= 0.0
+            || joint_efficiency <= 0.0
+            || rel_mpa <= 0.0
+        {
+            return HydraulicMembraneStressCheck {
+                sigma_t_mpa: 0.0,
+                limit_mpa: 0.0,
+                passed: false,
+            };
+        }
         let denom = (2.0 * effective_thickness_mm * joint_efficiency).max(1e-6);
         let sigma_t = p_test_mpa * (inner_diameter_mm + effective_thickness_mm) / denom;
         let limit = 0.9 * rel_mpa * joint_efficiency;
@@ -818,11 +844,31 @@ impl PressureTestEngine {
         liquid_column_height_mm: f64,
         test_fluid_density_kg_m3: f64,
     ) -> PressureTestResult {
-        let h_m = liquid_column_height_mm.max(0.0) / 1000.0;
-        let rho = test_fluid_density_kg_m3.max(0.0);
+        let h_m = if liquid_column_height_mm.is_finite() {
+            liquid_column_height_mm.max(0.0) / 1000.0
+        } else {
+            0.0
+        };
+        let rho = if test_fluid_density_kg_m3.is_finite() {
+            test_fluid_density_kg_m3.max(0.0)
+        } else {
+            0.0
+        };
         // g = 9.80665 m/s²，换算为 MPa（÷ 1e6）
         let static_head_mpa = (rho * 9.806_65 * h_m) / 1_000_000.0;
 
+        if !p_design.is_finite() {
+            return PressureTestResult {
+                basis,
+                stress_ratio: 1.0,
+                hydraulic_mpa: 0.0,
+                liquid_static_head_mpa: static_head_mpa,
+                hydraulic_bottom_mpa: round2(static_head_mpa),
+                pneumatic_mpa: None,
+                is_atmospheric: true,
+                is_external: false,
+            };
+        }
         if p_design < 0.0 {
             // GB 150.1—2011 4.7.1.6 / 4.7.2.3：外压容器和真空容器以内压进行压力试验，
             // pT = 1.25p（液压，式 4-5）/ 1.10p（气压，式 4-6），p 取设计外压绝对值，不乘应力比

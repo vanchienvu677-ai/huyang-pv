@@ -409,8 +409,25 @@ impl TowerWindSeismicEngine {
                 .sqrt();
         let base_ring_passed = base_ring_thickness_mm + 1e-6 >= base_ring_min_thickness_mm;
 
-        let passed =
-            skirt_passed && skirt_top_passed && bolts_passed && foundation_passed && base_ring_passed;
+        let chair_passed = chair_check.is_none_or(|c| c.rib_passed && c.cap_passed);
+        let passed = skirt_passed
+            && skirt_top_passed
+            && bolts_passed
+            && foundation_passed
+            && base_ring_passed
+            && chair_passed;
+        let chair_suffix = match chair_check {
+            Some(c) if !c.rib_passed || !c.cap_passed => format!(
+                "，螺栓座筋板 {:.1}/{:.1} MPa（{}），盖板 {:.1}/{:.1} MPa（{}）",
+                c.rib_stress_mpa,
+                c.rib_allowable_mpa,
+                if c.rib_passed { "合格" } else { "超限" },
+                c.cap_stress_mpa,
+                c.cap_allowable_mpa,
+                if c.cap_passed { "合格" } else { "超限" },
+            ),
+            _ => String::new(),
+        };
         let note = if passed {
             format!(
                 "按 NB/T 47041-2014 《塔式容器》校核合格：{}，裙座底/顶焊缝压应力 {:.1}/{:.1} MPa，{}-M{:.0} 地脚螺栓 {:.1}/{:.1} MPa，基础承压 {:.2}/{:.1} MPa，基础环厚 {:.0}≥{:.1} mm。",
@@ -428,7 +445,7 @@ impl TowerWindSeismicEngine {
             )
         } else {
             format!(
-                "按 NB/T 47041-2014 《塔式容器》校核未通过：{}，裙座底 {:.1}/{:.1} MPa（{}），裙座顶焊缝 {:.1}/{:.1} MPa（{}），地脚螺栓 {:.1}/{:.1} MPa（{}），基础承压 {:.2}/{:.1} MPa（{}），基础环厚 {:.0}/{:.1} mm（{}）。",
+                "按 NB/T 47041-2014 《塔式容器》校核未通过：{}，裙座底 {:.1}/{:.1} MPa（{}），裙座顶焊缝 {:.1}/{:.1} MPa（{}），地脚螺栓 {:.1}/{:.1} MPa（{}），基础承压 {:.2}/{:.1} MPa（{}），基础环厚 {:.0}/{:.1} mm（{}）{}。",
                 governing_case,
                 skirt_compressive_stress_mpa,
                 input.skirt_allowable_stress_mpa,
@@ -445,6 +462,7 @@ impl TowerWindSeismicEngine {
                 base_ring_thickness_mm,
                 base_ring_min_thickness_mm,
                 if base_ring_passed { "合格" } else { "偏薄" },
+                chair_suffix,
             )
         };
 
@@ -508,11 +526,16 @@ impl TowerWindSeismicEngine {
         };
 
         let d_hole_mm = bolt_d_mm + 2.0;
-        let cap_term = (c.rib_width_mm - d_hole_mm) * c.cap_thickness_mm.powi(2);
-        let pad_term = (c.pad_width_mm - d_hole_mm) * c.pad_thickness_mm.powi(2);
+        let cap_term = (c.rib_width_mm - d_hole_mm).max(0.0) * c.cap_thickness_mm.max(0.0).powi(2);
+        let pad_term = (c.pad_width_mm - d_hole_mm).max(0.0) * c.pad_thickness_mm.max(0.0).powi(2);
         let denominator = if c.has_pad { cap_term + pad_term } else { cap_term };
         let cap_factor = if c.is_ring_cap { 0.75 } else { 1.0 };
-        let cap_stress_mpa = cap_factor * f1_n * c.rib_inner_spacing_mm / denominator.max(1.0);
+        let cap_geom_valid = denominator > 1e-6;
+        let cap_stress_mpa = if cap_geom_valid {
+            cap_factor * f1_n * c.rib_inner_spacing_mm / denominator
+        } else {
+            f64::INFINITY
+        };
 
         ChairRibCapCheck {
             bolt_tension_n: f1_n,
@@ -520,10 +543,10 @@ impl TowerWindSeismicEngine {
             rib_allowable_mpa,
             rib_slenderness: slenderness,
             rib_critical_slenderness: critical,
-            rib_passed: rib_stress_mpa <= rib_allowable_mpa,
+            rib_passed: rib_area_mm2 > 1e-6 && rib_stress_mpa <= rib_allowable_mpa,
             cap_stress_mpa,
             cap_allowable_mpa: c.cap_allowable_stress_mpa,
-            cap_passed: cap_stress_mpa <= c.cap_allowable_stress_mpa,
+            cap_passed: cap_geom_valid && cap_stress_mpa <= c.cap_allowable_stress_mpa,
             is_ring_cap: c.is_ring_cap,
         }
     }

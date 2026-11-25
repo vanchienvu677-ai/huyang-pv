@@ -175,8 +175,9 @@ pub(super) fn try_show_export_and_file_io(
                                             .current()
                                             .map(|t| t.doc.meta.equipment_tag.clone())
                                             .unwrap_or_else(|| "vessel".to_string());
+                                        let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
                                         cmds.push(EngineCommand::ExportFabricationDxf {
-                                            path: format!("output/{tag}_环纵焊缝展开图.dxf"),
+                                            path,
                                             options: pv_engine::FabricationDxfOptions {
                                                 paper_size: dxf_opts.paper_size,
                                                 forced_scale: dxf_opts.forced_scale,
@@ -310,8 +311,9 @@ pub(super) fn try_show_export_and_file_io(
                 match (target, picked) {
                     (NativePickTarget::ModelFile, Some(chosen)) => {
                         *load_path = chosen.clone();
-                        cmds.push(EngineCommand::LoadDocument { path: chosen });
-                        *close_clicked = true;
+                        if open_or_route_local_file(app, &chosen) {
+                            *close_clicked = true;
+                        }
                     }
                     (NativePickTarget::ModelFile, None) => {
                         *toast_msg = Some("已取消文件选择。".to_string());
@@ -332,6 +334,7 @@ pub(super) fn try_show_export_and_file_io(
                     (NativePickTarget::Folder, None) => {
                         *toast_msg = Some("已取消文件夹选择。".to_string());
                     }
+                    (NativePickTarget::AiConditionFile, _) => {}
                 }
             }
             let picker_busy = picker.is_busy();
@@ -413,12 +416,32 @@ pub(super) fn try_show_export_and_file_io(
                                     picker.start(NativePickTarget::ModelFile, ctx.clone());
                                 }
                                 if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
-                                    cmds.push(EngineCommand::LoadDocument {
-                                        path: load_path.trim().to_string(),
-                                    });
-                                    *close_clicked = true;
+                                    let target = load_path.trim().to_string();
+                                    if open_or_route_local_file(app, &target) {
+                                        *close_clicked = true;
+                                    }
                                 }
                             });
+                            if !app.recent_files.is_empty() {
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new(format!("最近打开（{} 条）：", app.recent_files.len()))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(theme::ACCENT_DARK),
+                                );
+                                let recents = app.recent_files.clone();
+                                for rpath in recents.iter().take(5) {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(rpath).size(10.8).color(theme::TEXT_SECONDARY));
+                                        if ui.small_button("打开").clicked()
+                                            && open_or_route_local_file(app, rpath)
+                                        {
+                                            *close_clicked = true;
+                                        }
+                                    });
+                                }
+                            }
                             ui.add_space(3.0);
                             ui.label(
                                 RichText::new(format!("已发现默认目录 (projects/、output/、backups/) 下的模型（{} 个）：", scanned_files.len()))
@@ -436,10 +459,9 @@ pub(super) fn try_show_export_and_file_io(
                                             ui.horizontal(|ui| {
                                                 ui.label(RichText::new(fpath).size(11.2));
                                                 if ui.small_button("打开").clicked() {
-                                                    cmds.push(EngineCommand::LoadDocument {
-                                                        path: fpath.clone(),
-                                                    });
-                                                    *close_clicked = true;
+                                                    if open_or_route_local_file(app, fpath) {
+                                                        *close_clicked = true;
+                                                    }
                                                 }
                                             });
                                         }
@@ -526,10 +548,9 @@ pub(super) fn try_show_export_and_file_io(
                                             ui.horizontal(|ui| {
                                                 ui.label(RichText::new(fpath).size(11.2));
                                                 if ui.small_button("打开").clicked() {
-                                                    cmds.push(EngineCommand::LoadDocument {
-                                                        path: fpath.clone(),
-                                                    });
-                                                    *close_clicked = true;
+                                                    if open_or_route_local_file(app, fpath) {
+                                                        *close_clicked = true;
+                                                    }
                                                 }
                                             });
                                         }
@@ -586,6 +607,7 @@ pub(super) fn try_show_export_and_file_io(
 pub enum NativePickTarget {
     ModelFile,
     Folder,
+    AiConditionFile,
 }
 
 #[derive(Debug)]
@@ -615,6 +637,7 @@ impl AsyncNativePicker {
             let res = match target {
                 NativePickTarget::ModelFile => pick_model_file_native(),
                 NativePickTarget::Folder => pick_folder_native(),
+                NativePickTarget::AiConditionFile => pick_ai_condition_file_native(),
             };
             ctx.request_repaint();
             res
@@ -655,6 +678,52 @@ impl AsyncNativePicker {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
         }
+    }
+}
+
+/// 调用系统原生文件选择对话框选择 AI 工艺条件或参考模型文件
+pub fn pick_ai_condition_file_native() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("POSIX path of (choose file with prompt \"选择工程条件或参考模型 (.xlsx/.docx/.csv/.dxf/.json/.txt/.pvdoc/.ghpv)\")")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '工程条件/模型 (*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let out = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title=选择工程条件或参考模型",
+                "--file-filter=工程文件 | *.xlsx *.docx *.csv *.tsv *.dxf *.json *.txt *.md *.pvdoc *.ghpv",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
     }
 }
 
@@ -845,6 +914,88 @@ fn derive_ghpv_path(path: &str) -> String {
         }
     }
     format!("{trimmed}.ghpv")
+}
+
+/// 加载持久化的最近打开文件历史（`config/recent_files.json`，最多 10 条）
+pub fn load_recent_files() -> Vec<String> {
+    std::fs::read_to_string("config/recent_files.json")
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .take(10)
+        .collect()
+}
+
+/// 记录最近打开的文件路径并原子落盘至 `config/recent_files.json`
+pub fn record_recent_file(recent: &mut Vec<String>, path: &str) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    recent.retain(|p| p != trimmed);
+    recent.insert(0, trimmed.to_string());
+    recent.truncate(10);
+    if let Ok(json) = serde_json::to_string_pretty(recent) {
+        let _ = std::fs::create_dir_all("config");
+        let _ = std::fs::write("config/recent_files.json", json.as_bytes());
+    }
+}
+
+/// 统一桌面端文件打开路由：按后缀自动分流参数化模型、参考底模或 AI 工艺条件/批量设备表
+pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
+    let trimmed = raw_path.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return false;
+    }
+    let p = std::path::Path::new(trimmed);
+    if !p.exists() {
+        app.engine.status_message = format!("打开失败：文件不存在（{trimmed}）");
+        return false;
+    }
+    if p.is_dir() {
+        let conds = pv_engine::batch_build::collect_batch_spec_files(p, 4);
+        if !conds.is_empty() {
+            let paths: Vec<String> = conds
+                .into_iter()
+                .map(|c| c.to_string_lossy().into_owned())
+                .collect();
+            app.show_inspector_panel = true;
+            app.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
+            crate::ai_file_ingest::ingest_batch_files_into_ai_chat(app, &paths);
+            return true;
+        }
+        app.engine.status_message = format!("所选目录中未发现支持的条件文件或模型：{trimmed}");
+        return false;
+    }
+    if is_reference_mesh_file(p) {
+        let outcome = app
+            .engine
+            .dispatch_with_outcome(EngineCommand::LoadReferenceMesh {
+                path: trimmed.to_string(),
+                scale: 1.0,
+            });
+        if outcome.ok {
+            record_recent_file(&mut app.recent_files, trimmed);
+        }
+        return outcome.ok;
+    }
+    if crate::ai_file_ingest::is_ai_condition_file(p) {
+        app.show_inspector_panel = true;
+        app.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
+        crate::ai_file_ingest::ingest_file_into_ai_chat(app, trimmed);
+        record_recent_file(&mut app.recent_files, trimmed);
+        return true;
+    }
+    let outcome = app
+        .engine
+        .dispatch_with_outcome(EngineCommand::LoadDocument {
+            path: trimmed.to_string(),
+        });
+    if outcome.ok {
+        record_recent_file(&mut app.recent_files, trimmed);
+    }
+    outcome.ok
 }
 
 /// 扫描本地 `projects/`、`output/` 与 `backups/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件

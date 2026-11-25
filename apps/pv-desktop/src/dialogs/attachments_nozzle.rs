@@ -97,9 +97,9 @@ pub(super) fn try_show_nozzle_dialog(
             let mut noz_ui: NozzleDialogUiState =
                 ctx.data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id)).unwrap_or_default();
             let title = if *is_manhole {
-                "法兰人孔 — HG/T 21515~21528（高惠 4 页签参数设置）"
+                "法兰人孔 — HG/T 21515~21528（4 页签参数设置）"
             } else {
-                "工艺接管 / 管法兰 — HG/T 20592 / 20615 / 20623（高惠 4 页签配置）"
+                "工艺接管 / 管法兰 — HG/T 20592 / 20615 / 20623（4 页签配置）"
             };
             let pctx = resolve_parent_context(app, *edit_id);
             let parent_r_out = pctx

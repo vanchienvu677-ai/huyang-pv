@@ -562,7 +562,7 @@ pub(super) fn try_show_tool_dialog(
                     });
 
                     ui.separator();
-                    ui.label(RichText::new("2. 3D 管口符号与模型显示精度（对齐高惠手册 §3.7 / §3.10）").strong());
+                    ui.label(RichText::new("2. 3D 管口符号与模型显示精度").strong());
                     Grid::new("dlg_cfg_display_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                         ui.label("3D 管口符号字高 (px):");
                         ui.add(egui::Slider::new(&mut scheme.nozzle_label_font_size, 8.0..=24.0).step_by(0.5));

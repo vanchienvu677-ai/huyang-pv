@@ -214,6 +214,42 @@ pub fn build_document_lining_card(doc: &PvDocument) -> Option<LiningFabricationC
     LiningProcessEngine::generate_fabrication_card(&doc.meta.equipment_tag, &system)
 }
 
+/// 计算半球形 / 碟形 / 球冠形封头的内部有效容积（m³，含直边段）
+#[must_use]
+pub fn spherical_dished_head_volume_m3(
+    head_kind: pv_model::SphericalHeadKind,
+    inner_diameter_mm: f64,
+    crown_radius_mm: f64,
+    knuckle_radius_mm: f64,
+    straight_flange_mm: f64,
+) -> f64 {
+    if !inner_diameter_mm.is_finite() || inner_diameter_mm <= 0.0 {
+        return 0.0;
+    }
+    let r_m = (inner_diameter_mm * 0.5) / 1000.0;
+    let sf_m = if straight_flange_mm.is_finite() {
+        straight_flange_mm.max(0.0) / 1000.0
+    } else {
+        0.0
+    };
+    let sf_vol = PI * r_m * r_m * sf_m;
+    let dome_h_mm = pv_model::spherical_head_dome_height_mm(
+        head_kind,
+        inner_diameter_mm,
+        crown_radius_mm,
+        knuckle_radius_mm,
+    );
+    let h_m = dome_h_mm.max(0.0) / 1000.0;
+    let dish_vol = match head_kind {
+        pv_model::SphericalHeadKind::Hemispherical => (2.0 / 3.0) * PI * r_m * r_m * r_m,
+        pv_model::SphericalHeadKind::SphericalCap => {
+            PI * h_m * (3.0 * r_m * r_m + h_m * h_m) / 6.0
+        }
+        pv_model::SphericalHeadKind::Torispherical => (2.0 / 3.0) * PI * r_m * r_m * h_m,
+    };
+    dish_vol + sf_vol
+}
+
 /// 解析计算 `PvDocument` 的总几何内容积（m³）与最大主壳体内径（mm）
 #[must_use]
 pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
@@ -237,6 +273,23 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
                     ..
                 } => {
                     vol += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+                    max_di = max_di.max(inner_diameter_mm);
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    vol += spherical_dished_head_volume_m3(
+                        head_kind,
+                        inner_diameter_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        straight_flange_mm,
+                    );
                     max_di = max_di.max(inner_diameter_mm);
                 }
                 MainComponentKind::Cone {

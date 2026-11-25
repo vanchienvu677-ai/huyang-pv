@@ -489,7 +489,7 @@ pub(super) fn try_show_capp_strength(
                             }
                             if ui
                                 .button("📐 打开公式计算书 (CalculateView)")
-                                .on_hover_text("打开高惠风格符号公式与带单位代入可视化计算书视图")
+                                .on_hover_text("打开工程符号公式与带单位代入可视化计算书视图")
                                 .clicked()
                             {
                                 *open_formula_report =

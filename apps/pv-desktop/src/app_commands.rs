@@ -100,8 +100,9 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.stp"));
                 self.engine.dispatch(EngineCommand::ExportStep {
-                    path: format!("output/{tag}.stp"),
+                    path,
                     options: pv_engine::StepExportOptions::default(),
                 });
             }
@@ -111,8 +112,9 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.dxf"));
                 self.engine.dispatch(EngineCommand::ExportDxf {
-                    path: format!("output/{tag}.dxf"),
+                    path,
                     options: pv_engine::DxfExportOptions::default(),
                 });
             }
@@ -122,8 +124,9 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}_midsurface.inp"));
                 self.engine.dispatch(EngineCommand::ExportFeaInp {
-                    path: format!("output/{tag}_midsurface.inp"),
+                    path,
                     options: pv_engine::FeaExportOptions::default(),
                 });
             }
@@ -154,8 +157,9 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.mac"));
                 self.engine.dispatch(EngineCommand::ExportPdmsMacro {
-                    path: format!("output/{tag}.mac"),
+                    path,
                     options: pv_engine::PdmsExportOptions::default(),
                 });
             }
@@ -170,8 +174,9 @@ impl PvStudioApp {
                         )
                     })
                     .unwrap_or_else(|| ("vessel".to_string(), false));
+                let path = self.export_file_path(&format!("{tag}_View.html"));
                 self.engine.dispatch(EngineCommand::ExportHtmlDelivery {
-                    path: format!("output/{tag}_View.html"),
+                    path,
                     options: pv_engine::HtmlDeliveryOptions {
                         default_workshop_mode: is_ws,
                         ..Default::default()
@@ -190,8 +195,9 @@ impl PvStudioApp {
                         )
                     })
                     .unwrap_or_else(|| ("vessel".to_string(), false));
+                let output_dir = self.export_file_path(&format!("{tag}_工程交付包"));
                 self.engine.dispatch(EngineCommand::ExportDeliveryBundle {
-                    output_dir: format!("output/{tag}_工程交付包"),
+                    output_dir,
                     dxf_opts: pv_engine::DxfExportOptions::default(),
                     step_opts: pv_engine::StepExportOptions::default(),
                     high_hazard_medium,
@@ -204,8 +210,9 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}_CAPP.md"));
                 self.engine.dispatch(EngineCommand::GenerateCappCard {
-                    output_md_path: Some(format!("output/{tag}_CAPP.md")),
+                    output_md_path: Some(path),
                 });
             }
             "hx.wound_calc" => {
@@ -246,9 +253,8 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
-                self.engine.dispatch(EngineCommand::ExportNozzleDataCsv {
-                    path: format!("output/{tag}_管口提资表.csv"),
-                });
+                let path = self.export_file_path(&format!("{tag}_管口提资表.csv"));
+                self.engine.dispatch(EngineCommand::ExportNozzleDataCsv { path });
             }
             "file.save" => {
                 let _ = self.quick_save_current_document();
@@ -328,48 +334,74 @@ impl PvStudioApp {
         let modal_open = self.active_dialog.is_some()
             || self.project_dialog.is_some()
             || self.show_about_dialog
-            || self.pending_close_action.is_some();
+            || self.show_palette
+            || self.pending_close_action.is_some()
+            || self.pending_delete_action.is_some();
         if modal_open || ctx.egui_wants_keyboard_input() {
             return;
         }
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::S) && !i.modifiers.command {
-                self.show_palette = !self.show_palette;
-                self.palette_query.clear();
-            }
-            if i.key_pressed(egui::Key::F) && !i.modifiers.command {
-                self.engine.fit_current_view();
-            }
-            if i.key_pressed(egui::Key::X) && !i.modifiers.command {
-                self.engine.toggle_xray();
-            }
-            if i.key_pressed(egui::Key::W) && !i.modifiers.command {
-                let next = self
-                    .engine
-                    .current()
-                    .map(|t| match t.doc.work_mode {
-                        WorkMode::Design => WorkMode::Workshop,
-                        WorkMode::Workshop => WorkMode::Design,
-                    })
-                    .unwrap_or(WorkMode::Workshop);
-                self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::Z) {
-                self.engine.dispatch(EngineCommand::Undo);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::Y) {
-                self.engine.dispatch(EngineCommand::Redo);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::N) {
-                self.engine.dispatch(EngineCommand::NewEmptyDocument);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::S) {
-                let _ = self.quick_save_current_document();
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::O) {
-                self.open_project_file_io_dialog();
-            }
+        let (press_s, press_f, press_x, press_w, press_undo, press_redo, press_new, press_save, press_open, press_close_tab, press_delete) = ctx.input(|i| {
+            let no_mod = !i.modifiers.any();
+            let cmd_only = i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt;
+            let cmd_shift = i.modifiers.command && i.modifiers.shift && !i.modifiers.alt;
+            (
+                no_mod && i.key_pressed(egui::Key::S),
+                no_mod && i.key_pressed(egui::Key::F),
+                no_mod && i.key_pressed(egui::Key::X),
+                no_mod && i.key_pressed(egui::Key::W),
+                cmd_only && i.key_pressed(egui::Key::Z),
+                (cmd_shift && i.key_pressed(egui::Key::Z)) || (cmd_only && i.key_pressed(egui::Key::Y)),
+                cmd_only && i.key_pressed(egui::Key::N),
+                cmd_only && i.key_pressed(egui::Key::S),
+                cmd_only && i.key_pressed(egui::Key::O),
+                cmd_only && i.key_pressed(egui::Key::W),
+                no_mod && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)),
+            )
         });
+        if press_s {
+            self.show_palette = !self.show_palette;
+            self.palette_query.clear();
+        }
+        if press_f {
+            self.engine.fit_current_view();
+        }
+        if press_x {
+            self.engine.toggle_xray();
+        }
+        if press_w {
+            let next = self
+                .engine
+                .current()
+                .map(|t| match t.doc.work_mode {
+                    WorkMode::Design => WorkMode::Workshop,
+                    WorkMode::Workshop => WorkMode::Design,
+                })
+                .unwrap_or(WorkMode::Workshop);
+            self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
+        }
+        if press_undo {
+            self.engine.dispatch(EngineCommand::Undo);
+        }
+        if press_redo {
+            self.engine.dispatch(EngineCommand::Redo);
+        }
+        if press_new {
+            self.engine.dispatch(EngineCommand::NewEmptyDocument);
+        }
+        if press_save {
+            let _ = self.quick_save_current_document();
+        }
+        if press_open {
+            self.open_project_file_io_dialog();
+        }
+        if press_close_tab && self.engine.tabs.len() > 1 {
+            self.request_close_tab(self.engine.active_tab);
+        }
+        if press_delete
+            && let Some(sel_id) = self.engine.current().and_then(|t| t.selected_node)
+        {
+            self.request_delete_node(sel_id);
+        }
     }
 
 }

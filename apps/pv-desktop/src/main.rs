@@ -2,6 +2,7 @@
 
 #![allow(clippy::collapsible_if)]
 
+mod ai_file_ingest;
 mod ai_modeling_panel;
 mod app_commands;
 mod app_overlays;
@@ -34,6 +35,21 @@ use tree_panel::show_tree_panel;
 pub enum PendingCloseAction {
     CloseTab(usize),
     ExitApp,
+}
+
+/// 待确认的破坏性删除动作（删除含附属件的主构件或非空装配点时二次确认）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingDeleteAction {
+    Node {
+        node_id: pv_model::NodeId,
+        name: String,
+        child_count: usize,
+    },
+    AssemblyPoint {
+        index: usize,
+        name: String,
+        part_count: usize,
+    },
 }
 
 /// 桌面端主应用状态
@@ -82,8 +98,28 @@ pub struct PvStudioApp {
     pub ai_modeling: ai_modeling_panel::AiModelingState,
     /// 未保存关闭拦截确认弹窗动作
     pub pending_close_action: Option<PendingCloseAction>,
+    /// 另存为成功后需续执行的关闭/退出动作
+    pub pending_after_save_close: Option<PendingCloseAction>,
+    /// 破坏性删除二次确认动作
+    pub pending_delete_action: Option<PendingDeleteAction>,
     /// 用户明确确认放弃更改或保存完毕后允许退出窗口
     pub allow_force_exit: bool,
+    /// 左侧元件树用户自定义宽度（px，可拖拽调宽）
+    pub tree_panel_width: f32,
+    /// 右侧属性面板用户自定义宽度（px，可拖拽调宽）
+    pub inspector_panel_width: f32,
+    /// 最近一次导出的目标目录（供状态栏一键打开目录）
+    pub last_export_dir: Option<std::path::PathBuf>,
+    /// 右侧属性栏整机元数据输入草稿（失焦/松手时一次性提交 Undo 快照）
+    pub inspector_meta_draft: Option<(usize, pv_model::ProjectMeta)>,
+    /// 右侧属性栏换热管壁厚拖拽草稿（松手/失焦时提交）
+    pub inspector_tube_wt_draft: Option<(pv_model::NodeId, f64)>,
+    /// 右下角短暂非阻塞分级提示 Toast（文案、是否错误、触发时刻）
+    pub status_toast: Option<(String, bool, std::time::Instant)>,
+    /// 上一帧状态栏文本（用于检测新消息触发 Toast）
+    last_status_seen: String,
+    /// 最近打开的本地文件历史（持久化至 config/recent_files.json）
+    pub recent_files: Vec<String>,
 }
 
 impl PvStudioApp {
@@ -123,7 +159,17 @@ impl PvStudioApp {
             drc_bar_cache: None,
             ai_modeling: ai_modeling_panel::AiModelingState::default(),
             pending_close_action: None,
+            pending_after_save_close: None,
+            pending_delete_action: None,
             allow_force_exit: false,
+            tree_panel_width: 228.0,
+            inspector_panel_width: 276.0,
+            last_export_dir: None,
+            inspector_meta_draft: None,
+            inspector_tube_wt_draft: None,
+            status_toast: None,
+            last_status_seen: String::new(),
+            recent_files: project_dialogs::load_recent_files(),
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -345,12 +391,15 @@ impl PvStudioApp {
                 )
             })
             .unwrap_or_else(|| ("vessel".to_string(), false));
+        let bundle_dir = self.export_file_path(&format!("{tag}_工程交付包"));
+        let dxf_path = self.export_file_path(&format!("{tag}.dxf"));
+        let step_path = self.export_file_path(&format!("{tag}.stp"));
         self.project_dialog = Some(ProjectDialog::ExportConfig {
-            bundle_dir: format!("output/{tag}_工程交付包"),
+            bundle_dir,
             high_hazard_medium,
-            dxf_path: format!("output/{tag}.dxf"),
+            dxf_path,
             dxf_opts: pv_engine::DxfExportOptions::default(),
-            step_path: format!("output/{tag}.stp"),
+            step_path,
             step_opts: pv_engine::StepExportOptions::default(),
         });
     }
@@ -419,8 +468,8 @@ impl PvStudioApp {
             painter.text(
                 banner.center(),
                 egui::Align2::CENTER_CENTER,
-                "松开鼠标即可导入 .pvdoc / .ghpv 参数化模型 或 .stl / .obj 只读参考底模\n（若拖入文件夹将自动递归扫描，单次最多打开 12 个模型 / 6 个底模）",
-                egui::FontId::proportional(12.8),
+                "松开鼠标即可导入 .pvdoc/.ghpv 模型、.stl/.obj 底模，或 .xlsx/.docx/.csv/.json/.dxf/.txt AI 工艺条件\n（拖入文件夹将自动递归扫描，单次最多打开 12 个模型 / 6 个底模）",
+                egui::FontId::proportional(12.4),
                 theme::ACCENT_DARK,
             );
         }
@@ -431,16 +480,22 @@ impl PvStudioApp {
 
         let mut model_paths: Vec<String> = Vec::new();
         let mut ref_mesh_paths: Vec<String> = Vec::new();
+        let mut ai_cond_paths: Vec<String> = Vec::new();
         let mut skipped_other = 0_usize;
         for file in dropped {
             let path = file.path();
             if path.is_dir() {
                 model_paths.extend(project_dialogs::scan_model_files_in_dir(path, 6));
                 ref_mesh_paths.extend(project_dialogs::scan_reference_mesh_files_in_dir(path, 6));
+                for c in pv_engine::batch_build::collect_batch_spec_files(path, 4) {
+                    ai_cond_paths.push(c.to_string_lossy().into_owned());
+                }
             } else if project_dialogs::is_supported_model_file(path) {
                 model_paths.push(path.to_string_lossy().to_string());
             } else if project_dialogs::is_reference_mesh_file(path) {
                 ref_mesh_paths.push(path.to_string_lossy().to_string());
+            } else if ai_file_ingest::is_ai_condition_file(path) {
+                ai_cond_paths.push(path.to_string_lossy().to_string());
             } else {
                 skipped_other += 1;
             }
@@ -449,12 +504,27 @@ impl PvStudioApp {
         model_paths.dedup();
         ref_mesh_paths.sort();
         ref_mesh_paths.dedup();
+        ai_cond_paths.sort();
+        ai_cond_paths.dedup();
+
+        if !ai_cond_paths.is_empty() {
+            self.show_inspector_panel = true;
+            self.inspector_tab = InspectorTab::AiModeling;
+            ai_file_ingest::ingest_batch_files_into_ai_chat(self, &ai_cond_paths);
+        }
 
         if model_paths.is_empty() && ref_mesh_paths.is_empty() {
+            if !ai_cond_paths.is_empty() {
+                self.engine.status_message = format!(
+                    "已通过拖放将 {} 个工程条件文件送入「AI 工艺建模」解析",
+                    ai_cond_paths.len()
+                );
+                return;
+            }
             self.engine.status_message = if skipped_other > 0 {
-                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc / .ghpv 模型与 .stl / .obj 参考底模）")
+                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc/.ghpv 模型、.stl/.obj 底模与 .xlsx/.docx/.csv/.json/.dxf/.txt 条件文件）")
             } else {
-                "拖入的文件夹中未找到 .pvdoc/.ghpv 模型或 .stl/.obj 参考底模".to_string()
+                "拖入的文件夹中未找到支持的模型、底模或工艺条件文件".to_string()
             };
             return;
         }
@@ -584,6 +654,135 @@ impl PvStudioApp {
         }
     }
 
+    /// 解析统一导出文件路径（优先读取 `PVSTUDIO_EXPORT_DIR`，默认 `output/`）并记录最近导出目录
+    pub fn export_file_path(&mut self, filename: &str) -> String {
+        let base = std::env::var("PVSTUDIO_EXPORT_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("output"));
+        let _ = std::fs::create_dir_all(&base);
+        self.last_export_dir = Some(base.clone());
+        base.join(filename).to_string_lossy().into_owned()
+    }
+
+    /// 在操作系统文件管理器中打开指定目录
+    pub fn open_directory_in_os(dir: &std::path::Path) {
+        let _ = std::fs::create_dir_all(dir);
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+
+    /// 安全删除构件：若为主构件且下挂附属件则弹二次确认，否则直接删除并提示可撤销
+    pub fn request_delete_node(&mut self, node_id: pv_model::NodeId) {
+        let confirm = self.engine.current().and_then(|tab| {
+            tab.doc.find_main(node_id).and_then(|mc| {
+                (!mc.attachments.is_empty()).then(|| PendingDeleteAction::Node {
+                    node_id,
+                    name: mc.name.clone(),
+                    child_count: mc.attachments.len(),
+                })
+            })
+        });
+        if let Some(action) = confirm {
+            self.pending_delete_action = Some(action);
+        } else {
+            self.engine.dispatch(EngineCommand::DeleteNode { node_id });
+            if !self.engine.status_message.contains("Ctrl+Z") {
+                self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
+            }
+        }
+    }
+
+    /// 安全删除装配点：非空装配点弹二次确认
+    pub fn request_delete_assembly(&mut self, index: usize) {
+        let confirm = self.engine.current().and_then(|tab| {
+            tab.doc.assemblies.get(index).and_then(|ap| {
+                (!ap.main_chain.is_empty()).then(|| PendingDeleteAction::AssemblyPoint {
+                    index,
+                    name: ap.name.clone(),
+                    part_count: ap.main_chain.len(),
+                })
+            })
+        });
+        if let Some(action) = confirm {
+            self.pending_delete_action = Some(action);
+        } else {
+            self.engine
+                .dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: index });
+        }
+    }
+
+    /// 请求关闭指定文档标签（有未保存修改时弹确认框）
+    pub fn request_close_tab(&mut self, idx: usize) {
+        if self.engine.tabs.len() <= 1 {
+            return;
+        }
+        if self.engine.tabs.get(idx).is_some_and(|t| t.doc.dirty) {
+            self.pending_close_action = Some(PendingCloseAction::CloseTab(idx));
+        } else {
+            self.engine.close_tab(idx);
+            self.active_dialog = None;
+            self.project_dialog = None;
+            self.viewport_context_menu = None;
+            self.inspector_meta_draft = None;
+            self.inspector_tube_wt_draft = None;
+        }
+    }
+
+    /// 分类状态栏消息并按需触发右下角非阻塞 Toast
+    fn classify_status_message(msg: &str) -> (egui::Color32, Option<bool>) {
+        if msg.contains("失败")
+            || msg.contains("错误")
+            || msg.contains("拒绝")
+            || msg.contains("越界")
+            || msg.contains("超时")
+            || msg.contains("无法")
+            || msg.contains("不存在")
+        {
+            (egui::Color32::from_rgb(192, 34, 34), Some(true))
+        } else if msg.contains("告警")
+            || msg.contains('⚠')
+            || msg.contains("忽略")
+            || msg.contains("暂不支持")
+            || msg.contains("请先")
+            || msg.contains("尚未")
+        {
+            (egui::Color32::from_rgb(172, 96, 12), Some(false))
+        } else if msg.contains("已导出")
+            || msg.contains("已保存")
+            || msg.contains("已备份")
+            || msg.contains("完成")
+            || msg.contains('✓')
+        {
+            (egui::Color32::from_rgb(18, 126, 56), None)
+        } else {
+            (theme::TEXT_PRIMARY, None)
+        }
+    }
+
+    fn sync_status_toast(&mut self) {
+        if self.engine.status_message != self.last_status_seen {
+            self.last_status_seen = self.engine.status_message.clone();
+            let (_, toast_kind) = Self::classify_status_message(&self.engine.status_message);
+            if let Some(is_error) = toast_kind {
+                self.status_toast = Some((
+                    self.engine.status_message.clone(),
+                    is_error,
+                    std::time::Instant::now(),
+                ));
+            }
+            if self.engine.status_message.contains("已导出") && self.last_export_dir.is_none() {
+                self.last_export_dir = Some(std::path::PathBuf::from("output"));
+            }
+        }
+    }
+
     /// 获取当前标签页推荐衔接内径（新增主构件自动继承前件直径）
     #[must_use]
     pub fn suggested_diameter_mm(&self) -> f64 {
@@ -670,7 +869,11 @@ impl eframe::App for PvStudioApp {
                 show_viewport_toolbar(self, ui);
             });
 
-        // 2. 底部状态栏（整机三态重量、重心、TSG 21 划类、设备估价、万管统计与操作提示）
+        self.sync_status_toast();
+
+        // 2. 底部状态栏（分级着色提示 + 一键打开导出目录 + 整机三态重量、TSG 21 划类、估价与 DRC）
+        let (status_color, _) = Self::classify_status_message(&self.engine.status_message);
+        let export_dir_to_open = self.last_export_dir.clone();
         egui::Panel::bottom("ghpv_status_bar")
             .exact_size(25.0)
             .frame(
@@ -686,11 +889,19 @@ impl eframe::App for PvStudioApp {
                         egui::Label::new(
                             egui::RichText::new(&self.engine.status_message)
                                 .size(11.5)
-                                .color(theme::TEXT_PRIMARY),
+                                .color(status_color),
                         )
                         .truncate(),
                     )
                     .on_hover_text(&self.engine.status_message);
+                    if let Some(dir) = &export_dir_to_open
+                        && ui
+                            .small_button("打开导出目录")
+                            .on_hover_text(format!("在系统文件管理器中打开 {}", dir.display()))
+                            .clicked()
+                    {
+                        Self::open_directory_in_os(dir);
+                    }
                     let mut trigger_quote = false;
                     let mut open_drc_inspector = false;
                     let active_tab_idx = self.engine.active_tab;
@@ -816,13 +1027,19 @@ impl eframe::App for PvStudioApp {
         //      PANEL-DEBUG 实测中央面板 [255..1411.6] 覆盖检查器 [1177..1479] 内容），
         //      故左树 255 / 右检查器 305 / 中央自适应全部以显式矩形 new_child 分配，不走 Panel 状态机。
         let avail = ui.available_rect_before_wrap();
+        let max_side = (avail.width() * 0.36).max(260.0);
         let tree_w = if self.show_tree_panel {
-            (avail.width() * 0.17).clamp(215.0, 232.0)
+            self.tree_panel_width.clamp(180.0, max_side.min(380.0))
         } else {
             0.0
         };
+        let insp_base = if self.inspector_tab == InspectorTab::AiModeling {
+            self.inspector_panel_width.max(350.0)
+        } else {
+            self.inspector_panel_width
+        };
         let insp_w = if self.show_inspector_panel {
-            (avail.width() * 0.20).clamp(256.0, 276.0)
+            insp_base.clamp(240.0, max_side.min(520.0))
         } else {
             0.0
         };
@@ -838,6 +1055,43 @@ impl eframe::App for PvStudioApp {
             egui::pos2(avail.left() + tree_w, avail.top()),
             egui::pos2(avail.right() - insp_w, avail.bottom()),
         );
+        // 左右面板分界线拖拽调宽手柄（6px 命中带）
+        if self.show_tree_panel {
+            let sep_rect = egui::Rect::from_min_max(
+                egui::pos2(tree_rect.right() - 3.0, tree_rect.top()),
+                egui::pos2(tree_rect.right() + 3.0, tree_rect.bottom()),
+            );
+            let sep_resp = ui.interact(
+                sep_rect,
+                egui::Id::unique("pv_tree_resize_handle"),
+                egui::Sense::drag(),
+            );
+            if sep_resp.hovered() || sep_resp.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if sep_resp.dragged() {
+                self.tree_panel_width =
+                    (self.tree_panel_width + sep_resp.drag_delta().x).clamp(180.0, 380.0);
+            }
+        }
+        if self.show_inspector_panel {
+            let sep_rect = egui::Rect::from_min_max(
+                egui::pos2(insp_rect.left() - 3.0, insp_rect.top()),
+                egui::pos2(insp_rect.left() + 3.0, insp_rect.bottom()),
+            );
+            let sep_resp = ui.interact(
+                sep_rect,
+                egui::Id::unique("pv_inspector_resize_handle"),
+                egui::Sense::drag(),
+            );
+            if sep_resp.hovered() || sep_resp.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if sep_resp.dragged() {
+                self.inspector_panel_width =
+                    (insp_base - sep_resp.drag_delta().x).clamp(240.0, 520.0);
+            }
+        }
 
         if self.show_tree_panel {
             ui.painter().rect_filled(tree_rect, 0.0, theme::SURFACE_WHITE);
@@ -1004,16 +1258,11 @@ impl eframe::App for PvStudioApp {
                                 self.active_dialog = None;
                                 self.project_dialog = None;
                                 self.viewport_context_menu = None;
+                                self.inspector_meta_draft = None;
+                                self.inspector_tube_wt_draft = None;
                             }
                             if let Some(i) = close_idx {
-                                if self.engine.tabs.get(i).is_some_and(|t| t.doc.dirty) {
-                                    self.pending_close_action = Some(PendingCloseAction::CloseTab(i));
-                                } else {
-                                    self.engine.close_tab(i);
-                                    self.active_dialog = None;
-                                    self.project_dialog = None;
-                                    self.viewport_context_menu = None;
-                                }
+                                self.request_close_tab(i);
                             }
 
                             if !self.show_inspector_panel {
@@ -1102,9 +1351,72 @@ impl eframe::App for PvStudioApp {
                 if events.show_all_clicked {
                     self.engine.dispatch(EngineCommand::ShowAllParts);
                 }
+
+                // 空白文档友好引导卡片（仅在无主构件且无弹窗遮挡时显示）
+                let is_empty_doc = self
+                    .engine
+                    .current()
+                    .is_some_and(|t| t.doc.assemblies.iter().all(|a| a.main_chain.is_empty()));
+                if is_empty_doc
+                    && self.active_dialog.is_none()
+                    && self.project_dialog.is_none()
+                    && !self.show_palette
+                {
+                    let mut start_wizard = false;
+                    let mut start_cyl = false;
+                    let mut start_open = false;
+                    let center_pos = central_rect.center() - egui::vec2(190.0, 56.0);
+                    #[allow(deprecated)]
+                    egui::Area::new(egui::Id::new("pvstudio_empty_doc_onboarding"))
+                        .fixed_pos(center_pos)
+                        .order(egui::Order::Middle)
+                        .show(&ctx, |ui| {
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 232))
+                                .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(18, 14))
+                                .show(ui, |ui| {
+                                    ui.set_width(350.0);
+                                    ui.label(
+                                        egui::RichText::new("当前为空白设备文档")
+                                            .size(13.5)
+                                            .strong()
+                                            .color(theme::ACCENT_DARK),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "可通过整机向导快速建机、添加首节筒体，或直接拖入 .pvdoc / .ghpv 模型文件。",
+                                        )
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.add_space(10.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("快速向导建机").clicked() {
+                                            start_wizard = true;
+                                        }
+                                        if ui.button("添加首节筒体").clicked() {
+                                            start_cyl = true;
+                                        }
+                                        if ui.button("打开 / 导入模型").clicked() {
+                                            start_open = true;
+                                        }
+                                    });
+                                });
+                        });
+                    if start_wizard {
+                        self.trigger_registered_command("model.wizard");
+                    } else if start_cyl {
+                        self.trigger_registered_command("model.add_cylinder");
+                    } else if start_open {
+                        self.open_project_file_io_dialog();
+                    }
+                }
             });
 
-        // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S) & 软件说明
+        // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S)、确认框 & 分级提示
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
@@ -1112,6 +1424,8 @@ impl eframe::App for PvStudioApp {
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
         self.show_pending_close_modal(&ctx);
+        self.show_pending_delete_modal(&ctx);
+        self.show_status_toast(&ctx);
     }
 }
 

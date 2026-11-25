@@ -146,9 +146,36 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             }
                         });
                         ui.separator();
+                        if ui.button("保存当前文档 (Ctrl+S)").clicked() {
+                            let _ = app.quick_save_current_document();
+                            ui.close();
+                        }
                         if ui.button("导入 / 保存本地项目 (.pvdoc / .ghpv)...").clicked() {
                             app.open_project_file_io_dialog();
                             ui.close();
+                        }
+                        if ui.button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...").clicked() {
+                            app.show_inspector_panel = true;
+                            app.inspector_tab = InspectorTab::AiModeling;
+                            app.ai_modeling.show_attach_bar = true;
+                            app.engine.status_message =
+                                "请在右侧 AI 建模栏点击「浏览」选取设备一览表 (.xlsx/.csv) 或直接拖入条件文件夹".to_string();
+                            ui.close();
+                        }
+                        if !app.recent_files.is_empty() {
+                            let recents = app.recent_files.clone();
+                            ui.menu_button("最近打开 >", |ui| {
+                                for rpath in &recents {
+                                    let label = std::path::Path::new(rpath)
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or(rpath);
+                                    if ui.button(label).on_hover_text(rpath).clicked() {
+                                        let _ = crate::project_dialogs::open_or_route_local_file(app, rpath);
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         if ui.button("导出兼容模型 (.ghpv)").clicked() {
                             let tag = app
@@ -156,9 +183,8 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                                 .current()
                                 .map(|t| t.doc.meta.equipment_tag.clone())
                                 .unwrap_or_else(|| "vessel".to_string());
-                            app.engine.dispatch(EngineCommand::ExportGhpv {
-                                path: format!("output/{tag}.ghpv"),
-                            });
+                            let path = app.export_file_path(&format!("{tag}.ghpv"));
+                            app.engine.dispatch(EngineCommand::ExportGhpv { path });
                             ui.close();
                         }
                         if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
@@ -205,7 +231,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         if ui.button("删除选中构件").clicked() {
                             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                                app.engine.dispatch(EngineCommand::DeleteNode { node_id: id });
+                                app.request_delete_node(id);
                             } else {
                                 app.engine.status_message = "请先选中需要删除的构件".to_string();
                             }
@@ -597,7 +623,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn(ui, CadIcon::Delete, "删除当前选中构件", false).clicked() {
                     let del_id = app.engine.current().and_then(|t| t.selected_node);
                     if let Some(node_id) = del_id {
-                        app.engine.dispatch(EngineCommand::DeleteNode { node_id });
+                        app.request_delete_node(node_id);
                     } else {
                         app.engine.status_message = "请先选中需要删除的构件".to_string();
                     }

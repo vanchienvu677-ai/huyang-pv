@@ -128,7 +128,12 @@ impl SphericalTankEngine {
         let mut total_petals = 0_u32;
         for (name, lat_lo, lat_hi, cnt) in band_defs {
             let meridian_arc = r_mid_mm * (lat_hi - lat_lo).abs().to_radians();
-            let max_cos = lat_lo.to_radians().cos().max(lat_hi.to_radians().cos()).max(0.2);
+            // 跨赤道带（lat_lo <= 0 <= lat_hi）的最大纬向弧宽位于赤道 0°（cos(0)=1.0）
+            let max_cos = if lat_lo <= 0.0 && lat_hi >= 0.0 {
+                1.0
+            } else {
+                lat_lo.to_radians().cos().max(lat_hi.to_radians().cos()).max(0.2)
+            };
             let max_lat_arc = (2.0 * PI * r_mid_mm * max_cos) / f64::from(cnt);
             // 球带面积占比 = 0.5 * (sin(hi) - sin(lo))
             let area_frac = 0.5 * (lat_hi.to_radians().sin() - lat_lo.to_radians().sin()).abs();
