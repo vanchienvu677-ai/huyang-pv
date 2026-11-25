@@ -514,15 +514,25 @@ impl DocumentValidator {
                     MainComponentKind::Cone {
                         d1_mm,
                         d2_mm,
+                        thickness_mm,
                         length_mm,
-                        ..
                     } => {
-                        if *length_mm <= 0.0 {
+                        if !d1_mm.is_finite()
+                            || !d2_mm.is_finite()
+                            || !thickness_mm.is_finite()
+                            || !length_mm.is_finite()
+                            || *d1_mm <= 0.0
+                            || *d2_mm <= 0.0
+                            || *thickness_mm <= 0.0
+                            || *length_mm <= 0.0
+                        {
                             issues.push(ValidationIssue {
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
-                                title: "变径锥壳轴向长度无效".to_string(),
-                                message: format!("锥壳轴向净长度 {length_mm:.1}mm 必须大于 0"),
+                                title: "[SEC-25] 变径锥壳基础几何参数无效 (≤0)".to_string(),
+                                message: format!(
+                                    "锥壳大小端内径 {d1_mm:.1}/{d2_mm:.1}mm、壁厚 {thickness_mm:.1}mm 与长度 {length_mm:.1}mm 必须全部大于 0"
+                                ),
                             });
                         } else {
                             let alpha_deg =
@@ -598,8 +608,16 @@ impl DocumentValidator {
                     _ => {}
                 }
 
-                // 附属件专项门禁：高温/换热器耳座防热膨胀长圆孔提醒，以及非筒体主构件接管的 [SEC-25]/[DRC-3] 校核
+                // 附属件专项门禁：高温/换热器耳座防热膨胀长圆孔提醒、自定义部件几何门禁，以及非筒体主构件接管的 [SEC-25]/[DRC-3] 校核
                 for att in &mc.attachments {
+                    if let AttachmentKind::CustomPart {
+                        shape,
+                        override_weight_kg,
+                        ..
+                    } = &att.kind
+                    {
+                        validate_custom_part(&mut issues, att, shape, *override_weight_kg);
+                    }
                     if let AttachmentKind::SupportLug {
                         slotted_hole: false,
                         ..
@@ -747,13 +765,25 @@ fn check_head_effective_thickness(
     let delta_e = thickness_mm - mat.mill_tolerance_mm - c2 - c3;
     let p = doc.meta.design_pressure_a_mpa;
     let phi = doc.meta.weld_joint_efficiency.clamp(0.5, 1.0);
+    let raw_denom = match calc {
+        HeadThicknessCalc::Hemispherical => 4.0 * mat.sigma_t_mpa * phi - p,
+        _ => 2.0 * mat.sigma_t_mpa * phi - 0.5 * p,
+    };
+    if !raw_denom.is_finite() || raw_denom <= 0.0 {
+        issues.push(ValidationIssue {
+            severity: IssueSeverity::Error,
+            component_tag: mc.name.clone(),
+            title: "[SEC-08] 封头设计压力超出强度公式适用极限".to_string(),
+            message: format!(
+                "设计压力 p={p:.3}MPa 使封头壁厚公式分母 ≤ 0（[σ]^t={:.1}MPa, φ={phi:.2}），公式无解，须另行设计",
+                mat.sigma_t_mpa
+            ),
+        });
+        return;
+    }
     let delta_d = match calc {
-        HeadThicknessCalc::Elliptical => {
-            (p * inner_diameter_mm) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
-        }
-        HeadThicknessCalc::Hemispherical => {
-            (p * inner_diameter_mm) / (4.0 * mat.sigma_t_mpa * phi - p).max(1.0)
-        }
+        HeadThicknessCalc::Elliptical => (p * inner_diameter_mm) / raw_denom,
+        HeadThicknessCalc::Hemispherical => (p * inner_diameter_mm) / raw_denom,
         HeadThicknessCalc::Torispherical {
             crown_radius_mm,
             knuckle_radius_mm,
@@ -761,11 +791,11 @@ fn check_head_effective_thickness(
             let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
             let r_k = knuckle_radius_mm.max(1.0);
             let m = 0.25 * (3.0 + (ri / r_k).sqrt());
-            (p * ri * m) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
+            (p * ri * m) / raw_denom
         }
         HeadThicknessCalc::SphericalCap { crown_radius_mm } => {
             let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
-            (p * ri) / (2.0 * mat.sigma_t_mpa * phi - 0.5 * p).max(1.0)
+            (p * ri) / raw_denom
         }
     };
     if delta_e < delta_d {
@@ -1046,6 +1076,105 @@ fn check_paired_equipment_flanges(
                     chain[i].name, chain[j].name
                 ),
             });
+        }
+    }
+}
+
+fn validate_custom_part(
+    issues: &mut Vec<ValidationIssue>,
+    att: &pv_model::Attachment,
+    shape: &pv_model::CustomPartShape,
+    override_weight_kg: Option<f64>,
+) {
+    if let Some(w) = override_weight_kg
+        && (!w.is_finite() || w < 0.0)
+    {
+        issues.push(ValidationIssue {
+            severity: IssueSeverity::Error,
+            component_tag: att.name.clone(),
+            title: "[SEC-25] 自定义部件手填净重非法".to_string(),
+            message: format!("自定义部件覆盖净重 {w:.2}kg 必须为非负有限数"),
+        });
+    }
+    if override_weight_kg.is_none() && (!att.density_kg_m3.is_finite() || att.density_kg_m3 <= 0.0) {
+        issues.push(ValidationIssue {
+            severity: IssueSeverity::Error,
+            component_tag: att.name.clone(),
+            title: "[SEC-25] 自定义部件材料密度非法 (≤0)".to_string(),
+            message: format!("自定义部件未手填覆盖净重时，材料密度 {:.1} kg/m³ 必须大于 0", att.density_kg_m3),
+        });
+    }
+    match shape {
+        pv_model::CustomPartShape::Box {
+            length_mm,
+            width_mm,
+            height_mm,
+        } => {
+            if !length_mm.is_finite()
+                || !width_mm.is_finite()
+                || !height_mm.is_finite()
+                || *length_mm <= 0.0
+                || *width_mm <= 0.0
+                || *height_mm <= 0.0
+            {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Error,
+                    component_tag: att.name.clone(),
+                    title: "[SEC-25] 自定义长方体尺寸非法 (≤0)".to_string(),
+                    message: format!(
+                        "自定义长方体长/宽/高 ({length_mm:.1}×{width_mm:.1}×{height_mm:.1}mm) 必须全部大于 0"
+                    ),
+                });
+            }
+        }
+        pv_model::CustomPartShape::Cylinder {
+            od_mm,
+            id_mm,
+            length_mm,
+        } => {
+            if !od_mm.is_finite()
+                || !id_mm.is_finite()
+                || !length_mm.is_finite()
+                || *od_mm <= 0.0
+                || *length_mm <= 0.0
+                || *id_mm < 0.0
+                || *id_mm >= *od_mm
+            {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Error,
+                    component_tag: att.name.clone(),
+                    title: "[SEC-25] 自定义圆柱/管尺寸非法".to_string(),
+                    message: format!(
+                        "自定义圆柱/管需满足外径 {od_mm:.1}mm > 0、长度 {length_mm:.1}mm > 0 且 0 ≤ 内径 {id_mm:.1}mm < 外径"
+                    ),
+                });
+            }
+        }
+        pv_model::CustomPartShape::RevolvedProfile { profile_rz_mm } => {
+            let bad_pt = profile_rz_mm
+                .iter()
+                .any(|p| !p[0].is_finite() || !p[1].is_finite() || p[0] < 0.0);
+            if profile_rz_mm.len() < 2 || bad_pt {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Error,
+                    component_tag: att.name.clone(),
+                    title: "[SEC-25] 自定义回转截面轮廓点非法".to_string(),
+                    message: format!(
+                        "回转截面至少需要 2 个有效 (r≥0, z) 轮廓点，当前共 {} 点",
+                        profile_rz_mm.len()
+                    ),
+                });
+            }
+        }
+        pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => {
+            if mesh_path.trim().is_empty() || !scale.is_finite() || *scale <= 0.0 {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Error,
+                    component_tag: att.name.clone(),
+                    title: "[SEC-25] 自定义外部网格路径或缩放比例非法".to_string(),
+                    message: format!("外部 STL/OBJ 网格路径不能为空且缩放比例 {scale:.3} 必须大于 0"),
+                });
+            }
         }
     }
 }

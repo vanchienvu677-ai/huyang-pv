@@ -74,17 +74,11 @@ pub fn run_selfcheck_on_tab(
         let nozzle_count: usize = tab
             .doc
             .assemblies
-            .first()
-            .map(|ap| {
-                ap.main_chain
-                    .iter()
-                    .flat_map(|mc| mc.attachments.iter())
-                    .filter(|a| {
-                        matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. })
-                    })
-                    .count()
-            })
-            .unwrap_or(0);
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .filter(|a| matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. }))
+            .count();
         if nozzle_count != spec.nozzles.len() {
             invariant_failures.push(format!(
                 "管口数量不符: 期望 {} 实际 {}",
@@ -134,9 +128,10 @@ pub fn build_with_refine(
     refine: &dyn Fn(&DesignSpec, &SelfcheckReport) -> Option<DesignSpec>,
 ) -> Result<SelfcheckReport, crate::spec_builder::BuildFailure> {
     let mut spec = initial.clone();
-    for _ in 0..MAX_REFINE_ROUNDS {
+    let rounds = MAX_REFINE_ROUNDS.max(1);
+    for round in 0..rounds {
         let report = build_from_spec(engine, &spec)?;
-        if report.converged {
+        if report.converged || round + 1 == rounds {
             return Ok(report);
         }
         match refine(&spec, &report) {

@@ -7,7 +7,8 @@ mod file_io;
 mod tech_quote_bom;
 
 pub use file_io::{
-    AsyncNativePicker, is_reference_mesh_file, is_supported_model_file, scan_local_pvdoc_files,
+    AsyncNativePicker, NativePickTarget, is_reference_mesh_file, is_supported_model_file,
+    load_recent_files, open_or_route_local_file, scan_local_pvdoc_files,
     scan_model_files_in_dir, scan_reference_mesh_files_in_dir,
 };
 
@@ -211,8 +212,33 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
         }
     }
 
+    let mut saved_doc = false;
     for c in frame.cmds {
+        if matches!(c, EngineCommand::SaveDocument { .. }) {
+            saved_doc = true;
+        }
         app.engine.dispatch(c);
+    }
+    if saved_doc
+        && app.engine.current().is_some_and(|t| !t.doc.dirty)
+        && let Some(after_close) = app.pending_after_save_close.take()
+    {
+        frame.close_clicked = true;
+        match after_close {
+            crate::PendingCloseAction::CloseTab(idx) => {
+                app.engine.close_tab(idx);
+                app.active_dialog = None;
+                app.viewport_context_menu = None;
+            }
+            crate::PendingCloseAction::ExitApp => {
+                if app.engine.tabs.iter().any(|t| t.doc.dirty) {
+                    app.pending_close_action = Some(crate::PendingCloseAction::ExitApp);
+                } else {
+                    app.allow_force_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
     }
     if frame.rescan_local_files
         && let ProjectDialog::ProjectFileIo { scanned_files, .. } = &mut dlg
@@ -232,6 +258,8 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
     }
     if frame.keep_open && !frame.close_clicked {
         app.project_dialog = Some(dlg);
+    } else if matches!(dlg, ProjectDialog::ProjectFileIo { .. }) {
+        app.pending_after_save_close = None;
     }
 }
 

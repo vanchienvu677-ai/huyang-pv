@@ -20,7 +20,7 @@ use pv_fab_quote::{
     BomCategory, CappEngine, PricingProfile, WeldClass, WeldConsumableEngine, WeightSource,
 };
 use pv_model::AttachmentKind;
-use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
+use pv_storage::{is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv, save_pvdoc};
 
 impl PvEngine {
     pub(crate) fn handle_compute_quote(&mut self, profile_override: Option<PricingProfile>) {
@@ -242,6 +242,31 @@ impl PvEngine {
             self.active_tab = existing_idx;
             let title = self.tabs[existing_idx].doc.title.clone();
             self.status_message = format!("文档「{title}」已打开，已切换至对应标签页");
+        } else if is_ghpv_file(&path) {
+            match load_ghpv_with_report(&path) {
+                Ok((doc, report)) => {
+                    let title = doc.title.clone();
+                    let mut tab = DocumentTab::from_document(doc);
+                    tab.source_path = Some(path.clone());
+                    self.tabs.push(tab);
+                    self.active_tab = self.tabs.len().saturating_sub(1);
+                    if report.warnings.is_empty() {
+                        self.status_message = format!("已加载兼容模型「{title}」（来自 {path}）");
+                    } else {
+                        let first = report
+                            .warnings
+                            .first()
+                            .map_or("存在降级项", |w| w.detail.as_str());
+                        self.status_message = format!(
+                            "已加载兼容模型「{title}」（⚠ 含 {} 项导入告警，首项：{first}）",
+                            report.warnings.len()
+                        );
+                    }
+                }
+                Err(err) => {
+                    self.status_message = format!("加载文档失败：{err}");
+                }
+            }
         } else {
             match load_pvdoc(&path) {
                 Ok(doc) => {

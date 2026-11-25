@@ -1250,6 +1250,201 @@ pub(super) fn try_show_special_attachment_dialog(
                     }
                 });
         }
+        ActiveDialog::CustomPart {
+            edit_id,
+            name,
+            part_no,
+            material,
+            shape_mode,
+            length_mm,
+            width_mm,
+            height_mm,
+            od_mm,
+            id_mm,
+            profile_text,
+            mesh_path,
+            mesh_scale,
+            axial_offset_mm,
+            angle_deg,
+            radial_offset_mm,
+            rot_deg,
+            use_override_weight,
+            override_weight_kg,
+            is_purchased,
+            remark,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let title = if edit_id.is_some() {
+                "编辑自定义非标部件 / 外购件"
+            } else {
+                "新增自定义非标部件 / 外购件（计重进 BOM/报价/DXF/STEP）"
+            };
+            egui::Window::new(title)
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(true)
+                .default_size(gh_window_clamp_size(ctx, 560.0, 500.0))
+                .show(ctx, |ui| {
+                    render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("几何形态:");
+                        ui.selectable_value(shape_mode, 0, "长方体");
+                        ui.selectable_value(shape_mode, 1, "圆柱/圆管");
+                        ui.selectable_value(shape_mode, 2, "2D回转截面");
+                        ui.selectable_value(shape_mode, 3, "外部STL/OBJ");
+                    });
+                    ui.separator();
+                    Grid::new("custom_part_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                        ui.label("部件名称 / 图号:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(name).desired_width(140.0));
+                            ui.add(egui::TextEdit::singleline(part_no).desired_width(140.0));
+                        });
+                        ui.end_row();
+                        ui.label("材料牌号:");
+                        material_picker_ui(ui, "cust_mat", material, shell_mat.as_deref(), 140.0);
+                        ui.end_row();
+                        match *shape_mode {
+                            0 => {
+                                ui.label("长×宽×高(mm):");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(length_mm).range(10.0..=20000.0).speed(5.0).prefix("L:"));
+                                    ui.add(egui::DragValue::new(width_mm).range(10.0..=20000.0).speed(5.0).prefix("W:"));
+                                    ui.add(egui::DragValue::new(height_mm).range(10.0..=20000.0).speed(5.0).prefix("H:"));
+                                });
+                                ui.end_row();
+                            }
+                            1 => {
+                                ui.label("外径/内径/长(mm):");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(od_mm).range(10.0..=10000.0).speed(2.0).prefix("OD:"));
+                                    ui.add(egui::DragValue::new(id_mm).range(0.0..=9990.0).speed(2.0).prefix("ID:"));
+                                    ui.add(egui::DragValue::new(length_mm).range(10.0..=20000.0).speed(5.0).prefix("L:"));
+                                });
+                                ui.end_row();
+                            }
+                            2 => {
+                                ui.label("回转轮廓(每行 r,z):");
+                                ui.add(egui::TextEdit::multiline(profile_text).desired_rows(4).desired_width(240.0));
+                                ui.end_row();
+                            }
+                            _ => {
+                                ui.label("STL/OBJ 路径:");
+                                ui.add(egui::TextEdit::singleline(mesh_path).desired_width(260.0));
+                                ui.end_row();
+                                ui.label("网格比例:");
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(mesh_scale, 1.0, "1× (mm)");
+                                    ui.selectable_value(mesh_scale, 1000.0, "1000× (m→mm)");
+                                });
+                                ui.end_row();
+                            }
+                        }
+                        ui.label("轴向 / 方位 / 径向:");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(axial_offset_mm).range(-5000.0..=50000.0).speed(10.0).prefix("Z:"));
+                            ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(2.0).suffix("°"));
+                            ui.add(egui::DragValue::new(radial_offset_mm).range(0.0..=20000.0).speed(5.0).prefix("R:"));
+                        });
+                        ui.end_row();
+                        ui.label("局部旋转 XYZ(°):");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut rot_deg[0]).range(-180.0..=180.0).speed(1.0).prefix("X:"));
+                            ui.add(egui::DragValue::new(&mut rot_deg[1]).range(-180.0..=180.0).speed(1.0).prefix("Y:"));
+                            ui.add(egui::DragValue::new(&mut rot_deg[2]).range(-180.0..=180.0).speed(1.0).prefix("Z:"));
+                        });
+                        ui.end_row();
+                        ui.label("净重与采购属性:");
+                        ui.horizontal(|ui| {
+                            ui.checkbox(use_override_weight, "手填净重");
+                            if *use_override_weight {
+                                ui.add(egui::DragValue::new(override_weight_kg).range(0.0..=50000.0).speed(0.5).suffix(" kg"));
+                            }
+                            ui.checkbox(is_purchased, "外购件");
+                        });
+                        ui.end_row();
+                        ui.label("工程备注:");
+                        ui.add(egui::TextEdit::singleline(remark).desired_width(260.0));
+                        ui.end_row();
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("提示：挂载后可在「设置 → 企业数据库 → 自定义元件复用库」中一键存入 .pvedb 供其他设备复用。")
+                            .size(10.5)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    let mut errors = Vec::new();
+                    if name.trim().is_empty() {
+                        errors.push("部件名称不能为空".to_string());
+                    }
+                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
+                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
+                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(
+                        act,
+                        DialogAction::ApplyKeepOpen
+                            | DialogAction::ConfirmAndContinue
+                            | DialogAction::ConfirmClose
+                    ) {
+                        let shape = match *shape_mode {
+                            0 => pv_model::CustomPartShape::Box {
+                                length_mm: *length_mm,
+                                width_mm: *width_mm,
+                                height_mm: *height_mm,
+                            },
+                            1 => pv_model::CustomPartShape::Cylinder {
+                                od_mm: *od_mm,
+                                id_mm: *id_mm,
+                                length_mm: *length_mm,
+                            },
+                            2 => pv_model::CustomPartShape::RevolvedProfile {
+                                profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(profile_text),
+                            },
+                            _ => pv_model::CustomPartShape::ExternalMesh {
+                                mesh_path: mesh_path.trim().to_string(),
+                                scale: *mesh_scale,
+                            },
+                        };
+                        let kind = AttachmentKind::CustomPart {
+                            part_no: part_no.trim().to_string(),
+                            shape,
+                            axial_offset_mm: *axial_offset_mm,
+                            angle_deg: *angle_deg,
+                            radial_offset_mm: *radial_offset_mm,
+                            rot_deg: *rot_deg,
+                            override_weight_kg: (*use_override_weight).then_some(*override_weight_kg),
+                            is_purchased: *is_purchased,
+                            remark: remark.trim().to_string(),
+                        };
+                        if let Some(id) = *edit_id {
+                            submit_cmd = Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            });
+                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                            submit_cmd = Some(EngineCommand::AttachToMain {
+                                parent_main_id: pid,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                                visual: PartVisual::rgb(168, 122, 214),
+                            });
+                        }
+                        if act == DialogAction::ConfirmAndContinue {
+                            *name = next_incremented_tag(name);
+                            *axial_offset_mm += 400.0;
+                        } else if act == DialogAction::ConfirmClose {
+                            close_clicked = true;
+                        }
+                    }
+                });
+        }
         _ => {
             handled = false;
         }

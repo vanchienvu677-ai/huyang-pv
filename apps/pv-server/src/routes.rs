@@ -18,6 +18,19 @@ use serde_json::json;
 use std::sync::Mutex;
 
 #[derive(Debug, Deserialize)]
+struct BatchBuildPayload {
+    /// 可选：设备一览表 CSV / TSV 文本
+    #[serde(default)]
+    csv: Option<String>,
+    /// 可选：结构化 DesignSpec 数组
+    #[serde(default)]
+    specs: Vec<pv_model::spec::DesignSpec>,
+    /// 是否将批量建机结果同步保存至服务端项目库
+    #[serde(default)]
+    save_to_repo: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct WorkshopLogPayload {
     node_id: NodeId,
     node_name: String,
@@ -85,9 +98,10 @@ pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
         return HttpResponse::error(401, "Unauthorized", "缺少或无效的 Bearer 认证令牌");
     }
 
-    // 当前 REST 路由仅开放报工流水追加这一个持久化写端点；后续若新增项目/单价写入端点需一并纳入写锁
-    let is_workshop_write = method == "POST" && path_only.ends_with("/workshop-log");
-    if is_workshop_write
+    // 持久化写端点（报工流水追加与批量建机入库）统一纳入写锁保护
+    let is_repo_write = method == "POST"
+        && (path_only.ends_with("/workshop-log") || path_only == "api/v1/batch-build");
+    if is_repo_write
         && let Some(lock) = write_lock
     {
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -115,6 +129,80 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                 "service": "pvstudio-server",
                 "version": env!("CARGO_PKG_VERSION"),
                 "stored_projects": count,
+            }))
+        }
+        ("POST", ["api", "v1", "batch-build"]) => {
+            let payload: BatchBuildPayload = match serde_json::from_slice(body) {
+                Ok(p) => p,
+                Err(e) => {
+                    return HttpResponse::error(
+                        400,
+                        "Bad Request",
+                        format!("批量建模请求 JSON 解析失败: {e}"),
+                    );
+                }
+            };
+            let mut entries = Vec::new();
+            if let Some(csv) = payload.csv.as_deref().filter(|s| !s.trim().is_empty()) {
+                entries.extend(pv_engine::batch_build::parse_equipment_list_csv(
+                    csv,
+                    "api_csv",
+                ));
+            }
+            for (idx, spec) in payload.specs.into_iter().enumerate() {
+                entries.push(pv_engine::batch_build::BatchSpecEntry {
+                    source_label: format!("api_spec#{}", idx + 1),
+                    spec,
+                });
+            }
+            if entries.is_empty() {
+                return HttpResponse::error(
+                    400,
+                    "Bad Request",
+                    "未解析到有效设备规格（请提供设备一览表 csv 或 specs 数组）",
+                );
+            }
+            if entries.len() > 100 {
+                return HttpResponse::error(
+                    400,
+                    "Bad Request",
+                    "单次 API 批量建模上限为 100 台设备",
+                );
+            }
+            let mut engine = PvEngine::new();
+            let report = pv_engine::batch_build::run_batch_build(&mut engine, &entries);
+            let mut saved_ids = Vec::new();
+            if payload.save_to_repo {
+                for item in &report.items {
+                    if let Some(tidx) = item.tab_index
+                        && let Some(tab) = engine.tabs.get(tidx)
+                    {
+                        let safe_id: String = item
+                            .equipment_tag
+                            .chars()
+                            .map(|c| {
+                                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                                    c
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .collect();
+                        let pid = if safe_id.trim_matches('_').is_empty() {
+                            format!("batch_{}", tidx + 1)
+                        } else {
+                            safe_id
+                        };
+                        if store.save_project(&pid, &tab.doc).is_ok() {
+                            saved_ids.push(pid);
+                        }
+                    }
+                }
+            }
+            let report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+            HttpResponse::json_ok(&json!({
+                "report": report_val,
+                "saved_project_ids": saved_ids,
             }))
         }
         ("GET", ["api", "v1", "commands"]) => {

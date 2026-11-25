@@ -986,6 +986,26 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
+                        AttachmentKind::CustomPart { shape, is_purchased, .. } => {
+                            if !*is_purchased {
+                                let ext = shape.bounding_extents_mm();
+                                let weld_len = (ext[0] + ext[1]).clamp(120.0, 2400.0);
+                                seams.push(WeldSeamRecord {
+                                    id: format!("W-{seq:03}"),
+                                    name: format!("{} 自定义非标件E类角焊缝", att.name),
+                                    weld_class: WeldClass::ClassE,
+                                    material: att_cls.normalized_grade,
+                                    material_group: att_cls.group,
+                                    thickness_mm: 6.0,
+                                    length_mm: weld_len,
+                                    groove_type: GrooveType::FilletSingle,
+                                    primary_process: WeldProcess::Smaw,
+                                    uses_gtaw_root: false,
+                                    requires_back_purge: false,
+                                });
+                                seq += 1;
+                            }
+                        }
                         AttachmentKind::CathodicAnode { count, .. } => {
                             // 阳极支架铁脚壳内 E 类角焊缝
                             let weld_len = f64::from(*count) * 160.0;

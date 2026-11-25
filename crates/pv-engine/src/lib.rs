@@ -5,6 +5,7 @@
 
 #![allow(clippy::collapsible_if)]
 
+pub mod batch_build;
 pub mod nozzle_schedule;
 pub mod spec_builder;
 pub mod selfcheck;
@@ -36,6 +37,10 @@ pub use pv_fab_quote::{
 };
 use pv_storage::save_pvdoc;
 pub use pv_kernel::{mesh_precision, set_mesh_precision};
+pub use pv_storage::{
+    XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
+    format_xlsx_sheets_as_text,
+};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
     NamedCheckpoint, Orientation, PartVisual, PvDocument, ReviewNote, WorkMode, presets,
@@ -233,6 +238,11 @@ impl PvEngine {
             || msg.contains("无法")
             || msg.contains("不存在")
             || msg.contains("禁止签发")
+            || msg.contains("错误")
+            || msg.contains("越界")
+            || msg.contains("超时")
+            || msg.contains("非法")
+            || msg.contains("未找到")
             || msg.starts_with("请先"));
         let scene_revision = self.current().map(|t| t.scene.revision).unwrap_or(0);
         CommandOutcome {
@@ -1066,12 +1076,14 @@ impl PvEngine {
                     self.dispatch(sub);
                 }
                 if let (Some(tab), Some((pre_doc, mut saved_undo))) = (self.current_mut(), saved) {
-                    if saved_undo.len() >= 64 {
-                        let _ = saved_undo.pop_front();
+                    if tab.doc != *pre_doc {
+                        if saved_undo.len() >= 64 {
+                            let _ = saved_undo.pop_front();
+                        }
+                        saved_undo.push_back(pre_doc);
+                        tab.redo_stack.clear();
                     }
-                    saved_undo.push_back(pre_doc);
                     tab.undo_stack = saved_undo;
-                    tab.redo_stack.clear();
                 }
                 self.status_message = if label.trim().is_empty() {
                     format!("已原子执行 {count} 项批量操作（支持单次 Ctrl+Z 撤销）")

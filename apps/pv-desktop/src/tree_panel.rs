@@ -1380,7 +1380,13 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     }
     for cmd in pending_cmds {
-        app.engine.dispatch(cmd);
+        match cmd {
+            EngineCommand::DeleteNode { node_id } => app.request_delete_node(node_id),
+            EngineCommand::DeleteAssemblyPoint { assembly_index } => {
+                app.request_delete_assembly(assembly_index);
+            }
+            other => app.engine.dispatch(other),
+        }
     }
     if let Some((parent_id, dlg)) = open_attach_dialog {
         if let Some(tab) = app.engine.current_mut() {

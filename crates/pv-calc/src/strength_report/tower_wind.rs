@@ -326,6 +326,13 @@ pub(super) fn evaluate_tower_wind_if_applicable(
                     thickness_mm,
                     ..
                 } => (size_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * a_rho * 1.4,
+                AttachmentKind::CustomPart {
+                    shape,
+                    override_weight_kg,
+                    ..
+                } => override_weight_kg
+                    .filter(|w| w.is_finite() && *w >= 0.0)
+                    .unwrap_or_else(|| shape.estimated_volume_m3() * a_rho),
                 AttachmentKind::CathodicAnode {
                     count,
                     unit_weight_kg,

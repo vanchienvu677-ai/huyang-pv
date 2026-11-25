@@ -1077,6 +1077,36 @@ pub(super) fn project_assembly_front_view(
                     let (i1x, i1y) = to_xy(z_bot + 180.0, hi);
                     sheet.add_line("PV_HIDDEN", i0x, i0y, i1x, i1y);
                 }
+                AttachmentKind::CustomPart {
+                    shape,
+                    axial_offset_mm,
+                    angle_deg,
+                    radial_offset_mm,
+                    ..
+                } => {
+                    let ext = shape.bounding_extents_mm();
+                    let sign = front_view_side_sign(is_vertical, *angle_deg);
+                    let r_mid = if *radial_offset_mm > 1.0 {
+                        *radial_offset_mm
+                    } else {
+                        parent_r + ext[0] * 0.5
+                    };
+                    let half_z = (ext[2] * 0.5).max(15.0);
+                    let half_r = (ext[0] * 0.5).max(15.0);
+                    let z_c = cursor + *axial_offset_mm;
+                    let r0 = sign * (r_mid - half_r).max(parent_r * 0.5);
+                    let r1 = sign * (r_mid + half_r);
+                    let (p0x, p0y) = to_xy(z_c - half_z, r0);
+                    let (p1x, p1y) = to_xy(z_c + half_z, r0);
+                    let (p2x, p2y) = to_xy(z_c + half_z, r1);
+                    let (p3x, p3y) = to_xy(z_c - half_z, r1);
+                    sheet.add_line("PV_OUTLINE", p0x, p0y, p1x, p1y);
+                    sheet.add_line("PV_OUTLINE", p1x, p1y, p2x, p2y);
+                    sheet.add_line("PV_OUTLINE", p2x, p2y, p3x, p3y);
+                    sheet.add_line("PV_OUTLINE", p3x, p3y, p0x, p0y);
+                    let (tx, ty) = to_xy(z_c, r1 + sign * (text_h * 1.4));
+                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.85, 0.0, TextAlign::Center, &att.name);
+                }
                 AttachmentKind::CathodicAnode {
                     count,
                     anode_length_mm,

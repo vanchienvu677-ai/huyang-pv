@@ -152,7 +152,7 @@ pub fn recommend_longitudinal_seam_layout(courses: &[ShellCourseSeamInput]) -> S
     let even_ok = even_gaps
         .iter()
         .zip(courses.windows(2))
-        .all(|(&gap, pair)| gap >= pair[1].required_stagger_mm().min(pair[0].required_stagger_mm()));
+        .all(|(&gap, pair)| gap >= pair[1].required_stagger_mm().max(pair[0].required_stagger_mm()));
 
     let (angles_deg, strategy) = if even_ok {
         (even, SeamLayoutStrategy::EvenDistribution)
@@ -167,7 +167,7 @@ pub fn recommend_longitudinal_seam_layout(courses: &[ShellCourseSeamInput]) -> S
         .iter()
         .zip(courses.windows(2))
         .all(|(&gap, pair)| {
-            let req = pair[0].required_stagger_mm().min(pair[1].required_stagger_mm());
+            let req = pair[0].required_stagger_mm().max(pair[1].required_stagger_mm());
             gap >= req
         });
 
@@ -208,7 +208,7 @@ pub fn check_seam_stagger(
         return violations;
     }
     for (i, pair) in courses.windows(2).enumerate() {
-        let req = pair[0].required_stagger_mm().min(pair[1].required_stagger_mm());
+        let req = pair[0].required_stagger_mm().max(pair[1].required_stagger_mm());
         let gap = minimal_angle_gap_deg(angles_deg[i], angles_deg[i + 1]);
         let r_mid = (pair[0].mid_radius_mm() + pair[1].mid_radius_mm()) * 0.5;
         let arc = arc_length_mm(gap, r_mid);

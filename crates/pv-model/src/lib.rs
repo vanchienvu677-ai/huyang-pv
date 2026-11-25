@@ -13,6 +13,7 @@ mod document;
 mod specs;
 
 pub use attachments::{
+    CustomPartShape,
     AttachmentKind, InternalBaffleKind, JacketKind, LegType, LiftingLugKind, SafetyReliefKind,
     SightGlassKind, TowerInternalKind, TubeBundleKind, TubeLayoutPattern,
     effective_tube_wall_thickness_mm, format_azimuth_expression, parse_azimuth_expression, tray_number,
@@ -33,7 +34,7 @@ pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
 pub use enterprise_db::{
     ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,
     PVEDB_FORMAT_MAGIC, PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableComponentItem,
-    ReusableComponentPayload, WeldingPqrRecord,
+    ReusableAttachmentMember, ReusableComponentPayload, WeldingPqrRecord,
 };
 
 /// PVStudio 统一版本号（继承自根目录 Cargo.toml）

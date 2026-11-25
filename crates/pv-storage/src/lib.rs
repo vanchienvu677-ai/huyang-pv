@@ -6,12 +6,19 @@
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
 pub mod correction_store;
+pub mod docx_text;
 pub mod template_store;
 pub mod error;
 pub mod ghpv;
 pub mod pvdoc;
 pub mod repository;
+pub mod xlsx_text;
 
+pub use docx_text::{extract_docx_plain_text, extract_docx_text_from_bytes};
+pub use xlsx_text::{
+    XlsxSheetRows, extract_xlsx_plain_text, extract_xlsx_sheets, extract_xlsx_sheets_from_bytes,
+    format_xlsx_sheets_as_text,
+};
 pub use error::StorageError;
 pub use ghpv::{
     export_ghpv_bytes, is_ghpv_file, load_ghpv, load_ghpv_with_preview, load_ghpv_with_report,

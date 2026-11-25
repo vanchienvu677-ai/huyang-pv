@@ -185,22 +185,23 @@ impl StorageTankEngine {
 
         // 罐底排版：外径加 100mm 边缘伸出余量
         let bot_od = d_mm + 100.0;
-        let center_thk = (6.0 + corr).max(6.0);
+        let center_nom_thk = StrengthEstimator::round_up_plate_thickness((6.0 + corr).max(6.0));
         let first_course_thk = courses.first().map(|c| c.nominal_thickness_mm).unwrap_or(6.0);
-        let annular_thk = StrengthEstimator::round_up_plate_thickness(first_course_thk.max(center_thk));
+        let annular_thk =
+            StrengthEstimator::round_up_plate_thickness(first_course_thk.max(center_nom_thk));
         let annular_w = if d_m >= 12.5 { 1000.0 } else { 600.0 };
         let r_bot = bot_od / 2000.0;
         let r_inner = ((bot_od - 2.0 * annular_w).max(200.0)) / 2000.0;
         let total_bot_area = PI * r_bot * r_bot;
         let center_area = PI * r_inner * r_inner;
         let annular_area = (total_bot_area - center_area).max(0.0);
-        let bot_weight = (center_area * (center_thk / 1000.0)
+        let bot_weight = (center_area * (center_nom_thk / 1000.0)
             + annular_area * (annular_thk / 1000.0))
             * steel_rho;
 
         let bottom = TankBottomLayoutCalc {
             bottom_outer_diameter_mm: bot_od,
-            center_plate_thickness_mm: StrengthEstimator::round_up_plate_thickness(center_thk),
+            center_plate_thickness_mm: center_nom_thk,
             annular_plate_thickness_mm: annular_thk,
             annular_ring_width_mm: annular_w,
             total_area_m2: total_bot_area,

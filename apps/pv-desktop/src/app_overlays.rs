@@ -1,6 +1,6 @@
 //! 桌面端浮层窗口与上下文菜单（3D 视口短右键菜单、未保存关闭确认弹窗、关于软件说明）
 
-use crate::{PendingCloseAction, PvStudioApp};
+use crate::{PendingCloseAction, PendingDeleteAction, PvStudioApp};
 use crate::dialogs::ActiveDialog;
 use eframe::egui;
 use pv_engine::EngineCommand;
@@ -15,6 +15,7 @@ impl PvStudioApp {
         };
         let mut close_menu = false;
         let mut pending_cmd: Option<EngineCommand> = None;
+        let mut pending_delete_id: Option<pv_model::NodeId> = None;
         let mut open_edit = false;
         let mut open_insert: Option<(usize, usize, f64)> = None;
         let mut open_attach: Option<(pv_model::NodeId, ActiveDialog)> = None;
@@ -143,7 +144,7 @@ impl PvStudioApp {
                             close_menu = true;
                         }
                         if ui.button("删除该构件").clicked() {
-                            pending_cmd = Some(EngineCommand::DeleteNode { node_id: id });
+                            pending_delete_id = Some(id);
                             close_menu = true;
                         }
                         ui.separator();
@@ -174,6 +175,9 @@ impl PvStudioApp {
         }
         if let Some(cmd) = pending_cmd {
             self.engine.dispatch(cmd);
+        }
+        if let Some(del_id) = pending_delete_id {
+            self.request_delete_node(del_id);
         }
         if fit_view {
             self.engine.fit_current_view();
@@ -232,6 +236,8 @@ impl PvStudioApp {
                                     self.active_dialog = None;
                                     self.project_dialog = None;
                                     self.viewport_context_menu = None;
+                                } else {
+                                    self.pending_after_save_close = Some(PendingCloseAction::CloseTab(idx));
                                 }
                                 clear_action = true;
                             }
@@ -278,6 +284,7 @@ impl PvStudioApp {
                                     self.engine.active_tab = first_dirty;
                                 }
                                 if !self.quick_save_current_document() {
+                                    self.pending_after_save_close = Some(PendingCloseAction::ExitApp);
                                     clear_action = true;
                                 } else if !self.engine.tabs.iter().any(|t| t.doc.dirty) {
                                     self.allow_force_exit = true;
@@ -375,5 +382,134 @@ impl PvStudioApp {
             open = false;
         }
         self.show_about_dialog = open;
+    }
+
+    /// 渲染破坏性删除二次确认弹窗（含附属件的主构件 / 非空装配点）
+    pub(crate) fn show_pending_delete_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending_delete_action.clone() else {
+            return;
+        };
+        let mut keep_dialog = true;
+        let mut clear_action = false;
+        let mut confirm_cmd: Option<EngineCommand> = None;
+
+        egui::Window::new("确认删除构件")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([400.0, 148.0])
+            .open(&mut keep_dialog)
+            .show(ctx, |ui| {
+                let msg = match &action {
+                    PendingDeleteAction::Node {
+                        name, child_count, ..
+                    } => format!(
+                        "主构件「{name}」下挂有 {child_count} 个附属件，删除后将一并移除（可按 Ctrl+Z 撤销）。是否继续？"
+                    ),
+                    PendingDeleteAction::AssemblyPoint {
+                        name, part_count, ..
+                    } => format!(
+                        "装配点「{name}」包含 {part_count} 个主构件及其附属件，删除后将整体移除（可按 Ctrl+Z 撤销）。是否继续？"
+                    ),
+                };
+                ui.label(egui::RichText::new(msg).size(12.2));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(
+                            egui::RichText::new("确认删除")
+                                .color(egui::Color32::from_rgb(198, 38, 38))
+                                .strong(),
+                        )
+                        .clicked()
+                    {
+                        confirm_cmd = Some(match &action {
+                            PendingDeleteAction::Node { node_id, .. } => {
+                                EngineCommand::DeleteNode { node_id: *node_id }
+                            }
+                            PendingDeleteAction::AssemblyPoint { index, .. } => {
+                                EngineCommand::DeleteAssemblyPoint {
+                                    assembly_index: *index,
+                                }
+                            }
+                        });
+                        clear_action = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        clear_action = true;
+                    }
+                });
+            });
+
+        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pending_delete_action = None;
+        }
+        if let Some(cmd) = confirm_cmd {
+            self.engine.dispatch(cmd);
+            if !self.engine.status_message.contains("Ctrl+Z") {
+                self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
+            }
+        }
+    }
+
+    /// 渲染右下角非阻塞分级提示 Toast（错误/告警持续 5 秒，避免在窄状态栏被截断忽略）
+    pub(crate) fn show_status_toast(&mut self, ctx: &egui::Context) {
+        let Some((msg, is_error, created_at)) = self.status_toast.clone() else {
+            return;
+        };
+        if created_at.elapsed().as_secs_f32() >= 5.0 {
+            self.status_toast = None;
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        let (bg, border, fg, tag) = if is_error {
+            (
+                egui::Color32::from_rgb(255, 242, 242),
+                egui::Color32::from_rgb(214, 72, 72),
+                egui::Color32::from_rgb(176, 28, 28),
+                "错误",
+            )
+        } else {
+            (
+                egui::Color32::from_rgb(255, 249, 234),
+                egui::Color32::from_rgb(218, 152, 42),
+                egui::Color32::from_rgb(154, 86, 12),
+                "提示",
+            )
+        };
+        let mut dismiss = false;
+        #[allow(deprecated)]
+        egui::Area::new(egui::Id::new("pvstudio_status_toast"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -34.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(bg)
+                    .stroke(egui::Stroke::new(1.0, border))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.set_max_width(420.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("[{tag}]"))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(fg),
+                            );
+                            ui.label(
+                                egui::RichText::new(&msg)
+                                    .size(11.5)
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                            if ui.small_button("×").clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+        if dismiss {
+            self.status_toast = None;
+        }
     }
 }

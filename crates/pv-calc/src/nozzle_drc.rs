@@ -245,13 +245,25 @@ pub fn estimate_bolt_dia_mm(dn_mm: f64, pn_mpa: f64) -> u32 {
         (40.0, 200.0, 27.0),
     ];
     // PN 向上归入相邻锚点压力级（PN6.3 → 10，PN1.0/1.6/2.5/4.0 → 10）
-    let pn_bar = (pn_mpa * 10.0).clamp(10.0, 40.0);
+    let pn_bar = if pn_mpa.is_finite() {
+        (pn_mpa * 10.0).clamp(10.0, 40.0)
+    } else {
+        16.0
+    };
+    let target_pn = [10.0_f64, 16.0, 25.0, 40.0]
+        .into_iter()
+        .find(|&p| p >= pn_bar - 0.5)
+        .unwrap_or(40.0);
     // 取不小于当前 DN 的最小锚点通径；超出表范围时按最大锚点的 M 规格外推
-    let dn = dn_mm.clamp(25.0, 2000.0);
+    let dn = if dn_mm.is_finite() {
+        dn_mm.clamp(25.0, 2000.0)
+    } else {
+        100.0
+    };
     let mut best: Option<(f64, f64, f64)> = None;
     let mut best_gap = f64::INFINITY;
     for &(p, d, m) in &ANCHORS {
-        if (p - pn_bar).abs() > 0.5 {
+        if (p - target_pn).abs() > 0.5 {
             continue;
         }
         // 距离度量：优先同 PN 下 DN 不小于锚点（宁严勿松），否则取最近

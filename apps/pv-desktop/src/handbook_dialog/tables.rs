@@ -28,7 +28,7 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
             (6, "对焊/锻制管件 (GB/T 12459/14383)"),
             (7, "紧固件/地脚螺栓 (HG/T 20613/GB/T 799)"),
             (8, "热轧型钢 (GB/T 706/11263)"),
-            (9, "防腐衬里专用件 (湖阳)"),
+            (9, "特种防腐衬里专用件"),
             (10, "液位计/安全泄放/呼吸阻火"),
             (11, "设备法兰垫片/小附件 (NB/T 47024~47026)"),
         ] {
@@ -566,7 +566,7 @@ pub(super) fn render_wrench_clearance_tab(ui: &mut egui::Ui) {
 
 pub(super) fn render_nelson_and_hazard_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
     ui.label(
-        RichText::new("一、API RP 941 纳尔逊曲线抗氢选材速查（借鉴 GHPV §4.1 / VCAD nelson）")
+        RichText::new("一、API RP 941 纳尔逊曲线抗氢选材速查")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),

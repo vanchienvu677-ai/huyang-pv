@@ -1,10 +1,10 @@
-//! 右侧停靠 / 独立悬浮「AI 工艺建模」面板（对标 GHPV 2.1 AI 建模 · 工艺理解 · 参数建模）
+//! 右侧停靠 / 独立悬浮「AI 工艺建模」面板（工艺理解 · 参数建模 · 多源工程文件摄入）
 //!
-//! 基于 HuyangPV 统一的 `EngineCommand` 单一事务通道（天然支持无限步 Undo/Redo）：
+//! 基于 PVStudio 统一的 `EngineCommand` 单一事务通道（天然支持撤销/重做）：
 //! - 离线确定性工程指令解析：支持自然语言批量平移管口、旋转方位角、修改壁厚/口径/长度、
 //!   增加鞍座/接管/人孔、删除构件、批量换材、设置液位可视化、全机门禁自检
-//! - 自动感知 `当前选中` 构件，支持 `Cmd/Ctrl+Enter` 发送、`+ 添加文件` 导入 CSV 条件表、
-//!   `独立窗口` 悬浮停靠、`复制` 单条结果与一键导出 Markdown `报告`
+//! - 多源工程文件摄入：支持 CSV/TSV（管口表与两区设计表）、DesignSpec/SW6 JSON、
+//!   2D DXF 文本表、.pvdoc/.ghpv 参考底模改型与 TXT/MD 工艺条件文本
 
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
@@ -39,6 +39,7 @@ pub struct AiModelingState {
     pub detached_window: bool,
     pub api_endpoint: String,
     pub api_model: String,
+    pub picker: crate::project_dialogs::AsyncNativePicker,
 }
 
 impl Default for AiModelingState {
@@ -46,7 +47,7 @@ impl Default for AiModelingState {
         Self {
             messages: vec![AiChatMessage {
                 is_user: false,
-                summary: "已就绪（本地工程指令引擎离线可用，全部操作支持 Ctrl+Z 撤销）。可直接输入自然语言或附加 CSV 条件表批量增改模型。".to_string(),
+                summary: "已就绪（本地工程指令引擎离线可用，全部操作支持 Ctrl+Z 撤销）。可直接输入自然语言或通过「+ 添加文件」导入 Excel(.xlsx)/Word(.docx)/CSV/JSON/DXF/TXT/.pvdoc/.ghpv 协同建模。".to_string(),
                 executed_steps: Vec::new(),
                 review_items: vec![
                     "示例 1：增加一个右边的鞍座，距离第一个鞍座1000".to_string(),
@@ -62,6 +63,7 @@ impl Default for AiModelingState {
             detached_window: false,
             api_endpoint: "https://api.deepseek.com/v1".to_string(),
             api_model: "deepseek-chat".to_string(),
+            picker: crate::project_dialogs::AsyncNativePicker::default(),
         }
     }
 }
@@ -199,6 +201,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     ui.add_space(4.0);
 
     // 对话记录区
+    let mut logged_feedback: Option<String> = None;
     let msg_height = (ui.available_height() - 134.0).clamp(130.0, 440.0);
     ScrollArea::vertical()
         .id_salt(("pv_ai_modeling_chat_scroll", is_detached))
@@ -231,6 +234,20 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                             );
                             if !msg.is_user {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("记录偏差")
+                                                    .size(9.8)
+                                                    .color(Color32::from_rgb(168, 92, 16)),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("将本条建模偏差沉淀至本地 output/ai_failures.jsonl，供后续软件优化与回归测试")
+                                        .clicked()
+                                    {
+                                        logged_feedback = Some(format!("{} | {:?}", msg.summary, msg.review_items));
+                                    }
                                     if ui
                                         .add(
                                             egui::Button::new(
@@ -291,6 +308,17 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             }
         });
 
+    if let Some(detail) = logged_feedback {
+        match crate::ai_file_ingest::append_ai_failure_log("user_flagged_issue", "ai_chat_card", &detail) {
+            Ok(path) => {
+                app.engine.status_message = format!("已沉淀本条建模偏差至 {path}");
+            }
+            Err(e) => {
+                app.engine.status_message = e;
+            }
+        }
+    }
+
     ui.add_space(4.0);
 
     // 当前选中构件感知条（对齐图 2：当前选中: N1）
@@ -319,17 +347,39 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             );
         });
 
+    if let Some((_, picked)) = app.ai_modeling.picker.poll()
+        && let Some(chosen) = picked
+    {
+        app.ai_modeling.attach_path_draft = chosen.clone();
+        crate::ai_file_ingest::ingest_file_into_ai_chat(app, &chosen);
+        app.ai_modeling.show_attach_bar = false;
+    }
+    let ai_picker_busy = app.ai_modeling.picker.is_busy();
+    if ai_picker_busy {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+    }
     if app.ai_modeling.show_attach_bar {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut app.ai_modeling.attach_path_draft)
-                    .hint_text("输入管口表 CSV 路径...")
-                    .desired_width((ui.available_width() - 62.0).max(90.0)),
+                    .hint_text("路径（.xlsx/.docx/.csv/.json/.dxf/.pvdoc/.ghpv/.txt）...")
+                    .desired_width((ui.available_width() - 108.0).max(80.0)),
             );
-            if ui.small_button("导入表").clicked() {
+            let pick_lbl = if ai_picker_busy { "…" } else { "浏览" };
+            if ui
+                .add_enabled(!ai_picker_busy, egui::Button::new(pick_lbl).small())
+                .on_hover_text("打开系统文件选择框选取 Excel/Word/CSV/DXF/JSON/模型文件")
+                .clicked()
+            {
+                app.ai_modeling.picker.start(
+                    crate::project_dialogs::NativePickTarget::AiConditionFile,
+                    ui.ctx().clone(),
+                );
+            }
+            if ui.small_button("导入").clicked() {
                 let path = app.ai_modeling.attach_path_draft.trim().to_string();
-                import_csv_into_ai_chat(app, &path);
+                crate::ai_file_ingest::ingest_file_into_ai_chat(app, &path);
                 app.ai_modeling.show_attach_bar = false;
             }
         });
@@ -351,7 +401,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     ui.horizontal(|ui| {
         if ui
             .small_button("+ 添加文件")
-            .on_hover_text("从本地 CSV 管口条件表直接批量生成管口")
+            .on_hover_text("导入 Excel(.xlsx) 条件/管口表、Word(.docx) 条件书、CSV/TSV 表、DesignSpec/SW6 JSON、2D DXF 图纸、TXT/MD 或 .pvdoc/.ghpv 参考底模")
             .clicked()
         {
             app.ai_modeling.show_attach_bar = !app.ai_modeling.show_attach_bar;
@@ -415,73 +465,15 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
             md.push('\n');
         }
     }
-    let out_dir = std::path::Path::new("output");
-    let _ = std::fs::create_dir_all(out_dir);
-    let out_path = out_dir.join(format!("{tag}_AI建模报告.md"));
+    let out_path = app.export_file_path(&format!("{tag}_AI建模报告.md"));
     match std::fs::write(&out_path, md) {
         Ok(()) => {
-            app.engine.status_message = format!("已导出 AI 建模报告至 {}", out_path.display());
+            app.engine.status_message = format!("已导出 AI 建模报告至 {out_path}");
         }
         Err(e) => {
             app.engine.status_message = format!("导出 AI 建模报告失败：{e}");
         }
     }
-}
-
-/// 从 CSV / TSV 条件表读取管口行并复用引擎解析器批量挂载（兼容 UTF-8 BOM、6~13 列与法兰规格）
-fn import_csv_into_ai_chat(app: &mut PvStudioApp, path: &str) {
-    app.ai_modeling.messages.push(AiChatMessage {
-        is_user: true,
-        summary: format!("+ 添加文件并导入条件表：{path}"),
-        executed_steps: Vec::new(),
-        review_items: Vec::new(),
-    });
-    let raw = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => {
-            app.ai_modeling.messages.push(AiChatMessage {
-                is_user: false,
-                summary: format!("读取条件表失败：{e}"),
-                executed_steps: Vec::new(),
-                review_items: vec!["请确认文件路径存在且为 UTF-8 编码 CSV/TSV（列顺序：位号,DN,外伸H,壁厚,轴向距,方位角[,补强1/0,PN,材料,法兰标准,型式,密封面]）".to_string()],
-            });
-            return;
-        }
-    };
-    let default_mat = crate::dialog_helpers::primary_shell_material(app)
-        .unwrap_or_else(|| "Q345R".to_string());
-    let default_proj = app.suggested_diameter_mm() * 0.5
-        + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
-    let specs = pv_engine::parse_nozzle_csv_text(&raw, &default_mat, default_proj);
-    if specs.is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
-            is_user: false,
-            summary: "未从文件中解析出有效管口行。".to_string(),
-            executed_steps: Vec::new(),
-            review_items: vec!["请至少提供「位号, DN」两列（支持逗号/制表符/分号分隔与自动跳过表头）".to_string()],
-        });
-        return;
-    }
-    let count = specs.len();
-    let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
-        app.ai_modeling.messages.push(AiChatMessage {
-            is_user: false,
-            summary: "当前文档无主构件，请先建立筒体或封头。".to_string(),
-            executed_steps: Vec::new(),
-            review_items: Vec::new(),
-        });
-        return;
-    };
-    app.engine.dispatch(EngineCommand::BatchAttachNozzles {
-        parent_main_id: pid,
-        nozzles: specs,
-    });
-    app.ai_modeling.messages.push(AiChatMessage {
-        is_user: false,
-        summary: format!("已从条件表批量挂载 {count} 个管口至当前主壳体。"),
-        executed_steps: vec![format!("BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）")],
-        review_items: vec!["建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string()],
-    });
 }
 
 /// 本地确定性自然语言工程指令解析与事务执行引擎（整段多行指令合并为单次 Ctrl+Z 撤销）
@@ -797,11 +789,14 @@ fn extract_after_prefix_number(s: &str, prefix: &str) -> Option<f64> {
 fn extract_nozzle_tag(s: &str) -> Option<String> {
     for tok in s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、' | '：' | ':')) {
         let t = tok.trim();
+        let up = t.to_ascii_uppercase();
         let mut chars = t.chars();
         if let Some(first) = chars.next()
             && first.is_ascii_alphabetic()
-            && !t.to_ascii_uppercase().starts_with("DN")
-            && !t.to_ascii_uppercase().starts_with("PN")
+            && !up.starts_with("DN")
+            && !up.starts_with("PN")
+            && !up.starts_with("CL")
+            && extract_material_token(t).is_none()
             && chars.clone().any(|c| c.is_ascii_digit())
             && t.len() <= 6
         {
@@ -918,7 +913,8 @@ fn shift_attachment_axial(kind: &mut AttachmentKind, delta_mm: f64) -> Option<f6
         | AttachmentKind::LevelGauge { axial_offset_mm, .. }
         | AttachmentKind::Handhole { axial_offset_mm, .. }
         | AttachmentKind::StiffeningRing { axial_offset_mm, .. }
-        | AttachmentKind::BracketSupport { axial_offset_mm, .. } => {
+        | AttachmentKind::BracketSupport { axial_offset_mm, .. }
+        | AttachmentKind::CustomPart { axial_offset_mm, .. } => {
             *axial_offset_mm = (*axial_offset_mm + delta_mm).max(0.0);
             Some(*axial_offset_mm)
         }
@@ -935,6 +931,7 @@ fn set_attachment_angle(kind: &mut AttachmentKind, deg: f64) -> bool {
         | AttachmentKind::SafetyReliefDevice { angle_deg, .. }
         | AttachmentKind::BreatherAndArrestor { angle_deg, .. }
         | AttachmentKind::DrainAndVentSet { angle_deg, .. }
+        | AttachmentKind::CustomPart { angle_deg, .. }
         | AttachmentKind::Ladder { angle_deg, .. } => {
             *angle_deg = deg;
             true
@@ -972,17 +969,21 @@ fn apply_dimension_change_from_ai(
         let sel = tab.selected_node;
         let hit_cyl = line.contains("筒体") || line.contains("筒节");
         let hit_head = line.contains("封头");
+        let has_explicit_kind = hit_cyl || hit_head;
         let is_len = line.contains("长度");
         for ap in &tab.doc.assemblies {
             for mc in &ap.main_chain {
-                let matched_mc = sel == Some(mc.id)
-                    || (hit_cyl && matches!(mc.kind, MainComponentKind::Cylinder { .. }))
-                    || (hit_head
-                        && matches!(
-                            mc.kind,
-                            MainComponentKind::EllipticalHead { .. }
-                                | MainComponentKind::SphericalDishedHead { .. }
-                        ));
+                let matched_mc = if has_explicit_kind {
+                    (hit_cyl && matches!(mc.kind, MainComponentKind::Cylinder { .. }))
+                        || (hit_head
+                            && matches!(
+                                mc.kind,
+                                MainComponentKind::EllipticalHead { .. }
+                                    | MainComponentKind::SphericalDishedHead { .. }
+                            ))
+                } else {
+                    sel == Some(mc.id)
+                };
                 if !matched_mc {
                     continue;
                 }
@@ -1178,5 +1179,11 @@ mod tests {
         assert_eq!(extract_move_distance("N1,N2 往右移动 300"), Some(300.0));
         assert_eq!(extract_move_distance("N1 左移 400 给 N2 腾空"), Some(400.0));
         assert_eq!(extract_move_distance("N1 往左移动 250mm"), Some(250.0));
+    }
+
+    #[test]
+    fn extract_nozzle_tag_ignores_material_grades() {
+        assert_eq!(extract_nozzle_tag("增加接管 Q345R DN150"), None);
+        assert_eq!(extract_nozzle_tag("增加接管 S30408 N5 DN200"), Some("N5".to_string()));
     }
 }

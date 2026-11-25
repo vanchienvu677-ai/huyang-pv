@@ -114,6 +114,59 @@ fn vertical_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (f6
                 }
                 cursor_z += total_h;
             }
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } => {
+                let dome_h = pv_model::spherical_head_dome_height_mm(
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                );
+                let sf = straight_flange_mm.max(0.0);
+                let total_h = dome_h + sf;
+                let z0 = cursor_z;
+                let r_m = (inner_diameter_mm * 0.5) / 1000.0;
+                let dish_partial = |depth_mm: f64| -> f64 {
+                    match head_kind {
+                        pv_model::SphericalHeadKind::Hemispherical => {
+                            spherical_cap_volume_m3(inner_diameter_mm, depth_mm)
+                        }
+                        pv_model::SphericalHeadKind::SphericalCap => {
+                            let d_cap = (crown_radius_mm.max(inner_diameter_mm * 0.5 + 1.0)) * 2.0;
+                            spherical_cap_volume_m3(d_cap, depth_mm)
+                        }
+                        pv_model::SphericalHeadKind::Torispherical => {
+                            elliptical_dish_partial_volume_m3(inner_diameter_mm, dome_h, depth_mm)
+                        }
+                    }
+                };
+                if level_mm > z0 {
+                    let local_h = (level_mm - z0).min(total_h);
+                    if flipped {
+                        let dish_h = local_h.min(dome_h);
+                        vol += dish_partial(dish_h);
+                        let sf_h = (local_h - dome_h).max(0.0).min(sf);
+                        vol += PI * r_m * r_m * (sf_h / 1000.0);
+                    } else {
+                        let sf_h = local_h.min(sf);
+                        vol += PI * r_m * r_m * (sf_h / 1000.0);
+                        let dish_h = (local_h - sf).max(0.0).min(dome_h);
+                        if dish_h > 0.0 {
+                            let full_dish = dish_partial(dome_h);
+                            let empty_top = dish_partial(dome_h - dish_h);
+                            vol += (full_dish - empty_top).max(0.0);
+                        }
+                    }
+                }
+                cursor_z += total_h;
+            }
             MainComponentKind::Cone {
                 d1_mm,
                 d2_mm,
@@ -154,11 +207,11 @@ fn vertical_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (f6
     (vol, cursor_z)
 }
 
-/// 卧式装配点充液体积（圆柱弓形精确 + 封头按弓形面积占比缩放）
+/// 卧式装配点充液体积（各段圆柱按各自内径弓形精确积分 + 封头/锥壳按弓形面积占比缩放）
 fn horizontal_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (f64, f64) {
     let mut max_di = 0.0_f64;
-    let mut cyl_len_m = 0.0_f64;
-    let mut head_vol_m3 = 0.0_f64;
+    let mut cyl_segments: Vec<(f64, f64)> = Vec::new();
+    let mut other_vol_m3 = 0.0_f64;
 
     for mc in &ap.main_chain {
         match mc.kind {
@@ -166,17 +219,45 @@ fn horizontal_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (
                 inner_diameter_mm,
                 length_mm,
                 ..
-            } => {
+            } if inner_diameter_mm > 0.0 => {
                 max_di = max_di.max(inner_diameter_mm);
-                cyl_len_m += length_mm.max(0.0) / 1000.0;
+                cyl_segments.push((inner_diameter_mm, length_mm.max(0.0) / 1000.0));
             }
             MainComponentKind::EllipticalHead {
                 inner_diameter_mm,
                 straight_flange_mm,
                 ..
-            } => {
+            } if inner_diameter_mm > 0.0 => {
                 max_di = max_di.max(inner_diameter_mm);
-                head_vol_m3 += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+                other_vol_m3 += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+            }
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                ..
+            } if inner_diameter_mm > 0.0 => {
+                max_di = max_di.max(inner_diameter_mm);
+                other_vol_m3 += crate::spherical_dished_head_volume_m3(
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                );
+            }
+            MainComponentKind::Cone {
+                d1_mm,
+                d2_mm,
+                thickness_mm,
+                length_mm,
+            } => {
+                max_di = max_di.max(d1_mm.max(d2_mm));
+                let (_, inner_vol, _, _) =
+                    pv_geom::formulas::cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
+                other_vol_m3 += inner_vol;
             }
             _ => {}
         }
@@ -185,19 +266,33 @@ fn horizontal_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (
     if max_di <= 0.0 {
         return (0.0, 0.0);
     }
-    let r_m = (max_di * 0.5) / 1000.0;
-    let h_m = (level_mm / 1000.0).clamp(0.0, 2.0 * r_m);
-    let clamped = ((r_m - h_m) / r_m).clamp(-1.0, 1.0);
-    let area =
-        r_m * r_m * clamped.acos() - (r_m - h_m) * (2.0 * r_m * h_m - h_m * h_m).max(0.0).sqrt();
-    let full_area = PI * r_m * r_m;
-    let ratio = if full_area > 0.0 {
-        (area / full_area).clamp(0.0, 1.0)
-    } else {
-        0.0
+    let circle_fill_ratio = |di_mm: f64, local_h_mm: f64| -> f64 {
+        let r_m = (di_mm * 0.5) / 1000.0;
+        if r_m <= 0.0 {
+            return 0.0;
+        }
+        let h_m = (local_h_mm / 1000.0).clamp(0.0, 2.0 * r_m);
+        let clamped = ((r_m - h_m) / r_m).clamp(-1.0, 1.0);
+        let area = r_m * r_m * clamped.acos()
+            - (r_m - h_m) * (2.0 * r_m * h_m - h_m * h_m).max(0.0).sqrt();
+        let full_area = PI * r_m * r_m;
+        if full_area > 0.0 {
+            (area / full_area).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     };
 
-    let vol = full_area * cyl_len_m * ratio + head_vol_m3 * ratio;
+    let mut vol = 0.0_f64;
+    for (di_mm, len_m) in cyl_segments {
+        let r_m = (di_mm * 0.5) / 1000.0;
+        // 卧式同轴容器：小径筒节底部高于最大筒节底部 (max_di - di) / 2
+        let local_h = level_mm - (max_di - di_mm) * 0.5;
+        let ratio = circle_fill_ratio(di_mm, local_h);
+        vol += PI * r_m * r_m * len_m * ratio;
+    }
+    let global_ratio = circle_fill_ratio(max_di, level_mm);
+    vol += other_vol_m3 * global_ratio;
     (vol, max_di)
 }
 
@@ -226,7 +321,16 @@ pub fn liquid_level_for_document(
 ) -> LiquidLevelResult {
     let (total_vol, _) = document_internal_volume_and_max_di(doc);
     let max_level = document_max_level_mm(doc);
-    let clamped_level = level_mm.clamp(0.0, max_level);
+    let clamped_level = if level_mm.is_finite() {
+        level_mm.clamp(0.0, max_level)
+    } else {
+        0.0
+    };
+    let safe_density = if fluid_density_kg_m3.is_finite() {
+        fluid_density_kg_m3.max(0.0)
+    } else {
+        0.0
+    };
 
     let mut vol_m3 = 0.0_f64;
     for ap in &doc.assemblies {
@@ -243,7 +347,7 @@ pub fn liquid_level_for_document(
     LiquidLevelResult {
         level_mm: clamped_level,
         volume_m3: vol_m3,
-        mass_kg: vol_m3 * fluid_density_kg_m3.max(0.0),
+        mass_kg: vol_m3 * safe_density,
         fill_ratio: if total_vol > 0.0 {
             vol_m3 / total_vol
         } else {

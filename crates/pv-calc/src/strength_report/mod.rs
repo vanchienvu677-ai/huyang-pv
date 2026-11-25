@@ -270,7 +270,8 @@ impl StrengthReportEngine {
         hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
     ) -> StrengthCalcReport {
-        let is_atmospheric = doc.meta.design_pressure_a_mpa <= 0.0;
+        let is_external = doc.meta.design_pressure_a_mpa < 0.0;
+        let is_atmospheric = !is_external && doc.meta.design_pressure_a_mpa <= 0.0;
         let p_gas = doc.meta.design_pressure_a_mpa.max(0.0);
         let temp_c = doc.meta.design_temp_a_c;
         let c2 = doc.meta.corr_allow_a_mm.max(0.0);
@@ -909,13 +910,18 @@ impl StrengthReportEngine {
             1000.0,
         );
 
-        let vacuum_check = if !is_atmospheric && (check_full_vacuum || doc.meta.design_pressure_a_mpa < 0.0) {
+        let vacuum_check = if check_full_vacuum || is_external {
+            let p_ext = if is_external {
+                doc.meta.design_pressure_a_mpa.abs().max(0.1)
+            } else {
+                0.1
+            };
             // 逐壳计算许用外压，取许用值最小（最不利）的壳体作为整机结论；同一设计外压下其稳定性等价于全部壳体均须通过
             vacuum_shell_candidates
                 .iter()
                 .map(|&(od, eff, len, e_mpa, name)| {
                     let mut r =
-                        StrengthEstimator::check_vacuum_external_pressure(od, eff, len, 0.1, e_mpa);
+                        StrengthEstimator::check_vacuum_external_pressure(od, eff, len, p_ext, e_mpa);
                     r.recommendation = format!("最不利壳体「{name}」(Φ{od:.0}×δe{eff:.1}×L{len:.0})：{}", r.recommendation);
                     r
                 })

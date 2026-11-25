@@ -1440,5 +1440,37 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 remarks: String::new(),
             });
         }
+        AttachmentKind::CustomPart {
+            part_no, shape, override_weight_kg, is_purchased, remark, ..
+        } => {
+            let wt_src = if override_weight_kg.is_some() {
+                WeightSource::Estimated { basis: "自定义件手填净重".to_string() }
+            } else {
+                WeightSource::GeometricFallback
+            };
+            ctx.items.push(BomItem {
+                node_id: att.id,
+                name: att.name.clone(),
+                category: BomCategory::SupportAndRing,
+                material: att_cls.normalized_grade,
+                material_group: att_cls.group,
+                spec: att.kind.spec_description(),
+                cutting_size: format!("{} {}", if part_no.trim().is_empty() { "非标件" } else { part_no.trim() }, shape.spec_summary()),
+                quantity: 1,
+                spare_quantity: 0,
+                unit_weight_kg: att_props.weight_kg,
+                total_weight_kg: att_props.weight_kg,
+                weight_source: wt_src,
+                outer_area_m2: att_props.outer_area_m2,
+                inner_area_m2: 0.0,
+                internal_volume_m3: 0.0,
+                process_route: if *is_purchased { "外购验收→定位装配".to_string() } else { "非标下料成型→组对焊接".to_string() },
+                nozzle_group: None,
+                is_standard_purchased: *is_purchased,
+                bolt_count: None,
+                extended_bolt_length_mm: None,
+                remarks: remark.clone(),
+            });
+        }
     }
 }

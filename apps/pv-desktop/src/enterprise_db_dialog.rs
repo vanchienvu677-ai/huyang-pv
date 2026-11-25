@@ -589,11 +589,15 @@ fn render_reusable_components_tab(
     let selected_summary = app.engine.current().and_then(|tab| {
         let sel = tab.selected_node?;
         if let Some(mc) = tab.doc.find_main(sel) {
-            Some((sel, format!("主构件「{}」— {}", mc.name, mc.kind.spec_description())))
+            Some((
+                sel,
+                mc.attachments.len(),
+                format!("主构件「{}」— {}（下挂 {} 件附属件）", mc.name, mc.kind.spec_description(), mc.attachments.len()),
+            ))
         } else {
             tab.doc
                 .find_attachment(sel)
-                .map(|att| (sel, format!("附属件「{}」— {}", att.name, att.kind.spec_description())))
+                .map(|att| (sel, 0_usize, format!("附属件「{}」— {}", att.name, att.kind.spec_description())))
         }
     });
     Frame::new()
@@ -608,7 +612,7 @@ fn render_reusable_components_tab(
                     .strong()
                     .color(theme::ACCENT_DARK),
             );
-            if let Some((sel_id, desc)) = &selected_summary {
+            if let Some((sel_id, child_cnt, desc)) = &selected_summary {
                 ui.label(RichText::new(format!("当前选中：{desc}")).size(11.0).color(Color32::from_rgb(16, 132, 58)));
                 ui.horizontal_wrapped(|ui| {
                     ui.label("库编码:");
@@ -637,6 +641,28 @@ fn render_reusable_components_tab(
                         state.capture_notes.clear();
                         *toast_msg = Some(format!("已将「{item_name}」存入企业复用库（点击底部保存 .pvedb 持久化）"));
                     }
+                    if *child_cnt > 0
+                        && ui
+                            .button(format!("打包下挂 {child_cnt} 件为组合模块"))
+                            .on_hover_text("将当前主构件下挂的全部附属件打包为组合子装配模块，跨直径插入时自动补偿外伸")
+                            .clicked()
+                        && let Some(tab) = app.engine.current()
+                        && let Some(item) = ReusableComponentItem::from_main_attachments(
+                            &tab.doc,
+                            *sel_id,
+                            state.capture_code.trim().to_string(),
+                            state.capture_drawing_no.trim().to_string(),
+                            state.capture_notes.trim().to_string(),
+                        )
+                    {
+                        let item_name = item.name.clone();
+                        state.db.custom_components.push(item);
+                        let next_idx = state.db.custom_components.len() + 1;
+                        state.capture_code = format!("HY-COMP-{next_idx:03}");
+                        state.capture_drawing_no = format!("HY-MOD-{next_idx:02}");
+                        state.capture_notes.clear();
+                        *toast_msg = Some(format!("已将组合模块「{item_name}」存入企业复用库（点击底部保存 .pvedb 持久化）"));
+                    }
                 });
             } else {
                 ui.label(
@@ -655,6 +681,7 @@ fn render_reusable_components_tab(
             ("接管人孔", "接管人孔"),
             ("支座结构", "支座结构"),
             ("梯台内件", "梯台内件"),
+            ("组合模块", "组合模块"),
         ] {
             if ui.selectable_label(state.comp_category == val, lbl).clicked() {
                 state.comp_category = val.to_string();
@@ -805,7 +832,7 @@ fn render_file_io_and_audit_tab(
                 }
                 if ui.button("恢复默认种子库").clicked() {
                     state.db = EnterpriseDatabase::default_seed();
-                    *toast_msg = Some("已恢复默认湖阳工业企业种子库（尚未覆盖磁盘文件）".to_string());
+                    *toast_msg = Some("已恢复默认工业企业种子库（尚未覆盖磁盘文件）".to_string());
                 }
             });
             ui.horizontal_wrapped(|ui| {

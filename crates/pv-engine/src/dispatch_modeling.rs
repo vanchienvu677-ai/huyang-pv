@@ -125,7 +125,8 @@ impl PvEngine {
                         | AttachmentKind::BracketSupport { axial_offset_mm, .. }
                         | AttachmentKind::SafetyReliefDevice { axial_offset_mm, .. }
                         | AttachmentKind::BreatherAndArrestor { axial_offset_mm, .. }
-                        | AttachmentKind::DrainAndVentSet { axial_offset_mm, .. } => {
+                        | AttachmentKind::DrainAndVentSet { axial_offset_mm, .. }
+                        | AttachmentKind::CustomPart { axial_offset_mm, .. } => {
                             *axial_offset_mm += 300.0;
                         }
                         AttachmentKind::InsulationSupportRing { axial_start_mm, .. }
@@ -371,6 +372,88 @@ impl PvEngine {
                     } else {
                         self.status_message =
                             "当前设备无可用主构件，请先添加筒体后再插入附属件".to_string();
+                    }
+                }
+                pv_model::ReusableComponentPayload::Composite {
+                    reference_parent_di_mm,
+                    attachments,
+                } => {
+                    let resolved_parent = parent_main_id
+                        .filter(|pid| tab.doc.find_main(*pid).is_some())
+                        .or_else(|| {
+                            tab.selected_node
+                                .filter(|sid| tab.doc.find_main(*sid).is_some())
+                        })
+                        .or_else(|| {
+                            tab.doc.assemblies.first().and_then(|a| {
+                                a.main_chain
+                                    .iter()
+                                    .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+                                    .or_else(|| a.main_chain.first())
+                                    .map(|m| m.id)
+                            })
+                        });
+                    if let Some(pid) = resolved_parent {
+                        let target_di = tab
+                            .doc
+                            .find_main(pid)
+                            .map(|m| m.kind.end_diameter_mm())
+                            .unwrap_or(reference_parent_di_mm);
+                        tab.push_undo();
+                        let mut added_count = 0_usize;
+                        let mut last_id = None;
+                        let mut pending_pspecs = Vec::new();
+                        let mut new_atts = Vec::with_capacity(attachments.len());
+                        for member in attachments {
+                            let id = tab.doc.alloc_id();
+                            let density = if member.density_kg_m3 > 0.0 {
+                                member.density_kg_m3
+                            } else {
+                                7850.0
+                            };
+                            let adapted_kind = if reference_parent_di_mm > 1.0
+                                && (target_di - reference_parent_di_mm).abs() > 1.0
+                            {
+                                member
+                                    .kind
+                                    .with_parent_diameter_change(reference_parent_di_mm, target_di)
+                                    .unwrap_or(member.kind)
+                            } else {
+                                member.kind
+                            };
+                            if let Some(ps) = member.platform_spec {
+                                pending_pspecs.push((id, ps));
+                            }
+                            new_atts.push(Attachment {
+                                id,
+                                name: member.name,
+                                material: member.material,
+                                density_kg_m3: density,
+                                kind: adapted_kind,
+                                visual: member.visual,
+                                mfg: MfgStatus::default(),
+                            });
+                            last_id = Some(id);
+                            added_count += 1;
+                        }
+                        if let Some(mc) = tab.doc.find_main_mut(pid) {
+                            mc.attachments.extend(new_atts);
+                        }
+                        for (id, ps) in pending_pspecs {
+                            tab.doc.set_platform_spec(id, &ps);
+                        }
+                        tab.doc.dirty = true;
+                        if let Some(id) = last_id {
+                            tab.selected_node = Some(id);
+                        }
+                        tab.rebuild_scene();
+                        self.status_message = format!(
+                            "已从企业复用库整套挂载组合模块「{}」（共 {added_count} 件，已按目标直径 Di={target_di:.0}mm 自动适配）",
+                            item.name
+                        );
+                    } else {
+                        self.status_message =
+                            "当前设备无可用主构件，请先添加筒体后再插入组合模块".to_string();
                     }
                 }
             }

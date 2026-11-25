@@ -94,6 +94,7 @@ impl SignatureEntry {
             && !self.cert_no.trim().is_empty()
             && !self.signed_at.trim().is_empty()
             && self.content_hash.len() == 64
+            && self.content_hash.chars().all(|c| c.is_ascii_hexdigit())
     }
 
     /// 序列化为可哈希的规范化文本（字段顺序固定，避免同义不同序导致哈希漂移）。

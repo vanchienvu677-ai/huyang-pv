@@ -104,6 +104,7 @@ impl ActiveDialog {
             | Self::BreatherAndArrestor { edit_id: None, name, .. }
             | Self::CathodicAnode { edit_id: None, name, .. }
             | Self::DrainAndVentSet { edit_id: None, name, .. }
+            | Self::CustomPart { edit_id: None, name, .. }
             | Self::Platform { edit_id: None, name, .. }
             | Self::Ladder { edit_id: None, name, .. }
             | Self::SphereShell { edit_id: None, name, .. }
@@ -520,6 +521,35 @@ impl ActiveDialog {
         }
     }
 
+    pub fn new_custom_part(di_mm: f64) -> Self {
+        Self::CustomPart {
+            edit_id: None,
+            name: "自定义件1".to_string(),
+            part_no: "STD-CUST-01".to_string(),
+            material: "Q235B".to_string(),
+            shape_mode: 0,
+            length_mm: 240.0,
+            width_mm: 180.0,
+            height_mm: 160.0,
+            od_mm: 220.0,
+            id_mm: 180.0,
+            profile_text: "60,0
+110,40
+90,140
+60,180".to_string(),
+            mesh_path: String::new(),
+            mesh_scale: 1.0,
+            axial_offset_mm: 800.0,
+            angle_deg: 90.0,
+            radial_offset_mm: (di_mm * 0.5 + 120.0).max(400.0),
+            rot_deg: [0.0, 0.0, 0.0],
+            use_override_weight: false,
+            override_weight_kg: 15.0,
+            is_purchased: false,
+            remark: String::new(),
+        }
+    }
+
     /// 新建接管或人孔弹窗
     #[must_use]
     pub fn new_nozzle(is_manhole: bool) -> Self {
@@ -914,6 +944,9 @@ impl ActiveDialog {
                 if !preset.shell_plate.trim().is_empty() {
                     *repad_material = preset.shell_plate.clone();
                 }
+            }
+            Self::CustomPart { edit_id: None, material, .. } => {
+                *material = preset.support_steel.clone();
             }
             Self::DrainAndVentSet { edit_id: None, material, .. } => {
                 if !preset.nozzle_pipe.trim().is_empty() {

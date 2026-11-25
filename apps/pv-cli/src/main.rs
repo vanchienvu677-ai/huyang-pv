@@ -31,6 +31,8 @@ fn print_usage() {
     println!("  pv-cli export-fea --out <out.inp> [--preset ...]");
     println!("  pv-cli export-pdms --out <out.mac> [--preset ...]");
     println!("  pv-cli screenshot --out <out.png> [--width 800] [--height 600] [--preset ...]");
+    println!("  pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-step]");
+    println!("  pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]");
     println!("  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]");
     println!("  pv-cli ai-bench promote --correction <id>");
     println!("  pv-cli mcp [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server");
@@ -91,6 +93,8 @@ fn run(args: &[String]) -> Result<(), String> {
     };
 
     match cmd {
+        "batch-build" => run_batch_build_cli(&args[1..]),
+        "ai-failures" => run_ai_failures_cli(&args[1..]),
         "ai-bench" => run_ai_bench(&args[1..]),
         "version" | "-v" | "--version" => {
             println!("PVStudio CLI v{} (Edition 2024)", env!("CARGO_PKG_VERSION"));
@@ -251,6 +255,156 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-step]`
+fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
+    let input = flag_value(rest, "--input")
+        .or_else(|| bare_path_arg(rest, 0, &["--input", "--out-dir"]))
+        .ok_or("缺少 --input <list.xlsx|list.csv|dir>")?;
+    let out_dir = PathBuf::from(flag_value(rest, "--out-dir").unwrap_or("output/batch_build"));
+    let export_dxf = rest.iter().any(|a| a == "--export-dxf");
+    let export_step = rest.iter().any(|a| a == "--export-step");
+
+    let input_path = Path::new(input);
+    if !input_path.exists() {
+        return Err(format!("输入路径不存在: {input}"));
+    }
+    let files = pv_engine::batch_build::collect_batch_spec_files(input_path, 4);
+    if files.is_empty() {
+        return Err(format!("未在 {input} 中找到支持的条件文件（.xlsx/.docx/.csv/.tsv/.json/.txt/.md）"));
+    }
+
+    let mut all_entries = Vec::new();
+    for f in &files {
+        match pv_engine::batch_build::load_batch_specs_from_path(f) {
+            Ok(mut entries) => all_entries.append(&mut entries),
+            Err(e) => eprintln!("警告：跳过 {}（{}）", f.display(), e),
+        }
+    }
+    if all_entries.is_empty() {
+        return Err("未能从输入中解析出任何有效设备规格".to_string());
+    }
+
+    std::fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("创建输出目录 {} 失败: {e}", out_dir.display()))?;
+
+    let mut engine = PvEngine::new();
+    let report = pv_engine::batch_build::run_batch_build(&mut engine, &all_entries);
+
+    for item in &report.items {
+        let Some(tab_idx) = item.tab_index else {
+            continue;
+        };
+        engine.active_tab = tab_idx;
+        let safe_tag: String = item
+            .equipment_tag
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+            .collect();
+        let stem = if safe_tag.trim_matches('_').is_empty() {
+            format!("vessel_{}", tab_idx + 1)
+        } else {
+            safe_tag
+        };
+        let pvdoc_path = out_dir.join(format!("{stem}.pvdoc"));
+        engine.dispatch(EngineCommand::SaveDocument {
+            path: pvdoc_path.to_string_lossy().into_owned(),
+        });
+        if export_dxf {
+            let dxf_path = out_dir.join(format!("{stem}.dxf"));
+            engine.dispatch(EngineCommand::ExportDxf {
+                path: dxf_path.to_string_lossy().into_owned(),
+                options: DxfExportOptions::default(),
+            });
+        }
+        if export_step {
+            let stp_path = out_dir.join(format!("{stem}.stp"));
+            engine.dispatch(EngineCommand::ExportStep {
+                path: stp_path.to_string_lossy().into_owned(),
+                options: StepExportOptions::default(),
+            });
+        }
+    }
+
+    let csv_path = out_dir.join("batch_summary.csv");
+    std::fs::write(&csv_path, report.to_csv().as_bytes())
+        .map_err(|e| format!("写出汇总 CSV 失败: {e}"))?;
+    let json_text = serde_json::to_string_pretty(&report)
+        .map_err(|e| format!("序列化批量报告失败: {e}"))?;
+    let json_path = out_dir.join("batch_summary.json");
+    std::fs::write(&json_path, json_text.as_bytes())
+        .map_err(|e| format!("写出汇总 JSON 失败: {e}"))?;
+    println!("{json_text}");
+    Ok(())
+}
+
+/// `pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]`
+fn run_ai_failures_cli(rest: &[String]) -> Result<(), String> {
+    let file_path = flag_value(rest, "--file")
+        .or_else(|| bare_path_arg(rest, 0, &["--file", "--out"]))
+        .unwrap_or("output/ai_failures.jsonl");
+    let out = flag_value(rest, "--out").map(PathBuf::from);
+    let p = Path::new(file_path);
+    if !p.exists() {
+        return Err(format!("偏差日志文件不存在: {file_path}"));
+    }
+    let raw = std::fs::read_to_string(p)
+        .map_err(|e| format!("读取偏差日志 {file_path} 失败: {e}"))?;
+    let mut by_category: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut by_source: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut recent: Vec<serde_json::Value> = Vec::new();
+    let mut total = 0_usize;
+    let mut malformed = 0_usize;
+    for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(v) => {
+                total += 1;
+                let cat = v
+                    .get("category")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                let src = v
+                    .get("source")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                *by_category.entry(cat).or_insert(0) += 1;
+                *by_source.entry(src).or_insert(0) += 1;
+                recent.push(v);
+            }
+            Err(_) => malformed += 1,
+        }
+    }
+    let mut ranked_categories: Vec<serde_json::Value> = by_category
+        .into_iter()
+        .map(|(k, c)| serde_json::json!({ "category": k, "count": c }))
+        .collect();
+    ranked_categories.sort_by(|a, b| {
+        let ca = a.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let cb = b.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        cb.cmp(&ca)
+    });
+    let recent_tail: Vec<serde_json::Value> = recent.into_iter().rev().take(10).collect();
+    let summary = serde_json::json!({
+        "file": file_path,
+        "total_records": total,
+        "malformed_lines": malformed,
+        "by_category": ranked_categories,
+        "by_source": by_source,
+        "recent_samples": recent_tail,
+    });
+    let text = serde_json::to_string_pretty(&summary)
+        .map_err(|e| format!("序列化统计结果失败: {e}"))?;
+    println!("{text}");
+    if let Some(out_path) = out {
+        std::fs::write(&out_path, text.as_bytes())
+            .map_err(|e| format!("写出统计文件失败: {e}"))?;
+    }
+    Ok(())
 }
 
 /// `pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]`
