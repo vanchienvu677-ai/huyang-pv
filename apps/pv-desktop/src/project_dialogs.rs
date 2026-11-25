@@ -169,6 +169,7 @@ pub enum ProjectDialog {
         folder_scanned_files: Vec<String>,
         folder_ref_meshes: Vec<String>,
         ref_mesh_scale: f32,
+        picker: AsyncNativePicker,
     },
     /// 2D 工程施工图 / 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗
     Drawing2DPreview(Box<crate::drawing_2d_preview::Drawing2DPreviewState>),
@@ -1999,7 +2000,40 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
             folder_scanned_files,
             folder_ref_meshes,
             ref_mesh_scale,
+            picker,
         } => {
+            if let Some((target, picked)) = picker.poll() {
+                match (target, picked) {
+                    (NativePickTarget::ModelFile, Some(chosen)) => {
+                        *load_path = chosen.clone();
+                        cmds.push(EngineCommand::LoadDocument { path: chosen });
+                        close_clicked = true;
+                    }
+                    (NativePickTarget::ModelFile, None) => {
+                        toast_msg = Some("已取消文件选择。".to_string());
+                    }
+                    (NativePickTarget::Folder, Some(chosen)) => {
+                        *folder_path = chosen;
+                        let p = std::path::Path::new(folder_path.trim());
+                        if p.is_dir() {
+                            *folder_scanned_files = scan_model_files_in_dir(p, 6);
+                            *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                            toast_msg = Some(format!(
+                                "已扫描目录：{} 个参数化模型（.pvdoc/.ghpv），{} 个参考底模（.stl/.obj）",
+                                folder_scanned_files.len(),
+                                folder_ref_meshes.len()
+                            ));
+                        }
+                    }
+                    (NativePickTarget::Folder, None) => {
+                        toast_msg = Some("已取消文件夹选择。".to_string());
+                    }
+                }
+            }
+            let picker_busy = picker.is_busy();
+            if picker_busy {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
             egui::Window::new("本地项目文件管理、文件夹浏览与参考底模导入 (.pvdoc / .ghpv / .stl / .obj)")
                 .open(&mut keep_open)
                 .resizable(true)
@@ -2070,12 +2104,9 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                             ui.horizontal(|ui| {
                                 ui.label("文件路径:");
                                 ui.add(egui::TextEdit::singleline(load_path).desired_width(340.0));
-                                if ui.button("浏览文件…").clicked() {
-                                    if let Some(chosen) = pick_model_file_native() {
-                                        *load_path = chosen.clone();
-                                        cmds.push(EngineCommand::LoadDocument { path: chosen });
-                                        close_clicked = true;
-                                    }
+                                let pick_lbl = if picker_busy { "选择中…" } else { "浏览文件…" };
+                                if ui.add_enabled(!picker_busy, egui::Button::new(pick_lbl)).clicked() {
+                                    picker.start(NativePickTarget::ModelFile, ctx.clone());
                                 }
                                 if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
                                     cmds.push(EngineCommand::LoadDocument {
@@ -2133,20 +2164,9 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                                         .hint_text("点击「浏览文件夹…」选择目录，或粘贴本地路径")
                                         .desired_width(290.0),
                                 );
-                                if ui.button("浏览文件夹…").clicked() {
-                                    if let Some(chosen) = pick_folder_native() {
-                                        *folder_path = chosen;
-                                        let p = std::path::Path::new(folder_path.trim());
-                                        if p.is_dir() {
-                                            *folder_scanned_files = scan_model_files_in_dir(p, 6);
-                                            *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
-                                            toast_msg = Some(format!(
-                                                "已扫描目录：{} 个参数化模型（.pvdoc/.ghpv），{} 个参考底模（.stl/.obj）",
-                                                folder_scanned_files.len(),
-                                                folder_ref_meshes.len()
-                                            ));
-                                        }
-                                    }
+                                let pick_folder_lbl = if picker_busy { "选择中…" } else { "浏览文件夹…" };
+                                if ui.add_enabled(!picker_busy, egui::Button::new(pick_folder_lbl)).clicked() {
+                                    picker.start(NativePickTarget::Folder, ctx.clone());
                                 }
                                 if ui.button("递归扫描").clicked() {
                                     let p = std::path::Path::new(folder_path.trim());
@@ -2519,7 +2539,83 @@ fn write_utf8_csv(path: &str, content: &str) -> String {
     }
 }
 
-/// 调用系统原生文件夹选择弹窗（零外部依赖：macOS Finder / Windows PowerShell / Linux zenity）
+/// 异步原生系统文件/文件夹选择框类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativePickTarget {
+    ModelFile,
+    Folder,
+}
+
+#[derive(Debug)]
+struct NativePickJob {
+    target: NativePickTarget,
+    rx: std::sync::mpsc::Receiver<Option<String>>,
+}
+
+/// 后台非阻塞原生文件/文件夹选择框句柄（避免 osascript/powershell/zenity 卡死 UI 主线程）
+#[derive(Debug, Clone, Default)]
+pub struct AsyncNativePicker {
+    job: Arc<std::sync::Mutex<Option<NativePickJob>>>,
+}
+
+impl AsyncNativePicker {
+    /// 当前是否有尚未关闭的系统选择框
+    pub fn is_busy(&self) -> bool {
+        self.job
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    /// 在后台线程拉起系统原生选择框并在完成后通知 egui 刷新
+    pub fn start(&self, target: NativePickTarget, ctx: Context) {
+        self.start_with_runner(target, move || {
+            let res = match target {
+                NativePickTarget::ModelFile => pick_model_file_native(),
+                NativePickTarget::Folder => pick_folder_native(),
+            };
+            ctx.request_repaint();
+            res
+        });
+    }
+
+    fn start_with_runner<F>(&self, target: NativePickTarget, runner: F)
+    where
+        F: FnOnce() -> Option<String> + Send + 'static,
+    {
+        let Ok(mut guard) = self.job.lock() else {
+            return;
+        };
+        if guard.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        *guard = Some(NativePickJob { target, rx });
+        std::thread::spawn(move || {
+            let _ = tx.send(runner());
+        });
+    }
+
+    /// 非阻塞检查后台选择结果；若已完成则清理任务状态并返回结果
+    pub fn poll(&self) -> Option<(NativePickTarget, Option<String>)> {
+        let Ok(mut guard) = self.job.lock() else {
+            return None;
+        };
+        let target = guard.as_ref()?.target;
+        match guard.as_ref()?.rx.try_recv() {
+            Ok(res) => {
+                *guard = None;
+                Some((target, res))
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                *guard = None;
+                Some((target, None))
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        }
+    }
+}
+
 /// 调用系统原生文件选择对话框选择单个 `.pvdoc` 或 `.ghpv` 模型文件
 pub fn pick_model_file_native() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -2791,7 +2887,7 @@ pub fn scan_local_pvdoc_files() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::derive_ghpv_path;
+    use super::{AsyncNativePicker, NativePickTarget, derive_ghpv_path};
 
     #[test]
     fn derive_ghpv_path_handles_case_insensitive_extensions() {
@@ -2801,5 +2897,51 @@ mod tests {
         assert_eq!(derive_ghpv_path("output/V101.STEP"), "output/V101.ghpv");
         assert_eq!(derive_ghpv_path("output/V101.GHPV"), "output/V101.GHPV");
         assert_eq!(derive_ghpv_path("  output/V101  "), "output/V101.ghpv");
+    }
+
+    #[test]
+    fn async_native_picker_tracks_completion_and_cancellation_without_blocking() {
+        let picker = AsyncNativePicker::default();
+        assert!(!picker.is_busy());
+        assert_eq!(picker.poll(), None);
+
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        picker.start_with_runner(NativePickTarget::ModelFile, move || {
+            let _ = gate_rx.recv();
+            Some("projects/demo.pvdoc".to_string())
+        });
+        assert!(picker.is_busy());
+        assert_eq!(picker.poll(), None);
+
+        // 并发期间重复启动应被忽略，保持首个任务目标
+        picker.start_with_runner(NativePickTarget::Folder, || Some("ignored".to_string()));
+        let _ = gate_tx.send(());
+
+        let mut got = None;
+        for _ in 0..100 {
+            if let Some(res) = picker.poll() {
+                got = Some(res);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            got,
+            Some((NativePickTarget::ModelFile, Some("projects/demo.pvdoc".to_string())))
+        );
+        assert!(!picker.is_busy());
+
+        // 取消路径（返回 None）也应正常释放 busy 状态
+        picker.start_with_runner(NativePickTarget::Folder, || None);
+        let mut canceled = None;
+        for _ in 0..100 {
+            if let Some(res) = picker.poll() {
+                canceled = Some(res);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(canceled, Some((NativePickTarget::Folder, None)));
+        assert!(!picker.is_busy());
     }
 }
