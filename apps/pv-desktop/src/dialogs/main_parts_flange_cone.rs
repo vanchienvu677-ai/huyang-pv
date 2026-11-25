@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 //! 锥壳变径段与压力容器设备法兰三段式参数对话框（GB/T 150.3 + NB/T 47021~47023）
 
 use super::*;
@@ -35,18 +33,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
             thickness_mm,
             length_mm,
         } => {
-            #[allow(deprecated)]
-            let cone_ui_id = egui::Id::new("pv_cone_gh_ui");
+            let cone_ui_id = egui::Id::NULL.with("pv_cone_gh_ui");
             let mut cone_tab = ctx.data_mut(|d| d.get_temp::<usize>(cone_ui_id)).unwrap_or(0);
-            #[allow(deprecated)]
-            let cone_kind_id = egui::Id::new("pv_cone_kind_ui");
+            let cone_kind_id = egui::Id::NULL.with("pv_cone_kind_ui");
             let mut cone_kind = ctx.data_mut(|d| d.get_temp::<u8>(cone_kind_id)).unwrap_or(0);
-            #[allow(deprecated)]
-            let cone_mode_id = egui::Id::new("pv_cone_calc_mode_ui");
+            let cone_mode_id = egui::Id::NULL.with("pv_cone_calc_mode_ui");
             // 0 = 已知总长 H 求半顶角 α；1 = 已知半顶角 α 求总长 H
             let mut cone_calc_mode = ctx.data_mut(|d| d.get_temp::<u8>(cone_mode_id)).unwrap_or(0);
-            #[allow(deprecated)]
-            let cone_alpha_id = egui::Id::new("pv_cone_locked_alpha_ui");
+            let cone_alpha_id = egui::Id::NULL.with("pv_cone_locked_alpha_ui");
             let mut locked_alpha_deg = ctx
                 .data_mut(|d| d.get_temp::<f64>(cone_alpha_id))
                 .unwrap_or_else(|| {
@@ -55,7 +49,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         .to_degrees()
                         .clamp(5.0, 60.0)
                 });
-            egui::Window::new("锥壳变径段 — GB/T 150.3-2024（高惠双页签与总长/角度双向互算）")
+            egui::Window::new("锥壳变径段 — GB/T 150.3-2024（双页签与总长/角度双向互算）")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)

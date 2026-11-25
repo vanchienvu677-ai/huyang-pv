@@ -31,7 +31,23 @@ struct WorkshopLogPayload {
 }
 
 
-fn load_doc_or_preset(store: &impl ProjectRepository, id: &str) -> Result<PvDocument, String> {
+/// 从原始路径提取指定 query 参数值（精确按键名匹配，避免子串误判）
+fn query_param<'a>(raw_path: &'a str, key: &str) -> Option<&'a str> {
+    let (_, query) = raw_path.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn load_doc_or_preset<R: ProjectRepository + ?Sized>(
+    store: &R,
+    id: &str,
+) -> Result<PvDocument, String> {
     if let Ok(doc) = store.load_project(id) {
         return Ok(doc);
     }
@@ -51,8 +67,8 @@ fn load_doc_or_preset(store: &impl ProjectRepository, id: &str) -> Result<PvDocu
 
 /// 带可选 Bearer 鉴权与写锁保护的 HTTP 请求入口（供并发工作线程与单元测试复用）
 #[must_use]
-pub fn handle_authorized_request(
-    store: &impl ProjectRepository,
+pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
+    store: &R,
     method: &str,
     raw_path: &str,
     auth_header: Option<&str>,
@@ -69,6 +85,7 @@ pub fn handle_authorized_request(
         return HttpResponse::error(401, "Unauthorized", "缺少或无效的 Bearer 认证令牌");
     }
 
+    // 当前 REST 路由仅开放报工流水追加这一个持久化写端点；后续若新增项目/单价写入端点需一并纳入写锁
     let is_workshop_write = method == "POST" && path_only.ends_with("/workshop-log");
     if is_workshop_write
         && let Some(lock) = write_lock
@@ -81,8 +98,8 @@ pub fn handle_authorized_request(
 
 /// 纯函数 HTTP API 路由分发（可独立单元测试，零端口依赖）
 #[must_use]
-pub fn handle_request(
-    store: &impl ProjectRepository,
+pub fn handle_request<R: ProjectRepository + ?Sized>(
+    store: &R,
     method: &str,
     raw_path: &str,
     body: &[u8],
@@ -207,7 +224,7 @@ pub fn handle_request(
                 Err(e) => return HttpResponse::error(404, "Not Found", e),
             };
             let scene = evaluate_document(&doc);
-            let mode = if raw_path.contains("mode=piping") {
+            let mode = if query_param(raw_path, "mode") == Some("piping") {
                 StepExportMode::PipingSimplified
             } else {
                 StepExportMode::AssemblyInstanced

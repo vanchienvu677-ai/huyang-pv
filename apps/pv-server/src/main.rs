@@ -1,4 +1,4 @@
-//! HuyangPV L5 Linux 无头协同服务器
+//! PVStudio L5 Linux 无头协同服务器
 //!
 //! - 零 GUI / GPU 依赖，可在无显卡 Linux 容器直接编译运行
 //! - 传输层（`main.rs`）、HTTP/1.1 编解码与鉴权（`http.rs`）、业务路由（`routes.rs`）三层解耦
@@ -11,7 +11,7 @@ pub use http::HttpResponse;
 pub use routes::{handle_authorized_request, handle_request};
 
 use http::{READ_TIMEOUT, WRITE_TIMEOUT, read_http_request, write_http_response};
-use pv_storage::WorkspaceStore;
+use pv_storage::{ProjectRepository, WorkspaceStore};
 use std::env;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ use std::time::Duration;
 const DEFAULT_MAX_CONCURRENT_CONNECTIONS: usize = 32;
 
 struct ServerState {
-    store: WorkspaceStore,
+    store: Arc<dyn ProjectRepository>,
     write_lock: Mutex<()>,
     auth_token: Option<String>,
     active_conns: AtomicUsize,
@@ -79,7 +79,7 @@ fn serve_connection(mut stream: TcpStream, state: &ServerState) {
 
     let resp = match read_http_request(&mut stream) {
         Ok(req) => handle_authorized_request(
-            &state.store,
+            state.store.as_ref(),
             &req.method,
             &req.path,
             req.authorization.as_deref(),
@@ -136,7 +136,7 @@ fn main() -> ExitCode {
     }
 
     let state = Arc::new(ServerState {
-        store,
+        store: Arc::new(store),
         write_lock: Mutex::new(()),
         auth_token,
         active_conns: AtomicUsize::new(0),
@@ -210,6 +210,15 @@ mod tests {
         );
         assert_eq!(step.status_code, 200);
         assert!(step.body.starts_with(b"ISO-10303-21;"));
+
+        let step_non_piping = handle_request(
+            &store,
+            "GET",
+            "/api/v1/projects/3e128/export/step?xmode=piping",
+            &[],
+        );
+        assert_eq!(step_non_piping.status_code, 200);
+        assert!(step_non_piping.body.len() > step.body.len());
 
         let dxf = handle_request(&store, "GET", "/api/v1/projects/v1101/export/dxf", &[]);
         assert_eq!(dxf.status_code, 200);
