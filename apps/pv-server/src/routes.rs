@@ -65,7 +65,82 @@ fn load_doc_or_preset<R: ProjectRepository + ?Sized>(
     }
 }
 
-/// 带可选 Bearer 鉴权与写锁保护的 HTTP 请求入口（供并发工作线程与单元测试复用）
+/// 根路由服务介绍页：公开访问的静态 HTML，浏览器直接打开站点即见
+fn root_page_html() -> &'static str {
+    concat!(
+        r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PVStudio Server — 压力容器数字孪生协同服务</title>
+<style>
+  body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f0f6fb;color:#1e2a36;line-height:1.6;}
+  header{background:linear-gradient(135deg,#1c6fb8,#2f9bd8);color:#fff;padding:40px 28px 32px;}
+  header h1{margin:0 0 8px;font-size:26px;letter-spacing:1px;}
+  header p{margin:0;opacity:.9;font-size:14px;}
+  main{max-width:860px;margin:28px auto;padding:0 20px;}
+  section{background:#fff;border:1px solid #d7e3ee;border-radius:10px;padding:20px 24px;margin-bottom:20px;box-shadow:0 1px 3px rgba(30,60,90,.06);}
+  h2{font-size:17px;margin:0 0 12px;color:#1c6fb8;border-left:4px solid #2f9bd8;padding-left:10px;}
+  code{background:#eef4fa;border:1px solid #d7e3ee;border-radius:4px;padding:1px 6px;font-size:13px;white-space:nowrap;}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid #e8eff6;}
+  th{color:#52687d;font-weight:600;background:#f6fafd;}
+  td.m{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#0b6;}
+  footer{text-align:center;color:#7d93a6;font-size:12.5px;padding:16px 0 30px;}
+</style>
+</head>
+<body>
+<header>
+  <h1>PVStudio Server</h1>
+  <p>压力容器三维参数化数字孪生 · 无头协同服务（L5 层）· v"#,
+        env!("CARGO_PKG_VERSION"),
+        r#"</p>
+</header>
+<main>
+  <section>
+    <h2>服务简介</h2>
+    <p>本服务为 PVStudio 压力容器工程平台的无头 HTTP 协同端：承载项目文档存取、三维场景摘要、报价核算、
+    车间报工流水、STEP / DXF / FEA / PDMS 出图导出、CAPP 工艺卡与 CPU 软光栅预览渲染。
+    纯 Rust 实现，零 GUI / GPU 依赖，单二进制自包含，无外部数据库。</p>
+  </section>
+  <section>
+    <h2>REST 端点</h2>
+    <table>
+      <tr><th>方法</th><th>路径</th><th>说明</th></tr>
+      <tr><td class="m">GET</td><td><code>/health</code></td><td>健康检查（公开）</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/commands</code></td><td>引擎已注册命令清单</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects</code></td><td>项目列表与预置模板</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/summary</code></td><td>三维场景摘要（净重/工况重/TSG21 划类/干涉数）</td></tr>
+      <tr><td class="m">POST</td><td><code>/api/v1/projects/{id}/quote</code></td><td>14 列报价核算</td></tr>
+      <tr><td class="m">POST</td><td><code>/api/v1/projects/{id}/workshop-log</code></td><td>车间报工追加（唯一持久化写端点）</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/workshop-logs</code></td><td>报工流水查询</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/step</code></td><td>STEP AP214 导出（<code>?mode=piping</code> 管道简化）</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/dxf</code></td><td>DXF R12 工程图导出</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/fea</code></td><td>FEA 网格导出（Abaqus INP）</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/pdms</code></td><td>PDMS PML 宏导出</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/capp</code></td><td>CAPP 工艺卡</td></tr>
+      <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/preview.png</code></td><td>CPU 软光栅三维预览图</td></tr>
+    </table>
+  </section>
+  <section>
+    <h2>预置示例项目</h2>
+    <p><code>3e128</code>（釜式换热器）· <code>e205</code>（U 型管）· <code>aes</code>（AES 浮头）· <code>y101</code>（喷淋塔）·
+    <code>v1101</code>（立式 PTFE 内衬罐）· <code>tank</code>（常压储罐）· <code>sphere</code>（球罐）·
+    <code>silo</code>（工业料仓）· <code>wound</code>（螺旋缠绕换热器）</p>
+  </section>
+  <section>
+    <h2>鉴权说明</h2>
+    <p>配置 Bearer 令牌后，除本页与 <code>/health</code> 外的所有端点均需请求头
+    <code>Authorization: Bearer &lt;token&gt;</code>；未配置令牌时 API 全开放（仅建议回环地址使用）。</p>
+  </section>
+</main>
+<footer>PVStudio Server · 纯 Rust 自包含部署 · 本页为公开静态信息页</footer>
+</body>
+</html>
+"#,
+    )
+}
 #[must_use]
 pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
     store: &R,
@@ -78,8 +153,10 @@ pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
 ) -> HttpResponse {
     let path_only = raw_path.split('?').next().unwrap_or(raw_path).trim_matches('/');
     let is_health = method == "GET" && path_only == "health";
+    let is_root_page = method == "GET" && path_only.is_empty();
     if let Some(token) = expected_token
         && !is_health
+        && !is_root_page
         && !is_bearer_authorized(auth_header, token)
     {
         return HttpResponse::error(401, "Unauthorized", "缺少或无效的 Bearer 认证令牌");
@@ -108,6 +185,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
     let segments: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
 
     match (method, segments.as_slice()) {
+        ("GET", []) => HttpResponse::html_ok(root_page_html()),
         ("GET", ["health"]) => {
             let count = store.list_projects().map(|v| v.len()).unwrap_or(0);
             HttpResponse::json_ok(&json!({

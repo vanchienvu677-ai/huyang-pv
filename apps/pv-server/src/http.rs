@@ -44,6 +44,16 @@ impl HttpResponse {
             body: bytes,
         }
     }
+
+    /// 静态 HTML 页面响应（根路由服务介绍页等公开内容）
+    pub(crate) fn html_ok(body: &'static str) -> Self {
+        Self {
+            status_code: 200,
+            status_text: "OK",
+            content_type: "text/html; charset=utf-8",
+            body: body.as_bytes().to_vec(),
+        }
+    }
 }
 
 

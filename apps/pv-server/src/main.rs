@@ -246,6 +246,11 @@ mod tests {
         let health = handle_authorized_request(&store, "GET", "/health", None, token, &[], None);
         assert_eq!(health.status_code, 200);
 
+        let root = handle_authorized_request(&store, "GET", "/", None, token, &[], None);
+        assert_eq!(root.status_code, 200);
+        assert_eq!(root.content_type, "text/html; charset=utf-8");
+        assert!(String::from_utf8_lossy(&root.body).contains("PVStudio Server"));
+
         let unauth = handle_authorized_request(
             &store,
             "GET",
