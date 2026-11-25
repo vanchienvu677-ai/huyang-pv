@@ -755,7 +755,10 @@ mod tests {
         // Some(true) 缺失保证；盖板超限数值回归保留（近似应力仍如实披露于 note）。
         assert_eq!(res.passed, None, "螺栓座盖板超限时整机塔器校核不得判合格");
         assert!(res.note.contains("螺栓座"), "结论说明应指出螺栓座超限");
-        let chk = res.chair_check.as_ref().expect("盖板超限用例应含螺栓座校核");
-        assert!(chk.cap_stress_mpa > chk.cap_allowable_mpa, "盖板超限数值回归");
+        assert!(res.chair_check.is_some(), "盖板超限用例应含螺栓座校核");
+        let cap_over = res
+            .chair_check
+            .is_some_and(|chk| chk.cap_stress_mpa > chk.cap_allowable_mpa);
+        assert!(cap_over, "盖板超限数值回归");
     }
 }
