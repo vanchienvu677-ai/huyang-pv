@@ -481,7 +481,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn(ui, CadIcon::SaveDoc, "保存本地项目 (.pvdoc, Ctrl+S)", false)
                     .clicked()
                 {
-                    app.open_project_file_io_dialog();
+                    let _ = app.quick_save_current_document();
                 }
                 if toolbar_icon_btn(ui, CadIcon::SaveAs, "另存/导出工程文件 (DXF / STEP)", false)
                     .clicked()
@@ -958,6 +958,10 @@ fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
                     app.open_new_dialog(ActiveDialog::new_external_jacket());
                     ui.close();
                 }
+                if ui.button("塔器防风螺旋破风板 (NB/T 47041)...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_helical_strake());
+                    ui.close();
+                }
             });
         });
     });
@@ -1153,18 +1157,7 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::TankBottom, "罐底板", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "罐底板".to_string(),
-                material: "Q235B".to_string(),
-                kind: pv_model::MainComponentKind::TankBottom {
-                    diameter_mm: di + 100.0,
-                    plate_thickness_mm: 8.0,
-                    annular_ring_thickness_mm: 10.0,
-                    slope_ratio: 0.015,
-                },
-                visual: pv_model::PartVisual::rgb(112, 134, 158),
-            });
+            app.open_new_dialog(ActiveDialog::new_tank_bottom(di));
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "罐壁圈板", false, None).clicked() {
             let mut dlg = ActiveDialog::new_cylinder(di);
@@ -1177,18 +1170,7 @@ fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::TankRoof, "自支撑拱顶", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::AppendMainComponent {
-                assembly_index: crate::dialogs::resolve_active_assembly_index(app),
-                name: "自支撑拱顶".to_string(),
-                material: "Q235B".to_string(),
-                kind: pv_model::MainComponentKind::TankRoof {
-                    diameter_mm: di,
-                    thickness_mm: 6.0,
-                    roof_kind: pv_model::TankRoofKind::Dome,
-                    rise_height_mm: (di * 0.13).max(400.0),
-                },
-                visual: pv_model::PartVisual::rgb(198, 212, 226),
-            });
+            app.open_new_dialog(ActiveDialog::new_tank_roof(di, pv_model::TankRoofKind::Dome));
         }
         if ribbon_large_btn(ui, CadIcon::StrengthCalc, "GB50341计算", false, None).clicked() {
             app.engine.dispatch(EngineCommand::RunStorageTankCalc {
@@ -1204,60 +1186,18 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm().max(6000.0);
     ribbon_group(ui, "主构件", |ui| {
         if ribbon_large_btn(ui, CadIcon::SpherePetal, "球壳板", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::OpenPreset {
-                key: "sphere".to_string(),
-            });
+            app.open_new_dialog(ActiveDialog::new_sphere_shell(di));
         }
         if ribbon_large_btn(ui, CadIcon::SphereColumn, "赤道支柱", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "赤道支柱×8".to_string(),
-                    material: "Q345R".to_string(),
-                    kind: pv_model::AttachmentKind::SphereColumns {
-                        count: 8,
-                        column_od_mm: 480.0,
-                        drop_height_mm: (di * 0.64).max(3600.0),
-                    },
-                    visual: pv_model::PartVisual::rgb(138, 184, 62),
-                });
-            }
+            app.open_new_dialog(ActiveDialog::new_sphere_columns(di));
         }
     });
     ribbon_group(ui, "附属件", |ui| {
         if ribbon_large_btn(ui, CadIcon::LadderPlatform, "球罐盘梯", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "球罐盘梯".to_string(),
-                    material: "Q235B".to_string(),
-                    kind: pv_model::AttachmentKind::Ladder {
-                        start_elevation_mm: 0.0,
-                        end_elevation_mm: di,
-                        angle_deg: 210.0,
-                        width_mm: 750.0,
-                        is_spiral: true,
-                        has_safety_cage: false,
-                    },
-                    visual: pv_model::PartVisual::rgb(232, 182, 48),
-                });
-            }
+            app.open_new_dialog(ActiveDialog::new_ladder(true));
         }
         if ribbon_large_btn(ui, CadIcon::PreWeld, "预焊件", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::AttachToMain {
-                    parent_main_id: pid,
-                    name: "保温预焊件组".to_string(),
-                    material: "Q345R".to_string(),
-                    kind: pv_model::AttachmentKind::PreWeldClip {
-                        count: 12,
-                        latitude_deg: 25.0,
-                        clip_width_mm: 180.0,
-                        clip_height_mm: 140.0,
-                    },
-                    visual: pv_model::PartVisual::rgb(218, 152, 58),
-                });
-            }
+            app.open_new_dialog(ActiveDialog::new_pre_weld_clip());
         }
         if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked() {
             if let Some(pid) = find_target_main_id(app) {

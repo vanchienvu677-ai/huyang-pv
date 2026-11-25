@@ -3801,6 +3801,363 @@ pub(super) fn try_show_attachment_dialog(
                 close_clicked = true;
             }
         }
+        ActiveDialog::SphereColumns {
+            edit_id,
+            name,
+            material,
+            count,
+            column_od_mm,
+            drop_height_mm,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let btn = if edit_id.is_some() { "应用更新" } else { "挂载到球壳" };
+            egui::Window::new("球罐赤道支柱组 — GB/T 12337-2014 《钢制球形储罐》")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 645.0, 365.0))
+                .show(ctx, |ui| {
+                    let shell_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or(9200.0);
+                    let col_thk = (*column_od_mm * 0.032).clamp(8.0, 24.0);
+                    let rho = exact_gb150_material(material, col_thk, 20.0).density_kg_m3;
+                    let area_m2 = std::f64::consts::PI
+                        * (((*column_od_mm * 0.5).powi(2) - (*column_od_mm * 0.5 - col_thk).powi(2))
+                            / 1_000_000.0);
+                    let total_kg = area_m2 * (*drop_height_mm / 1000.0) * rho * f64::from(*count);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(375.0);
+                            gh_group_box(ui, "支柱排布与截面参数", |ui| {
+                                Grid::new("sphere_cols_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("支柱材料:");
+                                        material_picker_ui(ui, "sphere_col_mat", material, shell_mat.as_deref(), 140.0);
+                                        ui.end_row();
+                                        ui.label("支柱数量(根):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(count).range(4..=24));
+                                            for c in [6_u32, 8, 10, 12] {
+                                                if ui.selectable_label(*count == c, format!("{c}")).clicked() {
+                                                    *count = c;
+                                                }
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("钢管外径 Do(mm):");
+                                        ui.add(egui::DragValue::new(column_od_mm).range(150.0..=1200.0).speed(10.0));
+                                        ui.end_row();
+                                        ui.label("底端距球心高 H(mm):");
+                                        ui.add(egui::DragValue::new(drop_height_mm).range(1500.0..=25000.0).speed(50.0));
+                                        ui.end_row();
+                                    });
+                            });
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 175.0), egui::Sense::hover());
+                        let lines = vec![
+                            format!("均布支柱: {count} 根"),
+                            format!("钢管规格: Φ{column_od_mm:.0}×{col_thk:.0} mm"),
+                            format!("距球心降高 H = {drop_height_mm:.0} mm"),
+                            format!("球壳参考内径 Di = {shell_di:.0} mm"),
+                        ];
+                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 12337 赤道支柱", &lines);
+                    });
+                    ui.add_space(4.0);
+                    gh_bottom_summary_bar(ui, "支柱汇总摘要", &[
+                        ("单柱角距", format!("{:.1}°", 360.0 / f64::from((*count).max(1))), false),
+                        ("估测壁厚", format!("{col_thk:.1} mm"), false),
+                        ("支柱总重", format!("{total_kg:.0} kg"), true),
+                    ]);
+                    let mut errors = Vec::new();
+                    if name.trim().is_empty() {
+                        errors.push("元件名称不能为空".to_string());
+                    }
+                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
+                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                        let kind = AttachmentKind::SphereColumns {
+                            count: *count,
+                            column_od_mm: *column_od_mm,
+                            drop_height_mm: *drop_height_mm,
+                        };
+                        submit_cmd = if let Some(id) = *edit_id {
+                            Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            })
+                        } else {
+                            pctx.as_ref()
+                                .map(|p| p.parent_id)
+                                .or_else(|| resolve_target_main_id(app))
+                                .map(|pid| EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(138, 184, 62),
+                                })
+                        };
+                        if act == DialogAction::ConfirmClose {
+                            close_clicked = true;
+                        }
+                    }
+                });
+        }
+        ActiveDialog::PreWeldClip {
+            edit_id,
+            name,
+            material,
+            count,
+            latitude_deg,
+            clip_width_mm,
+            clip_height_mm,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let btn = if edit_id.is_some() { "应用更新" } else { "挂载到壳体" };
+            egui::Window::new("外壁预焊件组 — 球罐 / 容器保温与平台预焊板")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 645.0, 375.0))
+                .show(ctx, |ui| {
+                    let clip_thk = 10.0_f64;
+                    let rho = exact_gb150_material(material, clip_thk, 20.0).density_kg_m3;
+                    let unit_kg = (*clip_width_mm / 1000.0) * (*clip_height_mm / 1000.0) * (clip_thk / 1000.0) * rho;
+                    let total_kg = unit_kg * f64::from(*count);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(375.0);
+                            gh_group_box(ui, "预焊件排布与尺寸参数", |ui| {
+                                Grid::new("pre_weld_clip_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("预焊件材料:");
+                                        material_picker_ui(ui, "pwc_mat", material, shell_mat.as_deref(), 140.0);
+                                        ui.end_row();
+                                        ui.label("周向均布数量(件):");
+                                        ui.add(egui::DragValue::new(count).range(1..=64));
+                                        ui.end_row();
+                                        ui.label("布置纬度角(°):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(latitude_deg).range(-80.0..=80.0).speed(1.0));
+                                            for (lbl, lat) in [("下带-35°", -35.0), ("赤道0°", 0.0), ("上带+35°", 35.0)] {
+                                                if ui.selectable_label((*latitude_deg - lat).abs() < 0.5, lbl).clicked() {
+                                                    *latitude_deg = lat;
+                                                }
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("板宽 W × 板高 H(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(clip_width_mm).range(40.0..=800.0).speed(5.0));
+                                            ui.label("×");
+                                            ui.add(egui::DragValue::new(clip_height_mm).range(40.0..=800.0).speed(5.0));
+                                        });
+                                        ui.end_row();
+                                    });
+                            });
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 180.0), egui::Sense::hover());
+                        let lines = vec![
+                            format!("周向数量: {count} 件"),
+                            format!("布置纬度角: {latitude_deg:.1}°"),
+                            format!("单片尺寸: {clip_width_mm:.0} × {clip_height_mm:.0} mm"),
+                            format!("组焊总重: {total_kg:.1} kg"),
+                        ];
+                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "外壁预焊件组", &lines);
+                    });
+                    ui.add_space(4.0);
+                    gh_bottom_summary_bar(ui, "预焊件组摘要", &[
+                        ("周向角距", format!("{:.1}°", 360.0 / f64::from((*count).max(1))), false),
+                        ("单件重", format!("{unit_kg:.2} kg"), false),
+                        ("预焊件总重", format!("{total_kg:.1} kg"), true),
+                    ]);
+                    let mut errors = Vec::new();
+                    if name.trim().is_empty() {
+                        errors.push("元件名称不能为空".to_string());
+                    }
+                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
+                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                        let kind = AttachmentKind::PreWeldClip {
+                            count: *count,
+                            latitude_deg: *latitude_deg,
+                            clip_width_mm: *clip_width_mm,
+                            clip_height_mm: *clip_height_mm,
+                        };
+                        submit_cmd = if let Some(id) = *edit_id {
+                            Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            })
+                        } else {
+                            pctx.as_ref()
+                                .map(|p| p.parent_id)
+                                .or_else(|| resolve_target_main_id(app))
+                                .map(|pid| EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(218, 152, 58),
+                                })
+                        };
+                        if act == DialogAction::ConfirmClose {
+                            close_clicked = true;
+                        }
+                    }
+                });
+        }
+        ActiveDialog::HelicalStrake {
+            edit_id,
+            name,
+            material,
+            axial_start_mm,
+            height_mm,
+            pitch_mm,
+            starts,
+            width_mm,
+            thickness_mm,
+            start_angle_deg,
+        } => {
+            let pctx = resolve_parent_context(app, *edit_id);
+            let btn = if edit_id.is_some() { "应用更新" } else { "挂载到塔筒" };
+            egui::Window::new("塔器防风振螺旋破风板 — NB/T 47041 《塔式容器》")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .constrain(true)
+                .resizable(false)
+                .fixed_size(gh_window_clamp_size(ctx, 680.0, 445.0))
+                .show(ctx, |ui| {
+                    render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
+                    ui.add_space(4.0);
+                    let shell_do = pctx.as_ref().map(|p| p.parent_di_mm + 24.0).unwrap_or(1600.0);
+                    let turns = (*height_mm / (*pitch_mm).max(100.0)).max(0.1);
+                    let helix_len_m = turns * ((std::f64::consts::PI * shell_do).hypot(*pitch_mm) / 1000.0);
+                    let rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
+                    let total_kg = helix_len_m
+                        * (*width_mm / 1000.0)
+                        * (*thickness_mm / 1000.0)
+                        * rho
+                        * f64::from(*starts);
+
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(405.0);
+                            gh_group_box(ui, "螺旋破风板几何参数", |ui| {
+                                Grid::new("strake_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(ui, "strake_mat", material, shell_mat.as_deref(), 140.0);
+                                        ui.end_row();
+                                        ui.label("起始轴向偏移(mm):");
+                                        ui.add(egui::DragValue::new(axial_start_mm).range(-10000.0..=50000.0).speed(50.0));
+                                        ui.end_row();
+                                        ui.label("覆罩总高 H / 螺距 P(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(height_mm).range(500.0..=30000.0).speed(100.0));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(pitch_mm).range(300.0..=15000.0).speed(100.0));
+                                        });
+                                        ui.end_row();
+                                        ui.label("螺旋头数 / 起始角(°):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(starts).range(1..=6));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                                        });
+                                        ui.end_row();
+                                        ui.label("板宽 W × 板厚 δ(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(width_mm).range(40.0..=600.0).speed(5.0));
+                                            ui.label("×");
+                                            ui.add(egui::DragValue::new(thickness_mm).range(4.0..=30.0).speed(0.5));
+                                        });
+                                        ui.end_row();
+                                    });
+                            });
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 210.0), egui::Sense::hover());
+                        let lines = vec![
+                            format!("螺旋头数: {starts} 头 (间隔 {:.0}°)", 360.0 / f64::from((*starts).max(1))),
+                            format!("覆罩总高 H = {height_mm:.0} mm"),
+                            format!("螺距 P = {pitch_mm:.0} mm ({turns:.2} 圈)"),
+                            format!("板幅: {width_mm:.0} × {thickness_mm:.1} mm"),
+                        ];
+                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "NB/T 47041 螺旋破风板", &lines);
+                    });
+                    ui.add_space(4.0);
+                    gh_bottom_summary_bar(ui, "破风板计算摘要", &[
+                        ("单条螺旋长", format!("{helix_len_m:.2} m"), false),
+                        ("外伸/壳径比", format!("{:.3}", *width_mm / shell_do.max(1.0)), false),
+                        ("估算总重", format!("{total_kg:.0} kg"), true),
+                    ]);
+                    let mut errors = Vec::new();
+                    if name.trim().is_empty() {
+                        errors.push("元件名称不能为空".to_string());
+                    }
+                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
+                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
+                    if act == DialogAction::Cancel {
+                        close_clicked = true;
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                        let kind = AttachmentKind::HelicalStrake {
+                            axial_start_mm: *axial_start_mm,
+                            height_mm: *height_mm,
+                            pitch_mm: *pitch_mm,
+                            starts: *starts,
+                            width_mm: *width_mm,
+                            thickness_mm: *thickness_mm,
+                            start_angle_deg: *start_angle_deg,
+                        };
+                        submit_cmd = if let Some(id) = *edit_id {
+                            Some(EngineCommand::UpdateAttachment {
+                                node_id: id,
+                                name: name.clone(),
+                                material: material.clone(),
+                                kind,
+                            })
+                        } else {
+                            pctx.as_ref()
+                                .map(|p| p.parent_id)
+                                .or_else(|| resolve_target_main_id(app))
+                                .map(|pid| EngineCommand::AttachToMain {
+                                    parent_main_id: pid,
+                                    name: name.clone(),
+                                    material: material.clone(),
+                                    kind,
+                                    visual: PartVisual::rgb(122, 162, 210),
+                                })
+                        };
+                        if act == DialogAction::ConfirmClose {
+                            close_clicked = true;
+                        }
+                    }
+                });
+        }
         _ => {
             handled = false;
         }

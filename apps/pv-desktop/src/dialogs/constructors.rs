@@ -105,7 +105,13 @@ impl ActiveDialog {
             | Self::CathodicAnode { edit_id: None, name, .. }
             | Self::DrainAndVentSet { edit_id: None, name, .. }
             | Self::Platform { edit_id: None, name, .. }
-            | Self::Ladder { edit_id: None, name, .. } => Some(name),
+            | Self::Ladder { edit_id: None, name, .. }
+            | Self::SphereShell { edit_id: None, name, .. }
+            | Self::TankBottom { edit_id: None, name, .. }
+            | Self::TankRoof { edit_id: None, name, .. }
+            | Self::SphereColumns { edit_id: None, name, .. }
+            | Self::PreWeldClip { edit_id: None, name, .. }
+            | Self::HelicalStrake { edit_id: None, name, .. } => Some(name),
             _ => None,
         };
 
@@ -776,6 +782,98 @@ impl ActiveDialog {
         }
     }
 
+    /// 新建球罐球壳弹窗（GB/T 12337-2014）
+    #[must_use]
+    pub fn new_sphere_shell(di_mm: f64) -> Self {
+        Self::SphereShell {
+            edit_id: None,
+            name: "球壳板".to_string(),
+            material: "Q345R".to_string(),
+            inner_diameter_mm: di_mm.max(6000.0),
+            thickness_mm: 32.0,
+            petal_bands: 3,
+        }
+    }
+
+    /// 新建常压储罐罐底板弹窗（GB 50341-2014）
+    #[must_use]
+    pub fn new_tank_bottom(di_mm: f64) -> Self {
+        let d = di_mm.max(3000.0);
+        Self::TankBottom {
+            edit_id: None,
+            name: "罐底板".to_string(),
+            material: "Q235B".to_string(),
+            diameter_mm: d + 100.0,
+            plate_thickness_mm: 8.0,
+            annular_ring_thickness_mm: 10.0,
+            slope_ratio: 0.015,
+        }
+    }
+
+    /// 新建常压储罐顶盖弹窗（GB 50341-2014）
+    #[must_use]
+    pub fn new_tank_roof(di_mm: f64, roof_kind: TankRoofKind) -> Self {
+        let d = di_mm.max(3000.0);
+        let rise_height_mm = match roof_kind {
+            TankRoofKind::Dome => (d * 0.13).round().max(400.0),
+            TankRoofKind::Cone => (d * 0.10).round().max(250.0),
+        };
+        Self::TankRoof {
+            edit_id: None,
+            name: format!("自支撑{}", roof_kind.label()),
+            material: "Q235B".to_string(),
+            diameter_mm: d,
+            thickness_mm: 6.0,
+            roof_kind,
+            rise_height_mm,
+        }
+    }
+
+    /// 新建球罐赤道支柱组弹窗（GB/T 12337-2014）
+    #[must_use]
+    pub fn new_sphere_columns(di_mm: f64) -> Self {
+        let d = di_mm.max(6000.0);
+        Self::SphereColumns {
+            edit_id: None,
+            name: "赤道支柱×8".to_string(),
+            material: "Q345R".to_string(),
+            count: 8,
+            column_od_mm: 480.0,
+            drop_height_mm: (d * 0.64).round().max(3600.0),
+        }
+    }
+
+    /// 新建球罐/容器外壁预焊件组弹窗
+    #[must_use]
+    pub fn new_pre_weld_clip() -> Self {
+        Self::PreWeldClip {
+            edit_id: None,
+            name: "保温预焊件组".to_string(),
+            material: "Q345R".to_string(),
+            count: 12,
+            latitude_deg: 25.0,
+            clip_width_mm: 180.0,
+            clip_height_mm: 140.0,
+        }
+    }
+
+    /// 新建塔器防风振螺旋破风板弹窗（NB/T 47041）
+    #[must_use]
+    pub fn new_helical_strake() -> Self {
+        Self::HelicalStrake {
+            edit_id: None,
+            name: "螺旋破风板".to_string(),
+            material: "Q235B".to_string(),
+            axial_start_mm: 500.0,
+            height_mm: 6000.0,
+            pitch_mm: 3000.0,
+            starts: 3,
+            width_mm: 160.0,
+            thickness_mm: 10.0,
+            start_angle_deg: 0.0,
+        }
+    }
+
     /// 按文档「设备主材预设」自动初始化新建弹窗默认材料（借鉴 VCAD `mainmt`，编辑已有构件时不覆盖）
     pub fn apply_material_preset(&mut self, preset: &pv_model::MaterialPreset) {
         match self {
@@ -785,6 +883,10 @@ impl ActiveDialog {
             | Self::SphericalDishedHead { edit_id: None, material, .. }
             | Self::Skirt { edit_id: None, material, .. }
             | Self::FlatCover { edit_id: None, material, .. }
+            | Self::SphereShell { edit_id: None, material, .. }
+            | Self::TankBottom { edit_id: None, material, .. }
+            | Self::TankRoof { edit_id: None, material, .. }
+            | Self::PreWeldClip { edit_id: None, material, .. }
             | Self::StiffeningRing { edit_id: None, material, .. }
             | Self::LiftingLug { edit_id: None, material, .. }
             | Self::Handhole { edit_id: None, material, .. }
@@ -832,6 +934,8 @@ impl ActiveDialog {
             | Self::BracketSupport { edit_id: None, material, .. }
             | Self::Platform { edit_id: None, material, .. }
             | Self::Ladder { edit_id: None, material, .. }
+            | Self::SphereColumns { edit_id: None, material, .. }
+            | Self::HelicalStrake { edit_id: None, material, .. }
             | Self::InsulationSupportRing { edit_id: None, material, .. } => {
                 if !preset.support_steel.trim().is_empty() {
                     *material = preset.support_steel.clone();
@@ -1287,7 +1391,52 @@ impl ActiveDialog {
             AttachmentKind::TubeBundle { .. } => {
                 TubeLayoutDialogState::from_attachment(att).map(|s| Self::TubeLayout(Box::new(s)))
             }
-            _ => None,
+            AttachmentKind::SphereColumns {
+                count,
+                column_od_mm,
+                drop_height_mm,
+            } => Some(Self::SphereColumns {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                count: *count,
+                column_od_mm: *column_od_mm,
+                drop_height_mm: *drop_height_mm,
+            }),
+            AttachmentKind::PreWeldClip {
+                count,
+                latitude_deg,
+                clip_width_mm,
+                clip_height_mm,
+            } => Some(Self::PreWeldClip {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                count: *count,
+                latitude_deg: *latitude_deg,
+                clip_width_mm: *clip_width_mm,
+                clip_height_mm: *clip_height_mm,
+            }),
+            AttachmentKind::HelicalStrake {
+                axial_start_mm,
+                height_mm,
+                pitch_mm,
+                starts,
+                width_mm,
+                thickness_mm,
+                start_angle_deg,
+            } => Some(Self::HelicalStrake {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_start_mm: *axial_start_mm,
+                height_mm: *height_mm,
+                pitch_mm: *pitch_mm,
+                starts: *starts,
+                width_mm: *width_mm,
+                thickness_mm: *thickness_mm,
+                start_angle_deg: *start_angle_deg,
+            }),
         }
     }
 
@@ -1504,7 +1653,542 @@ impl ActiveDialog {
                 outer_diameter_mm: *outer_diameter_mm,
                 thickness_mm: *thickness_mm,
             },
-            _ => Self::new_cylinder(mc.kind.end_diameter_mm()),
+            MainComponentKind::SphereShell {
+                inner_diameter_mm,
+                thickness_mm,
+                petal_bands,
+            } => Self::SphereShell {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                inner_diameter_mm: *inner_diameter_mm,
+                thickness_mm: *thickness_mm,
+                petal_bands: *petal_bands,
+            },
+            MainComponentKind::TankBottom {
+                diameter_mm,
+                plate_thickness_mm,
+                annular_ring_thickness_mm,
+                slope_ratio,
+            } => Self::TankBottom {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                diameter_mm: *diameter_mm,
+                plate_thickness_mm: *plate_thickness_mm,
+                annular_ring_thickness_mm: *annular_ring_thickness_mm,
+                slope_ratio: *slope_ratio,
+            },
+            MainComponentKind::TankRoof {
+                diameter_mm,
+                thickness_mm,
+                roof_kind,
+                rise_height_mm,
+            } => Self::TankRoof {
+                edit_id: Some(mc.id),
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                diameter_mm: *diameter_mm,
+                thickness_mm: *thickness_mm,
+                roof_kind: *roof_kind,
+                rise_height_mm: *rise_height_mm,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::{
+        InternalBaffleKind, JacketKind, LegType, LiftingLugKind, MainComponentKind, MfgStatus,
+        NozzleFlangeSpec, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind,
+        SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
+        TubeBundleKind, TubeLayoutPattern,
+    };
+
+    /// 回归测试：MainComponentKind 全部 13 个变体均须映射到专属编辑弹窗，不得错误降级为圆筒体
+    #[test]
+    fn from_main_component_covers_all_13_variants_without_cylinder_fallback() {
+        let cases: Vec<(&str, MainComponentKind)> = vec![
+            (
+                "Cylinder",
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm: 1400.0,
+                    thickness_mm: 14.0,
+                    length_mm: 2000.0,
+                },
+            ),
+            (
+                "EllipticalHead",
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm: 1400.0,
+                    thickness_mm: 14.0,
+                    blank_thickness_mm: 16.0,
+                    min_formed_thickness_mm: 13.6,
+                    straight_flange_mm: 25.0,
+                    flipped: false,
+                    standard: "GB/T 25198-2023".to_string(),
+                },
+            ),
+            (
+                "Cone",
+                MainComponentKind::Cone {
+                    d1_mm: 1400.0,
+                    d2_mm: 1000.0,
+                    thickness_mm: 14.0,
+                    length_mm: 1000.0,
+                },
+            ),
+            (
+                "EquipmentFlange",
+                MainComponentKind::EquipmentFlange {
+                    inner_diameter_mm: 1400.0,
+                    outer_diameter_mm: 1560.0,
+                    height_mm: 130.0,
+                    bolt_count: 36,
+                    facing: "RF".to_string(),
+                    pn_mpa: 1.6,
+                    flipped: false,
+                },
+            ),
+            (
+                "Gasket",
+                MainComponentKind::Gasket {
+                    inner_diameter_mm: 1400.0,
+                    outer_diameter_mm: 1440.0,
+                    thickness_mm: 4.5,
+                },
+            ),
+            (
+                "Tubesheet",
+                MainComponentKind::Tubesheet {
+                    outer_diameter_mm: 1480.0,
+                    thickness_mm: 80.0,
+                    tube_od_mm: 25.0,
+                    tube_pitch_mm: 32.0,
+                    hole_count: 420,
+                },
+            ),
+            (
+                "SphereShell",
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm: 9200.0,
+                    thickness_mm: 34.0,
+                    petal_bands: 5,
+                },
+            ),
+            (
+                "FlatCover",
+                MainComponentKind::FlatCover {
+                    outer_diameter_mm: 1400.0,
+                    thickness_mm: 45.0,
+                },
+            ),
+            (
+                "Skirt",
+                MainComponentKind::Skirt {
+                    top_diameter_mm: 1428.0,
+                    bottom_diameter_mm: 1428.0,
+                    thickness_mm: 16.0,
+                    height_mm: 3000.0,
+                    overlap_bottom_head: true,
+                    base_ring_od_mm: 1660.0,
+                    base_ring_thickness_mm: 30.0,
+                    anchor_bolt_count: 16,
+                    anchor_bolt_size: "M30".to_string(),
+                    anchor_bolt_circle_mm: 1560.0,
+                    chair_spec: SkirtChairSpec::default(),
+                },
+            ),
+            (
+                "TankBottom",
+                MainComponentKind::TankBottom {
+                    diameter_mm: 8500.0,
+                    plate_thickness_mm: 8.0,
+                    annular_ring_thickness_mm: 10.0,
+                    slope_ratio: 0.015,
+                },
+            ),
+            (
+                "TankRoof",
+                MainComponentKind::TankRoof {
+                    diameter_mm: 8400.0,
+                    thickness_mm: 6.0,
+                    roof_kind: TankRoofKind::Dome,
+                    rise_height_mm: 1100.0,
+                },
+            ),
+            (
+                "SphericalDishedHead",
+                MainComponentKind::SphericalDishedHead {
+                    head_kind: SphericalHeadKind::Hemispherical,
+                    inner_diameter_mm: 1400.0,
+                    thickness_mm: 10.0,
+                    crown_radius_mm: 700.0,
+                    knuckle_radius_mm: 0.0,
+                    straight_flange_mm: 25.0,
+                    flipped: false,
+                    standard: "GB/T 25198-2023".to_string(),
+                },
+            ),
+            (
+                "ExpansionJoint",
+                MainComponentKind::ExpansionJoint {
+                    inner_diameter_mm: 1400.0,
+                    thickness_mm: 2.0,
+                    length_mm: 400.0,
+                    wave_count: 4,
+                    wave_height_mm: 60.0,
+                    wave_pitch_mm: 55.0,
+                    ply_count: 2,
+                    standard: "GB/T 16749-2018".to_string(),
+                },
+            ),
+        ];
+
+        assert_eq!(cases.len(), 13);
+        for (idx, (label, kind)) in cases.into_iter().enumerate() {
+            let id = (idx + 100) as u64;
+            let mc = MainComponent {
+                id,
+                name: label.to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind,
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+                attachments: Vec::new(),
+            };
+            let dlg = ActiveDialog::from_main_component(&mc);
+            let matched = match (&dlg, label) {
+                (ActiveDialog::Cylinder { edit_id: Some(eid), .. }, "Cylinder") => *eid == id,
+                (ActiveDialog::EllipticalHead { edit_id: Some(eid), .. }, "EllipticalHead") => *eid == id,
+                (ActiveDialog::Cone { edit_id: Some(eid), .. }, "Cone") => *eid == id,
+                (ActiveDialog::EquipmentFlange { edit_id: Some(eid), .. }, "EquipmentFlange") => *eid == id,
+                (ActiveDialog::Gasket { edit_id: Some(eid), .. }, "Gasket") => *eid == id,
+                (ActiveDialog::Tubesheet { edit_id: Some(eid), .. }, "Tubesheet") => *eid == id,
+                (ActiveDialog::SphereShell { edit_id: Some(eid), .. }, "SphereShell") => *eid == id,
+                (ActiveDialog::FlatCover { edit_id: Some(eid), .. }, "FlatCover") => *eid == id,
+                (ActiveDialog::Skirt { edit_id: Some(eid), .. }, "Skirt") => *eid == id,
+                (ActiveDialog::TankBottom { edit_id: Some(eid), .. }, "TankBottom") => *eid == id,
+                (ActiveDialog::TankRoof { edit_id: Some(eid), .. }, "TankRoof") => *eid == id,
+                (ActiveDialog::SphericalDishedHead { edit_id: Some(eid), .. }, "SphericalDishedHead") => *eid == id,
+                (ActiveDialog::ExpansionJoint { edit_id: Some(eid), .. }, "ExpansionJoint") => *eid == id,
+                _ => false,
+            };
+            assert!(matched, "主构件 {label} 未正确回填至对应编辑弹窗: {dlg:?}");
+        }
+    }
+
+    /// 回归测试：AttachmentKind 全部 26 个变体均须支持二次编辑且带回 edit_id
+    #[test]
+    fn from_attachment_covers_all_26_variants() {
+        let cases: Vec<(&str, AttachmentKind)> = vec![
+            (
+                "Nozzle",
+                AttachmentKind::Nozzle {
+                    dn_mm: 100.0,
+                    projection_mm: 850.0,
+                    wall_thickness_mm: 6.0,
+                    axial_offset_mm: 500.0,
+                    angle_deg: 0.0,
+                    has_repad: false,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    flange_spec: NozzleFlangeSpec::default(),
+                },
+            ),
+            (
+                "Saddle",
+                AttachmentKind::Saddle {
+                    axial_offset_mm: 600.0,
+                    center_height_mm: 1100.0,
+                    wrap_angle_deg: 120.0,
+                    width_mm: 300.0,
+                    spec: SaddleDetailSpec::default(),
+                },
+            ),
+            (
+                "SupportLug",
+                AttachmentKind::SupportLug {
+                    axial_offset_mm: 1200.0,
+                    count: 4,
+                    start_angle_deg: 45.0,
+                    slotted_hole: false,
+                },
+            ),
+            (
+                "TubeBundle",
+                AttachmentKind::TubeBundle {
+                    bundle_kind: TubeBundleKind::FixedTubesheet,
+                    layout_pattern: TubeLayoutPattern::Triangular30,
+                    tube_od_mm: 25.0,
+                    tube_wall_thickness_mm: 2.5,
+                    pitch_mm: 32.0,
+                    length_mm: 4000.0,
+                    outer_limit_dia_mm: 1320.0,
+                    baffle_count: 6,
+                    baffle_cut_ratio: 0.25,
+                    tie_rod_count: 6,
+                    tie_rod_dia_mm: 16.0,
+                    pass_partition_lanes: 1,
+                    u_bend_min_radius_mm: 50.0,
+                    axial_start_mm: 0.0,
+                    center_exclude_dia_mm: 0.0,
+                    disabled_tube_indices: Vec::new(),
+                    tie_rod_tube_indices: Vec::new(),
+                },
+            ),
+            (
+                "SphereColumns",
+                AttachmentKind::SphereColumns {
+                    count: 8,
+                    column_od_mm: 480.0,
+                    drop_height_mm: 5800.0,
+                },
+            ),
+            (
+                "StiffeningRing",
+                AttachmentKind::StiffeningRing {
+                    axial_offset_mm: 1000.0,
+                    height_mm: 80.0,
+                    thickness_mm: 12.0,
+                    section: StiffeningRingSection::default(),
+                },
+            ),
+            (
+                "Platform",
+                AttachmentKind::Platform {
+                    elevation_mm: 3500.0,
+                    start_angle_deg: 0.0,
+                    sweep_angle_deg: 180.0,
+                    width_mm: 900.0,
+                    guardrail_height_mm: 1050.0,
+                    is_horizontal_vessel: false,
+                },
+            ),
+            (
+                "Ladder",
+                AttachmentKind::Ladder {
+                    start_elevation_mm: 0.0,
+                    end_elevation_mm: 4000.0,
+                    angle_deg: 90.0,
+                    width_mm: 500.0,
+                    is_spiral: false,
+                    has_safety_cage: true,
+                },
+            ),
+            (
+                "PreWeldClip",
+                AttachmentKind::PreWeldClip {
+                    count: 12,
+                    latitude_deg: 25.0,
+                    clip_width_mm: 180.0,
+                    clip_height_mm: 140.0,
+                },
+            ),
+            (
+                "SupportLeg",
+                AttachmentKind::SupportLeg {
+                    leg_type: LegType::TypeA,
+                    count: 4,
+                    leg_height_mm: 1000.0,
+                    section_size_mm: 100.0,
+                    axial_offset_mm: 0.0,
+                    start_angle_deg: 45.0,
+                    has_repad: true,
+                },
+            ),
+            (
+                "LiftingLug",
+                AttachmentKind::LiftingLug {
+                    lug_kind: LiftingLugKind::PlateSide,
+                    count: 2,
+                    rated_load_ton: 10.0,
+                    axial_offset_mm: 1000.0,
+                    start_angle_deg: 0.0,
+                    projection_mm: 220.0,
+                },
+            ),
+            (
+                "SightGlass",
+                AttachmentKind::SightGlass {
+                    glass_kind: SightGlassKind::Circular,
+                    dn_mm: 100.0,
+                    slot_length_mm: 0.0,
+                    projection_mm: 850.0,
+                    axial_offset_mm: 500.0,
+                    angle_deg: 90.0,
+                    pn_mpa: 1.6,
+                },
+            ),
+            (
+                "TowerInternal",
+                AttachmentKind::TowerInternal {
+                    internal_kind: TowerInternalKind::SieveTray,
+                    axial_start_mm: 1000.0,
+                    layer_count: 5,
+                    tray_spacing_mm: 450.0,
+                    layer_thickness_mm: 3.0,
+                    diameter_mm: 1380.0,
+                },
+            ),
+            (
+                "NameplateAndGround",
+                AttachmentKind::NameplateAndGround {
+                    axial_offset_mm: 800.0,
+                    angle_deg: 0.0,
+                    insulation_thickness_mm: 0.0,
+                    has_ground_lug: true,
+                },
+            ),
+            (
+                "LevelGauge",
+                AttachmentKind::LevelGauge {
+                    dn_mm: 20.0,
+                    center_distance_mm: 1200.0,
+                    projection_mm: 850.0,
+                    axial_offset_mm: 400.0,
+                    angle_deg: 90.0,
+                    pn_mpa: 1.6,
+                    is_magnetic: true,
+                },
+            ),
+            (
+                "Handhole",
+                AttachmentKind::Handhole {
+                    dn_mm: 150.0,
+                    projection_mm: 850.0,
+                    axial_offset_mm: 400.0,
+                    angle_deg: 0.0,
+                    pn_mpa: 1.6,
+                    is_quick_open: true,
+                },
+            ),
+            (
+                "InsulationSupportRing",
+                AttachmentKind::InsulationSupportRing {
+                    axial_start_mm: 800.0,
+                    ring_count: 3,
+                    ring_spacing_mm: 2500.0,
+                    ring_width_mm: 60.0,
+                    ring_thickness_mm: 6.0,
+                },
+            ),
+            (
+                "HelicalStrake",
+                AttachmentKind::HelicalStrake {
+                    axial_start_mm: 500.0,
+                    height_mm: 6000.0,
+                    pitch_mm: 3000.0,
+                    starts: 3,
+                    width_mm: 160.0,
+                    thickness_mm: 10.0,
+                    start_angle_deg: 0.0,
+                },
+            ),
+            (
+                "InternalBaffleOrPipe",
+                AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: InternalBaffleKind::ImpingementPlate,
+                    axial_offset_mm: 500.0,
+                    angle_deg: 0.0,
+                    size_mm: 200.0,
+                    thickness_mm: 8.0,
+                },
+            ),
+            (
+                "BracketSupport",
+                AttachmentKind::BracketSupport {
+                    count: 4,
+                    support_height_mm: 200.0,
+                    base_width_mm: 220.0,
+                    axial_offset_mm: 600.0,
+                    start_angle_deg: 45.0,
+                    has_repad: true,
+                },
+            ),
+            (
+                "SafetyReliefDevice",
+                AttachmentKind::SafetyReliefDevice {
+                    device_kind: SafetyReliefKind::SafetyValve,
+                    dn_mm: 50.0,
+                    set_pressure_mpa: 1.76,
+                    projection_mm: 900.0,
+                    axial_offset_mm: 800.0,
+                    angle_deg: 0.0,
+                },
+            ),
+            (
+                "ExternalJacketOrCoil",
+                AttachmentKind::ExternalJacketOrCoil {
+                    jacket_kind: JacketKind::OverallJacket,
+                    axial_start_mm: 200.0,
+                    jacket_length_mm: 1600.0,
+                    gap_or_pipe_dn_mm: 50.0,
+                    wall_thickness_mm: 8.0,
+                    coil_pitch_mm: 120.0,
+                },
+            ),
+            (
+                "AgitatorAssembly",
+                AttachmentKind::AgitatorAssembly {
+                    shaft_diameter_mm: 60.0,
+                    shaft_length_mm: 1800.0,
+                    impeller_diameter_mm: 700.0,
+                    impeller_stages: 2,
+                    motor_power_kw: 7.5,
+                    axial_mount_mm: 0.0,
+                },
+            ),
+            (
+                "BreatherAndArrestor",
+                AttachmentKind::BreatherAndArrestor {
+                    dn_mm: 100.0,
+                    projection_mm: 900.0,
+                    axial_offset_mm: 800.0,
+                    angle_deg: 0.0,
+                    has_flame_arrestor: true,
+                },
+            ),
+            (
+                "CathodicAnode",
+                AttachmentKind::CathodicAnode {
+                    count: 6,
+                    anode_length_mm: 500.0,
+                    unit_weight_kg: 12.0,
+                    axial_start_mm: 300.0,
+                    axial_spacing_mm: 800.0,
+                },
+            ),
+            (
+                "DrainAndVentSet",
+                AttachmentKind::DrainAndVentSet {
+                    dn_mm: 50.0,
+                    projection_mm: 850.0,
+                    axial_offset_mm: 200.0,
+                    angle_deg: 180.0,
+                    pn_mpa: 1.6,
+                    has_siphon_or_elbow: true,
+                },
+            ),
+        ];
+
+        assert_eq!(cases.len(), 26);
+        for (idx, (label, kind)) in cases.into_iter().enumerate() {
+            let id = (idx + 200) as u64;
+            let att = Attachment {
+                id,
+                name: label.to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind,
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+            };
+            let dlg = ActiveDialog::from_attachment(&att);
+            assert!(dlg.is_some(), "附属件 {label} 的 from_attachment 返回了 None");
         }
     }
 }
