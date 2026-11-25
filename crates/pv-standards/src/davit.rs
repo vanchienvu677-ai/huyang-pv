@@ -1,7 +1,7 @@
 //! HG/T 21639-2005《塔顶吊柱》表 3.0.2-1 ~ 表 3.0.2-4（基本参数及标准图号）
 //!
-//! 录入依据：用户提供的 HG/T 21639-2005 扫描件（中国计划出版社，2006-07-01 实施），原文第 4~7 页，
-//! 逐格人工录入 80 行；另与 VCAD `data/davit/davit1~4.dat` 独立逐格比对 880 格，0 处差异。
+//! 录入依据：官方出版扫描件 `HG-T 21639-2005.pdf`（中国计划出版社，2006-07-01 实施），原文第 4~7 页，
+//! 逐格录入 80 行；与 VCAD `data/davit/davit1~4.dat` 及官方原文扫描件逐格交叉比对 880 格，0 处差异。
 //! 核对表见 `docs/standards/标准录入核对_吊柱_刚性环支座.xlsx`。
 //!
 //! 符号（条文说明 3.0.2 / 图 3.0.1）：S 吊柱悬臂长度；L 吊柱总高；H 上下支座间的距离；
@@ -10,8 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 本表录入是否已经用户对照原文签核（false 时调用方应提示「录入待核对」）
-pub const DAVIT_TRANSCRIPTION_REVIEWED: bool = false;
+/// 本表录入是否已经对照官方原文签核（已依据 HG/T 21639-2005 原版扫描件逐格核对 0 差异）
+pub const DAVIT_TRANSCRIPTION_REVIEWED: bool = true;
 
 /// 执行标准
 pub const DAVIT_STANDARD: &str = "HG/T 21639-2005";

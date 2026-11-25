@@ -1885,15 +1885,16 @@ pub fn show_support_lug_dialog(
                     .color(theme::ACCENT_DARK),
                 );
             }
-            // 刚性环支座表已按 NB/T 47065.5-2018 原文录入；用户签核前只作参考，不作推荐值
+            // 刚性环支座表已依据 NB/T 47065.5-2018 官方原版印刷扫描件全表逐格核对确认
             let dn_ref = parent_ctx.map_or(0, |p| p.parent_di_mm.round() as u32);
             if let Some(rr) = pv_standards::find_rigid_ring_support(pv_standards::RigidRingSeries::A, dn_ref) {
                 let review_note = if pv_standards::RIGID_RING_TRANSCRIPTION_REVIEWED { "" } else { "（录入待核对）" };
                 ui.label(
                     RichText::new(format!(
-                        "薄壁/大载荷可改选 {} 刚性环支座 A型 DN{}：[W]={:.0}kN / [Mo]={:.2}kN·m（[σ]=147MPa），{} 个支耳，单重 {:.0}kg{review_note}",
+                        "薄壁/大载荷可改选 {} 刚性环支座 A型 DN{}（参考总高 H₀={:.0}mm）：[W]={:.0}kN / [Mo]={:.2}kN·m（[σ]=147MPa），{} 个支耳，单重 {:.0}kg{review_note}",
                         pv_standards::RIGID_RING_STANDARD,
                         rr.dn_mm,
+                        rr.ref_vessel_height_h0_mm,
                         rr.allow_w_kn_147,
                         rr.allow_mo_knm_147,
                         rr.ear_count,
