@@ -240,9 +240,20 @@ fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, String)> {
             latitude_deg,
             clip_width_mm,
             clip_height_mm,
+            azimuths_deg,
         } => vec![
             ("预焊支耳/卡子", format!("×{count} {clip_width_mm:.0}×{clip_height_mm:.0} {}", att.material)),
-            ("安装纬带", format!("纬度角 {latitude_deg:.1}° 周向均布")),
+            (
+                "安装纬带",
+                if azimuths_deg.is_empty() {
+                    format!("纬度角 {latitude_deg:.1}° 周向均布")
+                } else {
+                    format!(
+                        "纬度角 {latitude_deg:.1}° 方位 {}",
+                        pv_model::format_azimuth_expression(azimuths_deg)
+                    )
+                },
+            ),
         ],
         AttachmentKind::HelicalStrake {
             height_mm,

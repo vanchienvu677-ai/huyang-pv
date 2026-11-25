@@ -1197,6 +1197,7 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(ActiveDialog::new_ladder(true));
         }
         if ribbon_large_btn(ui, CadIcon::PreWeld, "预焊件", false, None).clicked() {
+            // 改为打开参数弹窗（支持高惠「角度表达式」指定方位），不再按默认值直接挂载
             app.open_new_dialog(ActiveDialog::new_pre_weld_clip());
         }
         if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked() {
@@ -1212,6 +1213,7 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
                             latitude_deg: lat,
                             clip_width_mm: 160.0,
                             clip_height_mm: 120.0,
+                            azimuths_deg: Vec::new(),
                         },
                         visual: pv_model::PartVisual::rgb(228, 134, 52),
                     })

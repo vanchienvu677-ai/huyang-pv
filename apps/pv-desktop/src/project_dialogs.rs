@@ -834,6 +834,11 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
             filter_text,
             cache,
         } => {
+            let include_internals = app
+                .engine
+                .current()
+                .is_none_or(|t| t.doc.meta.bom_include_tower_internals);
+            let mut toggle_internals: Option<bool> = None;
             egui::Window::new("压力容器 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
                 .open(&mut keep_open)
                 .resizable(true)
@@ -865,6 +870,16 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                         .and_then(|c| c.report.as_ref().map(|r| (c.equipment_name.as_str(), r)))
                     {
                         let bom = &rep.bom;
+                        ui.horizontal(|ui| {
+                            let mut inc = include_internals;
+                            if ui
+                                .checkbox(&mut inc, "塔内件（塔盘/填料/除沫器）计入重量与报价")
+                                .on_hover_text("甲供或另行采购时取消勾选：BOM 明细剔除塔内件，净重与 14 列报价随之重算；3D 三态重量与支承圈焊缝不变")
+                                .changed()
+                            {
+                                toggle_internals = Some(inc);
+                            }
+                        });
                         // 顶部高惠 BOM 汇总头栏
                         Frame::new()
                             .fill(theme::SURFACE_TOP)
@@ -1242,6 +1257,13 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
                         });
                     }
                 });
+            if let Some(v) = toggle_internals
+                && let Some(tab) = app.engine.current()
+            {
+                let mut meta = tab.doc.meta.clone();
+                meta.bom_include_tower_internals = v;
+                app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+            }
         }
         ProjectDialog::CappAndWelds { cache } => {
             egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")

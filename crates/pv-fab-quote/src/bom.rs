@@ -621,6 +621,7 @@ impl BomBuilder {
         let mut items = Vec::new();
         let mut warnings = Vec::new();
         let mut internal_node_ids = std::collections::BTreeSet::new();
+        let mut tower_internal_ids = std::collections::BTreeSet::new();
         let mut total_tubesheet_holes = 0_u32;
         let mut total_bolts = 0_u32;
 
@@ -1708,6 +1709,7 @@ impl BomBuilder {
                             ..
                         } => {
                             internal_node_ids.insert(att.id);
+                            tower_internal_ids.insert(att.id);
                             let src = if *internal_kind == TowerInternalKind::MeshDemister {
                                 if let Some(rec) = StandardsCatalog::find_demister("SP") {
                                     WeightSource::StandardTable {
@@ -2453,6 +2455,23 @@ impl BomBuilder {
             }
         }
 
+        // 项目设置：塔内件不计入 BOM 重量与报价（甲供/另行采购），从明细中剔除并如实提示
+        if !doc.meta.bom_include_tower_internals && !tower_internal_ids.is_empty() {
+            let (excluded, kept): (Vec<BomItem>, Vec<BomItem>) = items
+                .into_iter()
+                .partition(|it| tower_internal_ids.contains(&it.node_id));
+            items = kept;
+            if !excluded.is_empty() {
+                let excluded_kg: f64 = excluded.iter().map(|it| it.total_weight_kg).sum();
+                let names: Vec<&str> = excluded.iter().map(|it| it.name.as_str()).collect();
+                warnings.push(format!(
+                    "按项目设置，塔内件 {} 项（{}，合计 {excluded_kg:.1} kg）不计入 BOM 重量与报价；其支承圈焊缝仍计入焊材，3D 三态重量不受影响",
+                    excluded.len(),
+                    names.join("、")
+                ));
+            }
+        }
+
         let mut total_net_weight_kg = 0.0;
         let mut carbon_steel_weight_kg = 0.0;
         let mut stainless_steel_weight_kg = 0.0;
@@ -2708,6 +2727,48 @@ mod tests {
     use super::*;
     use pv_kernel::evaluate_document;
     use pv_model::presets::preset_3e_128_kettle_exchanger;
+
+    /// 项目开关「塔内件不计入重量与报价」：关闭后明细剔除、净重减少，并给出提示；默认计入
+    #[test]
+    fn tower_internals_can_be_excluded_from_bom_weight() -> Result<(), FabQuoteError> {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        assert!(doc.meta.bom_include_tower_internals, "默认应计入");
+        let id = doc.alloc_id();
+        let host = doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|a| a.main_chain.iter_mut())
+            .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+        host.attachments.push(pv_model::Attachment {
+            id,
+            name: "塔盘组T".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::TowerInternal {
+                internal_kind: TowerInternalKind::SieveTray,
+                axial_start_mm: 200.0,
+                layer_count: 3,
+                tray_spacing_mm: 450.0,
+                layer_thickness_mm: 20.0,
+                diameter_mm: 900.0,
+                tray_start_no: 1,
+                tray_no_step: 1,
+            },
+            visual: pv_model::PartVisual::default(),
+            mfg: Default::default(),
+        });
+        let scene = evaluate_document(&doc);
+        let with = BomBuilder::build(&doc, &scene, false)?;
+        assert!(with.items.iter().any(|it| it.node_id == id));
+
+        doc.meta.bom_include_tower_internals = false;
+        let without = BomBuilder::build(&doc, &scene, false)?;
+        assert!(without.items.iter().all(|it| it.node_id != id));
+        assert!(without.total_net_weight_kg < with.total_net_weight_kg);
+        assert!(without.warnings.iter().any(|w| w.contains("塔盘组T") && w.contains("不计入")));
+        Ok(())
+    }
 
     #[test]
     fn bom_includes_cutting_size_nozzle_group_and_lining_paint_volume_totals() {

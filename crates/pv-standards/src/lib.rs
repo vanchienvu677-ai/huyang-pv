@@ -1,6 +1,7 @@
 pub mod accessories;
 pub mod catalog;
 pub mod component_tables;
+pub mod davit;
 pub mod elbow;
 pub mod fasteners;
 pub mod flange;
@@ -13,6 +14,7 @@ pub mod lining_parts;
 pub mod pipe_fittings;
 pub mod platform;
 pub mod pwht;
+pub mod rigid_ring;
 pub mod saddle;
 pub mod steel_pipes;
 pub mod structural_steel;
@@ -30,11 +32,17 @@ pub use accessories::{
 pub use catalog::StandardsCatalog;
 pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
-    BracketSupportRecord, DAVIT_STANDARDS, DavitStandardRecord, GASKET_STANDARDS,
-    GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS, ManholeHandholeRecord,
-    REINFORCING_PAD_STANDARDS, RIGID_RING_SUPPORT_STANDARDS, ReinforcingPadRecord,
-    RigidRingSupportRecord, find_asme_class_flange, find_bracket_support, find_davit_standard,
-    find_gasket_standard, find_manhole_handhole, find_reinforcing_pad, find_rigid_ring_support,
+    BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS,
+    ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange,
+    find_bracket_support, find_gasket_standard, find_manhole_handhole, find_reinforcing_pad,
+};
+pub use davit::{
+    DAVIT_HG21639_2005, DAVIT_STANDARD, DAVIT_TRANSCRIPTION_REVIEWED, DavitRecord, DavitService,
+    find_davit,
+};
+pub use rigid_ring::{
+    RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
+    RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,
 };
 pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
 pub use fasteners::{

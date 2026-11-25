@@ -3079,9 +3079,17 @@ fn build_attachment(
             latitude_deg,
             clip_width_mm,
             clip_height_mm,
+            azimuths_deg,
         } => {
             let r_shell = parent_radius_mm as f32;
-            let n = (*count).clamp(2, 48);
+            // 指定方位角（高惠「角度表达式」）优先，否则按数量周向均布
+            let angles: Vec<f32> = if azimuths_deg.is_empty() {
+                let n_uniform = (*count).clamp(2, 48);
+                (0..n_uniform).map(|i| (i as f32 / n_uniform as f32) * TAU).collect()
+            } else {
+                azimuths_deg.iter().take(360).map(|a| (*a as f32).to_radians()).collect()
+            };
+            let n = u32::try_from(angles.len()).unwrap_or(u32::MAX);
             let w = (*clip_width_mm as f32).clamp(40.0, 600.0);
             let h = (*clip_height_mm as f32).clamp(40.0, 600.0);
             let lat_rad = (*latitude_deg as f32).clamp(-75.0, 75.0).to_radians();
@@ -3097,8 +3105,7 @@ fn build_attachment(
                 (parent.kind.axial_advance_mm() as f32) * (0.5 + 0.4 * lat_rad.sin())
             };
             let mut local_mesh = CadMesh::default();
-            for i in 0..n {
-                let ang = (i as f32 / n as f32) * TAU;
+            for &ang in &angles {
                 let clip = make_box(w * 0.85, 18.0, h);
                 let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos))
                     * Mat4::from_rotation_z(ang)
@@ -3491,6 +3498,7 @@ fn build_attachment(
             tray_spacing_mm,
             layer_thickness_mm,
             diameter_mm,
+            ..
         } => {
             let r = ((*diameter_mm * 0.5) as f32).clamp(150.0, (parent_radius_mm as f32 - 8.0).max(160.0));
             let layers = (*layer_count).clamp(1, 60);
@@ -7836,6 +7844,8 @@ mod tests {
                         tray_spacing_mm: 450.0,
                         layer_thickness_mm: 20.0,
                         diameter_mm: 1560.0,
+                        tray_start_no: 1,
+                        tray_no_step: 1,
                     },
                     visual: PartVisual::default(),
                     mfg: Default::default(),

@@ -116,6 +116,7 @@ pub fn dialog_footer_ui(
                 egui::Button::new(RichText::new(confirm_label).color(Color32::WHITE))
                     .fill(theme::ACCENT_BLUE),
             )
+            .on_hover_text("确定并关闭（⌘/Ctrl + Enter）")
             .clicked()
         {
             action = DialogAction::ConfirmClose;
@@ -137,6 +138,12 @@ pub fn dialog_footer_ui(
             action = DialogAction::ConfirmAndContinue;
         }
     });
+    // ⌘/Ctrl + Enter = 确定并关闭（单独 Enter 用于输入框提交数值，避免误关弹窗）
+    if action == DialogAction::None
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+    {
+        action = DialogAction::ConfirmClose;
+    }
     action
 }
 
@@ -302,6 +309,7 @@ pub fn dialog_footer_checked_ui(
             });
         if ui
             .add_enabled(can_confirm, confirm_btn)
+            .on_hover_text("确定并关闭（⌘/Ctrl + Enter）")
             .on_disabled_hover_text("请先修正上方红色错误提示后再提交")
             .clicked()
         {
@@ -324,6 +332,13 @@ pub fn dialog_footer_checked_ui(
             action = DialogAction::ConfirmAndContinue;
         }
     });
+    // ⌘/Ctrl + Enter = 确定并关闭（单独 Enter 用于输入框提交数值，避免误关弹窗）
+    if action == DialogAction::None
+        && can_confirm
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+    {
+        action = DialogAction::ConfirmClose;
+    }
     action
 }
 
@@ -1870,23 +1885,22 @@ pub fn show_support_lug_dialog(
                     .color(theme::ACCENT_DARK),
                 );
             }
-            if let Some(rr) = pv_standards::find_rigid_ring_support(
-                parent_ctx.map(|p| p.parent_di_mm.round() as u32).unwrap_or(1400),
-            ) {
+            // 刚性环支座表已按 NB/T 47065.5-2018 原文录入；用户签核前只作参考，不作推荐值
+            let dn_ref = parent_ctx.map_or(0, |p| p.parent_di_mm.round() as u32);
+            if let Some(rr) = pv_standards::find_rigid_ring_support(pv_standards::RigidRingSeries::A, dn_ref) {
+                let review_note = if pv_standards::RIGID_RING_TRANSCRIPTION_REVIEWED { "" } else { "（录入待核对）" };
                 ui.label(
                     RichText::new(format!(
-                        "薄壁/大载荷替代参考 ({} 刚性环支座 DN{})：许用 {:.0}kN | 环宽 {:.0}×厚 {:.0}×高 {:.0} | 螺栓 {} | 重 {:.0}kg",
-                        rr.standard,
+                        "薄壁/大载荷可改选 {} 刚性环支座 A型 DN{}：[W]={:.0}kN / [Mo]={:.2}kN·m（[σ]=147MPa），{} 个支耳，单重 {:.0}kg{review_note}",
+                        pv_standards::RIGID_RING_STANDARD,
                         rr.dn_mm,
-                        rr.max_load_kn,
-                        rr.ring_width_b_mm,
-                        rr.ring_thk_mm,
-                        rr.ring_height_h_mm,
-                        rr.anchor_bolt,
+                        rr.allow_w_kn_147,
+                        rr.allow_mo_knm_147,
+                        rr.ear_count,
                         rr.mass_kg,
                     ))
                     .size(10.2)
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::TEXT_MUTED),
                 );
             }
             let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };

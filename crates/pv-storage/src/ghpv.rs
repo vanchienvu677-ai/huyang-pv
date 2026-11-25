@@ -4144,6 +4144,8 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 tray_spacing_mm: bed_h,
                 layer_thickness_mm: bed_h,
                 diameter_mm,
+                tray_start_no: 1,
+                tray_no_step: 1,
             }
         }
         // 3090: 塔顶吊柱 (TopDavitForTowers)
@@ -4238,6 +4240,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 latitude_deg: 0.0,
                 clip_width_mm: 70.0,
                 clip_height_mm: 140.0,
+                azimuths_deg: Vec::new(),
             }
         }
         // 3150: 浮头勾圈 (FloatingTubeSheet)
@@ -4335,6 +4338,8 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 tray_spacing_mm: layer_thickness_mm,
                 layer_thickness_mm,
                 diameter_mm,
+                tray_start_no: 1,
+                tray_no_step: 1,
             }
         }
         // 3200: 分程隔板 (Partition)
@@ -4920,6 +4925,7 @@ fn convert_attachment_node<F: FnMut() -> NodeId>(
                 latitude_deg: 0.0,
                 clip_width_mm,
                 clip_height_mm,
+                azimuths_deg: Vec::new(),
             }
         }
         // 3550: 螺旋板 (InternalBaffleOrPipe HelicalGuideVane)

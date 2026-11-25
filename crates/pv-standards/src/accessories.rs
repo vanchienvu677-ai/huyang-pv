@@ -634,7 +634,8 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     StandardCitation { code_with_year: "HG/T 21618-1998", full_title: "丝网除沫器" },
     StandardCitation { code_with_year: "HG/T 21619-1986", full_title: "压力容器视镜（圆形带颈视镜）" },
     StandardCitation { code_with_year: "HG/T 21620-1986", full_title: "压力容器视镜（长圆形视镜）" },
-    StandardCitation { code_with_year: "HG/T 21639-2005", full_title: "钢制化工容器用焊接接管" },
+    // 审核更正：HG/T 21639-2005 为《塔顶吊柱》（代替 HG/T 21639-1980），并非焊接接管标准
+    StandardCitation { code_with_year: "HG/T 21639-2005", full_title: "塔顶吊柱" },
     StandardCitation { code_with_year: "HG/T 20569-2013", full_title: "机械搅拌设备" },
     StandardCitation { code_with_year: "SH/T 3098-2011", full_title: "石油化工塔器设计规范（含保温支承圈）" },
     StandardCitation { code_with_year: "GB 4053.1-2009", full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯" },

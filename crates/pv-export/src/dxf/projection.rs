@@ -786,12 +786,14 @@ fn project_assembly_front_view(
                     );
                 }
                 AttachmentKind::TowerInternal {
+                    internal_kind,
                     axial_start_mm,
                     layer_count,
                     tray_spacing_mm,
                     layer_thickness_mm,
                     diameter_mm,
-                    ..
+                    tray_start_no,
+                    tray_no_step,
                 } => {
                     let r_int = (diameter_mm * 0.5).min(parent_r - 8.0);
                     for i in 0..(*layer_count).min(30) {
@@ -799,6 +801,19 @@ fn project_assembly_front_view(
                         let (a0, b0) = to_xy(z_t, -r_int);
                         let (a1, b1) = to_xy(z_t, r_int);
                         sheet.add_line("PV_HIDDEN", a0, b0, a1, b1);
+                        if *internal_kind == pv_model::TowerInternalKind::SieveTray {
+                            // 高惠「起始编号 + 编号增加值」：塔盘图面编号标注于塔盘线外侧
+                            let (nx, ny) = to_xy(z_t, r_int + 25.0);
+                            sheet.add_text(
+                                "PV_TEXT",
+                                nx,
+                                ny,
+                                text_h * 0.7,
+                                0.0,
+                                TextAlign::Left,
+                                format!("#{}", pv_model::tray_number(*tray_start_no, *tray_no_step, i)),
+                            );
+                        }
                         if *layer_thickness_mm >= 40.0 {
                             let (c0, d0) = to_xy(z_t + layer_thickness_mm, -r_int);
                             let (c1, d1) = to_xy(z_t + layer_thickness_mm, r_int);
