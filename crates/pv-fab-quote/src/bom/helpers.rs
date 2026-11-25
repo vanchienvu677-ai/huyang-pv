@@ -1,0 +1,158 @@
+//! 主构件工艺下料尺寸与制造工艺路线辅助函数
+
+use pv_model::{MainComponentKind, SphericalHeadKind};
+
+/// 根据主构件几何类型与展开长计算工艺下料尺寸文本（对齐高惠手册第 14/23 页）
+pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> String {
+    match kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let unfold = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                std::f64::consts::PI * (inner_diameter_mm + thickness_mm)
+            };
+            format!("{unfold:.0}×{length_mm:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            blank_thickness_mm,
+            straight_flange_mm,
+            ..
+        } => {
+            let dm = inner_diameter_mm + thickness_mm;
+            let d0 = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                (1.38 * dm * dm + 4.0 * dm * straight_flange_mm).sqrt()
+            };
+            format!("Φ{d0:.0}×{blank_thickness_mm:.0}")
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let slant = ((0.5 * (d2_mm - d1_mm)).powi(2) + length_mm * length_mm).sqrt();
+            let avg_unfold = std::f64::consts::PI * (0.5 * (d1_mm + d2_mm) + thickness_mm);
+            format!("扇形近似 均展{avg_unfold:.0}×斜长{slant:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => {
+            let d0 = if unfold_len_mm > 1.0 {
+                unfold_len_mm
+            } else {
+                let factor = match head_kind {
+                    SphericalHeadKind::Hemispherical => std::f64::consts::SQRT_2,
+                    SphericalHeadKind::Torispherical => 1.22,
+                    SphericalHeadKind::SphericalCap => 1.15,
+                };
+                inner_diameter_mm * factor
+            };
+            format!("Φ{d0:.0}×{thickness_mm:.0}")
+        }
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            thickness_mm,
+        } => format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0}"),
+        MainComponentKind::Tubesheet {
+            outer_diameter_mm,
+            thickness_mm,
+            ..
+        } => format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0} (管板坯料)"),
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+            base_ring_od_mm,
+            base_ring_thickness_mm,
+            chair_spec,
+            ..
+        } => {
+            let slant = ((0.5 * (bottom_diameter_mm - top_diameter_mm)).powi(2)
+                + height_mm * height_mm)
+                .sqrt();
+            let avg_u = std::f64::consts::PI
+                * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
+            let slot_tag = if chair_spec.has_thermal_slot { " 带隔热槽" } else { "" };
+            if *base_ring_od_mm > 0.0 && *base_ring_thickness_mm > 0.0 {
+                let chair_lbl = chair_spec.chair_type.trim();
+                let chair_note = if chair_lbl.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({chair_lbl})")
+                };
+                format!(
+                    "{avg_u:.0}×{slant:.0}×{thickness_mm:.0} + 基础环Φ{base_ring_od_mm:.0}×{base_ring_thickness_mm:.0}{chair_note}{slot_tag}"
+                )
+            } else {
+                format!("{avg_u:.0}×{slant:.0}×{thickness_mm:.0}{slot_tag}")
+            }
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            petal_bands,
+        } => format!("瓜瓣{petal_bands}带 Φ{inner_diameter_mm:.0}×{thickness_mm:.0}"),
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => format!("Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"),
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            ..
+        } => format!("Φ{diameter_mm:.0}×{thickness_mm:.0} (排板下料)"),
+        MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            ..
+        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{height_mm:.0}"),
+        MainComponentKind::Gasket {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            thickness_mm,
+        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            length_mm,
+            wave_count,
+            ..
+        } => format!("DN{inner_diameter_mm:.0} {wave_count}波 L={length_mm:.0}"),
+    }
+}
+
+/// 根据主构件类型生成制造工艺路线简码
+pub(super) const fn main_component_process_route(kind: &MainComponentKind) -> &'static str {
+    match kind {
+        MainComponentKind::Cylinder { .. } | MainComponentKind::Skirt { .. } => {
+            "下料→卷圆→纵缝焊→校圆"
+        }
+        MainComponentKind::Cone { .. } => "展开下料→卷锥→纵缝焊→校圆",
+        MainComponentKind::EllipticalHead { .. }
+        | MainComponentKind::SphericalDishedHead { .. } => "下料→压制成形→坡口→检验",
+        MainComponentKind::SphereShell { .. } => "瓜瓣下料→压制→坡口→预组装",
+        MainComponentKind::FlatCover { .. } => "下料→机加工→坡口",
+        MainComponentKind::Tubesheet { .. } => "锻坯/下料→车削→数控钻孔",
+        MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+            "排板下料→坡口→现场组焊"
+        }
+        MainComponentKind::EquipmentFlange { .. } => "锻件外购→复验→组焊",
+        MainComponentKind::Gasket { .. } | MainComponentKind::ExpansionJoint { .. } => {
+            "外购入库→复验"
+        }
+    }
+}

@@ -1,0 +1,874 @@
+//! 主构件几何生成（筒体/封头/锥壳/法兰/裙座/球壳/膨胀节）与装配坐标系
+
+use crate::bolt_hole_angle_deg;
+use crate::mesh_builders::{
+    collect_disc_openings, collect_head_radial_openings, collect_polar_head_opening_radius,
+    collect_shell_openings, collect_sphere_openings, equipment_flange_bolt_layout, make_box,
+    make_elliptical_head, make_expansion_joint_mesh, make_hollow_frustum,
+    make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
+    make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
+    make_uv_sphere_with_openings,
+};
+use glam::{Mat4, Quat, Vec3};
+use pv_geom::{CadMesh, PhysicalProps, formulas};
+use pv_model::{
+    AssemblyPoint, MainComponent, MainComponentKind, spherical_head_dome_height_mm,
+};
+use std::f32::consts::TAU;
+use std::f64::consts::PI;
+
+/// 计算装配点局部坐标系到世界空间的旋转四元数（统一承接标准立/卧/斜及自定义 `AssemblyFrame`）
+pub(crate) fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
+    let (x, y, z) = ap.world_axes();
+    let mat = Mat4::from_cols(
+        glam::Vec4::new(x[0] as f32, x[1] as f32, x[2] as f32, 0.0),
+        glam::Vec4::new(y[0] as f32, y[1] as f32, y[2] as f32, 0.0),
+        glam::Vec4::new(z[0] as f32, z[1] as f32, z[2] as f32, 0.0),
+        glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
+    );
+    Quat::from_mat4(&mat)
+}
+
+/// 为启用复合板/堆焊的主承压壳体生成内表面复层实体网格（局部坐标，同步执行真实接管开孔）
+pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Option<CadMesh> {
+    let ct = (clad_thk_mm as f32).clamp(1.5, 25.0);
+    match &mc.kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            length_mm,
+            ..
+        } => {
+            let ro = (*inner_diameter_mm * 0.5) as f32;
+            let ri = (ro - ct).max(5.0);
+            let openings = collect_shell_openings(mc, ri);
+            Some(make_hollow_frustum_with_openings(
+                ri,
+                ro,
+                ri,
+                ro,
+                0.0,
+                *length_mm as f32,
+                48,
+                false,
+                &openings,
+            ))
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
+            Some(make_elliptical_head(
+                ri,
+                ct,
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+                polar_hole_r,
+                &radial_openings,
+            ))
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            length_mm,
+            ..
+        } => {
+            let r1o = (*d1_mm * 0.5) as f32;
+            let r2o = (*d2_mm * 0.5) as f32;
+            let r1i = (r1o - ct).max(5.0);
+            let r2i = (r2o - ct).max(5.0);
+            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+            Some(make_hollow_frustum_with_openings(
+                r1i,
+                r1o,
+                r2i,
+                r2o,
+                0.0,
+                *length_mm as f32,
+                48,
+                false,
+                &openings,
+            ))
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
+            let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
+            Some(make_spherical_dished_head(
+                *head_kind,
+                ri,
+                ct,
+                (dome_h as f32 - ct).max(10.0),
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+                polar_hole_r,
+                &radial_openings,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// 生成主构件网格与精确物理属性
+pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
+    let rho = mc.density_kg_m3;
+    match &mc.kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let ro = ri + (*thickness_mm as f32);
+            let len = *length_mm as f32;
+            let openings = collect_shell_openings(mc, ri);
+            let mesh = make_hollow_frustum_with_openings(ri, ro, ri, ro, 0.0, len, 48, true, &openings);
+
+            let solid_vol =
+                formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, *length_mm);
+            let inner_vol = formulas::cylinder_internal_volume_m3(*inner_diameter_mm, *length_mm);
+            let outer_area =
+                PI * ((*inner_diameter_mm + 2.0 * *thickness_mm) / 1000.0) * (*length_mm / 1000.0);
+            let inner_area = PI * (*inner_diameter_mm / 1000.0) * (*length_mm / 1000.0);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *length_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * (*inner_diameter_mm + *thickness_mm),
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
+            let mesh = make_elliptical_head(
+                ri,
+                *thickness_mm as f32,
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+                polar_hole_r,
+                &radial_openings,
+            );
+            let inner_area =
+                formulas::elliptical_head_2to1_surface_area_m2(*inner_diameter_mm, *straight_flange_mm);
+            let outer_area = formulas::elliptical_head_2to1_surface_area_m2(
+                *inner_diameter_mm + 2.0 * *thickness_mm,
+                *straight_flange_mm,
+            );
+            let solid_vol = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0);
+            let inner_vol =
+                formulas::elliptical_head_2to1_volume_m3(*inner_diameter_mm, *straight_flange_mm);
+            let total_h = *inner_diameter_mm * 0.25 + *straight_flange_mm;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: total_h * 0.55,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: formulas::elliptical_head_blank_diameter_mm(
+                    *inner_diameter_mm,
+                    *straight_flange_mm,
+                    *thickness_mm,
+                ),
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let r1i = (*d1_mm * 0.5) as f32;
+            let r2i = (*d2_mm * 0.5) as f32;
+            let t = *thickness_mm as f32;
+            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+            let mesh = make_hollow_frustum_with_openings(
+                r1i,
+                r1i + t,
+                r2i,
+                r2i + t,
+                0.0,
+                *length_mm as f32,
+                48,
+                true,
+                &openings,
+            );
+            let (solid_vol, inner_vol, outer_area, inner_area) =
+                formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *length_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * ((*d1_mm + *d2_mm) * 0.5 + *thickness_mm),
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            bolt_count,
+            flipped,
+            ..
+        } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let ro = (*outer_diameter_mm * 0.5) as f32;
+            let h = *height_mm as f32;
+            let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let mesh = if *flipped {
+                let mut neck = make_hollow_frustum(
+                    ri,
+                    ri + (ro - ri) * 0.22,
+                    ri,
+                    ri + (ro - ri) * 0.35,
+                    0.0,
+                    h * 0.45,
+                    40,
+                    true,
+                );
+                let ring = make_perforated_flange_ring(
+                    ri,
+                    ro,
+                    h * 0.45,
+                    h,
+                    bcd_r,
+                    hole_r,
+                    n_bolts,
+                    true,
+                );
+                neck.append_transformed(&ring, Mat4::IDENTITY);
+                neck
+            } else {
+                let mut ring = make_perforated_flange_ring(
+                    ri,
+                    ro,
+                    0.0,
+                    h * 0.55,
+                    bcd_r,
+                    hole_r,
+                    n_bolts,
+                    true,
+                );
+                let neck = make_hollow_frustum(
+                    ri,
+                    ri + (ro - ri) * 0.35,
+                    ri,
+                    ri + (ro - ri) * 0.22,
+                    h * 0.55,
+                    h,
+                    40,
+                    false,
+                );
+                ring.append_transformed(&neck, Mat4::IDENTITY);
+                ring
+            };
+
+            let solid_vol = PI
+                * (((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
+                    * (*height_mm / 1000.0)
+                    * 0.65);
+            let outer_area = PI * (*outer_diameter_mm / 1000.0) * (*height_mm / 1000.0)
+                + 0.5
+                    * PI
+                    * ((*outer_diameter_mm / 1000.0).powi(2)
+                        - (*inner_diameter_mm / 1000.0).powi(2));
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: formulas::cylinder_internal_volume_m3(
+                    *inner_diameter_mm,
+                    *height_mm,
+                ),
+                outer_area_m2: outer_area,
+                inner_area_m2: PI * (*inner_diameter_mm / 1000.0) * (*height_mm / 1000.0),
+                cg_offset_mm: if *flipped { *height_mm * 0.55 } else { *height_mm * 0.45 },
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *outer_diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::Gasket {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            thickness_mm,
+        } => {
+            let mesh = make_hollow_frustum(
+                (*inner_diameter_mm * 0.5) as f32,
+                (*outer_diameter_mm * 0.5) as f32,
+                (*inner_diameter_mm * 0.5) as f32,
+                (*outer_diameter_mm * 0.5) as f32,
+                0.0,
+                *thickness_mm as f32,
+                40,
+                true,
+            );
+            let solid_vol = PI
+                * (((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
+                    * (*thickness_mm / 1000.0));
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: PI * (*outer_diameter_mm / 1000.0) * (*thickness_mm / 1000.0),
+                inner_area_m2: 0.0,
+                cg_offset_mm: *thickness_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *outer_diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::Tubesheet {
+            outer_diameter_mm,
+            thickness_mm,
+            tube_od_mm,
+            hole_count,
+            ..
+        } => {
+            let r = (*outer_diameter_mm * 0.5) as f32;
+            let mesh = make_solid_cylinder(r, *thickness_mm as f32, 48);
+            // 精确扣除钻孔体积（高惠第 33 篇《重量计算的 N 种方式》）
+            let gross_vol = PI * (*outer_diameter_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
+            let holes_vol = f64::from(*hole_count)
+                * PI
+                * (*tube_od_mm / 2000.0).powi(2)
+                * (*thickness_mm / 1000.0);
+            let solid_vol = (gross_vol - holes_vol).max(gross_vol * 0.25);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: PI * (*outer_diameter_mm / 1000.0) * (*thickness_mm / 1000.0),
+                inner_area_m2: 0.0,
+                cg_offset_mm: *thickness_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *outer_diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => {
+            let r_in = (*inner_diameter_mm * 0.5) as f32;
+            let t = *thickness_mm as f32;
+            let r_outer = r_in + t;
+            let center = Vec3::new(0.0, 0.0, r_outer);
+            let openings = collect_sphere_openings(mc, r_in, center);
+            let mesh = make_uv_sphere_with_openings(r_in, t, center, 40, 24, &openings);
+            let ri = *inner_diameter_mm / 2000.0;
+            let ro = ri + *thickness_mm / 1000.0;
+            let solid_vol = (4.0 / 3.0) * PI * (ro.powi(3) - ri.powi(3));
+            let inner_vol = (4.0 / 3.0) * PI * ri.powi(3);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: 4.0 * PI * ro * ro,
+                inner_area_m2: 4.0 * PI * ri * ri,
+                cg_offset_mm: *inner_diameter_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * *inner_diameter_mm,
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            thickness_mm,
+        } => {
+            let r = (*outer_diameter_mm * 0.5) as f32;
+            let holes = collect_disc_openings(mc, r);
+            let mesh = make_perforated_disc_with_openings(r, *thickness_mm as f32, &holes, 40);
+            let solid_vol = PI * (*outer_diameter_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: 2.0 * PI * (*outer_diameter_mm / 2000.0).powi(2),
+                inner_area_m2: PI * (*outer_diameter_mm / 2000.0).powi(2),
+                cg_offset_mm: *thickness_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *outer_diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+            base_ring_od_mm,
+            base_ring_thickness_mm,
+            anchor_bolt_count,
+            anchor_bolt_circle_mm,
+            chair_spec,
+            ..
+        } => {
+            let r1 = (*bottom_diameter_mm * 0.5) as f32;
+            let r2 = (*top_diameter_mm * 0.5) as f32;
+            let t = *thickness_mm as f32;
+            let openings = collect_shell_openings(mc, 0.5 * (r1 + r2));
+            let mesh = make_hollow_frustum_with_openings(
+                r1,
+                r1 + t,
+                r2,
+                r2 + t,
+                0.0,
+                *height_mm as f32,
+                48,
+                true,
+                &openings,
+            );
+            let (mut solid_vol, _, mut outer_area, inner_area) =
+                formulas::cone_props(*bottom_diameter_mm, *top_diameter_mm, *thickness_mm, *height_mm);
+
+            // 基础环 + 地脚螺栓座 + 径向筋板（NB/T 47041-2014，几何由 build_skirt_chair_mesh 独立输出以支持子件显隐，物理算量保持同源累加）
+            let skirt_od = *bottom_diameter_mm + 2.0 * *thickness_mm;
+            if *base_ring_od_mm > skirt_od && *base_ring_thickness_mm > 0.0 {
+                let br_ro = (*base_ring_od_mm * 0.5) as f32;
+                let radial_out = (br_ro - (r1 + t)).max(35.0);
+                let br_ri = (r1 - radial_out.clamp(40.0, 140.0)).max(r1 * 0.85);
+                let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
+                let br_area_m2 = PI
+                    * ((f64::from(br_ro) / 1000.0).powi(2) - (f64::from(br_ri) / 1000.0).powi(2));
+                let br_side_m2 = 2.0 * PI
+                    * ((f64::from(br_ro) + f64::from(br_ri)) / 1000.0)
+                    * (f64::from(br_t) / 1000.0);
+                solid_vol += br_area_m2 * (f64::from(br_t) / 1000.0);
+                outer_area += br_area_m2 * 2.0 + br_side_m2;
+
+                if let Some(chair) = pv_model::skirt_chair_steel(
+                    *bottom_diameter_mm,
+                    skirt_od,
+                    *base_ring_od_mm,
+                    *base_ring_thickness_mm,
+                    *anchor_bolt_count,
+                    *anchor_bolt_circle_mm,
+                    chair_spec,
+                ) {
+                    solid_vol += chair.total_volume_m3();
+                    outer_area += chair.coat_area_m2;
+                }
+            }
+
+            // 裙座为敞口非承压支座：油漆/防火面积包含裙座内外壁 + 基础环 + 螺栓座盖板与筋板，且不计入容器介质内衬面积
+            let total_coat_area = outer_area + inner_area;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: total_coat_area,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *height_mm * 0.45,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * *bottom_diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => {
+            let r = (*diameter_mm * 0.5) as f32;
+            let t = (*plate_thickness_mm).max(*annular_ring_thickness_mm) as f32;
+            let holes = collect_disc_openings(mc, r);
+            let mesh = make_perforated_disc_with_openings(r, t.max(6.0), &holes, 48);
+            let area_m2 = PI * (*diameter_mm / 2000.0).powi(2);
+            let avg_t_m = 0.5 * (*plate_thickness_mm + *annular_ring_thickness_mm) / 1000.0;
+            let solid_vol = area_m2 * avg_t_m;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: area_m2,
+                inner_area_m2: area_m2,
+                cg_offset_mm: *plate_thickness_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: *diameter_mm,
+            };
+            (mesh, props, false)
+        }
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => {
+            let r_base = (*diameter_mm * 0.5) as f32;
+            let h = (*rise_height_mm as f32).max(100.0);
+            let t = (*thickness_mm as f32).max(5.0);
+            let polar_r = collect_polar_head_opening_radius(mc);
+            let r_top_in = polar_r.max(12.0).min((r_base - t - 20.0).max(12.0));
+            let radial_openings = collect_head_radial_openings(mc, r_base * 0.5);
+            let mut mesh = make_hollow_frustum_with_openings(
+                r_base - t,
+                r_base,
+                r_top_in,
+                r_top_in + t,
+                0.0,
+                h,
+                48,
+                true,
+                &radial_openings,
+            );
+            // 放射状径向加强筋与顶环（对标高惠料仓/储罐拱顶结构）
+            let rib_count = if *diameter_mm >= 4000.0 { 16usize } else { 12usize };
+            let slant_len = (r_base * r_base + h * h).sqrt();
+            let slope_ang = h.atan2(r_base);
+            let rib_box = make_box(slant_len * 0.92, (t * 1.4).max(10.0), (t * 4.5).clamp(32.0, 80.0));
+            for i in 0..rib_count {
+                let yaw = (i as f32) * TAU / (rib_count as f32);
+                let xf = Mat4::from_rotation_z(yaw)
+                    * Mat4::from_translation(Vec3::new(r_base * 0.5, 0.0, h * 0.5 + t * 1.6))
+                    * Mat4::from_rotation_y(slope_ang);
+                mesh.append_transformed(&rib_box, xf);
+            }
+            let (solid_vol, inner_vol, outer_area, inner_area) =
+                formulas::cone_props(*diameter_mm, 24.0, *thickness_mm, *rise_height_mm);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *rise_height_mm * 0.35,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * *diameter_mm,
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let polar_hole_r = collect_polar_head_opening_radius(mc);
+            let radial_openings = collect_head_radial_openings(mc, ri);
+            let mesh = make_spherical_dished_head(
+                *head_kind,
+                ri,
+                *thickness_mm as f32,
+                dome_h as f32,
+                *straight_flange_mm as f32,
+                *flipped,
+                48,
+                16,
+                polar_hole_r,
+                &radial_openings,
+            );
+            let r_in_m = *inner_diameter_mm / 2000.0;
+            let r_out_m = r_in_m + *thickness_mm / 1000.0;
+            let h_m = dome_h / 1000.0;
+            let sf_m = *straight_flange_mm / 1000.0;
+            let inner_dome_area = PI * (r_in_m * r_in_m + h_m * h_m);
+            let outer_dome_area = PI * (r_out_m * r_out_m + (h_m + *thickness_mm / 1000.0).powi(2));
+            let inner_area = inner_dome_area + 2.0 * PI * r_in_m * sf_m;
+            let outer_area = outer_dome_area + 2.0 * PI * r_out_m * sf_m;
+            let solid_vol = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0);
+            let inner_vol =
+                (PI * h_m / 6.0) * (3.0 * r_in_m * r_in_m + h_m * h_m) + PI * r_in_m * r_in_m * sf_m;
+            let total_h = dome_h + *straight_flange_mm;
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: total_h * 0.52,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: (2.0 * (r_in_m * r_in_m + h_m * h_m).sqrt() + 2.0 * sf_m) * 1000.0,
+            };
+            (mesh, props, true)
+        }
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+            wave_count,
+            wave_height_mm,
+            wave_pitch_mm,
+            ply_count,
+            ..
+        } => {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let t = (*thickness_mm as f32).max(2.0);
+            let len = (*length_mm as f32).max(120.0);
+            let waves = (*wave_count).clamp(1, 16);
+            let wh = (*wave_height_mm as f32).clamp(15.0, 180.0);
+            let wp = (*wave_pitch_mm as f32).max(20.0);
+            let mesh = make_expansion_joint_mesh(ri, t, len, waves, wh, wp, 44);
+            let bellows_thk_mm = (f64::from((*ply_count).max(1)) * 1.5).max(1.5);
+            let end_len_mm = (*length_mm - f64::from(waves) * *wave_pitch_mm).max(60.0);
+            let end_vol = formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, end_len_mm);
+            let developed_bellows_len_mm =
+                f64::from(waves) * (PI * *wave_height_mm + (*wave_pitch_mm * 0.5));
+            let d_mean_mm = *inner_diameter_mm + *wave_height_mm;
+            let bellows_vol =
+                PI * (d_mean_mm / 1000.0) * (bellows_thk_mm / 1000.0) * (developed_bellows_len_mm / 1000.0);
+            let solid_vol = end_vol + bellows_vol;
+            let inner_vol = formulas::cylinder_internal_volume_m3(*inner_diameter_mm, *length_mm);
+            let outer_area =
+                PI * ((d_mean_mm + *wave_height_mm) / 1000.0) * (developed_bellows_len_mm / 1000.0)
+                    + PI * ((*inner_diameter_mm + 2.0 * *thickness_mm) / 1000.0) * (end_len_mm / 1000.0);
+            let inner_area = PI * (*inner_diameter_mm / 1000.0) * (*length_mm / 1000.0);
+            let props = PhysicalProps {
+                weight_kg: solid_vol * rho,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: inner_vol,
+                outer_area_m2: outer_area,
+                inner_area_m2: inner_area,
+                cg_offset_mm: *length_mm * 0.5,
+                cg_world_mm: [0.0; 3],
+                unfold_length_mm: PI * d_mean_mm,
+            };
+            (mesh, props, true)
+        }
+    }
+}
+
+/// 计算变径主壳体在给定轴向偏移处的局部内半径（mm）
+pub(crate) fn shell_local_inner_radius_mm(
+    kind: &MainComponentKind,
+    axial_offset_mm: f64,
+    fallback_r: f64,
+) -> f64 {
+    match kind {
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            length_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / length_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (d1_mm + (d2_mm - d1_mm) * t)
+        }
+        MainComponentKind::Skirt {
+            bottom_diameter_mm,
+            top_diameter_mm,
+            height_mm,
+            ..
+        } => {
+            let t = (axial_offset_mm / height_mm.max(1.0)).clamp(0.0, 1.0);
+            0.5 * (bottom_diameter_mm + (top_diameter_mm - bottom_diameter_mm) * t)
+        }
+        _ => fallback_r,
+    }
+}
+
+/// 返回端盖/封头外表面在给定径向偏心半径处的局部轴向高度、全长及是否反向朝向（供极轴与偏心接管贴合及外法向拉伸）
+pub(crate) fn axial_head_outer_surface_z_mm(
+    kind: &MainComponentKind,
+    ecc_r_mm: f64,
+) -> Option<(f32, f32, bool)> {
+    let ecc_r = ecc_r_mm.abs();
+    match kind {
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let ho = ro * 0.5;
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let surf_z = (*straight_flange_mm + ho * (1.0 - ratio * ratio).sqrt()) as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, *flipped))
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *inner_diameter_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let surf_z =
+                (*straight_flange_mm + (dome_h + *thickness_mm) * (1.0 - ratio * ratio).sqrt())
+                    as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, *flipped))
+        }
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            roof_kind,
+        } => {
+            let ro = diameter_mm * 0.5;
+            let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+            let factor = match roof_kind {
+                pv_model::TankRoofKind::Cone => 1.0 - ratio,
+                pv_model::TankRoofKind::Dome => (1.0 - ratio * ratio).sqrt(),
+            };
+            let surf_z = ((*rise_height_mm + *thickness_mm) * factor) as f32;
+            Some((surf_z, kind.axial_advance_mm() as f32, false))
+        }
+        MainComponentKind::FlatCover { thickness_mm, .. } => {
+            Some((*thickness_mm as f32, *thickness_mm as f32, false))
+        }
+        _ => None,
+    }
+}
+
+/// 单独构建裙座基础环 + 螺栓座 + 筋板 + 地脚螺栓网格（用于子零件级独立显隐）
+pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
+    let MainComponentKind::Skirt {
+        bottom_diameter_mm,
+        thickness_mm,
+        base_ring_od_mm,
+        base_ring_thickness_mm,
+        anchor_bolt_count,
+        anchor_bolt_circle_mm,
+        chair_spec,
+        ..
+    } = &mc.kind
+    else {
+        return None;
+    };
+    let skirt_od = *bottom_diameter_mm + 2.0 * *thickness_mm;
+    if !(*base_ring_od_mm > skirt_od && *base_ring_thickness_mm > 0.0) {
+        return None;
+    }
+    let r1 = (*bottom_diameter_mm * 0.5) as f32;
+    let t = *thickness_mm as f32;
+    let br_ro = (*base_ring_od_mm * 0.5) as f32;
+    let radial_out = (br_ro - (r1 + t)).max(35.0);
+    let br_ri = (r1 - radial_out.clamp(40.0, 140.0)).max(r1 * 0.85);
+    let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
+    let mut mesh = make_hollow_frustum(br_ri, br_ro, br_ri, br_ro, 0.0, br_t, 48, true);
+    if let Some(chair) = pv_model::skirt_chair_steel(
+        *bottom_diameter_mm,
+        skirt_od,
+        *base_ring_od_mm,
+        *base_ring_thickness_mm,
+        *anchor_bolt_count,
+        *anchor_bolt_circle_mm,
+        chair_spec,
+    ) {
+        let n_bolts = chair.bolt_count;
+        let bcd_r = chair.bolt_circle_radius_mm as f32;
+        let chair_kind = chair_spec.chair_type.trim();
+        let chair_h = chair.rib_height_mm as f32;
+        let rib_w = chair.rib_width_mm as f32;
+        let rib_t = chair.rib_thickness_mm as f32;
+        let cap_t = chair.cap_thickness_mm as f32;
+        let rib_span_y = chair.rib_half_span_mm as f32;
+        let bolt_r = (rib_span_y * 0.24).clamp(12.0, 26.0);
+        let bolt_len = if chair_kind == "单环板" {
+            br_t * 3.5
+        } else {
+            chair_h + cap_t + br_t * 2.0
+        };
+        let bolt_mesh = make_solid_cylinder(bolt_r, bolt_len, 16);
+        let rib_mesh = make_box(rib_w, rib_t, chair_h);
+        let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
+        if chair_kind == "圈座" {
+            let cap_ring = make_hollow_frustum(
+                r1 + t,
+                br_ro,
+                r1 + t,
+                br_ro,
+                br_t + chair_h,
+                br_t + chair_h + cap_t,
+                48,
+                true,
+            );
+            mesh.append_transformed(&cap_ring, Mat4::IDENTITY);
+        }
+        for i in 0..n_bolts {
+            let ang = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+            let rot = Mat4::from_rotation_z(ang);
+            let r_mid = r1 + t + rib_w * 0.5;
+            if chair_kind != "单环板" {
+                for dy in [-rib_span_y, rib_span_y] {
+                    mesh.append_transformed(
+                        &rib_mesh,
+                        rot * Mat4::from_translation(Vec3::new(r_mid, dy, br_t + chair_h * 0.5)),
+                    );
+                }
+                if chair_kind != "圈座" {
+                    mesh.append_transformed(
+                        &cap_mesh,
+                        rot * Mat4::from_translation(Vec3::new(
+                            r_mid,
+                            0.0,
+                            br_t + chair_h + cap_t * 0.5,
+                        )),
+                    );
+                }
+            }
+            mesh.append_transformed(
+                &bolt_mesh,
+                rot * Mat4::from_translation(Vec3::new(bcd_r, 0.0, 0.0)),
+            );
+        }
+    }
+    Some(mesh)
+}
+

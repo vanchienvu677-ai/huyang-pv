@@ -1,0 +1,342 @@
+use super::*;
+use crate::FabQuoteError;
+use pv_model::{AttachmentKind, MainComponentKind, TowerInternalKind};
+use pv_kernel::evaluate_document;
+use pv_model::presets::preset_3e_128_kettle_exchanger;
+
+/// 项目开关「塔内件不计入重量与报价」：关闭后明细剔除、净重减少，并给出提示；默认计入
+#[test]
+fn tower_internals_can_be_excluded_from_bom_weight() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    assert!(doc.meta.bom_include_tower_internals, "默认应计入");
+    let id = doc.alloc_id();
+    let host = doc
+        .assemblies
+        .iter_mut()
+        .flat_map(|a| a.main_chain.iter_mut())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+    host.attachments.push(pv_model::Attachment {
+        id,
+        name: "塔盘组T".to_string(),
+        material: "S30408".to_string(),
+        density_kg_m3: 7930.0,
+        kind: AttachmentKind::TowerInternal {
+            internal_kind: TowerInternalKind::SieveTray,
+            axial_start_mm: 200.0,
+            layer_count: 3,
+            tray_spacing_mm: 450.0,
+            layer_thickness_mm: 20.0,
+            diameter_mm: 900.0,
+            tray_start_no: 1,
+            tray_no_step: 1,
+        },
+        visual: pv_model::PartVisual::default(),
+        mfg: Default::default(),
+    });
+    let scene = evaluate_document(&doc);
+    let with = BomBuilder::build(&doc, &scene, false)?;
+    assert!(with.items.iter().any(|it| it.node_id == id));
+
+    doc.meta.bom_include_tower_internals = false;
+    let without = BomBuilder::build(&doc, &scene, false)?;
+    assert!(without.items.iter().all(|it| it.node_id != id));
+    assert!(without.total_net_weight_kg < with.total_net_weight_kg);
+    assert!(without.warnings.iter().any(|w| w.contains("塔盘组T") && w.contains("不计入")));
+    Ok(())
+}
+
+#[test]
+fn bom_includes_cutting_size_nozzle_group_and_lining_paint_volume_totals() {
+    let doc = preset_3e_128_kettle_exchanger();
+    let scene = evaluate_document(&doc);
+    let res = BomBuilder::build(&doc, &scene, false);
+    assert!(res.is_ok());
+    if let Ok(bom) = res {
+        assert!(!bom.items.is_empty());
+        assert!(bom.total_lining_inner_area_m2 > 0.0);
+        assert!(bom.total_paint_outer_area_m2 > 0.0);
+        assert!(bom.total_heat_transfer_area_m2 > 50.0);
+        // 壳体油漆面积不应被换热管束的数百平米换热面积淹没
+        assert!(bom.total_paint_outer_area_m2 < bom.total_heat_transfer_area_m2);
+        assert!(bom.total_internal_volume_m3 > 0.0);
+        assert!(bom.items.iter().all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty()));
+        assert!(bom.items.iter().any(|it| it.nozzle_group.is_some()));
+        assert!(!bom.material_procurement_summary().is_empty());
+        assert!(!bom.nozzle_group_summary().is_empty());
+        let detail_csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+        assert!(detail_csv.contains("一、主体承压构件"));
+        assert!(detail_csv.contains("二、工艺管口及人孔组件"));
+        let mat_csv = bom.to_gaohui_material_summary_csv(&doc.meta.equipment_tag);
+        assert!(mat_csv.contains("材料采购汇总表"));
+    }
+}
+
+#[test]
+fn bom_includes_skirt_anchor_bolts_and_base_ring_cutting_size() {
+    let doc = pv_model::presets::preset_y101_spray_tower();
+    let scene = evaluate_document(&doc);
+    let res = BomBuilder::build(&doc, &scene, false);
+    assert!(res.is_ok());
+    if let Ok(bom) = res {
+        let anchor_item = bom.items.iter().find(|it| it.name.contains("地脚螺栓"));
+        assert!(anchor_item.is_some(), "Y-101 BOM 应包含裙座地脚螺栓标准件行");
+        if let Some(item) = anchor_item {
+            assert_eq!(item.quantity, 24);
+            assert!(item.is_standard_purchased);
+            assert!(item.total_weight_kg > 200.0);
+        }
+        let skirt_item = bom.items.iter().find(|it| it.name.contains("裙座") && !it.name.contains("地脚螺栓") && !it.name.contains("螺栓座"));
+        assert!(
+            skirt_item.is_some_and(|it| it.cutting_size.contains("基础环")),
+            "裙座下料尺寸应标注基础环规格"
+        );
+        // 校验裙座行 / 螺栓座行与 3D 内核的拆分关系：裙座行恰好扣除内核计入的筋板盖板重，
+        // 螺栓座行 = 筋板盖板重 + 垫板估算重（垫板 3D 未建模，是 BOM 独有的增量）
+        if let Some(skirt_mc) = doc
+            .assemblies
+            .iter()
+            .flat_map(|a| &a.main_chain)
+            .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+            && let MainComponentKind::Skirt {
+                bottom_diameter_mm,
+                thickness_mm,
+                base_ring_od_mm,
+                base_ring_thickness_mm,
+                anchor_bolt_count,
+                anchor_bolt_circle_mm,
+                chair_spec,
+                ..
+            } = &skirt_mc.kind
+            && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
+        {
+            let steel_volume_m3 = pv_model::skirt_chair_steel(
+                *bottom_diameter_mm,
+                *bottom_diameter_mm + 2.0 * *thickness_mm,
+                *base_ring_od_mm,
+                *base_ring_thickness_mm,
+                *anchor_bolt_count,
+                *anchor_bolt_circle_mm,
+                chair_spec,
+            )
+            .map_or(0.0, |c| c.total_volume_m3());
+            let mut own_rows = bom
+                .items
+                .iter()
+                .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"));
+            let skirt_row = own_rows.find(|it| !it.name.contains("螺栓座"));
+            let chair_row = own_rows.find(|it| it.name.contains("螺栓座"));
+            assert_skirt_chair_split("Y-101 预设", props.weight_kg, props.solid_volume_m3, steel_volume_m3, skirt_row, chair_row);
+        }
+        assert!(bom.total_bolts >= 24);
+    }
+}
+
+/// 校验裙座行 / 螺栓座行与 3D 内核的拆分关系：
+/// 裙座行 = 3D 裙座实体重 − 内核计入的筋板盖板重；螺栓座行 = 筋板盖板重 + 垫板估算重。
+fn assert_skirt_chair_split(
+    case: &str,
+    geom_wt: f64,
+    geom_vol: f64,
+    steel_vol: f64,
+    skirt_row: Option<&BomItem>,
+    chair_row: Option<&BomItem>,
+) {
+    let mut problems = Vec::new();
+    let steel_wt = steel_vol * geom_wt / geom_vol;
+    match skirt_row {
+        None => problems.push("缺少裙座主行".to_string()),
+        Some(row) if steel_vol > 0.0 => {
+            if (row.total_weight_kg - (geom_wt - steel_wt)).abs() >= 1.0e-6 {
+                problems.push(format!(
+                    "裙座行 {} 应恰好扣除内核计入的筋板盖板重，期望 {}",
+                    row.total_weight_kg,
+                    geom_wt - steel_wt
+                ));
+            }
+        }
+        Some(row) => {
+            if (row.total_weight_kg - geom_wt).abs() >= 1.0e-6 {
+                problems.push(format!("裙座行 {} 应等于 3D 实体重 {geom_wt}", row.total_weight_kg));
+            }
+        }
+    }
+    match chair_row {
+        None if steel_vol > 0.0 => problems.push("内核计入筋板盖板却没有螺栓座行".to_string()),
+        Some(row) if steel_vol <= 0.0 => problems.push(format!(
+            "内核未计入筋板盖板却拆出了螺栓座行（{} kg）",
+            row.total_weight_kg
+        )),
+        Some(row) => {
+            if row.total_weight_kg <= steel_wt {
+                problems.push(format!(
+                    "螺栓座行 {} 应大于筋板盖板重 {steel_wt}（含垫板）",
+                    row.total_weight_kg
+                ));
+            }
+            if !row.remarks.contains("垫板") {
+                problems.push(format!("螺栓座行备注应注明垫板为估算：{}", row.remarks));
+            }
+        }
+        None => {}
+    }
+    assert!(problems.is_empty(), "{case}: {problems:?}");
+}
+
+#[test]
+fn bom_skirt_chair_split_follows_the_kernel_for_every_chair_type() {
+    let mut checked = 0;
+    for chair_type in ["圈座", "加筋座", "单环板"] {
+        let mut doc = pv_model::presets::preset_y101_spray_tower();
+        if let Some(skirt_mc) = doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|a| &mut a.main_chain)
+            .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+            && let MainComponentKind::Skirt { chair_spec, .. } = &mut skirt_mc.kind
+        {
+            chair_spec.chair_type = chair_type.to_string();
+        }
+        let scene = evaluate_document(&doc);
+        if let Some(skirt_mc) = doc
+            .assemblies
+            .iter()
+            .flat_map(|a| &a.main_chain)
+            .find(|m| matches!(m.kind, MainComponentKind::Skirt { .. }))
+            && let MainComponentKind::Skirt {
+                bottom_diameter_mm,
+                thickness_mm,
+                base_ring_od_mm,
+                base_ring_thickness_mm,
+                anchor_bolt_count,
+                anchor_bolt_circle_mm,
+                chair_spec,
+                ..
+            } = &skirt_mc.kind
+            && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
+            && let Ok(bom) = BomBuilder::build(&doc, &scene, false)
+        {
+            checked += 1;
+            let steel_volume_m3 = pv_model::skirt_chair_steel(
+                *bottom_diameter_mm,
+                *bottom_diameter_mm + 2.0 * *thickness_mm,
+                *base_ring_od_mm,
+                *base_ring_thickness_mm,
+                *anchor_bolt_count,
+                *anchor_bolt_circle_mm,
+                chair_spec,
+            )
+            .map_or(0.0, |c| c.total_volume_m3());
+            let mut own_rows = bom
+                .items
+                .iter()
+                .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"));
+            let skirt_row = own_rows.find(|it| !it.name.contains("螺栓座"));
+            let chair_row = own_rows.find(|it| it.name.contains("螺栓座"));
+            assert_skirt_chair_split(
+                chair_type,
+                props.weight_kg,
+                props.solid_volume_m3,
+                steel_volume_m3,
+                skirt_row,
+                chair_row,
+            );
+            match chair_type {
+                "单环板" => assert!(chair_row.is_none(), "单环板座不拆螺栓座行"),
+                "圈座" => assert!(chair_row.is_some_and(|r| r.quantity == 1), "圈座按 1 圈计"),
+                _ => assert!(chair_row.is_some_and(|r| r.quantity > 1), "加筋座按座数计"),
+            }
+        }
+    }
+    assert_eq!(checked, 3, "三种螺栓座型式都必须走到拆分校验");
+}
+
+#[test]
+fn estimated_weight_source_is_labelled_honestly_in_exports() {
+    // 四类“标准只规定结构、未给单重”的构件必须标 Estimated，且估算依据要写清楚；
+    // 不得再冒充 StandardTable（标准无表可查）
+    let doc = pv_model::presets::preset_y101_spray_tower();
+    let scene = evaluate_document(&doc);
+    if let Ok(bom) = BomBuilder::build(&doc, &scene, false) {
+        for it in &bom.items {
+            if it.name.contains("地脚螺栓")
+                || it.name.contains("螺栓座")
+                || it.name.contains("垫片")
+                || it.name.contains("螺柱")
+            {
+                assert!(
+                    matches!(&it.weight_source, WeightSource::Estimated { basis } if !basis.trim().is_empty()),
+                    "{} 必须标注 Estimated 且估算依据非空，不得冒充标准表来源",
+                    it.name
+                );
+                if let WeightSource::Estimated { basis } = &it.weight_source {
+                    assert!(
+                        basis.contains("估算") || basis.contains("未规定") || basis.contains("未给"),
+                        "{} 的依据应说明是估算/标准未规定：{basis}",
+                        it.name
+                    );
+                }
+            }
+        }
+        // CSV 与 HTML 导出要能看到依据原文
+        let csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+        assert!(csv.contains("NB/T 47041-2014 未规定螺栓座尺寸表"));
+        assert!(csv.contains("按估算重量：L=max(20d,800)"));
+    }
+}
+
+#[test]
+fn bom_nozzle_with_elbow_does_not_double_count_weight() {
+    let mut doc = pv_model::presets::preset_y101_spray_tower();
+    let mut target_id = None;
+    for ap in &mut doc.assemblies {
+        for mc in &mut ap.main_chain {
+            for att in &mut mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    pn_mpa,
+                    flange_spec,
+                    ..
+                } = &mut att.kind
+                    && *pn_mpa > 0.0
+                {
+                    flange_spec.has_elbow = true;
+                    flange_spec.elbow_radius_kind = "LR".to_string();
+                    target_id = Some(att.id);
+                    break;
+                }
+            }
+            if target_id.is_some() {
+                break;
+            }
+        }
+        if target_id.is_some() {
+            break;
+        }
+    }
+    let scene = evaluate_document(&doc);
+    let res = BomBuilder::build(&doc, &scene, false);
+    assert!(res.is_ok());
+    if let (Ok(bom), Some(nid)) = (res, target_id) {
+        let att_geom_wt = scene.props_by_id.get(&nid).map_or(0.0, |p| p.weight_kg);
+        let bom_nozzle_sum: f64 = bom
+            .items
+            .iter()
+            .filter(|it| {
+                it.node_id == nid && !it.name.contains("垫片") && !it.name.contains("螺柱")
+            })
+            .map(|it| it.total_weight_kg)
+            .sum();
+        assert!(
+            bom.items.iter().any(|it| it.node_id == nid && it.name.contains("90°弯头")),
+            "启用弯头的管口应生成独立 90°弯头 BOM 行"
+        );
+        assert!(
+            bom.items.iter().any(|it| it.node_id == nid && it.name.contains("垫片")),
+            "法兰管口应生成配对 HG/T 20633-2009 垫片 BOM 行"
+        );
+        assert!(
+            (bom_nozzle_sum - att_geom_wt).abs() < 1e-6,
+            "管口+法兰+弯头 BOM 重量存在双计：bom={bom_nozzle_sum}, geom={att_geom_wt}"
+        );
+    }
+}

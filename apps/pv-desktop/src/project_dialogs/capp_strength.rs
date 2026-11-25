@@ -1,0 +1,685 @@
+//! 规则驱动 CAPP 制造工艺过程卡 & GB/T 150 强度校核与设计计算书业务弹窗
+
+use super::{
+    CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache, clamp_dialog_size,
+    write_utf8_csv,
+};
+use crate::PvStudioApp;
+use egui::{Color32, Context, CornerRadius, Grid, RichText, ScrollArea, Stroke};
+use pv_engine::{
+    CappEngine, IssueSeverity, MediumHazardGroup, QuoteEngine, StrengthReportEngine, WeldClass,
+};
+use pv_model::policy::csv_escape;
+use pv_ui_kit::theme;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+pub(super) fn try_show_capp_strength(
+    dlg: &mut ProjectDialog,
+    app: &mut PvStudioApp,
+    ctx: &Context,
+    frame: &mut ProjectDialogFrameState,
+) -> bool {
+    let clamp_sz = |w: f32, h: f32| clamp_dialog_size(ctx, w, h);
+    let keep_open = &mut frame.keep_open;
+    let toast_msg = &mut frame.toast_msg;
+    let open_formula_report = &mut frame.open_formula_report;
+
+    match dlg {
+        ProjectDialog::CappAndWelds { cache } => {
+            egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")
+                .open(keep_open)
+                .resizable(true)
+                .default_size(clamp_sz(880.0, 520.0))
+                .show(ctx, |ui| {
+                    if let Some(tab) = app.engine.current() {
+                        let need_rebuild = cache.as_ref().is_none_or(|c| {
+                            c.active_tab != app.engine.active_tab
+                                || c.scene_revision != tab.scene.revision
+                        });
+                        if need_rebuild {
+                            let data = (|| {
+                                let card = CappEngine::generate(
+                                    &tab.doc,
+                                    &tab.scene,
+                                    &tab.pricing_profile,
+                                )
+                                .ok()?;
+                                let rep = tab.quote_cache.clone().or_else(|| {
+                                    QuoteEngine::evaluate(
+                                        &tab.doc,
+                                        &tab.scene,
+                                        &tab.pricing_profile,
+                                    )
+                                    .ok()
+                                    .map(Arc::new)
+                                })?;
+                                Some((Arc::new(card), rep))
+                            })();
+                            *cache = Some(Box::new(CappWeldsCache {
+                                active_tab: app.engine.active_tab,
+                                scene_revision: tab.scene.revision,
+                                data,
+                            }));
+                        }
+                    } else {
+                        *cache = None;
+                    }
+                    if let Some((card, rep)) = cache.as_ref().and_then(|c| c.data.as_ref()) {
+                        let (mut a, mut b, mut c, mut d, mut e, mut tube) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        for s in &rep.welds.seams {
+                            let m = s.length_mm / 1000.0;
+                            match s.weld_class {
+                                WeldClass::ClassA => a += m,
+                                WeldClass::ClassB => b += m,
+                                WeldClass::ClassC => c += m,
+                                WeldClass::ClassD => d += m,
+                                WeldClass::ClassE => e += m,
+                                WeldClass::TubeToTubesheet => tube += m,
+                            }
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "{} ({}) | 工序 {} 道 | PWHT: {} | 焊缝总长 {:.2}m（A:{a:.1} B:{b:.1} C:{c:.1} D:{d:.1} E:{e:.1} 管头:{tube:.1}m）",
+                                card.equipment_tag,
+                                card.equipment_name,
+                                card.steps.len(),
+                                if card.requires_pwht { "需要" } else { "免除" },
+                                card.total_weld_length_m,
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                        );
+                        ui.separator();
+                        ScrollArea::vertical().max_height(390.0).show(ui, |ui| {
+                            Grid::new("capp_steps_grid")
+                                .striped(true)
+                                .num_columns(6)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    for h in ["工序号", "工序名称", "承制车间", "质控点", "依据标准", "工艺参数与检验要点"] {
+                                        ui.label(RichText::new(h).strong());
+                                    }
+                                    ui.end_row();
+                                    for step in &card.steps {
+                                        ui.label(format!("{:02}", step.step_no));
+                                        ui.label(RichText::new(&step.operation_name).strong());
+                                        ui.label(&step.workshop);
+                                        let qc_col = match step.qc_point.code() {
+                                            "H" => Color32::from_rgb(206, 42, 42),
+                                            "W" => Color32::from_rgb(212, 128, 22),
+                                            _ => theme::ACCENT_DARK,
+                                        };
+                                        ui.label(RichText::new(step.qc_point.code()).strong().color(qc_col));
+                                        ui.label(&step.standard_ref);
+                                        ui.label(&step.key_requirements);
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                        ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("导出 A4 打印版 CAPP 工艺卡 HTML")
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                let company = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.company_name.clone())
+                                    .unwrap_or_default();
+                                let path = format!(
+                                    "output/{}_CAPP工艺过程卡_打印版.html",
+                                    card.equipment_tag
+                                );
+                                let html = CappEngine::to_printable_html(card.as_ref(), &company);
+                                *toast_msg = Some(write_utf8_csv(&path, &html));
+                            }
+                            if ui.button("导出 CAPP 工艺卡 Markdown").clicked() {
+                                let path = format!("output/{}_CAPP.md", card.equipment_tag);
+                                let md = CappEngine::to_markdown(card.as_ref());
+                                *toast_msg = Some(write_utf8_csv(&path, &md));
+                            }
+                            if ui.button("导出 CAPP 工艺卡 CSV").clicked() {
+                                let path = format!("output/{}_CAPP.csv", card.equipment_tag);
+                                let mut csv = String::from("工序号,工序名称,承制车间,质控点,依据标准,工艺要点\n");
+                                for s in &card.steps {
+                                    let _ = writeln!(
+                                        csv,
+                                        "{},{},{},{},{},{}",
+                                        s.step_no,
+                                        csv_escape(&s.operation_name),
+                                        csv_escape(&s.workshop),
+                                        csv_escape(s.qc_point.code()),
+                                        csv_escape(&s.standard_ref),
+                                        csv_escape(&s.key_requirements)
+                                    );
+                                }
+                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                        });
+                    }
+                });
+        }
+        ProjectDialog::StrengthCalc {
+            hazard_group,
+            check_full_vacuum,
+            cache,
+        } => {
+            egui::Window::new("GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书")
+                .open(keep_open)
+                .resizable(true)
+                .default_size(clamp_sz(920.0, 560.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("TSG 21-2016 介质分组:").size(11.5).strong());
+                        ui.radio_value(
+                            hazard_group,
+                            MediumHazardGroup::Group2General,
+                            "第二组（一般介质，图 A-2）",
+                        );
+                        ui.radio_value(
+                            hazard_group,
+                            MediumHazardGroup::Group1ToxicOrExplosive,
+                            "第一组（极度/高度危害或易爆，图 A-1）",
+                        );
+                        ui.separator();
+                        ui.checkbox(check_full_vacuum, "附加全负压 (-0.1 MPa) 外压稳定性校核");
+                    });
+                    ui.separator();
+
+                    if let Some(tab) = app.engine.current() {
+                        let need_rebuild = cache.as_ref().is_none_or(|c| {
+                            c.active_tab != app.engine.active_tab
+                                || c.scene_revision != tab.scene.revision
+                                || c.hazard_group != *hazard_group
+                                || c.check_full_vacuum != *check_full_vacuum
+                        });
+                        if need_rebuild {
+                            let rep = Arc::new(StrengthReportEngine::evaluate(
+                                &tab.doc,
+                                *hazard_group,
+                                *check_full_vacuum,
+                            ));
+                            *cache = Some(Box::new(StrengthCalcCache {
+                                active_tab: app.engine.active_tab,
+                                scene_revision: tab.scene.revision,
+                                hazard_group: *hazard_group,
+                                check_full_vacuum: *check_full_vacuum,
+                                report: rep,
+                            }));
+                        }
+                        if let Some(rep) = cache.as_ref().map(|c| &c.report) {
+                        let unchecked_n = rep.unchecked_components.len();
+                        let status_col = if !rep.all_passed {
+                            Color32::from_rgb(206, 42, 42)
+                        } else if unchecked_n > 0 {
+                            Color32::from_rgb(186, 102, 16)
+                        } else {
+                            Color32::from_rgb(16, 132, 58)
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{} ({}) | {} | {} | 监检: {} | 推荐无损检测: {:.0}% | 整机结论: {}",
+                                rep.equipment_tag,
+                                rep.equipment_name,
+                                rep.tsg21.category_name,
+                                rep.tsg21.min_license_level,
+                                if rep.tsg21.requires_gov_inspection { "需要" } else { "免监检" },
+                                rep.tsg21.recommended_ndt_ratio_pct,
+                                if !rep.all_passed {
+                                    if unchecked_n > 0 {
+                                        format!("存在不合格项（另有 {unchecked_n} 个受压元件未校核）")
+                                    } else {
+                                        "存在不合格项".to_string()
+                                    }
+                                } else if unchecked_n == 0 {
+                                    "全部合格".to_string()
+                                } else if rep.components.is_empty() {
+                                    format!("无已校核受压主件，{unchecked_n} 个受压元件未校核")
+                                } else {
+                                    format!("已校核项合格，{unchecked_n} 个受压元件未校核")
+                                },
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(status_col),
+                        );
+                        if !rep.unchecked_components.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "⚠ 未纳入强度校核（须另行按 SW6 校核）：{}",
+                                    rep.unchecked_components.join("；")
+                                ))
+                                .size(11.0)
+                                .color(Color32::from_rgb(186, 102, 16)),
+                            );
+                        }
+                        let test_desc = if rep.design_pressure_mpa <= 0.0 {
+                            "试验要求 (NB/T 47003.1-2022): 盛水试漏".to_string()
+                        } else {
+                            format!("耐压试验 (GB/T 150.1-2024): {}", rep.pressure_test.describe())
+                        };
+                        ui.label(
+                            RichText::new(format!("设计规范: {} | {test_desc}", rep.design_code))
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        if let Some(vac) = &rep.vacuum_check {
+                            let vcol = if vac.is_stable {
+                                Color32::from_rgb(16, 132, 58)
+                            } else {
+                                Color32::from_rgb(206, 42, 42)
+                            };
+                            ui.label(RichText::new(&vac.recommendation).size(11.0).color(vcol));
+                        }
+                        if let Some(tw) = &rep.tower_wind {
+                            let tw_col = if tw.passed {
+                                Color32::from_rgb(16, 132, 58)
+                            } else {
+                                Color32::from_rgb(206, 42, 42)
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "塔器风震 ({}) | {} | Mw={:.1} / Me={:.1} / Mmax={:.1} kN·m | 裙座压应力 {:.1}/{:.1} MPa | 地脚螺栓 {:.1}/{:.1} MPa | {}",
+                                    tw.standard,
+                                    tw.governing_case,
+                                    tw.wind_base_moment_knm,
+                                    tw.seismic_base_moment_knm,
+                                    tw.governing_moment_knm,
+                                    tw.skirt_compressive_stress_mpa,
+                                    tw.skirt_allowable_stress_mpa,
+                                    tw.anchor_bolt_stress_mpa,
+                                    tw.bolt_allowable_stress_mpa,
+                                    if tw.passed { "合格" } else { "超限" },
+                                ))
+                                .size(11.0)
+                                .strong()
+                                .color(tw_col),
+                            );
+                        }
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!(
+                                "TSG 21-2016 双对数 p-V 划类曲线与工况落点（{}）",
+                                match hazard_group {
+                                    MediumHazardGroup::Group1ToxicOrExplosive => "图 A-1 第一组介质",
+                                    MediumHazardGroup::Group2General => "图 A-2 第二组介质",
+                                }
+                            ))
+                            .size(11.5)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            draw_tsg21_pv_chart(ui, *hazard_group, &rep.tsg21.chambers);
+                        });
+                        ui.separator();
+
+                        ScrollArea::vertical()
+                            .id_salt("strength_calc_scroll")
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                Grid::new("strength_calc_grid")
+                                    .striped(true)
+                                    .num_columns(10)
+                                    .spacing([10.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for h in [
+                                            "构件名称",
+                                            "类型",
+                                            "材料",
+                                            "直径(mm)",
+                                            "[σ]^t(MPa)",
+                                            "计算δ(mm)",
+                                            "名义δn(mm)",
+                                            "推荐δn(mm)",
+                                            "MAWP(MPa)",
+                                            "结论",
+                                        ] {
+                                            ui.label(RichText::new(h).strong());
+                                        }
+                                        ui.end_row();
+                                        for c in &rep.components {
+                                            ui.label(RichText::new(&c.name).strong());
+                                            ui.label(&c.component_type);
+                                            ui.label(&c.material)
+                                                .on_hover_text(&c.material_standard);
+                                            ui.label(format!("{:.0}", c.calc_diameter_mm));
+                                            ui.label(format!("{:.1}", c.allowable_stress_mpa));
+                                            ui.label(format!("{:.2}", c.calculated_thickness_mm));
+                                            ui.label(format!("{:.1}", c.nominal_thickness_mm));
+                                            ui.label(format!("{:.0}", c.recommended_nominal_mm));
+                                            ui.label(format!("{:.3}", c.mawp_mpa));
+                                            let (lbl, col) = if c.passed {
+                                                ("合格", Color32::from_rgb(16, 132, 58))
+                                            } else if c.formula_note.contains("未命中")
+                                                || c.formula_note.contains("不得外推")
+                                                || c.formula_note.contains("超限")
+                                                || c.formula_note.contains("超出")
+                                                || c.formula_note.contains("适用范围")
+                                                || c.formula_note.contains("无解")
+                                            {
+                                                ("超限/未校核", Color32::from_rgb(206, 42, 42))
+                                            } else {
+                                                ("壁厚不足", Color32::from_rgb(206, 42, 42))
+                                            };
+                                            ui.label(RichText::new(lbl).strong().color(col))
+                                                .on_hover_text(format!("{}\n{}", c.standard_basis, c.formula_note));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+
+                        if !rep.nozzle_checks.is_empty() {
+                            ui.add_space(4.0);
+                            egui::CollapsingHeader::new(
+                                RichText::new(format!(
+                                    "管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章，共 {} 处）",
+                                    rep.nozzle_checks.len()
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                            )
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ScrollArea::vertical()
+                                    .id_salt("nozzle_reinf_scroll")
+                                    .max_height(150.0)
+                                    .show(ui, |ui| {
+                                        Grid::new("nozzle_reinf_grid")
+                                            .striped(true)
+                                            .num_columns(8)
+                                            .spacing([10.0, 3.0])
+                                            .show(ui, |ui| {
+                                                for h in ["管口", "母壳体", "DN", "补强圈", "需补强A(mm²)", "自身有效(mm²)", "总有效(mm²)", "结论"] {
+                                                    ui.label(RichText::new(h).strong());
+                                                }
+                                                ui.end_row();
+                                                for n in &rep.nozzle_checks {
+                                                    ui.label(RichText::new(&n.nozzle_tag).strong());
+                                                    ui.label(&n.parent_name);
+                                                    ui.label(format!("DN{:.0}", n.dn_mm));
+                                                    ui.label(if n.has_repad { "有" } else { "无" });
+                                                    ui.label(format!("{:.1}", n.required_area_mm2));
+                                                    ui.label(format!("{:.1}", n.shell_excess_a1_mm2 + n.nozzle_excess_a2_mm2 + n.weld_area_a3_mm2));
+                                                    ui.label(format!("{:.1}", n.available_area_mm2));
+                                                    let (lbl, col) = if n.passed {
+                                                        ("合格", Color32::from_rgb(16, 132, 58))
+                                                    } else {
+                                                        ("需补强", Color32::from_rgb(206, 42, 42))
+                                                    };
+                                                    ui.label(RichText::new(lbl).strong().color(col))
+                                                        .on_hover_text(format!("{}\n{}", n.standard_basis, n.note));
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                            });
+                        }
+
+                        if !rep.validation_issues.is_empty() {
+                            ui.add_space(4.0);
+                            egui::CollapsingHeader::new(
+                                RichText::new(format!(
+                                    "工程与内衬制造门禁告警（{} 项）",
+                                    rep.validation_issues.len()
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::from_rgb(186, 102, 16)),
+                            )
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                for issue in &rep.validation_issues {
+                                    let ic = match issue.severity {
+                                        IssueSeverity::Error => Color32::from_rgb(206, 42, 42),
+                                        IssueSeverity::Warning => Color32::from_rgb(186, 102, 16),
+                                        IssueSeverity::Info => theme::TEXT_SECONDARY,
+                                    };
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "• [{}] {}：{}",
+                                            issue.component_tag, issue.title, issue.message
+                                        ))
+                                        .size(11.0)
+                                        .color(ic),
+                                    );
+                                }
+                            });
+                        }
+
+                        ui.separator();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("导出 A4 打印版计算书 HTML")
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                let path =
+                                    format!("output/{}_GB150强度计算书_打印版.html", rep.equipment_tag);
+                                let html = StrengthReportEngine::to_printable_html(
+                                    rep.as_ref(),
+                                    &tab.doc.meta.company_name,
+                                );
+                                *toast_msg = Some(write_utf8_csv(&path, &html));
+                            }
+                            if ui.button("导出强度计算书 Markdown").clicked() {
+                                let path = format!("output/{}_GB150强度计算书.md", rep.equipment_tag);
+                                let md = StrengthReportEngine::to_markdown(rep.as_ref());
+                                *toast_msg = Some(write_utf8_csv(&path, &md));
+                            }
+                            if ui.button("导出校核汇总 CSV").clicked() {
+                                let path = format!("output/{}_强度校核汇总.csv", rep.equipment_tag);
+                                let csv = StrengthReportEngine::to_csv(rep.as_ref());
+                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                            }
+                            if ui
+                                .button("📐 打开公式计算书 (CalculateView)")
+                                .on_hover_text("打开高惠风格符号公式与带单位代入可视化计算书视图")
+                                .clicked()
+                            {
+                                *open_formula_report =
+                                    Some(StrengthReportEngine::to_formula_report(rep.as_ref()));
+                            }
+                        });
+                        }
+                    }
+                });
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 绘制 TSG 21-2016 附件 A 图 A-1 / 图 A-2 双对数 p-V 划类曲线与当前工况红十字落点
+fn draw_tsg21_pv_chart(
+    ui: &mut egui::Ui,
+    hazard_group: MediumHazardGroup,
+    chambers: &[pv_engine::ChamberPlotPoint],
+) {
+    let desired = egui::vec2(ui.available_width().clamp(420.0, 860.0), 175.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(249, 252, 255));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+        egui::StrokeKind::Inside,
+    );
+
+    let pad_l = 52.0;
+    let pad_r = 18.0;
+    let pad_t = 16.0;
+    let pad_b = 28.0;
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + pad_l, rect.top() + pad_t),
+        egui::pos2(rect.right() - pad_r, rect.bottom() - pad_b),
+    );
+    if plot.width() <= 20.0 || plot.height() <= 20.0 {
+        return;
+    }
+
+    let log_v_min = 0.03_f64.log10();
+    let log_v_max = 1000.0_f64.log10();
+    let log_p_min = 0.1_f64.log10();
+    let log_p_max = 100.0_f64.log10();
+    let to_pos = |v: f64, p: f64| -> egui::Pos2 {
+        let lv = v.clamp(0.03, 1000.0).log10();
+        let lp = p.clamp(0.1, 100.0).log10();
+        let tx = ((lv - log_v_min) / (log_v_max - log_v_min)) as f32;
+        let ty = ((lp - log_p_min) / (log_p_max - log_p_min)) as f32;
+        egui::pos2(plot.left() + tx * plot.width(), plot.bottom() - ty * plot.height())
+    };
+
+    let grid_stroke = Stroke::new(0.7, Color32::from_rgb(218, 228, 238));
+    for &(v, lbl) in &[
+        (0.03, "0.03"),
+        (0.1, "0.1"),
+        (1.0, "1"),
+        (10.0, "10"),
+        (100.0, "100"),
+        (1000.0, "1000"),
+    ] {
+        let x = to_pos(v, 0.1).x;
+        painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], grid_stroke);
+        painter.text(
+            egui::pos2(x, plot.bottom() + 4.0),
+            egui::Align2::CENTER_TOP,
+            lbl,
+            egui::FontId::proportional(9.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+    for &(p, lbl) in &[(0.1, "0.1"), (1.0, "1.0"), (1.6, "1.6"), (10.0, "10"), (100.0, "100")] {
+        let y = to_pos(0.03, p).y;
+        painter.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)], grid_stroke);
+        painter.text(
+            egui::pos2(plot.left() - 5.0, y),
+            egui::Align2::RIGHT_CENTER,
+            lbl,
+            egui::FontId::proportional(9.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+    painter.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, theme::TEXT_SECONDARY), egui::StrokeKind::Inside);
+
+    painter.text(
+        egui::pos2(plot.center().x, rect.bottom() - 2.0),
+        egui::Align2::CENTER_BOTTOM,
+        "几何容积 V (m³，对数坐标)",
+        egui::FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 4.0, rect.top() + 3.0),
+        egui::Align2::LEFT_TOP,
+        "p (MPa)",
+        egui::FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
+    );
+
+    let bound_stroke = Stroke::new(1.8, theme::ACCENT_BLUE);
+    let bound_stroke_hi = Stroke::new(1.8, Color32::from_rgb(196, 86, 22));
+    match hazard_group {
+        MediumHazardGroup::Group1ToxicOrExplosive => {
+            let pts = vec![to_pos(0.03, 1.6), to_pos(0.125, 1.6), to_pos(2.0, 0.1)];
+            painter.add(egui::Shape::line(pts, bound_stroke_hi));
+            painter.text(
+                to_pos(0.22, 0.28),
+                egui::Align2::CENTER_CENTER,
+                "第 II 类",
+                egui::FontId::proportional(11.5),
+                theme::ACCENT_DARK,
+            );
+            painter.text(
+                to_pos(18.0, 8.0),
+                egui::Align2::CENTER_CENTER,
+                "第 III 类 (p≥1.6 或 p·V≥0.2)",
+                egui::FontId::proportional(11.5),
+                Color32::from_rgb(180, 60, 24),
+            );
+        }
+        MediumHazardGroup::Group2General => {
+            let pts_12 = vec![to_pos(0.03, 1.6), to_pos(0.625, 1.6), to_pos(10.0, 0.1)];
+            painter.add(egui::Shape::line(pts_12, bound_stroke));
+            let pts_23 = vec![
+                to_pos(0.03, 10.0),
+                to_pos(0.1, 10.0),
+                to_pos(0.625, 1.6),
+                to_pos(1000.0, 1.6),
+            ];
+            painter.add(egui::Shape::line(pts_23, bound_stroke_hi));
+            painter.text(
+                to_pos(0.35, 0.35),
+                egui::Align2::CENTER_CENTER,
+                "第 I 类",
+                egui::FontId::proportional(11.0),
+                Color32::from_rgb(16, 132, 58),
+            );
+            painter.text(
+                to_pos(60.0, 0.45),
+                egui::Align2::CENTER_CENTER,
+                "第 II 类",
+                egui::FontId::proportional(11.0),
+                theme::ACCENT_DARK,
+            );
+            painter.text(
+                to_pos(30.0, 12.0),
+                egui::Align2::CENTER_CENTER,
+                "第 III 类",
+                egui::FontId::proportional(11.5),
+                Color32::from_rgb(180, 60, 24),
+            );
+        }
+    }
+
+    let dot_col = Color32::from_rgb(216, 38, 38);
+    let cross_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(216, 38, 38, 135));
+    for ch in chambers {
+        if ch.design_pressure_mpa < 0.1 || ch.volume_m3 < 0.03 {
+            painter.text(
+                egui::pos2(plot.right() - 6.0, plot.bottom() - 6.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{}: 常压/微容积不入图 (p={:.2} MPa, V={:.3} m³)", ch.chamber_name, ch.design_pressure_mpa, ch.volume_m3),
+                egui::FontId::proportional(10.0),
+                theme::TEXT_MUTED,
+            );
+            continue;
+        }
+        let pt = to_pos(ch.volume_m3, ch.design_pressure_mpa);
+        painter.line_segment([egui::pos2(plot.left(), pt.y), egui::pos2(plot.right(), pt.y)], cross_stroke);
+        painter.line_segment([egui::pos2(pt.x, plot.top()), egui::pos2(pt.x, plot.bottom())], cross_stroke);
+        painter.circle_filled(pt, 4.5, dot_col);
+        painter.circle_stroke(pt, 6.5, Stroke::new(1.2, dot_col));
+        let lbl = format!("{} ({:.2}m³, {:.2}MPa)", ch.chamber_name, ch.volume_m3, ch.design_pressure_mpa);
+        let align = if pt.x > plot.center().x {
+            egui::Align2::RIGHT_BOTTOM
+        } else {
+            egui::Align2::LEFT_BOTTOM
+        };
+        let dx = if pt.x > plot.center().x { -8.0 } else { 8.0 };
+        painter.text(
+            egui::pos2(pt.x + dx, (pt.y - 6.0).max(plot.top() + 12.0)),
+            align,
+            lbl,
+            egui::FontId::proportional(10.2),
+            dot_col,
+        );
+    }
+}
