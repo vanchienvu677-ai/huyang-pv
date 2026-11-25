@@ -2201,14 +2201,13 @@ pub(super) fn try_show_main_part_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 200.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("内径 Di = {inner_diameter_mm:.0} mm"),
-                            format!("名义壁厚 δn = {thickness_mm:.0} mm"),
-                            format!("瓜瓣分带: {petal_bands} 带"),
-                            format!("公称容积: {vol_m3:.1} m³"),
-                            format!("计厚 {calc_t:.1} / 设计 {design_t_mm:.1} mm"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 12337 球壳板", &lines);
+                        diagrams::draw_sphere_shell_diagram(
+                            ui.painter(),
+                            rect,
+                            *inner_diameter_mm,
+                            *thickness_mm,
+                            *petal_bands,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "GB/T 12337 球壳校核", &[
@@ -2324,13 +2323,14 @@ pub(super) fn try_show_main_part_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 170.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("罐底外径 Φ{diameter_mm:.0} mm"),
-                            format!("中幅板 δ={plate_thickness_mm:.0} / 边缘板 δ={annular_ring_thickness_mm:.0}"),
-                            format!("坡度 {:.1}% (中心隆起 {center_rise_mm:.0}mm)", *slope_ratio * 100.0),
-                            format!("投影面积 {total_area:.1} m²"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB 50341 储罐罐底", &lines);
+                        diagrams::draw_tank_bottom_diagram(
+                            ui.painter(),
+                            rect,
+                            *diameter_mm,
+                            *plate_thickness_mm,
+                            *annular_ring_thickness_mm,
+                            *slope_ratio,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "GB 50341 罐底摘要", &[
@@ -2452,13 +2452,14 @@ pub(super) fn try_show_main_part_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 175.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("型式: 自支撑{}", roof_kind.label()),
-                            format!("内径 Φ{diameter_mm:.0} × δ{thickness_mm:.1} mm"),
-                            format!("矢高 H = {rise_height_mm:.0} mm"),
-                            format!("顶盖表面积 {area_m2:.1} m²"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB 50341 储罐顶盖", &lines);
+                        diagrams::draw_tank_roof_diagram(
+                            ui.painter(),
+                            rect,
+                            *diameter_mm,
+                            *thickness_mm,
+                            *roof_kind == TankRoofKind::Cone,
+                            *rise_height_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "GB 50341 罐顶摘要", &[

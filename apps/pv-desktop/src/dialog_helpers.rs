@@ -1086,24 +1086,17 @@ pub fn show_skirt_dialog(
 
                 ui.vertical(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(255.0, 235.0), egui::Sense::hover());
-                    let chair_lbl = match chair_spec.chair_type.as_str() {
-                        "单环板" => "单环板",
-                        "加筋座" => "加筋螺栓座",
-                        _ => "圈座(双环盖板)",
-                    };
-                    let lines = vec![
-                        format!("型式: {} / {chair_lbl}", if is_conical { "圆锥形" } else { "圆筒形" }),
-                        format!("顶径 Φ{top_diameter_mm:.0} / 底径 Φ{bottom_diameter_mm:.0}"),
-                        format!("壁厚 δ={thickness_mm:.0}mm  高 H={height_mm:.0}mm"),
-                        format!("基础环 OD={base_ring_od_mm:.0}×{base_ring_thickness_mm:.0}"),
-                        format!("螺栓: {anchor_bolt_count}-{anchor_bolt_size} BCD={anchor_bolt_circle_mm:.0}"),
-                        format!("附带开孔: 检查孔({}) 引出({}) 排气({})",
-                            if ui_st.add_inspect_hole { "✓" } else { "-" },
-                            if ui_st.add_drain_sleeve { "✓" } else { "-" },
-                            if ui_st.add_vent_holes { "✓" } else { "-" },
-                        ),
-                    ];
-                    diagrams::draw_generic_part_diagram(ui.painter(), rect, "NB/T 47041 裙座示意图", &lines);
+                    diagrams::draw_skirt_diagram(
+                        ui.painter(),
+                        rect,
+                        *top_diameter_mm,
+                        *bottom_diameter_mm,
+                        *thickness_mm,
+                        *height_mm,
+                        *anchor_bolt_circle_mm,
+                        *anchor_bolt_count,
+                        anchor_bolt_size,
+                    );
                 });
             });
 
@@ -1422,14 +1415,14 @@ pub fn show_gasket_dialog(
                         ui.end_row();
                     });
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 185.0), egui::Sense::hover());
-                let lines = vec![
-                    format!("材质: {material}"),
-                    format!("内径 Di = {inner_diameter_mm:.0} mm"),
-                    format!("外径 Do = {outer_diameter_mm:.0} mm"),
-                    format!("单边宽 b = {width_mm:.1} mm"),
-                    format!("厚度 δ = {thickness_mm:.1} mm"),
-                ];
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "密封垫片参数", &lines);
+                diagrams::draw_gasket_diagram(
+                    ui.painter(),
+                    rect,
+                    *inner_diameter_mm,
+                    *outer_diameter_mm,
+                    *thickness_mm,
+                    material,
+                );
             });
             if let Some(vg) = std_vessel_gasket {
                 ui.horizontal_wrapped(|ui| {
@@ -1575,14 +1568,15 @@ pub fn show_tubesheet_dialog(
                     });
                 });
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
-                let lines = vec![
-                    format!("管板 Φ{outer_diameter_mm:.0} × δ{thickness_mm:.0}"),
-                    format!("换热管 Φ{tube_od_mm:.0}  管心距 P={tube_pitch_mm:.0}"),
-                    format!("最小管桥宽: {min_bridge:.1} mm"),
-                    format!("钻孔数: {hole_count} 孔"),
-                    format!("开孔削弱率: {:.1}%", if gross_area > 0.0 { (hole_area / gross_area) * 100.0 } else { 0.0 }),
-                ];
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "固定管板示意图", &lines);
+                diagrams::draw_tubesheet_diagram(
+                    ui.painter(),
+                    rect,
+                    *outer_diameter_mm,
+                    *thickness_mm,
+                    *tube_od_mm,
+                    *tube_pitch_mm,
+                    *hole_count,
+                );
             });
 
             ui.add_space(4.0);
@@ -1705,13 +1699,13 @@ pub fn show_flat_cover_dialog(
                     });
                 });
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
-                let lines = vec![
-                    format!("外径 Do = {outer_diameter_mm:.0} mm"),
-                    format!("名义厚 δn = {thickness_mm:.0} mm"),
-                    format!("焊接计厚 ≥ {ref_t_weld:.1} mm"),
-                    format!("螺栓计厚 ≥ {ref_t_bolt:.1} mm"),
-                ];
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 150.3 平盖封头", &lines);
+                diagrams::draw_flat_cover_diagram(
+                    ui.painter(),
+                    rect,
+                    *outer_diameter_mm,
+                    *thickness_mm,
+                    ref_t_weld,
+                );
             });
             ui.add_space(4.0);
             gh_bottom_summary_bar(ui, "GB/T 150.3 平盖摘要", &[
@@ -1845,16 +1839,15 @@ pub fn show_support_lug_dialog(
                         ui.end_row();
                     });
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
-                let mut lines = vec![
-                    format!("数量: ×{count} 均布"),
-                    format!("起始角: {start_angle_deg:.0}°"),
-                    format!("轴向安装: {axial_offset_mm:.0} mm"),
-                    format!("孔型: {}", if *slotted_hole { "长圆孔" } else { "标准圆孔" }),
-                ];
-                if let Some(ear) = selected_ear {
-                    lines.push(format!("型号: {} ({:.0}kN)", ear.model_code, ear.max_load_kn));
-                }
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "NB/T 47065.3 耳座", &lines);
+                diagrams::draw_lug_support_diagram(
+                    ui.painter(),
+                    rect,
+                    *count,
+                    *start_angle_deg,
+                    *slotted_hole,
+                    selected_ear.map_or("非标", |e| e.model_code),
+                    selected_ear.map_or(0.0, |e| e.max_load_kn),
+                );
             });
             if let Some(ear) = selected_ear {
                 let total_kg = ear.unit_weight_kg * f64::from(*count);
@@ -2164,16 +2157,17 @@ pub fn show_stiffening_ring_dialog(
 
                 ui.vertical(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 178.0), egui::Sense::hover());
-                    let pos_str = if section.on_inside { "筒体内侧" } else { "筒体外侧" };
-                    let lines = vec![
-                        format!("规格: {profile_tag} ({pos_str})"),
-                        format!("截面积 A = {area_cm2:.2} cm²"),
-                        format!("惯性矩 I = {inertia_cm4:.1} cm⁴"),
-                        format!("I = {:.2e} mm⁴", inertia_mm4),
-                        format!("形心 C = {centroid_c_mm:.1} mm | D外={outer_d_mm:.0}"),
-                        format!("单圈 {unit_mass_kg:.1} kg (共{eff_count}圈 {total_mass_kg:.1} kg)"),
-                    ];
-                    diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 150.3 外压加强圈", &lines);
+                    diagrams::draw_stiffener_ring_diagram(
+                        ui.painter(),
+                        rect,
+                        &section.profile_kind,
+                        &profile_tag,
+                        *height_mm,
+                        *thickness_mm,
+                        outer_d_mm,
+                        section.on_inside,
+                        inertia_cm4,
+                    );
                     ui.add_space(4.0);
                     gh_group_box(ui, "截面力学实时输出", |ui| {
                         gh_kv_chip(ui, "截面积 A", &format!("{area_cm2:.2} cm²"), false);

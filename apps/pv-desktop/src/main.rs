@@ -381,6 +381,7 @@ impl PvStudioApp {
             folder_scanned_files: Vec::new(),
             folder_ref_meshes: Vec::new(),
             ref_mesh_scale: 1.0,
+            picker: project_dialogs::AsyncNativePicker::default(),
         });
     }
 
