@@ -281,10 +281,11 @@ pub(super) fn try_show_capp_strength(
                             ui.label(RichText::new(&vac.recommendation).size(11.0).color(vcol));
                         }
                         if let Some(tw) = &rep.tower_wind {
-                            let tw_col = if tw.passed {
-                                Color32::from_rgb(16, 132, 58)
-                            } else {
-                                Color32::from_rgb(206, 42, 42)
+                            // 审核 A4：近似公式阶段判定为 None（未校核）——用中性橙色而非红/绿
+                            let (tw_col, tw_txt) = match tw.passed {
+                                Some(true) => (Color32::from_rgb(16, 132, 58), "合格"),
+                                Some(false) => (Color32::from_rgb(206, 42, 42), "超限"),
+                                None => (Color32::from_rgb(138, 83, 0), "未校核（须人工复核）"),
                             };
                             ui.label(
                                 RichText::new(format!(
@@ -298,7 +299,7 @@ pub(super) fn try_show_capp_strength(
                                     tw.skirt_allowable_stress_mpa,
                                     tw.anchor_bolt_stress_mpa,
                                     tw.bolt_allowable_stress_mpa,
-                                    if tw.passed { "合格" } else { "超限" },
+                                    tw_txt,
                                 ))
                                 .size(11.0)
                                 .strong()

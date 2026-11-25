@@ -126,6 +126,14 @@ impl StrengthReportEngine {
         }
 
         if let Some(tw) = &rep.tower_wind {
+            // 审核 A4：近似公式阶段各项判定为 None（未校核）——展示「未校核」而非合格/超限
+            let tw_status = |v: Option<bool>, fail_txt: &'static str| -> &'static str {
+                match v {
+                    Some(true) => "合格",
+                    Some(false) => fail_txt,
+                    None => "未校核",
+                }
+            };
             let _ = writeln!(out, "## 塔式容器风载荷、抗震及裙座/地脚螺栓校核（{}）\n", tw.standard);
             let _ = writeln!(
                 out,
@@ -148,11 +156,11 @@ impl StrengthReportEngine {
                 "- 裙座底截面压应力：{:.1} / {:.1} MPa（{}） | 裙座-封头焊缝截面（Mtop={:.1} kN·m）压应力：{:.1} / {:.1} MPa（{}）",
                 tw.skirt_compressive_stress_mpa,
                 tw.skirt_allowable_stress_mpa,
-                if tw.skirt_passed { "合格" } else { "超限" },
+                tw_status(tw.skirt_passed, "超限"),
                 tw.skirt_top_moment_knm,
                 tw.skirt_top_stress_mpa,
                 tw.skirt_top_allowable_mpa,
-                if tw.skirt_top_passed { "合格" } else { "超限" }
+                tw_status(tw.skirt_top_passed, "超限")
             );
             let _ = writeln!(
                 out,
@@ -160,13 +168,17 @@ impl StrengthReportEngine {
                 tw.anchor_bolt_tension_kn,
                 tw.anchor_bolt_stress_mpa,
                 tw.bolt_allowable_stress_mpa,
-                if tw.bolts_passed { "合格" } else { "超限" },
+                tw_status(tw.bolts_passed, "超限"),
                 tw.foundation_bearing_stress_mpa,
                 tw.concrete_allowable_bearing_mpa,
-                if tw.foundation_passed { "合格" } else { "超限" },
+                tw_status(tw.foundation_passed, "超限"),
                 tw.base_ring_thickness_mm,
                 tw.base_ring_min_thickness_mm,
-                if tw.base_ring_passed { "合格" } else { "偏薄" }
+                tw_status(tw.base_ring_passed, "偏薄")
+            );
+            let _ = writeln!(
+                out,
+                "- ⚠ 未校核披露：本节 βz / T1 / 等效重心为工程近似公式（尚未接入 NB/T 47041-2014 第 5/6 章原文），以上各项判定均为「未校核」，须人工按标准复核后方可用于设计交付。\n"
             );
             let _ = writeln!(out, "- 校核结论：{}\n", tw.note);
             if let Some(chk) = &tw.chair_check {
@@ -376,7 +388,12 @@ impl StrengthReportEngine {
                 tw.foundation_bearing_stress_mpa,
                 tw.base_ring_thickness_mm,
                 tw.base_ring_min_thickness_mm,
-                if tw.passed { "合格" } else { "不合格" },
+                // 审核 A4：近似公式阶段判定为 None（未校核）
+                match tw.passed {
+                    Some(true) => "合格",
+                    Some(false) => "不合格",
+                    None => "未校核",
+                },
             );
             if let Some(chk) = &tw.chair_check {
                 let _ = writeln!(
@@ -684,8 +701,12 @@ impl StrengthReportEngine {
         }
 
         if let Some(tw) = &rep.tower_wind {
-            let tcls = if tw.passed { "ok" } else { "fail" };
-            let ttxt = if tw.passed { "风震校核合格" } else { "风震超限" };
+            // 审核 A4：近似公式阶段判定为 None（未校核）——徽章用中性 warn 色
+            let (tcls, ttxt) = match tw.passed {
+                Some(true) => ("ok", "风震校核合格"),
+                Some(false) => ("fail", "风震超限"),
+                None => ("warn", "风震未校核（须人工复核）"),
+            };
             let _ = write!(
                 h,
                 r#"  <h2>塔式容器风载荷、抗震及裙座/地脚螺栓校核（{std}）</h2>
@@ -1134,7 +1155,8 @@ impl StrengthReportEngine {
                         ),
                         result_value: tw.skirt_compressive_stress_mpa,
                         unit: "MPa".to_string(),
-                        status_ok: Some(tw.skirt_passed),
+                        // 审核 A4：近似公式阶段判定为 None（未校核）
+                        status_ok: tw.skirt_passed,
                     },
                     FormulaStep {
                         title: "地脚螺栓最大拉应力".to_string(),
@@ -1146,7 +1168,8 @@ impl StrengthReportEngine {
                         ),
                         result_value: tw.anchor_bolt_stress_mpa,
                         unit: "MPa".to_string(),
-                        status_ok: Some(tw.bolts_passed),
+                        // 审核 A4：近似公式阶段判定为 None（未校核）
+                        status_ok: tw.bolts_passed,
                     },
                     FormulaStep {
                         title: "基础环最小所需厚度".to_string(),
@@ -1160,7 +1183,12 @@ impl StrengthReportEngine {
                         ),
                         result_value: tw.base_ring_min_thickness_mm,
                         unit: "mm".to_string(),
-                        status_ok: Some(tw.base_ring_passed && tw.foundation_passed),
+                        // 审核 A4：近似公式阶段判定为 None（未校核）；两项均为 Some(true) 才算通过
+                        status_ok: match (tw.base_ring_passed, tw.foundation_passed) {
+                            (Some(true), Some(true)) => Some(true),
+                            (Some(false), _) | (_, Some(false)) => Some(false),
+                            _ => None,
+                        },
                     },
             ];
             // 地脚螺栓座筋板 / 盖板校核（NB/T 47041-2014 7.13.3 / 7.13.4）

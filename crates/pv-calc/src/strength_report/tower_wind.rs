@@ -558,18 +558,21 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         ),
     };
     let mut res = TowerWindSeismicEngine::evaluate(&input);
+    // 审核 A4：判定字段为 Option<bool>；裙座材料未核实/超范围时不给出判定（None=未校核），
+    // 仅以 note 前缀如实披露阻断原因（evaluate 阶段恒为 None，此处显式重申，
+    // 防将来接入标准原文启用判定后漏拦此分支）。
     if !skirt_exact {
-        res.skirt_passed = false;
-        res.skirt_top_passed = false;
-        res.passed = false;
+        res.skirt_passed = None;
+        res.skirt_top_passed = None;
+        res.passed = None;
         res.note = format!(
             "⚠ 裙座材料牌号「{}」未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）；{}",
             skirt_mc.material, res.note
         );
     } else if let Some(reason) = &skirt_range {
-        res.skirt_passed = false;
-        res.skirt_top_passed = false;
-        res.passed = false;
+        res.skirt_passed = None;
+        res.skirt_top_passed = None;
+        res.passed = None;
         res.note = format!(
             "⚠ 裙座材料「{}」：{reason}，风震校核结论不成立；{}",
             skirt_mc.material, res.note

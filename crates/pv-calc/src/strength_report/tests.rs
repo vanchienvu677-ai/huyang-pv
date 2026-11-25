@@ -131,8 +131,11 @@ fn strength_report_evaluates_y101_atmospheric_spray_tower_with_wind_seismic() {
         return;
     };
     assert!(tw.skirt_top_moment_knm > 0.0 && tw.skirt_top_moment_knm < tw.governing_moment_knm);
-    assert!(tw.foundation_bearing_stress_mpa > 0.0 && tw.foundation_passed);
-    assert!(tw.base_ring_min_thickness_mm > 0.0 && tw.base_ring_passed);
+    // 审核 A4：近似公式阶段判定恒为 None（未校核），应力数值断言保留
+    assert!(tw.foundation_bearing_stress_mpa > 0.0);
+    assert_eq!(tw.foundation_passed, None);
+    assert!(tw.base_ring_min_thickness_mm > 0.0);
+    assert_eq!(tw.base_ring_passed, None);
     assert!(rep.components.iter().all(|c| c.standard_basis.contains("NB/T 47003.1-2022")));
     let md = StrengthReportEngine::to_markdown(&rep);
     assert!(md.contains("盛水试漏"));
