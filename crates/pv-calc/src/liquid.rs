@@ -26,8 +26,10 @@ pub struct LiquidLevelResult {
 
 /// 椭球缺曲面部分体积：从曲面顶点起深度 `depth_mm` 处的部分体积（m³）
 ///
-/// 椭球方程 `x²/r² + y²/r² + z²/b² = 1`，自底积分 `V(h) = πr²(h - h³/(3b²))`；
-/// `h = b` 时精确退化为标准椭球半体积 `(2/3)πr²b`。
+/// 椭球方程 `x²/r² + y²/r² + z²/b² = 1`，自顶点向下深度 `h` 的切片体积
+/// `V(h) = πr²(h²/b − h³/(3b²))`（对 `z∈[b−h, b]` 积分：`πr²/b²·(bh² − h³/3)`）；
+/// `h = b` 时精确退化为标准椭球半体积 `(2/3)πr²b`；`h→0` 时 `V ∝ h²`
+/// （顶点截面为零，dV/dh(0)=0）。
 #[must_use]
 pub fn elliptical_dish_partial_volume_m3(
     inner_diameter_mm: f64,
@@ -40,7 +42,7 @@ pub fn elliptical_dish_partial_volume_m3(
         return 0.0;
     }
     let h_m = (depth_mm / 1000.0).min(b_m);
-    PI * r_m * r_m * (h_m - (h_m * h_m * h_m) / (3.0 * b_m * b_m))
+    PI * r_m * r_m * (h_m * h_m / b_m - (h_m * h_m * h_m) / (3.0 * b_m * b_m))
 }
 
 /// 球缺部分体积：半径 `r_mm`，从球底起高度 `depth_mm` 的体积（m³）：`π h² (R - h/3)`
@@ -400,6 +402,51 @@ mod tests {
         let partial = elliptical_dish_partial_volume_m3(di, crown, crown);
         let expected = elliptical_head_2to1_volume_m3(di, 0.0);
         assert!((partial - expected).abs() / expected < 1e-9);
+    }
+
+    /// 非退化手算锚点（审核 A1）：V(h)=πr²(h²/b − h³/3b²)，DN1400、b=0.35 m、r=0.7 m。
+    ///
+    /// 手算（分数精确，πr² = 1.5393804002590）：
+    /// - h=0.25b=0.0875：h²/b=980/44800=0.021875；h³/3b²=(343/512000)·(400/147)=2800/1536000≈0.0018229167；
+    ///   V=1.5393804×0.0200520833≈0.030868 m³
+    /// - h=0.5b=0.175：h²/b=0.0875；h³/3b²=2800/192000≈0.0145833333；
+    ///   V=1.5393804×0.0729166667≈0.112246 m³
+    /// - h=0.75b=0.2625：h²/b=0.196875；h³/3b²=25200/512000=0.04921875；
+    ///   V=1.5393804×0.14765625≈0.227299 m³
+    ///
+    /// 旧错公式（πr²(h−h³/3b²)）在同点分别给 0.131891/0.246935/0.328321 m³——
+    /// 本测试即防回退到旧式的回归锚点（h=b 退化点两式同值，无法区分，见 crown 测试的局限）。
+    #[test]
+    fn elliptical_dish_partial_nondegenerate_hand_calc_anchors() {
+        let di = 1400.0;
+        let crown = di * 0.25; // b = 0.35 m
+        let cases = [
+            (0.25, 0.030868),
+            (0.5, 0.112246),
+            (0.75, 0.227299),
+        ];
+        for (frac, expected) in cases {
+            let v = elliptical_dish_partial_volume_m3(di, crown, crown * frac);
+            assert!(
+                (v - expected).abs() / expected < 1e-4,
+                "frac={frac}: got {v}, expected {expected}"
+            );
+        }
+    }
+
+    /// 物理性质锚点（审核 A1）：顶点截面为零 → h→0 时 V ∝ h²，V(2h)/V(h)→4。
+    /// 旧错公式在 h→0 处 V ∝ h（dV/dh(0)=πr²>0），此测试同样防回退。
+    #[test]
+    fn elliptical_dish_partial_quadratic_near_vertex() {
+        let di = 1400.0;
+        let crown = di * 0.25;
+        let eps = crown * 0.001;
+        let v1 = elliptical_dish_partial_volume_m3(di, crown, eps);
+        let v2 = elliptical_dish_partial_volume_m3(di, crown, 2.0 * eps);
+        let ratio = v2 / v1;
+        // 精确值 (4−8u/3)/(1−u/3)，u=0.001 → 3.99867
+        assert!((ratio - 4.0).abs() < 0.005, "ratio={ratio}");
+        assert!(v1 > 0.0);
     }
 
     #[test]
