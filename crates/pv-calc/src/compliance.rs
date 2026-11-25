@@ -766,7 +766,7 @@ fn round2(v: f64) -> f64 {
 /// 耐压试验薄膜应力校核结果（σT ≤ 0.9·Rel·φ，GB/T 150.1 液压试验）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HydraulicMembraneStressCheck {
-    /// 试验压力下圆筒薄膜应力 σT = pT·(Di+δe)/(2·δe·φ)（MPa）
+    /// 试验压力下圆筒薄膜应力 σT = pT·(Di+δe)/(2·δe)（MPa，GB/T 150.1 式 4-3；审核 C：分母不再含 φ）
     pub sigma_t_mpa: f64,
     /// 限值 0.9·Rel·φ（MPa，Rel 为试验温度下材料规定塑性延伸强度）
     pub limit_mpa: f64,
@@ -778,7 +778,11 @@ pub struct HydraulicMembraneStressCheck {
 pub struct PressureTestEngine;
 
 impl PressureTestEngine {
-    /// 液压试验薄膜应力校核（GB/T 150.1：σT = pT·(Di+δe)/(2·δe·φ) ≤ 0.9·Rel·φ）
+    /// 液压试验薄膜应力校核（GB/T 150.1：σT = pT·(Di+δe)/(2·δe) ≤ 0.9·Rel·φ）
+    ///
+    /// 审核 C：计算应力按 GB/T 150.1 式(4-3) 不带 φ；φ 仅出现在判据
+    /// 0.9·Rel·φ 中（式右端）。原实现分母多乘 φ（把判据系数误入应力式），
+    /// φ=0.85 时计算应力被放大 1.176 倍 → 试验压力被误抬（超压试验风险方向）。
     ///
     /// `rel_mpa` 为试验温度下材料规定塑性延伸强度（Rp0.2），须由 GB/T 150.2 标准表查得，
     /// 禁止以许用应力推算代替（本表未收录前调用方须以 TBD 呈现，不得静默跳过）。
@@ -807,7 +811,7 @@ impl PressureTestEngine {
                 passed: false,
             };
         }
-        let denom = (2.0 * effective_thickness_mm * joint_efficiency).max(1e-6);
+        let denom = (2.0 * effective_thickness_mm).max(1e-6);
         let sigma_t = p_test_mpa * (inner_diameter_mm + effective_thickness_mm) / denom;
         let limit = 0.9 * rel_mpa * joint_efficiency;
         HydraulicMembraneStressCheck {
