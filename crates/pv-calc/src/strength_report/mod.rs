@@ -938,10 +938,12 @@ impl StrengthReportEngine {
         let tower_wind = evaluate_tower_wind_if_applicable(doc, temp_c);
 
         let validation_issues = DocumentValidator::validate(doc);
+        // 审核 A4：塔器风震为近似公式未校核（tw.passed=None），不视作「已校核合格」，
+        // 使 all_passed 如实反映「尚有未校核项须人工复核」。
         let all_passed = components.iter().all(|c| c.passed)
             && (is_atmospheric || nozzle_checks.iter().all(|n| n.passed))
             && vacuum_check.as_ref().is_none_or(|v| v.is_stable)
-            && tower_wind.as_ref().is_none_or(|tw| tw.passed);
+            && tower_wind.as_ref().is_none_or(|tw| tw.passed == Some(true));
 
         StrengthCalcReport {
             equipment_tag: doc.meta.equipment_tag.clone(),

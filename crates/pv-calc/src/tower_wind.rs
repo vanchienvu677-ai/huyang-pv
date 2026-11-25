@@ -1,5 +1,10 @@
 //! 塔式容器风载荷、地震载荷、裙座轴向压应力与地脚螺栓拉应力校核引擎。
-//! 依据 `NB/T 47041-2014 《塔式容器》` 第 5、6、8 章简化工程算法。
+//!
+//! 依据 `NB/T 47041-2014 《塔式容器》` 的简化工程算法估算载荷与各截面应力。
+//! 审核 A4（2026-11-25）：βz / T1 / 等效重心三处为工程近似公式（见 evaluate 内
+//! TODO(溯源) 注释，非 NB/T 47041-2014 第 5/6 章原文方法），故各项校核**不出具
+//! 合格/超限判定**（`Option<bool>` 恒 `None` = 未校核，须人工按标准复核）；
+//! 待标准原文录入并签核后方可启用判定。
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -156,7 +161,12 @@ pub struct TowerWindSeismicResult {
     /// 裙座许用压应力 [σ]c (MPa)
     pub skirt_allowable_stress_mpa: f64,
     /// 裙座底部截面校核是否通过
-    pub skirt_passed: bool,
+    ///
+    /// 审核 A4：βz / T1 / 等效重心为工程近似公式（尚未接入 NB/T 47041-2014 第 5/6 章
+    /// 原文），不给出合格/超限判定——恒为 `None`（未校核，须人工复核）。
+    /// 接入标准原文并经签核后才允许置 `Some`。
+    #[serde(default)]
+    pub skirt_passed: Option<bool>,
     /// 裙座与下封头焊缝截面（EL=裙座高）组合弯矩 Mtop (kN·m)
     #[serde(default)]
     pub skirt_top_moment_knm: f64,
@@ -166,9 +176,9 @@ pub struct TowerWindSeismicResult {
     /// 裙座与下封头焊缝截面许用压应力 0.85·[σ]c (MPa)
     #[serde(default)]
     pub skirt_top_allowable_mpa: f64,
-    /// 裙座-封头焊缝截面校核是否通过
+    /// 裙座-封头焊缝截面校核是否通过（近似公式阶段恒 `None`=未校核，同上）
     #[serde(default)]
-    pub skirt_top_passed: bool,
+    pub skirt_top_passed: Option<bool>,
     /// 单根地脚螺栓最大拉力 Fb (kN)
     pub anchor_bolt_tension_kn: f64,
     /// 单根地脚螺栓应力截面积 As (mm²)
@@ -177,31 +187,33 @@ pub struct TowerWindSeismicResult {
     pub anchor_bolt_stress_mpa: f64,
     /// 地脚螺栓许用拉应力 [σ]b (MPa)
     pub bolt_allowable_stress_mpa: f64,
-    /// 地脚螺栓校核是否通过
-    pub bolts_passed: bool,
+    /// 地脚螺栓校核是否通过（近似公式阶段恒 `None`=未校核，同上）
+    #[serde(default)]
+    pub bolts_passed: Option<bool>,
     /// 混凝土基础最大局部压应力 σcf (MPa)
     #[serde(default)]
     pub foundation_bearing_stress_mpa: f64,
     /// 混凝土基础局部许用压应力 [σ]cf (MPa)
     #[serde(default)]
     pub concrete_allowable_bearing_mpa: f64,
-    /// 混凝土基础承压校核是否通过
+    /// 混凝土基础承压校核是否通过（近似公式阶段恒 `None`=未校核，同上）
     #[serde(default)]
-    pub foundation_passed: bool,
+    pub foundation_passed: Option<bool>,
     /// 基础环实际名义厚度 t_br (mm)
     #[serde(default)]
     pub base_ring_thickness_mm: f64,
     /// 基础环悬臂弯矩最小所需厚度 t_br,min (mm)
     #[serde(default)]
     pub base_ring_min_thickness_mm: f64,
-    /// 基础环厚度校核是否通过
+    /// 基础环厚度校核是否通过（近似公式阶段恒 `None`=未校核，同上）
     #[serde(default)]
-    pub base_ring_passed: bool,
+    pub base_ring_passed: Option<bool>,
     /// 地脚螺栓座筋板 / 盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4；未配置螺栓座时为 None）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chair_check: Option<ChairRibCapCheck>,
-    /// 综合校核结论
-    pub passed: bool,
+    /// 综合校核结论（近似公式阶段恒 `None`=未校核，须人工按 NB/T 47041-2014 复核）
+    #[serde(default)]
+    pub passed: Option<bool>,
     /// 校核说明与建议
     pub note: String,
 }
@@ -358,12 +370,12 @@ impl TowerWindSeismicEngine {
         let m_top_nmm = skirt_top_moment_knm * 1.0e6;
         let w_op_n = input.operating_weight_kg * G;
         let skirt_compressive_stress_mpa = (w_op_n / a_skirt_mm2) + (m_max_nmm / w_skirt_mm3);
-        let skirt_passed = skirt_compressive_stress_mpa <= input.skirt_allowable_stress_mpa;
+        // 审核 A4：本节 βz/T1/等效重心为工程近似（非 NB/T 47041-2014 原文方法），
+        // 只输出应力值与许用值对比，不出具合格/超限判定（与外压初算「仅作预警」同一口径）。
 
         // 裙座-下封头搭接/对接焊缝截面按焊接接头系数 0.85 折减许用应力
         let skirt_top_allowable_mpa = input.skirt_allowable_stress_mpa * 0.85;
         let skirt_top_stress_mpa = (w_op_n / a_skirt_mm2) + (m_top_nmm / w_skirt_mm3);
-        let skirt_top_passed = skirt_top_stress_mpa <= skirt_top_allowable_mpa;
 
         // 地脚螺栓最大拉应力校核（空塔最不利抗倾覆工况）
         let n_bolts = input.anchor_bolt_count.max(4) as f64;
@@ -373,7 +385,6 @@ impl TowerWindSeismicEngine {
         let anchor_bolt_tension_kn = bolt_tension_n / 1000.0;
         let anchor_bolt_root_area_mm2 = Self::bolt_stress_area_mm2(input.anchor_bolt_diameter_mm);
         let anchor_bolt_stress_mpa = bolt_tension_n / anchor_bolt_root_area_mm2;
-        let bolts_passed = anchor_bolt_stress_mpa <= input.bolt_allowable_stress_mpa;
 
         // 地脚螺栓座筋板 / 盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4，公式 (93)~(99)）
         let chair_check = input
@@ -397,7 +408,6 @@ impl TowerWindSeismicEngine {
         let a_br_mm2 = PI * 0.25 * (br_od_mm * br_od_mm - br_id_mm * br_id_mm);
         let w_br_mm3 = PI * (br_od_mm.powi(4) - br_id_mm.powi(4)) / (32.0 * br_od_mm);
         let foundation_bearing_stress_mpa = (w_op_n / a_br_mm2) + (m_max_nmm / w_br_mm3);
-        let foundation_passed = foundation_bearing_stress_mpa <= concrete_allowable;
 
         let base_ring_thickness_mm = if input.base_ring_thickness_mm > 0.0 {
             input.base_ring_thickness_mm
@@ -407,64 +417,42 @@ impl TowerWindSeismicEngine {
         let base_ring_min_thickness_mm = outer_cantilever_mm
             * (3.0 * foundation_bearing_stress_mpa / input.skirt_allowable_stress_mpa.max(50.0))
                 .sqrt();
-        let base_ring_passed = base_ring_thickness_mm + 1e-6 >= base_ring_min_thickness_mm;
 
-        let chair_passed = chair_check.is_none_or(|c| c.rib_passed && c.cap_passed);
-        let passed = skirt_passed
-            && skirt_top_passed
-            && bolts_passed
-            && foundation_passed
-            && base_ring_passed
-            && chair_passed;
-        let chair_suffix = match chair_check {
-            Some(c) if !c.rib_passed || !c.cap_passed => format!(
-                "，螺栓座筋板 {:.1}/{:.1} MPa（{}），盖板 {:.1}/{:.1} MPa（{}）",
+        // 审核 A4：βz / T1 / 等效重心三处为工程近似公式（见本文件 TODO(溯源) 注释），
+        // 与本仓「无标准原文不出合格判定」约定一致——各项判定恒为 None（未校核），
+        // 待录入 NB/T 47041-2014 第 5/6 章原文并签核后方可启用判定。
+        // （rebase 复核：main 侧 5bd41d7/3e63884 新增的螺栓座 chair_passed 聚合同样消费
+        //   近似载荷，一并纳入「不出判定」口径；其应力数值保留为披露信息。）
+        let chair_disclosure = match &chair_check {
+            Some(c) => format!(
+                "，螺栓座筋板应力 {:.1} / 许用 {:.1} MPa（λ={:.1}，λ_c={:.1}），盖板应力 {:.1} / 许用 {:.1} MPa",
                 c.rib_stress_mpa,
                 c.rib_allowable_mpa,
-                if c.rib_passed { "合格" } else { "超限" },
+                c.rib_slenderness,
+                c.rib_critical_slenderness,
                 c.cap_stress_mpa,
                 c.cap_allowable_mpa,
-                if c.cap_passed { "合格" } else { "超限" },
             ),
-            _ => String::new(),
+            None => String::new(),
         };
-        let note = if passed {
-            format!(
-                "按 NB/T 47041-2014 《塔式容器》校核合格：{}，裙座底/顶焊缝压应力 {:.1}/{:.1} MPa，{}-M{:.0} 地脚螺栓 {:.1}/{:.1} MPa，基础承压 {:.2}/{:.1} MPa，基础环厚 {:.0}≥{:.1} mm。",
-                governing_case,
-                skirt_compressive_stress_mpa,
-                skirt_top_stress_mpa,
-                input.anchor_bolt_count,
-                input.anchor_bolt_diameter_mm,
-                anchor_bolt_stress_mpa,
-                input.bolt_allowable_stress_mpa,
-                foundation_bearing_stress_mpa,
-                concrete_allowable,
-                base_ring_thickness_mm,
-                base_ring_min_thickness_mm,
-            )
-        } else {
-            format!(
-                "按 NB/T 47041-2014 《塔式容器》校核未通过：{}，裙座底 {:.1}/{:.1} MPa（{}），裙座顶焊缝 {:.1}/{:.1} MPa（{}），地脚螺栓 {:.1}/{:.1} MPa（{}），基础承压 {:.2}/{:.1} MPa（{}），基础环厚 {:.0}/{:.1} mm（{}）{}。",
-                governing_case,
-                skirt_compressive_stress_mpa,
-                input.skirt_allowable_stress_mpa,
-                if skirt_passed { "合格" } else { "超限" },
-                skirt_top_stress_mpa,
-                skirt_top_allowable_mpa,
-                if skirt_top_passed { "合格" } else { "超限" },
-                anchor_bolt_stress_mpa,
-                input.bolt_allowable_stress_mpa,
-                if bolts_passed { "合格" } else { "超限" },
-                foundation_bearing_stress_mpa,
-                concrete_allowable,
-                if foundation_passed { "合格" } else { "超限" },
-                base_ring_thickness_mm,
-                base_ring_min_thickness_mm,
-                if base_ring_passed { "合格" } else { "偏薄" },
-                chair_suffix,
-            )
-        };
+        let passed = None;
+        let note = format!(
+            "载荷与应力为工程近似估算（βz / T1 / 等效重心为近似式，非 NB/T 47041-2014 第 5/6 章原文方法）：{}；裙座底压应力 {:.1} / 许用 {:.1} MPa，裙座顶焊缝 {:.1} / 许用 {:.1} MPa，{}-M{:.0} 地脚螺栓拉应力 {:.1} / 许用 {:.1} MPa，基础承压 {:.2} / 许用 {:.1} MPa，基础环厚 {:.0} mm（近似最小需 {:.1} mm）{}。以上各项均未出具合格/超限判定，须人工按 NB/T 47041-2014 复核后方可用于设计交付。",
+            governing_case,
+            skirt_compressive_stress_mpa,
+            input.skirt_allowable_stress_mpa,
+            skirt_top_stress_mpa,
+            skirt_top_allowable_mpa,
+            input.anchor_bolt_count,
+            input.anchor_bolt_diameter_mm,
+            anchor_bolt_stress_mpa,
+            input.bolt_allowable_stress_mpa,
+            foundation_bearing_stress_mpa,
+            concrete_allowable,
+            base_ring_thickness_mm,
+            base_ring_min_thickness_mm,
+            chair_disclosure,
+        );
 
         TowerWindSeismicResult {
             standard: "NB/T 47041-2014 《塔式容器》".to_string(),
@@ -479,22 +467,22 @@ impl TowerWindSeismicEngine {
             governing_case,
             skirt_compressive_stress_mpa,
             skirt_allowable_stress_mpa: input.skirt_allowable_stress_mpa,
-            skirt_passed,
+            skirt_passed: None,
             skirt_top_moment_knm,
             skirt_top_stress_mpa,
             skirt_top_allowable_mpa,
-            skirt_top_passed,
+            skirt_top_passed: None,
             anchor_bolt_tension_kn,
             anchor_bolt_root_area_mm2,
             anchor_bolt_stress_mpa,
             bolt_allowable_stress_mpa: input.bolt_allowable_stress_mpa,
-            bolts_passed,
+            bolts_passed: None,
             foundation_bearing_stress_mpa,
             concrete_allowable_bearing_mpa: concrete_allowable,
-            foundation_passed,
+            foundation_passed: None,
             base_ring_thickness_mm,
             base_ring_min_thickness_mm,
-            base_ring_passed,
+            base_ring_passed: None,
             chair_check,
             passed,
             note,
@@ -682,12 +670,15 @@ mod tests {
             res.skirt_top_moment_knm,
             res.governing_moment_knm
         );
-        assert!(res.skirt_passed, "Y-101 skirt should pass: {}", res.note);
-        assert!(res.skirt_top_passed, "Y-101 skirt top weld should pass: {}", res.note);
-        assert!(res.bolts_passed, "Y-101 24-M48 bolts should pass: {}", res.note);
-        assert!(res.foundation_passed, "Y-101 concrete bearing should pass: {}", res.note);
-        assert!(res.base_ring_passed, "Y-101 28mm base ring should pass: {}", res.note);
-        assert!(res.passed);
+        // 审核 A4：近似公式阶段不出具判定——各项恒为 None（未校核，须人工复核）；
+        // 应力数值本身仍参与断言以保留数值回归能力。
+        assert_eq!(res.skirt_passed, None, "Y-101 裙座底应为未校核: {}", res.note);
+        assert_eq!(res.skirt_top_passed, None, "Y-101 裙座顶焊缝应为未校核");
+        assert_eq!(res.bolts_passed, None, "Y-101 24-M48 螺栓应为未校核");
+        assert_eq!(res.foundation_passed, None, "Y-101 基础承压应为未校核");
+        assert_eq!(res.base_ring_passed, None, "Y-101 28mm 基础环应为未校核");
+        assert_eq!(res.passed, None);
+        assert!(res.note.contains("未出具合格/超限判定"), "note 应含未校核披露: {}", res.note);
     }
 
     #[test]
@@ -717,8 +708,16 @@ mod tests {
             chair: None,
         };
         let res = TowerWindSeismicEngine::evaluate(&input);
-        assert!(!res.base_ring_passed, "10mm 基础环在 30m 塔器下应判定偏薄");
-        assert!(!res.passed);
+        // 审核 A4：判定恒为 None（未校核）；近似最小厚度大于实取 10mm 的数值回归
+        // 仍保留，供标准原文接入后恢复判定能力时对照。
+        assert_eq!(res.base_ring_passed, None, "判定应为未校核");
+        assert_eq!(res.passed, None);
+        assert!(
+            res.base_ring_min_thickness_mm > res.base_ring_thickness_mm,
+            "10mm 基础环在 30m 塔器下近似所需厚度 {:.1} 应大于实取 {:.0}",
+            res.base_ring_min_thickness_mm,
+            res.base_ring_thickness_mm
+        );
     }
 
     /// 回归：螺栓座筋板或盖板校核超限时，塔器综合结论 passed 必须为 false
@@ -752,7 +751,11 @@ mod tests {
         };
         let res = TowerWindSeismicEngine::evaluate(&input);
         assert!(res.chair_check.is_some_and(|c| !c.cap_passed));
-        assert!(!res.passed, "螺栓座盖板超限时整机塔器校核不得判合格");
+        // 审核 A4（None 语义适配）：整机判定恒为 None=未校核——「不得判合格」由
+        // Some(true) 缺失保证；盖板超限数值回归保留（近似应力仍如实披露于 note）。
+        assert_eq!(res.passed, None, "螺栓座盖板超限时整机塔器校核不得判合格");
         assert!(res.note.contains("螺栓座"), "结论说明应指出螺栓座超限");
+        let chk = res.chair_check.as_ref().expect("盖板超限用例应含螺栓座校核");
+        assert!(chk.cap_stress_mpa > chk.cap_allowable_mpa, "盖板超限数值回归");
     }
 }
