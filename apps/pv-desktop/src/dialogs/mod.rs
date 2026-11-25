@@ -187,6 +187,8 @@ pub enum ActiveDialog {
         tray_spacing_mm: f64,
         layer_thickness_mm: f64,
         diameter_mm: f64,
+        tray_start_no: u32,
+        tray_no_step: i32,
     },
     /// 铭牌座与静电接地极参数对话框（TSG 21-2016）
     NameplateAndGround {
@@ -573,6 +575,8 @@ pub enum ActiveDialog {
         latitude_deg: f64,
         clip_width_mm: f64,
         clip_height_mm: f64,
+        /// 高惠「角度表达式」原文（如 `160*200*240*280`），为空表示按数量均布
+        azimuth_expr: String,
     },
     /// 塔器防风振螺旋破风板参数对话框（NB/T 47041）
     HelicalStrake {

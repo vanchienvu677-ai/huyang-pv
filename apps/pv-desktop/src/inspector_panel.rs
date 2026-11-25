@@ -776,9 +776,13 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             latitude_deg,
                             clip_width_mm,
                             clip_height_mm,
+                            azimuths_deg,
                         } => {
                             prop_row(ui, "数量 / 纬度角", &format!("×{count}  {latitude_deg:.1}°"));
                             prop_row(ui, "单件尺寸", &format!("{clip_width_mm:.0}×{clip_height_mm:.0} mm"));
+                            if !azimuths_deg.is_empty() {
+                                prop_row(ui, "方位角表达式", &pv_model::format_azimuth_expression(azimuths_deg));
+                            }
                         }
                         AttachmentKind::HelicalStrake {
                             height_mm,
@@ -1157,6 +1161,15 @@ fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                             .clicked()
                                     {
                                         focus_drc_node = Some(nid);
+                                    }
+                                    if let Some(nid) = matched_id
+                                        && ui
+                                            .small_button("编辑")
+                                            .on_hover_text("选中该构件并直接打开其参数弹窗修改")
+                                            .clicked()
+                                    {
+                                        focus_drc_node = Some(nid);
+                                        open_edit = true;
                                     }
                                     if let Some((nid, name, material, kind)) = drc3_fix
                                         && ui

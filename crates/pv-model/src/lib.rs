@@ -479,6 +479,9 @@ pub struct ProjectMeta {
     /// 设备主材预设（新建主构件/接管/法兰/支座时自动向下继承）
     #[serde(default)]
     pub material_preset: MaterialPreset,
+    /// 塔内件（塔盘/填料/除沫器）是否计入 BOM 重量与报价（默认计入；甲供或另行采购时可关闭）
+    #[serde(default = "default_true")]
+    pub bom_include_tower_internals: bool,
     /// 自定义扩展属性键值对
     pub extra_params: BTreeMap<String, String>,
 }
@@ -503,6 +506,7 @@ impl Default for ProjectMeta {
             medium: "水/工艺介质".to_string(),
             weld_joint_efficiency: 0.85,
             material_preset: MaterialPreset::default(),
+            bom_include_tower_internals: true,
             extra_params: Self::default_engineering_extra_params(),
         }
     }
@@ -2228,6 +2232,10 @@ pub enum AttachmentKind {
         clip_width_mm: f64,
         /// 预焊件板高（mm）
         clip_height_mm: f64,
+        /// 指定方位角列表（度，高惠「角度表达式」如 `160*200*240*280`）；为空时按 `count` 周向均布。
+        /// 非空时 `count` 应等于本列表长度（弹窗提交时保证）
+        #[serde(default)]
+        azimuths_deg: Vec<f64>,
     },
     /// 立式容器 A/C 型支腿（NB/T 47065.2，高惠 4.3g）
     SupportLeg {
@@ -2297,6 +2305,12 @@ pub enum AttachmentKind {
         layer_thickness_mm: f64,
         /// 塔内件外径（mm）
         diameter_mm: f64,
+        /// 塔盘起始编号（高惠「起始编号」，第 1 层塔盘的图面编号）
+        #[serde(default = "default_tray_start_no")]
+        tray_start_no: u32,
+        /// 塔盘编号增加值（高惠「编号增加值」，可为负表示自上而下递减编号）
+        #[serde(default = "default_tray_no_step")]
+        tray_no_step: i32,
     },
     /// 铭牌座与静电接地极（TSG 21-2016 强制标配）
     NameplateAndGround {
@@ -2703,6 +2717,62 @@ impl JacketKind {
     pub const ALL: [Self; 3] = [Self::OverallJacket, Self::HalfPipeCoil, Self::DimpleJacket];
 }
 
+/// 解析高惠「角度表达式」：方位角以 `*` 分隔（也接受 `,` `，` `、` 与空白），如 `160*200*240*280`。
+///
+/// 空串返回空列表（表示按数量均布）；每个角度须为 [0, 360) 内的有限数且互不重复，最多 360 个。
+pub fn parse_azimuth_expression(expr: &str) -> Result<Vec<f64>, String> {
+    let mut out: Vec<f64> = Vec::new();
+    for tok in expr
+        .split(|c: char| c == '*' || c == ',' || c == '，' || c == '、' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+    {
+        let a: f64 = tok
+            .parse()
+            .map_err(|_| format!("「{tok}」不是有效的角度数值"))?;
+        if !a.is_finite() || !(0.0..360.0).contains(&a) {
+            return Err(format!("方位角 {tok}° 须在 0~360°（不含 360°）范围内"));
+        }
+        if out.iter().any(|b| (b - a).abs() < 0.01) {
+            return Err(format!("方位角 {tok}° 重复"));
+        }
+        out.push(a);
+        if out.len() > 360 {
+            return Err("方位角数量不得超过 360 个".to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// 把方位角列表格式化回高惠「角度表达式」（`*` 分隔，整数不带小数）
+#[must_use]
+pub fn format_azimuth_expression(azimuths_deg: &[f64]) -> String {
+    azimuths_deg
+        .iter()
+        .map(|a| {
+            if (a - a.round()).abs() < 1e-9 {
+                format!("{a:.0}")
+            } else {
+                format!("{a}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("*")
+}
+
+const fn default_tray_start_no() -> u32 {
+    1
+}
+
+const fn default_tray_no_step() -> i32 {
+    1
+}
+
+/// 第 `layer_index` 层（0 起）塔盘的图面编号：`start + index × step`，结果不小于 0
+#[must_use]
+pub fn tray_number(start_no: u32, step: i32, layer_index: u32) -> i64 {
+    (i64::from(start_no) + i64::from(layer_index) * i64::from(step)).max(0)
+}
+
 const fn default_baffle_cut_ratio() -> f64 {
     0.25
 }
@@ -2953,9 +3023,17 @@ impl AttachmentKind {
                 latitude_deg,
                 clip_width_mm,
                 clip_height_mm,
-            } => format!(
-                "预焊件 {clip_width_mm:.0}×{clip_height_mm:.0} ×{count} @{latitude_deg:+.0}°"
-            ),
+                azimuths_deg,
+            } => {
+                if azimuths_deg.is_empty() {
+                    format!("预焊件 {clip_width_mm:.0}×{clip_height_mm:.0} ×{count} @{latitude_deg:+.0}°")
+                } else {
+                    format!(
+                        "预焊件 {clip_width_mm:.0}×{clip_height_mm:.0} ×{count} @{latitude_deg:+.0}° 方位 {}",
+                        format_azimuth_expression(azimuths_deg)
+                    )
+                }
+            }
             Self::SupportLeg {
                 leg_type,
                 count,
@@ -4000,6 +4078,30 @@ pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComp
 
 #[cfg(test)]
 mod tests {
+    /// 高惠「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
+    #[test]
+    fn azimuth_expression_parses_validates_and_round_trips() {
+        assert_eq!(parse_azimuth_expression("160*200*240*280"), Ok(vec![160.0, 200.0, 240.0, 280.0]));
+        assert_eq!(parse_azimuth_expression(" 0, 90，180、270 "), Ok(vec![0.0, 90.0, 180.0, 270.0]));
+        assert_eq!(parse_azimuth_expression(""), Ok(Vec::new()));
+        assert!(parse_azimuth_expression("90*360").is_err());
+        assert!(parse_azimuth_expression("-10").is_err());
+        assert!(parse_azimuth_expression("90*90").is_err());
+        assert!(parse_azimuth_expression("90*abc").is_err());
+        assert_eq!(format_azimuth_expression(&[160.0, 200.5]), "160*200.5");
+    }
+
+    /// 高惠「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
+    #[test]
+    fn tray_number_supports_ascending_descending_and_clamps_at_zero() {
+        assert_eq!(tray_number(1, 1, 0), 1);
+        assert_eq!(tray_number(1, 1, 9), 10);
+        assert_eq!(tray_number(40, -1, 0), 40);
+        assert_eq!(tray_number(40, -1, 39), 1);
+        assert_eq!(tray_number(2, -1, 5), 0);
+        assert_eq!(tray_number(1, 2, 3), 7);
+    }
+
     use super::*;
 
     #[test]

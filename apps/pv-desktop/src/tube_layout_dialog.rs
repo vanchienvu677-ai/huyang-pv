@@ -127,6 +127,10 @@ pub struct TubeLayoutDialogState {
     pub disabled_indices: BTreeSet<usize>,
     /// 手动转为拉杆的孔位索引集合
     pub tie_rod_indices: BTreeSet<usize>,
+    /// 换热管坐标 CSV 导入/导出文件路径（高惠「换热管导入/导出」）
+    pub csv_path: String,
+    /// 最近一次 CSV 导入/导出结果提示
+    pub csv_msg: String,
     /// 按几何参数签名缓存的基础网格求解结果（避免 60fps 每帧重算）
     cached_layout: Option<(LayoutCacheKey, Arc<TubeLayoutResult>)>,
 }
@@ -162,6 +166,8 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: BTreeSet::new(),
             tie_rod_indices: BTreeSet::new(),
+            csv_path: "output/换热管坐标.csv".to_string(),
+            csv_msg: String::new(),
             cached_layout: None,
         }
     }
@@ -222,6 +228,8 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: disabled_tube_indices.iter().copied().collect(),
             tie_rod_indices: tie_rod_tube_indices.iter().copied().collect(),
+            csv_path: format!("output/{}_换热管坐标.csv", att.name.trim()),
+            csv_msg: String::new(),
             cached_layout: None,
         })
     }
@@ -1043,6 +1051,54 @@ pub fn show_tube_layout_window(
                     }
 
                     ui.add_space(4.0);
+                    // 高惠「换热管导出 / 换热管导入」：CSV（序号, X, Y, R, 类型），导入按坐标就近匹配孔位
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut state.csv_path).desired_width(150.0))
+                            .on_hover_text("CSV 文件路径（相对路径以程序工作目录为基准）");
+                        if ui.small_button("导出").on_hover_text("导出全部孔位坐标与类型（管/拉杆/已删/禁布）").clicked() {
+                            let csv = tube_layout_to_csv(&layout.straight_tubes, &state.disabled_indices, &state.tie_rod_indices, &is_center_excl);
+                            let path = std::path::Path::new(state.csv_path.trim());
+                            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                                let _ = std::fs::create_dir_all(dir);
+                            }
+                            state.csv_msg = match std::fs::write(path, csv) {
+                                Ok(()) => format!("已导出 {} 个孔位 → {}", layout.straight_tubes.len(), path.display()),
+                                Err(e) => format!("导出失败：{e}"),
+                            };
+                        }
+                        if ui
+                            .small_button("导入")
+                            .on_hover_text("读取 CSV 中类型为「管」「拉杆」的坐标：就近匹配当前网格孔位，未列出的孔位按删除处理")
+                            .clicked()
+                        {
+                            state.csv_msg = match std::fs::read_to_string(state.csv_path.trim()) {
+                                Err(e) => format!("读取失败：{e}"),
+                                Ok(text) => match tube_layout_from_csv(&text, &layout.straight_tubes, state.pitch_mm) {
+                                    Err(e) => format!("导入失败：{e}"),
+                                    Ok(res) => {
+                                        let msg = format!(
+                                            "已导入：管 {} / 拉杆 {}，删除 {} 个未列出孔位{}",
+                                            res.tube_count,
+                                            res.tie_rod_indices.len(),
+                                            res.disabled_indices.len(),
+                                            if res.unmatched_rows > 0 {
+                                                format!("；{} 行坐标与当前网格不符已忽略（请先核对管径/管心距/排列方式）", res.unmatched_rows)
+                                            } else {
+                                                String::new()
+                                            }
+                                        );
+                                        state.disabled_indices = res.disabled_indices;
+                                        state.tie_rod_indices = res.tie_rod_indices;
+                                        state.selected_tube_idx = None;
+                                        msg
+                                    }
+                                },
+                            };
+                        }
+                    });
+                    if !state.csv_msg.is_empty() {
+                        ui.label(RichText::new(&state.csv_msg).size(10.4).color(theme::TEXT_SECONDARY));
+                    }
                     ui.separator();
                     let list_h = (ui.available_height() - 48.0).max(260.0);
                     ScrollArea::vertical()
@@ -1195,4 +1251,160 @@ pub fn show_tube_layout_window(
         });
 
     (keep_open && !close_clicked, submit_cmd)
+}
+
+/// 孔位类型文字（导出 CSV 与坐标表共用口径）
+fn tube_hole_tag(
+    idx: usize,
+    tc: &pv_kernel::heat_exchanger::TubeCenter,
+    disabled: &BTreeSet<usize>,
+    tie_rods: &BTreeSet<usize>,
+    is_center_excl: &dyn Fn(f32, f32) -> bool,
+) -> &'static str {
+    if is_center_excl(tc.x_mm, tc.y_mm) {
+        "禁布"
+    } else if disabled.contains(&idx) {
+        "已删"
+    } else if tie_rods.contains(&idx) {
+        "拉杆"
+    } else {
+        "管"
+    }
+}
+
+/// 导出换热管坐标 CSV（UTF-8 BOM，便于 Excel 直接打开）：序号, X(mm), Y(mm), R(mm), 类型
+fn tube_layout_to_csv(
+    tubes: &[pv_kernel::heat_exchanger::TubeCenter],
+    disabled: &BTreeSet<usize>,
+    tie_rods: &BTreeSet<usize>,
+    is_center_excl: &dyn Fn(f32, f32) -> bool,
+) -> String {
+    let mut out = String::from("\u{feff}序号,X(mm),Y(mm),R(mm),类型\n");
+    for (i, tc) in tubes.iter().enumerate() {
+        let r = f64::from(tc.x_mm).hypot(f64::from(tc.y_mm));
+        out.push_str(&format!(
+            "{},{:.2},{:.2},{:.2},{}\n",
+            i + 1,
+            tc.x_mm,
+            tc.y_mm,
+            r,
+            tube_hole_tag(i, tc, disabled, tie_rods, is_center_excl)
+        ));
+    }
+    out
+}
+
+/// CSV 导入结果
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TubeCsvImport {
+    disabled_indices: BTreeSet<usize>,
+    tie_rod_indices: BTreeSet<usize>,
+    tube_count: usize,
+    unmatched_rows: usize,
+}
+
+/// 解析换热管坐标 CSV：按坐标就近（容差 0.25×管心距）匹配当前网格孔位。
+///
+/// 支持本程序导出格式（序号,X,Y,R,类型）与精简格式（X,Y[,类型]）；分隔符可为逗号/制表符/分号。
+/// 类型为「管」或缺省 → 换热管；「拉杆」→ 拉杆；「已删」「禁布」行忽略。未被任何管/拉杆行匹配的孔位记为删除。
+fn tube_layout_from_csv(
+    text: &str,
+    tubes: &[pv_kernel::heat_exchanger::TubeCenter],
+    pitch_mm: f64,
+) -> Result<TubeCsvImport, String> {
+    let tol = (pitch_mm * 0.25).max(0.5);
+    let mut used: BTreeSet<usize> = BTreeSet::new();
+    let mut res = TubeCsvImport::default();
+    let mut data_rows = 0usize;
+    for (line_no, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let cells: Vec<&str> = raw
+            .split([',', '\t', ';'])
+            .map(str::trim)
+            .collect();
+        if cells.iter().all(|c| c.is_empty()) {
+            continue;
+        }
+        let (x_s, y_s, kind_s) = if cells.len() >= 5 {
+            (cells[1], cells[2], cells[4])
+        } else if cells.len() >= 2 {
+            (cells[0], cells[1], cells.get(2).copied().unwrap_or(""))
+        } else {
+            return Err(format!("第 {} 行列数不足", line_no + 1));
+        };
+        let (Ok(x), Ok(y)) = (x_s.parse::<f64>(), y_s.parse::<f64>()) else {
+            if line_no == 0 {
+                continue; // 表头
+            }
+            return Err(format!("第 {} 行坐标「{x_s}, {y_s}」不是数值", line_no + 1));
+        };
+        let is_rod = match kind_s {
+            "" | "管" => false,
+            "拉杆" => true,
+            "已删" | "禁布" => continue,
+            other => return Err(format!("第 {} 行类型「{other}」无法识别（应为 管/拉杆/已删/禁布）", line_no + 1)),
+        };
+        data_rows += 1;
+        let nearest = tubes
+            .iter()
+            .enumerate()
+            .map(|(i, tc)| (i, (f64::from(tc.x_mm) - x).hypot(f64::from(tc.y_mm) - y)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, d)) = nearest
+            && d <= tol
+            && !used.contains(&i)
+        {
+            used.insert(i);
+            if is_rod {
+                res.tie_rod_indices.insert(i);
+            } else {
+                res.tube_count += 1;
+            }
+        } else {
+            res.unmatched_rows += 1;
+        }
+    }
+    if data_rows == 0 {
+        return Err("文件中没有可导入的坐标行".to_string());
+    }
+    res.disabled_indices = (0..tubes.len()).filter(|i| !used.contains(i)).collect();
+    Ok(res)
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::*;
+    use pv_kernel::heat_exchanger::TubeCenter;
+
+    fn grid() -> Vec<TubeCenter> {
+        vec![
+            TubeCenter { x_mm: 0.0, y_mm: 0.0 },
+            TubeCenter { x_mm: 32.0, y_mm: 0.0 },
+            TubeCenter { x_mm: 16.0, y_mm: 27.71 },
+        ]
+    }
+
+    #[test]
+    fn export_then_import_round_trips_manual_edits() -> Result<(), String> {
+        let tubes = grid();
+        let disabled: BTreeSet<usize> = [2].into_iter().collect();
+        let rods: BTreeSet<usize> = [1].into_iter().collect();
+        let csv = tube_layout_to_csv(&tubes, &disabled, &rods, &|_, _| false);
+        let back = tube_layout_from_csv(&csv, &tubes, 32.0)?;
+        assert_eq!(back.disabled_indices, disabled);
+        assert_eq!(back.tie_rod_indices, rods);
+        assert_eq!((back.tube_count, back.unmatched_rows), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn import_accepts_short_format_and_reports_off_grid_rows() -> Result<(), String> {
+        let tubes = grid();
+        let back = tube_layout_from_csv("X,Y\n0.3,-0.2\n500,500\n", &tubes, 32.0)?;
+        assert_eq!(back.tube_count, 1);
+        assert_eq!(back.unmatched_rows, 1);
+        assert_eq!(back.disabled_indices, [1, 2].into_iter().collect::<BTreeSet<usize>>());
+        assert!(tube_layout_from_csv("X,Y\n1,abc\n", &tubes, 32.0).is_err());
+        assert!(tube_layout_from_csv("1,2,3,4,未知\n", &tubes, 32.0).is_err());
+        Ok(())
+    }
 }

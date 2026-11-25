@@ -300,6 +300,21 @@ impl ActiveDialog {
         }
     }
 
+    /// 新建预焊件组弹窗（高惠「垫板/预焊件」：按数量周向均布，或用角度表达式指定方位）
+    #[must_use]
+    pub fn new_pre_weld_clip() -> Self {
+        Self::PreWeldClip {
+            edit_id: None,
+            name: "保温预焊件组".to_string(),
+            material: "Q345R".to_string(),
+            count: 12,
+            latitude_deg: 25.0,
+            clip_width_mm: 180.0,
+            clip_height_mm: 140.0,
+            azimuth_expr: String::new(),
+        }
+    }
+
     /// 新建塔盘/填料/除沫器弹窗
     #[must_use]
     pub fn new_tower_internal(di_mm: f64) -> Self {
@@ -313,6 +328,8 @@ impl ActiveDialog {
             tray_spacing_mm: 450.0,
             layer_thickness_mm: 20.0,
             diameter_mm: (di_mm - 20.0).max(300.0),
+            tray_start_no: 1,
+            tray_no_step: 1,
         }
     }
 
@@ -843,20 +860,6 @@ impl ActiveDialog {
         }
     }
 
-    /// 新建球罐/容器外壁预焊件组弹窗
-    #[must_use]
-    pub fn new_pre_weld_clip() -> Self {
-        Self::PreWeldClip {
-            edit_id: None,
-            name: "保温预焊件组".to_string(),
-            material: "Q345R".to_string(),
-            count: 12,
-            latitude_deg: 25.0,
-            clip_width_mm: 180.0,
-            clip_height_mm: 140.0,
-        }
-    }
-
     /// 新建塔器防风振螺旋破风板弹窗（NB/T 47041）
     #[must_use]
     pub fn new_helical_strake() -> Self {
@@ -1107,6 +1110,8 @@ impl ActiveDialog {
                 tray_spacing_mm,
                 layer_thickness_mm,
                 diameter_mm,
+                tray_start_no,
+                tray_no_step,
             } => Some(Self::TowerInternal {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -1117,6 +1122,8 @@ impl ActiveDialog {
                 tray_spacing_mm: *tray_spacing_mm,
                 layer_thickness_mm: *layer_thickness_mm,
                 diameter_mm: *diameter_mm,
+                tray_start_no: *tray_start_no,
+                tray_no_step: *tray_no_step,
             }),
             AttachmentKind::NameplateAndGround {
                 axial_offset_mm,
@@ -1408,6 +1415,7 @@ impl ActiveDialog {
                 latitude_deg,
                 clip_width_mm,
                 clip_height_mm,
+                azimuths_deg,
             } => Some(Self::PreWeldClip {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -1416,6 +1424,7 @@ impl ActiveDialog {
                 latitude_deg: *latitude_deg,
                 clip_width_mm: *clip_width_mm,
                 clip_height_mm: *clip_height_mm,
+                azimuth_expr: pv_model::format_azimuth_expression(azimuths_deg),
             }),
             AttachmentKind::HelicalStrake {
                 axial_start_mm,
@@ -1986,6 +1995,7 @@ mod tests {
                     latitude_deg: 25.0,
                     clip_width_mm: 180.0,
                     clip_height_mm: 140.0,
+                    azimuths_deg: Vec::new(),
                 },
             ),
             (
@@ -2032,6 +2042,8 @@ mod tests {
                     tray_spacing_mm: 450.0,
                     layer_thickness_mm: 3.0,
                     diameter_mm: 1380.0,
+                    tray_start_no: 1,
+                    tray_no_step: 1,
                 },
             ),
             (

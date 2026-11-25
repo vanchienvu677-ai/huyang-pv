@@ -285,6 +285,11 @@ pub(super) fn try_show_attachment_dialog(
             };
             let lookup_code = if code == "TL" { "SP" } else { code };
             let std_lug = StandardsCatalog::find_lifting_lug(lookup_code, *rated_load_ton);
+            // 高惠「获取已知量」：从当前模型读取吊装质量（金属净重 + 内衬重）与整机重心
+            let lift_known = app.engine.current().map(|t| {
+                let s = &t.scene.summary;
+                (s.dry_weight_kg, s.lining_weight_kg, s.cg_world_mm)
+            });
             egui::Window::new("吊耳 / 轴耳 / 顶板吊耳 — HG/T 21574-2018 《化工设备吊耳设计选用规范》")
                 .open(&mut keep_open)
                 .collapsible(false)
@@ -364,6 +369,37 @@ pub(super) fn try_show_attachment_dialog(
                                         }
                                     });
                                     ui.end_row();
+                                    if let Some((dry_kg, lining_kg, cg)) = lift_known {
+                                        let lift_kg = dry_kg + lining_kg;
+                                        let n_lug = f64::from((*count).max(1));
+                                        // 单只所需额定起重量：总吊装质量 / 吊耳数，向上取 0.5 t
+                                        let q_need = ((lift_kg / 1000.0 / n_lug) * 2.0).ceil() / 2.0;
+                                        ui.label("获取已知量:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "吊装质量 {lift_kg:.0} kg（金属 {dry_kg:.0} + 内衬 {lining_kg:.0}）| 重心 ({:.0}, {:.0}, {:.0})",
+                                                    cg[0], cg[1], cg[2]
+                                                ))
+                                                .size(10.4)
+                                                .color(Color32::from_rgb(196, 40, 40)),
+                                            );
+                                            if ui
+                                                .small_button("获取已知量")
+                                                .on_hover_text(format!(
+                                                    "按模型吊装质量填入单只起重量 Q = {lift_kg:.0}kg ÷ {} 只 ≈ {q_need:.1} t（向上取 0.5t；不含充液、保温与运输附件，请按实际吊装工况复核）",
+                                                    (*count).max(1)
+                                                ))
+                                                .clicked()
+                                            {
+                                                *rated_load_ton = q_need.max(1.0);
+                                                if let Some(rec) = StandardsCatalog::find_lifting_lug(lookup_code, *rated_load_ton) {
+                                                    *projection_mm = rec.projection_mm;
+                                                }
+                                            }
+                                        });
+                                        ui.end_row();
+                                    }
                                     ui.label("轴向位置(mm):");
                                     ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
                                     ui.end_row();
@@ -787,6 +823,8 @@ pub(super) fn try_show_attachment_dialog(
             tray_spacing_mm,
             layer_thickness_mm,
             diameter_mm,
+            tray_start_no,
+            tray_no_step,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             egui::Window::new("塔盘 / 填料层 / 丝网除沫器 — HG/T 21618-1998 《丝网除沫器》")
@@ -868,6 +906,16 @@ pub(super) fn try_show_attachment_dialog(
                                         ui.add(egui::DragValue::new(diameter_mm).range(200.0..=10000.0).speed(10.0));
                                     });
                                     ui.end_row();
+                                    if *internal_kind == TowerInternalKind::SieveTray {
+                                        ui.label("起始编号 / 编号增加值:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(tray_start_no).range(0..=999));
+                                            ui.label("增加值:");
+                                            ui.add(egui::DragValue::new(tray_no_step).range(-99..=99))
+                                                .on_hover_text("自下而上编号填正数；自上而下（塔顶为 1 号）填负数并把起始编号设为最大号");
+                                        });
+                                        ui.end_row();
+                                    }
                                 });
                             });
                         });
@@ -887,6 +935,16 @@ pub(super) fn try_show_attachment_dialog(
                         ("类型", internal_kind.label().to_string(), true),
                         ("层数/外径", format!("{layer_count} 层 / Φ{diameter_mm:.0}"), false),
                         ("总占高", format!("{total_span_mm:.0} mm"), true),
+                        (
+                            "编号",
+                            if *internal_kind == TowerInternalKind::SieveTray {
+                                let last = pv_model::tray_number(*tray_start_no, *tray_no_step, layer_count.saturating_sub(1));
+                                format!("#{tray_start_no} → #{last}")
+                            } else {
+                                "—".to_string()
+                            },
+                            false,
+                        ),
                         ("提示", "按 X 透视壳内床层".to_string(), false),
                     ]);
                     let mut errors = Vec::new();
@@ -906,6 +964,8 @@ pub(super) fn try_show_attachment_dialog(
                             tray_spacing_mm: *tray_spacing_mm,
                             layer_thickness_mm: *layer_thickness_mm,
                             diameter_mm: *diameter_mm,
+                            tray_start_no: *tray_start_no,
+                            tray_no_step: *tray_no_step,
                         };
                         if let Some(id) = *edit_id {
                             submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -3026,6 +3086,19 @@ pub(super) fn try_show_attachment_dialog(
                                                     if p_len > 1.0 {
                                                         ui.label(RichText::new(format!("(距终点 {:.0})", (p_len - *axial_offset_mm).max(0.0))).size(10.0).color(theme::TEXT_MUTED));
                                                     }
+                                                    // 高惠「减去上一主构件长度」：先按图纸填写距设备起点的绝对距离，
+                                                    // 再一键扣除本主构件之前各主构件的累计长度，换算为相对父件的轴向位置
+                                                    let upstream_len = pctx.as_ref().map_or(0.0, |p| p.start_el_mm);
+                                                    if upstream_len > 1.0
+                                                        && ui
+                                                            .small_button("−上游长度")
+                                                            .on_hover_text(format!(
+                                                                "减去本主构件之前各主构件累计长度 {upstream_len:.0} mm（把距设备起点的绝对距离换算为相对父件的轴向位置）"
+                                                            ))
+                                                            .clicked()
+                                                    {
+                                                        *axial_offset_mm = (*axial_offset_mm - upstream_len).max(0.0);
+                                                    }
                                                 }
                                             });
                                             ui.end_row();
@@ -3523,10 +3596,11 @@ pub(super) fn try_show_attachment_dialog(
                                 let pad_w_actual = std_sad.map(|s| s.repad_width).unwrap_or(min_pad_width);
                                 let c2_ok = pad_t_actual >= min_pad_thk;
                                 let c3_ok = pad_w_actual >= min_pad_width;
+                                // 鞍座标准表未录入垫板弧长/包角，无法自动校核，如实提示人工核对（不得默认打 ✓）
                                 ui.label(
-                                    RichText::new(format!("① 垫板包角 > {min_pad_arc:.0}° (α+12°) ✓"))
+                                    RichText::new(format!("① 垫板包角 ≥ {min_pad_arc:.0}° (α+12°)：标准表未含垫板弧长，请人工核对"))
                                         .size(10.4)
-                                        .color(theme::WORKSHOP_GREEN),
+                                        .color(Color32::from_rgb(196, 102, 16)),
                                 );
                                 ui.label(
                                     RichText::new(format!(
@@ -3920,20 +3994,26 @@ pub(super) fn try_show_attachment_dialog(
             latitude_deg,
             clip_width_mm,
             clip_height_mm,
+            azimuth_expr,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            let parsed = pv_model::parse_azimuth_expression(azimuth_expr);
+            let eff_count = match &parsed {
+                Ok(v) if !v.is_empty() => u32::try_from(v.len()).unwrap_or(u32::MAX),
+                _ => *count,
+            };
             let btn = if edit_id.is_some() { "应用更新" } else { "挂载到壳体" };
-            egui::Window::new("外壁预焊件组 — 球罐 / 容器保温与平台预焊板")
+            egui::Window::new("外壁预焊件组 — 周向均布或角度表达式批量布置")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
                 .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 645.0, 375.0))
+                .fixed_size(gh_window_clamp_size(ctx, 645.0, 420.0))
                 .show(ctx, |ui| {
                     let clip_thk = 10.0_f64;
                     let rho = exact_gb150_material(material, clip_thk, 20.0).density_kg_m3;
                     let unit_kg = (*clip_width_mm / 1000.0) * (*clip_height_mm / 1000.0) * (clip_thk / 1000.0) * rho;
-                    let total_kg = unit_kg * f64::from(*count);
+                    let total_kg = unit_kg * f64::from(eff_count);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(375.0);
@@ -3948,8 +4028,19 @@ pub(super) fn try_show_attachment_dialog(
                                         ui.label("预焊件材料:");
                                         material_picker_ui(ui, "pwc_mat", material, shell_mat.as_deref(), 140.0);
                                         ui.end_row();
+                                        ui.label("角度表达式:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(azimuth_expr)
+                                                .hint_text("如 160*200*240*280，留空则按数量均布")
+                                                .desired_width(220.0),
+                                        );
+                                        ui.end_row();
                                         ui.label("周向均布数量(件):");
-                                        ui.add(egui::DragValue::new(count).range(1..=64));
+                                        ui.add_enabled(
+                                            azimuth_expr.trim().is_empty(),
+                                            egui::DragValue::new(count).range(1..=64),
+                                        )
+                                        .on_disabled_hover_text("已填写角度表达式，数量取表达式中的角度个数");
                                         ui.end_row();
                                         ui.label("布置纬度角(°):");
                                         ui.horizontal(|ui| {
@@ -3971,9 +4062,14 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 180.0), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 200.0), egui::Sense::hover());
+                        let layout_line = match &parsed {
+                            Ok(v) if !v.is_empty() => format!("指定方位: {} 处", v.len()),
+                            Ok(_) => format!("周向数量: {count} 件"),
+                            Err(_) => "角度表达式格式待修正".to_string(),
+                        };
                         let lines = vec![
-                            format!("周向数量: {count} 件"),
+                            layout_line,
                             format!("布置纬度角: {latitude_deg:.1}°"),
                             format!("单片尺寸: {clip_width_mm:.0} × {clip_height_mm:.0} mm"),
                             format!("组焊总重: {total_kg:.1} kg"),
@@ -3981,8 +4077,19 @@ pub(super) fn try_show_attachment_dialog(
                         diagrams::draw_generic_part_diagram(ui.painter(), rect, "外壁预焊件组", &lines);
                     });
                     ui.add_space(4.0);
+                    let spacing_or_expr = match &parsed {
+                        Ok(v) if !v.is_empty() => (
+                            "指定方位",
+                            format!("{} 处：{}", v.len(), pv_model::format_azimuth_expression(v)),
+                        ),
+                        Ok(_) => (
+                            "周向角距",
+                            format!("{:.1}°", 360.0 / f64::from((*count).max(1))),
+                        ),
+                        Err(_) => ("周向角距", "—".to_string()),
+                    };
                     gh_bottom_summary_bar(ui, "预焊件组摘要", &[
-                        ("周向角距", format!("{:.1}°", 360.0 / f64::from((*count).max(1))), false),
+                        (spacing_or_expr.0, spacing_or_expr.1, false),
                         ("单件重", format!("{unit_kg:.2} kg"), false),
                         ("预焊件总重", format!("{total_kg:.1} kg"), true),
                     ]);
@@ -3990,16 +4097,22 @@ pub(super) fn try_show_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
+                    if let Err(e) = &parsed {
+                        errors.push(format!("角度表达式：{e}"));
+                    }
                     let can_confirm = gh_validation_banner(ui, &errors, &[]);
                     let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
                     if act == DialogAction::Cancel {
                         close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose)
+                        && let Ok(azimuths) = &parsed
+                    {
                         let kind = AttachmentKind::PreWeldClip {
-                            count: *count,
+                            count: eff_count,
                             latitude_deg: *latitude_deg,
                             clip_width_mm: *clip_width_mm,
                             clip_height_mm: *clip_height_mm,
+                            azimuths_deg: azimuths.clone(),
                         };
                         submit_cmd = if let Some(id) = *edit_id {
                             Some(EngineCommand::UpdateAttachment {
