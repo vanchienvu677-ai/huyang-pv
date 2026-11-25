@@ -40,7 +40,7 @@
 
 ## 三、GHPV V2.1 桌面端 9 大 Ribbon 页签与界面区域 1:1 清单
 
-基于 [GHPV V2.1 桌面截图](file:///Users/apple/Desktop/开发工作区/压力容器/高惠资料/72a7341a1d746be85c39870ee60954b0.png)、[GHPV View 截图](file:///Users/apple/Desktop/开发工作区/压力容器/高惠资料/a20ab84e4341fab0cd2e6d06a17ec146.png) 及《高惠PV说明书-清晰版》§3.1~3.9（正文来源待核；扫描版对应「三 详细介绍」p5–11）：
+基于 [GHPV V2.1 桌面截图](file://<workspace-parent>/高惠资料/72a7341a1d746be85c39870ee60954b0.png)、[GHPV View 截图](file://<workspace-parent>/高惠资料/a20ab84e4341fab0cd2e6d06a17ec146.png) 及《高惠PV说明书-清晰版》§3.1~3.9（正文来源待核；扫描版对应「三 详细介绍」p5–11）：
 
 ### 1. 八大原生界面分区
 1. **顶部菜单栏 + 快速访问栏**：`文件 / 编辑 / 视图 / 设置 / 帮助` + 新建/打开/保存/显隐/撤销/重做/删除/刷新。

@@ -12,7 +12,7 @@
 
 - main = `54d9803`（任务书撰写时为 `b68fefe`，其间他人合入 4 个提交：裙座螺栓座、弯头真源、吊耳校核、命令面板）
 - 四件套基线（本工位同基 commit 实测）：`cargo check --workspace --all-targets` ✅ / `cargo xtask layers` ✅ / `cargo clippy --workspace --all-targets -- -D warnings` ✅ / `cargo test --workspace` ✅ **213 通过 0 失败**（输出存 `/tmp/idle_gen1_baseline.log`，已摘录本节）
-- 并行占用：PR #17（feat/gaohui-fidelity）开放中，改 `docs/GAOHUI_PV_RESEARCH_MATRIX.md`、`pv-storage/ghpv.rs`；feat/audit-p0-p1 的成果已以 squash 提交 `1d38a7a` 合入 main；TASK_BOARD 另有 skirt-chair 条目标"待审"（提交已在 main）。
+- 并行占用：PR #17（feat/gaohui-fidelity）开放中，改 `docs/archive/GAOHUI_PV_RESEARCH_MATRIX.md`、`pv-storage/ghpv.rs`；feat/audit-p0-p1 的成果已以 squash 提交 `1d38a7a` 合入 main；TASK_BOARD 另有 skirt-chair 条目标"待审"（提交已在 main）。
 
 ### 1. 轨道 A 对账表（《优化方向》P0/P1 工作包 × main@54d9803 实况）
 

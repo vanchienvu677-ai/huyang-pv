@@ -1,7 +1,7 @@
 # PVStudio `feat/p0-hardening` 变更审阅与本地验收清单
 
-> 分支：`feat/p0-hardening`（隔离 worktree：`/Users/apple/Desktop/开发工作区/压力容器/huyang-pv-p0-hardening`）  
-> 基线：`main`（`/Users/apple/Desktop/开发工作区/压力容器/huyang-pv`，保持 100% 干净未改动）  
+> 分支：`feat/p0-hardening`（隔离 worktree：`<worktree-dir>/huyang-pv-p0-hardening`）  
+> 基线：`main`（`<repo-root>`，保持 100% 干净未改动）  
 > 变更规模：69 个文件（含本文档），全部改动**待本地 `cargo` 四联检验收**  
 > 架构红线：`unsafe_code = "forbid"`、`unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented`/`dbg_macro = "deny"`、L0→L5 严格分层与无头纯净
 
@@ -60,7 +60,7 @@
 
 ### 1. 在隔离 worktree 执行四联检并提交（自动过 `pre-commit`）
 ```bash
-cd "/Users/apple/Desktop/开发工作区/压力容器/huyang-pv-p0-hardening" && \
+cd "<worktree-dir>/huyang-pv-p0-hardening" && \
 cargo run -p xtask -- layers && \
 cargo clippy --workspace --all-targets -- -D warnings && \
 cargo test --workspace && \
@@ -70,8 +70,8 @@ git commit -m "refactor(workspace): P0安全并发加固、增量几何缓存与
 
 ### 2. 全绿后再合入主仓库 `main` 并清理 worktree
 ```bash
-cd "/Users/apple/Desktop/开发工作区/压力容器/huyang-pv" && \
+cd "<repo-root>" && \
 git merge --no-ff feat/p0-hardening -m "merge: 合入 P0 安全并发加固、增量几何缓存与全仓模块化拆分" && \
-git worktree remove "/Users/apple/Desktop/开发工作区/压力容器/huyang-pv-p0-hardening" && \
+git worktree remove "<worktree-dir>/huyang-pv-p0-hardening" && \
 git branch -d feat/p0-hardening
 ```
