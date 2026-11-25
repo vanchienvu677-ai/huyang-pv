@@ -9,10 +9,13 @@ use std::time::Duration;
 pub(crate) const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// HTTP 请求体最大字节数（2 MiB）
 pub(crate) const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
-/// Socket 读超时（防 Slowloris 慢连接占用工作线程）
+/// Socket 读超时（单次 read；防读阻塞）
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Socket 写超时
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// 单条连接总时长上限（审核 B1：自 accept 起 60s 强制断开，防 Slowloris
+/// 慢速连接以每 9s 一字节的节奏永久占满并发槽位——READ_TIMEOUT 只约束单次 read）
+pub(crate) const CONNECTION_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 轻量 HTTP 响应结构（便于纯内存单元测试与网络写回共用）
 #[derive(Debug, Clone)]
@@ -94,10 +97,26 @@ pub(crate) fn is_bearer_authorized(auth_header: Option<&str>, expected_token: &s
 
 
 /// 从字节流解析完整 HTTP/1.1 请求头与 `Content-Length` 请求体（带大小上限与超时错误处理）
-pub(crate) fn read_http_request<R: Read>(reader: &mut R) -> Result<ParsedHttpRequest, HttpResponse> {
+///
+/// `deadline` 为连接总期限（审核 B1）：自 accept 起计时，读循环每次迭代前检查，
+/// 超限即返回 408 断开——与单次 `read()` 的 `READ_TIMEOUT` 形成「距上次收到字节
+/// 10s 或连接总时长 60s，先到者断」的双约束。`None` 用于纯内存测试。
+pub(crate) fn read_http_request<R: Read>(
+    reader: &mut R,
+    deadline: Option<std::time::Instant>,
+) -> Result<ParsedHttpRequest, HttpResponse> {
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
     let header_end = loop {
+        if let Some(dl) = deadline
+            && std::time::Instant::now() >= dl
+        {
+            return Err(HttpResponse::error(
+                408,
+                "Request Timeout",
+                "连接总时长超限，已断开（防慢速连接占用）",
+            ));
+        }
         if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos + 4;
         }
@@ -182,6 +201,15 @@ pub(crate) fn read_http_request<R: Read>(reader: &mut R) -> Result<ParsedHttpReq
         body.truncate(content_length);
     }
     while body.len() < content_length {
+        if let Some(dl) = deadline
+            && std::time::Instant::now() >= dl
+        {
+            return Err(HttpResponse::error(
+                408,
+                "Request Timeout",
+                "连接总时长超限，已断开（防慢速连接占用）",
+            ));
+        }
         let remaining = content_length - body.len();
         let to_read = remaining.min(chunk.len());
         match reader.read(&mut chunk[..to_read]) {
