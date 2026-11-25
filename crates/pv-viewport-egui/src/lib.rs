@@ -21,6 +21,8 @@ use std::sync::Arc;
 pub struct ViewportEvents {
     /// 3D 拾取选中的构件 ID
     pub picked_node: Option<NodeId>,
+    /// 非测距模式下左键单击空白区（非拖拽），请求清空当前选中构件
+    pub clear_selection: bool,
     /// 3D 左键双击构件（直接打开三段式参数弹窗，对齐高惠手册 4.2 节）
     pub double_clicked_node: Option<NodeId>,
     /// 3D 短右键点击弹出上下文菜单（命中构件 ID + 屏幕坐标）
@@ -147,29 +149,33 @@ pub fn show_cad_viewport(
             )
         };
 
-        // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取
+        // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取（点空白区清空选中）
         if response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
-            && let Some(hit) = pick_at(pos)
         {
-            if vp_state.measure_mode {
-                if let Some(start) = vp_state.pending_measure_start.take() {
-                    let pair = MeasurementPair {
-                        start,
-                        end: hit.point_mm,
-                    };
-                    let dist = pair.distance_mm();
-                    if vp_state.measurements.len() >= 6 {
-                        vp_state.measurements.remove(0);
+            if let Some(hit) = pick_at(pos) {
+                if vp_state.measure_mode {
+                    if let Some(start) = vp_state.pending_measure_start.take() {
+                        let pair = MeasurementPair {
+                            start,
+                            end: hit.point_mm,
+                        };
+                        let dist = pair.distance_mm();
+                        if vp_state.measurements.len() >= 6 {
+                            vp_state.measurements.remove(0);
+                        }
+                        vp_state.measurements.push(pair);
+                        events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
+                    } else {
+                        vp_state.pending_measure_start = Some(hit.point_mm);
+                        events.measure_toast =
+                            Some("已拾取测量起点，请点击目标表面第二点".to_string());
                     }
-                    vp_state.measurements.push(pair);
-                    events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
                 } else {
-                    vp_state.pending_measure_start = Some(hit.point_mm);
-                    events.measure_toast = Some("已拾取测量起点，请点击目标表面第二点".to_string());
+                    events.picked_node = Some(hit.node_id);
                 }
-            } else {
-                events.picked_node = Some(hit.node_id);
+            } else if !vp_state.measure_mode {
+                events.clear_selection = true;
             }
         }
 

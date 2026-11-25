@@ -1,19 +1,16 @@
 //! 1:1 GHPV V2.1 顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 完整 9 大 Ribbon 页签 + 纯图标视口快捷工具条
 
+pub(crate) mod menu_bar;
 mod tabs;
 mod viewport_bar;
 
 pub use viewport_bar::show_viewport_toolbar;
 
 use crate::PvStudioApp;
-use crate::dialogs::ActiveDialog;
-use crate::inspector_panel::InspectorTab;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::WorkMode;
 use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{theme, toolbar_icon_btn};
-use pv_viewport::{DisplayMode, StandardView};
 use tabs::{
     render_tab_attachments, render_tab_export, render_tab_heat_exchanger, render_tab_ladder,
     render_tab_main_parts, render_tab_silo, render_tab_spherical_tank, render_tab_start,
@@ -117,357 +114,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     vis.widgets.open.weak_bg_fill = theme::ACCENT_FILL;
                     vis.widgets.open.bg_stroke = Stroke::new(1.0, theme::ACCENT_BLUE);
 
-                    ui.menu_button("文件", |ui| {
-                        if ui.button("向导新建设备...").clicked() {
-                            app.active_dialog = Some(ActiveDialog::EquipmentWizard(
-                                pv_engine::EquipmentWizardSpec::default(),
-                            ));
-                            ui.close();
-                        }
-                        if ui.button("新建空白文档 (Ctrl+N)").clicked() {
-                            app.engine.dispatch(EngineCommand::NewEmptyDocument);
-                            ui.close();
-                        }
-                        ui.menu_button("打开内置示例 >", |ui| {
-                            for (key, lbl) in [
-                                ("3e128", "3E-128 卧式扩径换热器"),
-                                ("v1101", "V-1101 立式衬氟储罐"),
-                                ("sphere", "T-201 400m³ 球形储罐"),
-                                ("aes", "E-208 AES 浮头式换热器"),
-                                ("y101", "Y-101 干熄焦喷淋塔 (Ø2500×30000)"),
-                                ("ydt10", "压送桶 VN=10m³ (DN2000×2455 S30408)"),
-                            ] {
-                                if ui.button(lbl).clicked() {
-                                    app.engine.dispatch(EngineCommand::OpenPreset {
-                                        key: key.to_string(),
-                                    });
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.separator();
-                        if ui.button("保存当前文档 (Ctrl+S)").clicked() {
-                            let _ = app.quick_save_current_document();
-                            ui.close();
-                        }
-                        if ui.button("导入 / 保存本地项目 (.pvdoc / .ghpv)...").clicked() {
-                            app.open_project_file_io_dialog();
-                            ui.close();
-                        }
-                        if ui.button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...").clicked() {
-                            app.show_inspector_panel = true;
-                            app.inspector_tab = InspectorTab::AiModeling;
-                            app.ai_modeling.show_attach_bar = true;
-                            app.engine.status_message =
-                                "请在右侧 AI 建模栏点击「浏览」选取设备一览表 (.xlsx/.csv) 或直接拖入条件文件夹".to_string();
-                            ui.close();
-                        }
-                        if !app.recent_files.is_empty() {
-                            let recents = app.recent_files.clone();
-                            ui.menu_button("最近打开 >", |ui| {
-                                for rpath in &recents {
-                                    let label = std::path::Path::new(rpath)
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or(rpath);
-                                    if ui.button(label).on_hover_text(rpath).clicked() {
-                                        let _ = crate::project_dialogs::open_or_route_local_file(app, rpath);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        if ui.button("导出兼容模型 (.ghpv)").clicked() {
-                            let tag = app
-                                .engine
-                                .current()
-                                .map(|t| t.doc.meta.equipment_tag.clone())
-                                .unwrap_or_else(|| "vessel".to_string());
-                            let path = app.export_file_path(&format!("{tag}.ghpv"));
-                            app.engine.dispatch(EngineCommand::ExportGhpv { path });
-                            ui.close();
-                        }
-                        if ui.button("导出 .pvdoc JSON 摘要到状态栏").clicked() {
-                            if let Some(tab) = app.engine.current()
-                                && let Ok(s) = serde_json::to_string(&tab.doc)
-                            {
-                                app.engine.status_message = format!(
-                                    "文档「{}」序列化校验通过（{} 字节，.pvdoc 结构完整）",
-                                    tab.doc.title,
-                                    s.len()
-                                );
-                            }
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("立即备份至 backups/ 目录").clicked() {
-                            app.perform_backup_now(true);
-                            ui.close();
-                        }
-                        ui.checkbox(&mut app.auto_backup_enabled, "自动定时备份 (每 5 分钟 -> backups/)");
-                    });
-
-                    ui.menu_button("编辑", |ui| {
-                        if ui.button("撤销 (Ctrl+Z)").clicked() {
-                            app.engine.dispatch(EngineCommand::Undo);
-                            ui.close();
-                        }
-                        if ui.button("重做 (Ctrl+Y)").clicked() {
-                            app.engine.dispatch(EngineCommand::Redo);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("编辑选中构件参数...").clicked() {
-                            app.open_edit_dialog_for_selected();
-                            ui.close();
-                        }
-                        if ui.button("复制选中构件").clicked() {
-                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                                app.engine.dispatch(EngineCommand::DuplicateNode { node_id: id });
-                            } else {
-                                app.engine.status_message = "请先选中需要复制的构件".to_string();
-                            }
-                            ui.close();
-                        }
-                        if ui.button("删除选中构件").clicked() {
-                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                                app.request_delete_node(id);
-                            } else {
-                                app.engine.status_message = "请先选中需要删除的构件".to_string();
-                            }
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("立式 / 卧式姿态转换").clicked() {
-                            let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-                            app.engine
-                                .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
-                            ui.close();
-                        }
-                        if ui.button("隔离仅显示选中构件").clicked() {
-                            if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                                app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
-                            } else {
-                                app.engine.status_message = "请先选中需要隔离显示的构件".to_string();
-                            }
-                            ui.close();
-                        }
-                        if ui.button("恢复全部构件显示").clicked() {
-                            app.engine.dispatch(EngineCommand::ShowAllParts);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("保存命名检查点 (Checkpoint)").clicked() {
-                            app.trigger_registered_command("edit.checkpoint");
-                            ui.close();
-                        }
-                        if ui.button("快捷命令面板 (按 S)").clicked() {
-                            app.show_palette = true;
-                            app.palette_query.clear();
-                            ui.close();
-                        }
-                    });
-
-                    ui.menu_button("视图", |ui| {
-                        ui.menu_button("标准视角", |ui| {
-                            for sv in [
-                                StandardView::Front,
-                                StandardView::Back,
-                                StandardView::Left,
-                                StandardView::Right,
-                                StandardView::Top,
-                                StandardView::Bottom,
-                                StandardView::Isometric,
-                            ] {
-                                if ui.button(sv.label()).clicked() {
-                                    app.engine.apply_standard_view(sv);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.menu_button("渲染模式", |ui| {
-                            if let Some(tab) = app.engine.current_mut() {
-                                for (mode, lbl) in [
-                                    (DisplayMode::ShadedWithEdges, "实体着色 + 轮廓边线"),
-                                    (DisplayMode::Shaded, "纯实体着色"),
-                                    (DisplayMode::Wireframe, "线框模式"),
-                                    (DisplayMode::HiddenLine, "投影消隐线框"),
-                                    (DisplayMode::XrayShell, "壳体半透明透视 (X)"),
-                                ] {
-                                    if ui
-                                        .selectable_label(tab.viewport.display_mode == mode, lbl)
-                                        .clicked()
-                                    {
-                                        tab.viewport.display_mode = mode;
-                                        ui.close();
-                                    }
-                                }
-                            }
-                        });
-                        if let Some(tab) = app.engine.current_mut() {
-                            let ortho_txt = if tab.viewport.camera.orthographic {
-                                "✓ 正交投影（点击切透视）"
-                            } else {
-                                "透视投影（点击切正交）"
-                            };
-                            if ui.button(ortho_txt).clicked() {
-                                tab.viewport.camera.orthographic =
-                                    !tab.viewport.camera.orthographic;
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("三向剖视图控制 (X/Y/Z)...").clicked() {
-                            app.active_dialog = Some(ActiveDialog::TriClip);
-                            ui.close();
-                        }
-                        if let Some(tab) = app.engine.current_mut() {
-                            ui.checkbox(&mut tab.viewport.show_nozzle_labels, "显示 3D 管口符号");
-                            ui.checkbox(&mut tab.viewport.nozzle_label_pill, "管口符号胶囊标牌样式");
-                            ui.checkbox(&mut tab.viewport.show_cg_marker, "显示整机重心 (CG)");
-                            ui.checkbox(&mut tab.viewport.show_overall_dims, "显示整机外形尺寸");
-                            ui.checkbox(&mut tab.viewport.show_world_axes, "显示 3D 空间三轴基准线");
-                            ui.checkbox(&mut tab.viewport.show_review_notes, "显示审图批注气泡");
-                            ui.separator();
-                            ui.checkbox(
-                                &mut tab.viewport.trackpad_two_finger_orbit,
-                                "触摸板双指默认旋转（关则滚轮缩放）",
-                            );
-                        }
-                        ui.separator();
-                        let ref_cnt = app
-                            .engine
-                            .current()
-                            .map(|t| t.reference_meshes.len())
-                            .unwrap_or(0);
-                        if ui
-                            .button(format!("显示/隐藏参考底模 ({ref_cnt})"))
-                            .clicked()
-                        {
-                            app.engine
-                                .dispatch(EngineCommand::ToggleReferenceMeshesVisible);
-                            ui.close();
-                        }
-                        if ref_cnt > 0 && ui.button("清空全部参考底模").clicked() {
-                            app.engine.dispatch(EngineCommand::ClearReferenceMeshes);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("缩放适配全机 (F)").clicked() {
-                            app.engine.fit_current_view();
-                            ui.close();
-                        }
-                        if ui.button("切换壳体半透明 (X)").clicked() {
-                            app.engine.toggle_xray();
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("2D 工程施工图预览...").clicked() {
-                            app.open_dxf_preview_dialog();
-                            ui.close();
-                        }
-                        if ui.button("筒体环纵焊缝展开预览...").clicked() {
-                            app.open_fab_unfold_preview_dialog();
-                            ui.close();
-                        }
-                    });
-
-                    ui.menu_button("设置", |ui| {
-                        if ui.button("技术特性表与工况参数...").clicked() {
-                            app.open_tech_spec_dialog();
-                            ui.close();
-                        }
-                        if ui.button("设备主材预设 (VCAD mainmt)...").clicked() {
-                            app.open_material_preset_dialog();
-                            ui.close();
-                        }
-                        if ui.button("企业数据与图纸表头设置...").clicked() {
-                            app.open_enterprise_settings_dialog();
-                            ui.close();
-                        }
-                        if ui.button("工程规范速查工具箱 (GB150/SCH/MAWP)...").clicked() {
-                            app.open_code_handbook_dialog();
-                            ui.close();
-                        }
-                        if ui.button("2D / 3D 导出参数选项...").clicked() {
-                            app.open_export_config_dialog();
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("视口背景、字高与配色方案 (Dlg_Config)...").clicked() {
-                            app.trigger_registered_command("view.config_bg");
-                            ui.close();
-                        }
-                        if ui.button("一键随机区分配色").clicked() {
-                            app.engine.dispatch(EngineCommand::AutoAssignColors);
-                            ui.close();
-                        }
-                        if ui.button("特种防腐内衬配置").clicked() {
-                            app.show_inspector_panel = true;
-                            app.inspector_tab = InspectorTab::LiningQuote;
-                            ui.close();
-                        }
-                    });
-
-                    ui.menu_button("插件", |ui| {
-                        if app.plugins.plugins.is_empty() {
-                            ui.label(
-                                RichText::new("plugins/ 目录下暂无插件")
-                                    .size(11.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                        } else {
-                            let items: Vec<(usize, String, String)> = app
-                                .plugins
-                                .plugins
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, p)| {
-                                    (
-                                        idx,
-                                        format!("{} {} (v{})", p.manifest.kind.badge(), p.manifest.name, p.manifest.version),
-                                        p.manifest.description.clone(),
-                                    )
-                                })
-                                .collect();
-                            for (idx, label, desc) in items {
-                                let resp = ui.button(label);
-                                let resp = if desc.is_empty() {
-                                    resp
-                                } else {
-                                    resp.on_hover_text(desc)
-                                };
-                                if resp.clicked() {
-                                    app.run_plugin_by_index(idx);
-                                    ui.close();
-                                }
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("刷新插件列表 (plugins/)").clicked() {
-                            app.reload_plugins();
-                            ui.close();
-                        }
-                    });
-
-                    ui.menu_button("帮助", |ui| {
-                        if ui.button("关于 PVStudio / 软件说明...").clicked() {
-                            app.show_about_dialog = true;
-                            ui.close();
-                        }
-                        if ui.button("鼠标与触摸板手势说明").clicked() {
-                            app.engine.status_message =
-                                "鼠标：左键旋转/右键上下拖缩放/中键或Shift+左键平移/滚轮缩放 | 触摸板：双指捏合缩放/双指滑旋转/Shift+双指平移/Cmd+双指缩放"
-                                    .to_string();
-                            ui.close();
-                        }
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!("当前版本：v{}", env!("CARGO_PKG_VERSION")))
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
-                    });
+                    menu_bar::show_top_menu_bar(app, ui);
                 });
 
                 left_end_x = ui.next_widget_position().x;
@@ -496,17 +143,13 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     }
                     ui.separator();
 
-                    let cur_mode = app
-                        .engine
-                        .current()
-                        .map(|t| t.doc.work_mode)
-                        .unwrap_or(WorkMode::Design);
+                    let ui_mode = app.ui_work_mode();
                     if ui
                         .selectable_label(
-                            cur_mode == WorkMode::Workshop,
-                            RichText::new("车间制造看板 (View)")
+                            ui_mode == crate::review_mode::UiWorkMode::Workshop,
+                            RichText::new("车间制造看板")
                                 .size(11.5)
-                                .color(if cur_mode == WorkMode::Workshop {
+                                .color(if ui_mode == crate::review_mode::UiWorkMode::Workshop {
                                     Color32::from_rgb(16, 132, 58)
                                 } else {
                                     theme::TEXT_SECONDARY
@@ -515,16 +158,30 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .on_hover_text("切换智能车间制造报工看板模式（完工变绿）")
                         .clicked()
                     {
-                        app.engine.dispatch(EngineCommand::SetWorkMode {
-                            mode: WorkMode::Workshop,
-                        });
+                        app.set_ui_work_mode(crate::review_mode::UiWorkMode::Workshop);
                     }
                     if ui
                         .selectable_label(
-                            cur_mode == WorkMode::Design,
-                            RichText::new("三维建模设计 (V2.1)")
+                            ui_mode == crate::review_mode::UiWorkMode::Review,
+                            RichText::new("审图批注")
                                 .size(11.5)
-                                .color(if cur_mode == WorkMode::Design {
+                                .color(if ui_mode == crate::review_mode::UiWorkMode::Review {
+                                    Color32::from_rgb(180, 106, 0)
+                                } else {
+                                    theme::TEXT_SECONDARY
+                                }),
+                        )
+                        .on_hover_text("只读审图模式：自动折叠建模区、锁定手工编辑，支持 3D 批注与 AI 试改预览")
+                        .clicked()
+                    {
+                        app.set_ui_work_mode(crate::review_mode::UiWorkMode::Review);
+                    }
+                    if ui
+                        .selectable_label(
+                            ui_mode == crate::review_mode::UiWorkMode::Design,
+                            RichText::new("三维建模设计")
+                                .size(11.5)
+                                .color(if ui_mode == crate::review_mode::UiWorkMode::Design {
                                     theme::ACCENT_DARK
                                 } else {
                                     theme::TEXT_SECONDARY
@@ -532,9 +189,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         )
                         .clicked()
                     {
-                        app.engine.dispatch(EngineCommand::SetWorkMode {
-                            mode: WorkMode::Design,
-                        });
+                        app.set_ui_work_mode(crate::review_mode::UiWorkMode::Design);
                     }
                 });
             });
@@ -574,10 +229,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 {
                     let _ = app.quick_save_current_document();
                 }
-                if toolbar_icon_btn(ui, CadIcon::SaveAs, "另存/导出工程文件 (DXF / STEP)", false)
+                if toolbar_icon_btn(ui, CadIcon::SaveAs, "另存为 / 本地项目管理 (.pvdoc / .ghpv)", false)
                     .clicked()
                 {
-                    app.open_export_config_dialog();
+                    app.open_project_file_io_dialog();
                 }
 
                 ui.separator();
@@ -672,12 +327,14 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     draw_row_bottom_line(ui, row2.response.rect, theme::BORDER_LIGHT);
 
-    // GHPV View 车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度，对齐高惠 View 沉浸浏览）
-    let is_workshop_view = app
-        .engine
-        .current()
-        .is_some_and(|t| t.doc.work_mode == WorkMode::Workshop);
-    if is_workshop_view {
+    // AI 试改预览态常驻提示条（含「采纳并写入模型」「一键还原改前」）
+    app.show_ai_trial_preview_banner(ui);
+
+    // 审图批注模式与车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度）
+    if matches!(
+        app.ui_work_mode(),
+        crate::review_mode::UiWorkMode::Review | crate::review_mode::UiWorkMode::Workshop
+    ) {
         return;
     }
 

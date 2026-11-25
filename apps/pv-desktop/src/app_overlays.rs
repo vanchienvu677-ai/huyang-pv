@@ -17,9 +17,11 @@ impl PvStudioApp {
         let mut pending_cmd: Option<EngineCommand> = None;
         let mut pending_delete_id: Option<pv_model::NodeId> = None;
         let mut open_edit = false;
+        let mut open_review_note = false;
         let mut open_insert: Option<(usize, usize, f64)> = None;
         let mut open_attach: Option<(pv_model::NodeId, ActiveDialog)> = None;
         let mut fit_view = false;
+        let mut fit_selected = false;
 
         let area_resp = egui::Area::new(egui::Id::new("ghpv_3d_context_menu"))
             .fixed_pos(pos)
@@ -65,6 +67,10 @@ impl PvStudioApp {
 
                         ui.label(egui::RichText::new(title).size(11.5).strong().color(theme::ACCENT_DARK));
                         ui.separator();
+                        if self.review_mode_active && ui.button("添加审图批注...").clicked() {
+                            open_review_note = true;
+                            close_menu = true;
+                        }
                         if ui.button("编辑详细参数...").clicked() {
                             open_edit = true;
                             close_menu = true;
@@ -72,44 +78,10 @@ impl PvStudioApp {
                         if let Some((_, _, di)) = main_pos {
                             let mc_di = di.max(300.0);
                             ui.menu_button("在此构件上添加附属件", |ui| {
-                                if ui.button("工艺接管...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, false)));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("法兰人孔...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_nozzle_smart(self, true)));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("批量管口表...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_batch_nozzles(mc_di)));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui.button("卧式鞍座...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_saddle(mc_di)));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("A/C 型支腿...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_support_leg()));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("吊耳/轴耳...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_lifting_lug()));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("视镜...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_sight_glass(mc_di)));
-                                    close_menu = true;
-                                    ui.close();
-                                }
-                                if ui.button("塔盘/填料...").clicked() {
-                                    open_attach = Some((id, ActiveDialog::new_tower_internal(mc_di)));
+                                if let Some(dlg) = crate::ribbon::menu_bar::render_shared_attachment_submenu(
+                                    self, ui, mc_di,
+                                ) {
+                                    open_attach = Some((id, dlg));
                                     close_menu = true;
                                     ui.close();
                                 }
@@ -132,6 +104,25 @@ impl PvStudioApp {
                             close_menu = true;
                         }
                         ui.separator();
+                        if ui.button("缩放到选中构件").clicked() {
+                            fit_selected = true;
+                            close_menu = true;
+                        }
+                        if ui.button("隐藏此构件 (H)").clicked() {
+                            if let Some(mut vis) = self.engine.current().and_then(|t| {
+                                t.doc
+                                    .find_main(id)
+                                    .map(|m| m.visual)
+                                    .or_else(|| t.doc.find_attachment(id).map(|a| a.visual))
+                            }) {
+                                vis.visible = false;
+                                pending_cmd = Some(EngineCommand::SetPartVisual {
+                                    node_id: id,
+                                    visual: vis,
+                                });
+                            }
+                            close_menu = true;
+                        }
                         if ui.button("隔离仅显示此构件").clicked() {
                             pending_cmd = Some(EngineCommand::IsolatePart { node_id: id });
                             close_menu = true;
@@ -143,13 +134,13 @@ impl PvStudioApp {
                             });
                             close_menu = true;
                         }
-                        if ui.button("删除该构件").clicked() {
+                        if ui.button("删除该构件 (Del)").clicked() {
                             pending_delete_id = Some(id);
                             close_menu = true;
                         }
                         ui.separator();
                     }
-                    if ui.button("显示全部构件").clicked() {
+                    if ui.button("显示全部构件 (Shift+H)").clicked() {
                         pending_cmd = Some(EngineCommand::ShowAllParts);
                         close_menu = true;
                     }
@@ -173,13 +164,28 @@ impl PvStudioApp {
         if close_menu {
             self.viewport_context_menu = None;
         }
-        if let Some(cmd) = pending_cmd {
-            self.engine.dispatch(cmd);
+        if open_review_note {
+            self.show_inspector_panel = true;
+            self.inspector_tab = crate::inspector_panel::InspectorTab::NotesCheckpoints;
+            self.engine.status_message = "请在右侧「审图批注与快照」输入针对该构件的审图意见".to_string();
         }
-        if let Some(del_id) = pending_delete_id {
+        if let Some(cmd) = pending_cmd {
+            let is_mut = matches!(
+                cmd,
+                EngineCommand::DuplicateNode { .. }
+                    | EngineCommand::FlipEllipticalHead { .. }
+                    | EngineCommand::UpdateMainComponent { .. }
+            );
+            if !is_mut || self.can_mutate_geometry("右键修改构件") {
+                self.engine.dispatch(cmd);
+            }
+        }
+        if let Some(del_id) = pending_delete_id && self.can_mutate_geometry("删除构件") {
             self.request_delete_node(del_id);
         }
-        if fit_view {
+        if fit_selected {
+            self.engine.fit_selected_node();
+        } else if fit_view {
             self.engine.fit_current_view();
         }
         if let Some((parent_id, dlg)) = open_attach {

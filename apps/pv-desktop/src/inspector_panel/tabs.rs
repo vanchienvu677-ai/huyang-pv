@@ -405,6 +405,7 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     let mut focus_node: Option<u64> = None;
+    let mut trial_req: Option<(u64, Option<u64>, String)> = None;
     if let Some(tab) = app.engine.current() {
         for note in &tab.doc.notes {
             Frame::new()
@@ -426,8 +427,16 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             {
                                 cmds.push(EngineCommand::ToggleNoteResolved { note_id: note.id });
                             }
+                            if !note.resolved
+                                && ui
+                                    .small_button("AI 试改")
+                                    .on_hover_text("自动打改前快照并带入 AI 面板试改，满意后可采纳或一键还原")
+                                    .clicked()
+                            {
+                                trial_req = Some((note.id, note.target_node, note.content.clone()));
+                            }
                             if let Some(tid) = note.target_node
-                                && ui.small_button("定位").on_hover_text("在树与3D视口选中关联构件").clicked()
+                                && ui.small_button("定位").on_hover_text("在树与3D视口选中并聚焦关联构件").clicked()
                             {
                                 focus_node = Some(tid);
                             }
@@ -439,13 +448,17 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     }
 
-    if let Some(tid) = focus_node
-        && let Some(tab) = app.engine.current_mut()
-    {
-        tab.selected_node = Some(tid);
+    if let Some(tid) = focus_node {
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(tid);
+        }
+        app.engine.fit_selected_node();
     }
     for c in cmds {
         app.engine.dispatch(c);
+    }
+    if let Some((nid, tid, content)) = trial_req {
+        app.begin_ai_trial_for_note(Some(nid), tid, content);
     }
 }
 

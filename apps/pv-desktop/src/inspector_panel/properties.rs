@@ -770,10 +770,11 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
     }
-    if let Some(nid) = focus_drc_node
-        && let Some(tab) = app.engine.current_mut()
-    {
-        tab.selected_node = Some(nid);
+    if let Some(nid) = focus_drc_node {
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(nid);
+        }
+        app.engine.fit_selected_node();
     }
     if let Some(cmd) = fix_drc_cmd {
         app.engine.dispatch(cmd);

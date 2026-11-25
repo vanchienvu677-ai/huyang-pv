@@ -954,6 +954,32 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         return false;
     }
     if p.is_dir() {
+        let models = scan_model_files_in_dir(p, 6);
+        let ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+        if !models.is_empty() || !ref_meshes.is_empty() {
+            let (tag, existing_path) = app
+                .engine
+                .current()
+                .map(|t| (t.doc.meta.equipment_tag.clone(), t.source_path.clone()))
+                .unwrap_or_else(|| ("vessel".to_string(), None));
+            let default_path = existing_path.unwrap_or_else(|| format!("projects/{tag}.pvdoc"));
+            let model_cnt = models.len();
+            let mesh_cnt = ref_meshes.len();
+            app.project_dialog = Some(ProjectDialog::ProjectFileIo {
+                save_path: default_path.clone(),
+                load_path: default_path,
+                scanned_files: scan_local_pvdoc_files(),
+                folder_path: trimmed.to_string(),
+                folder_scanned_files: models,
+                folder_ref_meshes: ref_meshes,
+                ref_mesh_scale: 1.0,
+                picker: AsyncNativePicker::default(),
+            });
+            app.engine.status_message = format!(
+                "已扫描目录「{trimmed}」：发现 {model_cnt} 个参数化模型、{mesh_cnt} 个参考底模，请在列表中选择打开"
+            );
+            return true;
+        }
         let conds = pv_engine::batch_build::collect_batch_spec_files(p, 4);
         if !conds.is_empty() {
             let paths: Vec<String> = conds
@@ -1067,5 +1093,27 @@ mod tests {
         }
         assert_eq!(canceled, Some((NativePickTarget::Folder, None)));
         assert!(!picker.is_busy());
+    }
+
+    #[test]
+    fn scan_dir_finds_models_and_reference_meshes() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pvstudio_scan_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("V101.pvdoc"), b"{}").map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("E201.ghpv"), b"zip").map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("base.stl"), b"solid").map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("notes.txt"), b"ignore").map_err(|e| e.to_string())?;
+
+        let models = super::scan_model_files_in_dir(&dir, 2);
+        let meshes = super::scan_reference_mesh_files_in_dir(&dir, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(models.len(), 2);
+        assert_eq!(meshes.len(), 1);
+        Ok(())
     }
 }
