@@ -28,6 +28,13 @@ use ribbon::{show_top_chrome, show_viewport_toolbar};
 use std::sync::Arc;
 use tree_panel::show_tree_panel;
 
+/// 待确认的关闭保护动作（存在未保存 dirty 修改时拦截提示）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingCloseAction {
+    CloseTab(usize),
+    ExitApp,
+}
+
 /// 桌面端主应用状态
 pub struct PvStudioApp {
     /// L4 统一引擎（多文档 + 命令注册表 + Undo/Redo）
@@ -70,6 +77,10 @@ pub struct PvStudioApp {
     drc_bar_cache: Option<(usize, u64, usize, usize)>,
     /// 右侧停靠「AI 工艺建模」会话与本地指令状态
     pub ai_modeling: ai_modeling_panel::AiModelingState,
+    /// 未保存关闭拦截确认弹窗动作
+    pub pending_close_action: Option<PendingCloseAction>,
+    /// 用户明确确认放弃更改或保存完毕后允许退出窗口
+    pub allow_force_exit: bool,
 }
 
 impl PvStudioApp {
@@ -107,6 +118,8 @@ impl PvStudioApp {
             last_auto_backup: std::time::Instant::now(),
             drc_bar_cache: None,
             ai_modeling: ai_modeling_panel::AiModelingState::default(),
+            pending_close_action: None,
+            allow_force_exit: false,
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -336,6 +349,20 @@ impl PvStudioApp {
             step_path: format!("output/{tag}.stp"),
             step_opts: pv_engine::StepExportOptions::default(),
         });
+    }
+
+    /// 快捷保存当前文档：已有 `.pvdoc` 原路径时直接写盘，未落盘或导入自 `.ghpv` 时弹窗另存（防覆写原模型）
+    pub fn quick_save_current_document(&mut self) -> bool {
+        let direct_path = self.engine.current().and_then(|t| {
+            t.source_path.as_ref().filter(|p| !p.to_ascii_lowercase().ends_with(".ghpv")).cloned()
+        });
+        if let Some(path) = direct_path {
+            self.engine.dispatch(EngineCommand::SaveDocument { path });
+            self.engine.current().is_some_and(|t| !t.doc.dirty)
+        } else {
+            self.open_project_file_io_dialog();
+            false
+        }
     }
 
     pub fn open_project_file_io_dialog(&mut self) {
@@ -996,7 +1023,10 @@ impl PvStudioApp {
                     path: format!("output/{tag}_管口提资表.csv"),
                 });
             }
-            "file.save" | "file.open" => self.open_project_file_io_dialog(),
+            "file.save" => {
+                let _ = self.quick_save_current_document();
+            }
+            "file.open" => self.open_project_file_io_dialog(),
             "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             }),
@@ -1070,7 +1100,8 @@ impl PvStudioApp {
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let modal_open = self.active_dialog.is_some()
             || self.project_dialog.is_some()
-            || self.show_about_dialog;
+            || self.show_about_dialog
+            || self.pending_close_action.is_some();
         if modal_open || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1105,7 +1136,10 @@ impl PvStudioApp {
             if i.modifiers.command && i.key_pressed(egui::Key::N) {
                 self.engine.dispatch(EngineCommand::NewEmptyDocument);
             }
-            if i.modifiers.command && (i.key_pressed(egui::Key::S) || i.key_pressed(egui::Key::O)) {
+            if i.modifiers.command && i.key_pressed(egui::Key::S) {
+                let _ = self.quick_save_current_document();
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::O) {
                 self.open_project_file_io_dialog();
             }
         });
@@ -1115,6 +1149,13 @@ impl PvStudioApp {
 impl eframe::App for PvStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_force_exit {
+            let has_dirty = self.engine.tabs.iter().any(|t| t.doc.dirty);
+            if has_dirty {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending_close_action = Some(PendingCloseAction::ExitApp);
+            }
+        }
         self.handle_shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
@@ -1473,10 +1514,14 @@ impl eframe::App for PvStudioApp {
                                 self.viewport_context_menu = None;
                             }
                             if let Some(i) = close_idx {
-                                self.engine.close_tab(i);
-                                self.active_dialog = None;
-                                self.project_dialog = None;
-                                self.viewport_context_menu = None;
+                                if self.engine.tabs.get(i).is_some_and(|t| t.doc.dirty) {
+                                    self.pending_close_action = Some(PendingCloseAction::CloseTab(i));
+                                } else {
+                                    self.engine.close_tab(i);
+                                    self.active_dialog = None;
+                                    self.project_dialog = None;
+                                    self.viewport_context_menu = None;
+                                }
                             }
 
                             if !self.show_inspector_panel {
@@ -1574,10 +1619,122 @@ impl eframe::App for PvStudioApp {
         show_project_dialog(self, &ctx);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
+        self.show_pending_close_modal(&ctx);
     }
 }
 
 impl PvStudioApp {
+    /// 渲染未保存修改关闭标签/退出软件的二次确认保护弹窗
+    fn show_pending_close_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending_close_action else {
+            return;
+        };
+        let mut keep_dialog = true;
+        let mut clear_action = false;
+        let title_str = match action {
+            PendingCloseAction::CloseTab(_) => "关闭未保存文档确认",
+            PendingCloseAction::ExitApp => "退出软件 — 未保存文档确认",
+        };
+        egui::Window::new(title_str)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([430.0, 185.0])
+            .open(&mut keep_dialog)
+            .show(ctx, |ui| {
+                match action {
+                    PendingCloseAction::CloseTab(idx) => {
+                        let doc_title = self
+                            .engine
+                            .tabs
+                            .get(idx)
+                            .map(|t| t.doc.title.as_str())
+                            .unwrap_or("当前文档");
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "文档「{doc_title}」存在尚未保存的修改，直接关闭将丢失本次编辑内容。"
+                            ))
+                            .size(12.5),
+                        );
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("保存并关闭").clicked() {
+                                self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
+                                if self.quick_save_current_document() {
+                                    self.engine.close_tab(idx);
+                                    self.active_dialog = None;
+                                    self.project_dialog = None;
+                                    self.viewport_context_menu = None;
+                                }
+                                clear_action = true;
+                            }
+                            if ui.button("放弃更改并关闭").clicked() {
+                                self.engine.close_tab(idx);
+                                self.active_dialog = None;
+                                self.project_dialog = None;
+                                self.viewport_context_menu = None;
+                                clear_action = true;
+                            }
+                            if ui.button("取消").clicked() {
+                                clear_action = true;
+                            }
+                        });
+                    }
+                    PendingCloseAction::ExitApp => {
+                        let dirty_titles: Vec<String> = self
+                            .engine
+                            .tabs
+                            .iter()
+                            .filter(|t| t.doc.dirty)
+                            .map(|t| format!("• {}", t.doc.title))
+                            .collect();
+                        ui.label(
+                            egui::RichText::new("以下文档存在尚未保存的修改，是否确定退出软件？")
+                                .size(12.5),
+                        );
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical().max_height(70.0).show(ui, |ui| {
+                            for line in &dirty_titles {
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .size(11.5)
+                                        .color(theme::ACCENT_DARK),
+                                );
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("前往保存").clicked() {
+                                if let Some(first_dirty) =
+                                    self.engine.tabs.iter().position(|t| t.doc.dirty)
+                                {
+                                    self.engine.active_tab = first_dirty;
+                                }
+                                if !self.quick_save_current_document() {
+                                    clear_action = true;
+                                } else if !self.engine.tabs.iter().any(|t| t.doc.dirty) {
+                                    self.allow_force_exit = true;
+                                    clear_action = true;
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
+                            if ui.button("放弃更改并退出").clicked() {
+                                self.allow_force_exit = true;
+                                clear_action = true;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            if ui.button("取消").clicked() {
+                                clear_action = true;
+                            }
+                        });
+                    }
+                }
+            });
+        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pending_close_action = None;
+        }
+    }
+
     /// 渲染「关于 PVStudio / 软件说明」弹窗
     fn show_about_window(&mut self, ctx: &egui::Context) {
         if !self.show_about_dialog {
