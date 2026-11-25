@@ -20,12 +20,12 @@ cargo run --release -p pv-server -- \
 
 | 参数 / 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `--bind <addr:port>` | `127.0.0.1:8080` | 监听地址；监听非回环地址且未配置令牌时会输出安全警告 |
+| `--bind <addr:port>` | `127.0.0.1:8080` | 监听地址；监听非回环地址且未配置令牌时**拒绝启动**（防公网无鉴权暴露，回环地址无令牌放行供本地调试） |
 | `--data-dir <path>` | `output/server_data` | `WorkspaceStore` 原子 JSON 存储目录 |
 | `--max-conns <n>` | `32`（范围 `1..=256`） | 有界并发连接上限，超载直接返回 `503 Service Unavailable` |
-| `--auth-token <token>` / `PVSTUDIO_SERVER_TOKEN` | 未启用 | 启用后除 `GET /health` 外所有接口均强制校验 `Authorization: Bearer <token>`（常量时间比对，失败返回 `401`） |
+| `--auth-token <token>` / `PVSTUDIO_SERVER_TOKEN` | 未启用 | 启用后除 `GET /health` 与根路由 `GET /`（公开服务介绍页）外所有接口均强制校验 `Authorization: Bearer <token>`（常量时间比对，失败返回 `401`） |
 
-**传输层保护参数**：单连接读超时 `10s`、写超时 `30s`；HTTP 请求头上限 `16 KiB`、请求体上限 `2 MiB`（超限返回 `413`）；`POST .../workshop-log` 经进程内写锁串行化防并发写冲突。
+**传输层保护参数**：单连接读超时 `10s`（距上次收到字节）、单条连接总时长上限 `60s`（先到者断，防 Slowloris 慢连接占满并发槽位）、写超时 `30s`；HTTP 请求头上限 `16 KiB`、请求体上限 `2 MiB`（超限返回 `413`）；`POST .../workshop-log` 经进程内写锁串行化防并发写冲突。
 
 ### 2. 路由清单
 
