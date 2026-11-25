@@ -372,7 +372,16 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     let val = serde_json::to_value(&entry).unwrap_or_else(|_| json!({}));
                     HttpResponse::json_ok(&val)
                 }
-                Err(e) => HttpResponse::error(400, "Bad Request", e.to_string()),
+                // 审核 B3：存储错误消息可能内嵌服务器内部绝对路径（如报工流水文件全名），
+                // 对外只给通用提示，详细原因写服务端日志。
+                Err(e) => {
+                    eprintln!("[pv-server] 报工追加失败 (project={id}): {e}");
+                    HttpResponse::error(
+                        400,
+                        "Bad Request",
+                        "报工数据未通过校验或存储异常，请联系管理员（详情见服务端日志）",
+                    )
+                }
             }
         }
         ("GET", ["api", "v1", "projects", id, "workshop-logs"]) => {
@@ -381,7 +390,14 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     let val = serde_json::to_value(&logs).unwrap_or_else(|_| json!([]));
                     HttpResponse::json_ok(&val)
                 }
-                Err(e) => HttpResponse::error(400, "Bad Request", e.to_string()),
+                Err(e) => {
+                    eprintln!("[pv-server] 报工流水读取失败 (project={id}): {e}");
+                    HttpResponse::error(
+                        400,
+                        "Bad Request",
+                        "报工流水读取失败，请联系管理员（详情见服务端日志）",
+                    )
+                }
             }
         }
         ("GET", ["api", "v1", "projects", id, "export", "step"]) => {
