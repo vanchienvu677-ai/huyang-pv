@@ -10,13 +10,15 @@ use pv_calc::handbook::lookup_gb150_material;
 use pv_calc::strength_report::StrengthReportEngine;
 use pv_model::presets::preset_3e_128_kettle_exchanger;
 
-/// σT 薄膜应力纯函数：σT = pT·(Di+δe)/(2·δe·φ)，限值 0.9·Rel·φ（GB/T 150.1 液压试验）。
+/// σT 薄膜应力纯函数：σT = pT·(Di+δe)/(2·δe)，限值 0.9·Rel·φ（GB/T 150.1 式(4-3) 液压试验）。
 /// 数值为合成算术对照（非标准查表值）：pT=1.3, Di=1000, δe=10, φ=0.85, Rel=345
-/// → σT = 1.3×1010/(2×10×0.85) = 1313/17 = 77.235 MPa；限值 = 0.9×345×0.85 = 263.925 MPa → 通过。
+/// → σT = 1.3×1010/(2×10) = 1313/20 = 65.65 MPa（审核 C：原实现分母多乘 φ 得 77.235，
+///   系把判据系数 φ 误入应力式——式(4-3)分母为 2δe，φ 仅出现在判据 0.9·Rel·φ 中）；
+/// 限值 = 0.9×345×0.85 = 263.925 MPa → 通过。
 #[test]
 fn hydraulic_membrane_stress_formula_and_limit() {
     let r = PressureTestEngine::check_hydraulic_membrane_stress(1.3, 1000.0, 10.0, 0.85, 345.0);
-    assert!((r.sigma_t_mpa - 77.2353).abs() < 1e-3, "σT={}", r.sigma_t_mpa);
+    assert!((r.sigma_t_mpa - 65.65).abs() < 1e-3, "σT={}", r.sigma_t_mpa);
     assert!((r.limit_mpa - 263.925).abs() < 1e-9);
     assert!(r.passed);
     // 反例：薄壁大径必超限
