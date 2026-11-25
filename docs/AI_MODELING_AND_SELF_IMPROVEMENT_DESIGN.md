@@ -215,3 +215,26 @@ TDD 全覆盖：exhaustive 注册表、plan_spec 表驱动（7 型式×合法/�
 ### 自审记录（v2）
 
 占位符无；与 v1 冲突处均已撤回声明（Undo/纯编译/9 型式）；范围与任务书第三节对齐；歧义点（换热器壳体定位约定、CSV 协议、白名单键清单）已唯一化并记录取舍。
+---
+
+## 15. 下一代演进：多源工程文件摄入（EvidenceBundle）与问题沉淀飞轮
+
+为支持真实化工提资中的多文件协同建模并持续提升软件准确率，后续迭代按以下两项机制扩展：
+
+### 15.1 四梯队多源文件读取与统一证据层
+
+在 L3/L4 无头层引入 `EvidenceBundle` 中间层，所有输入文件先抽取为带出处（文件名、Sheet/页码/行号）与置信度的字段候选，经冲突仲裁后合成 `DesignSpec`：
+
+1. **结构化工程文件（纯 Rust 确定性解析，优先落地）**：Excel 多 Sheet 条件表（`.xlsx`）、既有工程文件参考改型（`.pvdoc`/`.ghpv` → `extract_spec`）、强度计算书互导文件（SW6 JSON / PV Elite XML）以及企业 `PricingProfile` 偏好配置。
+2. **半结构化文档与 2D 矢量图纸**：Word 工艺条件书（`.docx`，复用 `zip` 零重依赖抽取段落与表格）、既有 2D 图纸（`.dxf` 直接解析 `TEXT`/`MTEXT`/表格线框提取设计特性表与管口表）、矢量 PDF 数据表。
+3. **三维与配管上下文**：外部参考模型（`.stl`/`.obj`/`.step`）与 PDMS/E3D `.mac` 接口坐标，用于反推接管方位标高并在 `selfcheck` 中做外部空间干涉避让。
+4. **扫描件与草图（严格限于 L5 / 外部多模态 Agent）**：识别字段强制标 `EngineeringDefault{needs_confirm: true}`，模糊项入 `open_questions`，必须经 `validate_spec` + `selfcheck` 复核。
+
+跨文件数值冲突（如条件书与计算书设计压力不一致）严禁静默覆盖，必须保留双方出处并写入 `open_questions` 交由工程师确认。
+
+### 15.2 四步问题沉淀飞轮（防止靠堆提示词掩盖软件缺陷）
+
+1. **无感捕获**：工程师修改 AI 生成的参数时自动调用 `record_correction` 写入本地 `corrections.jsonl`；构建失败、3 轮未收敛或触发硬碰撞时记录脱敏轨迹至本地 `ai_failures.jsonl`（输入类型、错误码、`diffs`、`clash_alerts`）。
+2. **根因分流**：定期按 4 类归因处置——口语映射错误归词典/提示词；默认值不贴合归 `save_template` 厂内底模；3D 布局干涉归 `pv-kernel` 默认避让策略；缺失型式或字段归 `docs/TASK_BOARD.md` 排期改代码。**同一偏差反复出现 ≥3 次时，必须下沉为确定性代码而非继续加长提示词**。
+3. **转正回归**：通过 `pv-cli ai-bench promote --correction <id>` 将高频修正与典型故障转为 `ai-bench/pending_<id>.json`，审定脱敏后并入 `ai-bench/cases/`，每次迭代用 `pv-cli ai-bench run` 量化追踪字段准确率、首轮收敛率与零干涉率。
+4. **成熟底模沉淀**：经审核交付的设备通过 `save_template` 沉淀进本地 `template_store`，让后续建模自动继承厂内常用材料、法兰标准与管口布局。

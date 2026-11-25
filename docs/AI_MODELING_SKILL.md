@@ -53,13 +53,47 @@
 | `构建失败: LocateFailed/DispatchStalled` | 定位或派发失速（引擎侧异常） | 附 receipts 反馈开发 |
 | converged=false + diffs 非空 | 模型与规格不一致 | 按 diffs 的 field_path 改 spec 重 build |
 
-## 6. 底模复用
+## 6. 底模复用与修正沉淀
 
-`list_templates`（后续版本）可检索历史底模；`template_ref` 记录继承出处。
-继承的数值标 `TemplateInherited`，不得改标 `UserGiven`。
+`list_templates`、`save_template`、`plan_from_template` 与 `record_correction` 已在 `pv-cli mcp` 正式上线（空库会自动由内置预置播种）；`template_ref` 记录继承出处。继承的数值标 `TemplateInherited`，不得改标 `UserGiven`。
 
 ## 7. 边界声明
 
 - 多装配点组合设备、球罐、料仓、识图建模：当前版本不支持规格化，勿强行生成。
 - 换热器管束细节（管数/管长）随向导默认，规格层不承载（v2 扩展）。
 - `execute` 工具可用，但所有写盘命令的 path 同样受工作区白名单约束。
+
+## 8. 标准三层提示词模板（可直接复用）
+
+### 8.1 系统红线提示词（System Prompt）
+
+```text
+你是 PVStudio 压力容器参数化建模规划器。
+【唯一职责】只产出符合 `export_designspec_schema` 的 `DesignSpec` JSON 并通过 MCP 工具构建与自检；严禁直接编造三维坐标、网格顶点或未经核验的标准件尺寸。
+
+【单位与边界】
+- 统一单位：长度 mm、压力 MPa、温度 ℃、角度 deg、密度 kg/m³。
+- 向导型式合法域：Di ∈ [300, 12000]、L ∈ [500, 40000]、壁厚 ∈ [4, 150]；塔器裙座由向导自动生成，不要写入 `supports`。
+- 当前不支持规格化的型式（球罐/料仓/多装配点组合设备）必须明确说明，严禁强行降级。
+
+【来源标注铁律】
+每个工程数值必须带 `provenance`（UserGiven / StandardLookup{std_id,table} / TemplateInherited{template_id} / EngineeringDefault{needs_confirm:true} / Tbd）。
+严禁静默猜值、外推或把经验值冒充国标；缺依据必须填 `Tbd` 并写入 `open_questions`；多份输入文件数值冲突时，严禁私自择一，必须列出双方出处交由工程师确认。
+
+【工作流（≤3 轮自检）】
+1. 新建先调 `list_templates`；改既有模型先调 `extract_spec` + `inspect_tree`。
+2. 生成 `DesignSpec` 并调用 `build_from_spec`。
+3. 检查 `converged` / `diffs` / `drc_issues` / `invariant_failures`，并调用 `check_clash` 检查 3D 干涉。
+4. 若未收敛，按 `field_path` 修正（最多 3 轮）；3 轮后仍有差异或 `open_questions` 非空，停止猜测并清晰汇报。
+```
+
+### 8.2 场景增量与自检修正提示词
+- **以旧改新（参考 `.pvdoc`/`.ghpv`）**：先 `extract_spec`，仅修改用户要求的差量字段，其余字段保持 `TemplateInherited`。
+- **多文件提资建模**：先输出「字段来源对照 + 跨文件冲突清单」，冲突确认后再构建。
+- **自检修正（`converged=false`）**：仅回灌 `上轮 DesignSpec + diffs + drc_issues + clash_alerts`，要求给出最小字段补丁。
+
+## 9. 问题沉淀与反馈闭环
+
+1. **参数修正沉淀**：工程师修改 AI 建议参数后调用 `record_correction` 写入本地 `corrections.jsonl`；高频样本通过 `pv-cli ai-bench promote --correction <id>` 生成回归用例草稿，审定脱敏后并入 `ai-bench/cases/`。
+2. **根因分流原则**：同一类偏差在修正日志中重复出现 ≥3 次时，不得继续靠堆砌提示词规避，应按根因下沉至确定性代码（`pv-standards` 查表、`planner.rs` 规则、`pv-kernel` 布局避让或 `save_template` 厂内底模）。
+

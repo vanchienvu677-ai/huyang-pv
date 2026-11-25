@@ -39,11 +39,19 @@ cargo run --release -p pv-desktop
 cargo run --release -p pv-server
 ```
 
-## 五、常用快捷键（桌面端）
+## 五、文档导航
+
+- [文档总索引](docs/README.md) — 全仓架构、设计与规范入口
+- [开发者快速上手指南](docs/DEVELOPER_GUIDE.md) — 工具链配置、Worktree 流程、四联检门禁与扩展路径
+- [服务端 API 与 CLI / MCP 契约](docs/API_AND_MCP.md) — `pv-server` REST 接口与 `pv-cli mcp` 17 项工具清单
+- [总体架构蓝图](docs/ARCHITECTURE_BLUEPRINT.md) — L0–L5 依赖分层、双轨内核与演进路线
+- [变更日志](CHANGELOG.md) — 版本演进与主要架构重构记录
+
+## 六、常用快捷键（桌面端）
 
 - **3D 视口**：左键旋转 ｜ 右键上下拖/滚轮缩放 ｜ 中键或 `Shift`+左键平移 ｜ 单击拾取 ｜ 双击编辑参数
 - **快捷指令**：`S` 命令面板 ｜ `F` 适配全机 ｜ `X` 壳体半透明透视 ｜ `W` 切换车间看板 ｜ `Ctrl+Z/Y` 撤销/重做 ｜ `Ctrl+S/O` 项目存取
 
-## 六、工程免责声明
+## 七、工程免责声明
 
 本软件生成的强度计算书、报价测算与 2D 排板图供前期方案设计与成本估算参考；正式压力容器设计及制造须由具备相应特种设备设计资质的单位依据现行国家标准及法定审图程序复核签章。
