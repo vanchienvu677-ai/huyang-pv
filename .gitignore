@@ -7,3 +7,5 @@ projects/
 .video_agent/
 backups/
 
+.zcode-site/
+.zcode-site.json
