@@ -37,7 +37,10 @@ use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 
 mod command_palette;
 mod attachments;
+mod attachments_process;
+mod attachments_special;
 mod main_parts;
+mod main_parts_ext;
 mod tools;
 mod constructors;
 pub mod vcad_tables;
@@ -643,7 +646,10 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
     };
 
     if !main_parts::try_show_main_part_dialog(&mut dlg, app, ctx, &mut state)
+        && !main_parts_ext::try_show_main_part_ext_dialog(&mut dlg, app, ctx, &mut state)
         && !attachments::try_show_attachment_dialog(&mut dlg, app, ctx, &mut state)
+        && !attachments_process::try_show_process_attachment_dialog(&mut dlg, app, ctx, &mut state)
+        && !attachments_special::try_show_special_attachment_dialog(&mut dlg, app, ctx, &mut state)
     {
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
     }

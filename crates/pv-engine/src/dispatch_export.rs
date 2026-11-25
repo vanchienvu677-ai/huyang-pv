@@ -1,0 +1,650 @@
+//! L4 引擎报价、焊缝、计算校核与多格式工程交付命令处理器
+//!
+//! 从 `lib.rs` 的 `PvEngine::dispatch` 中拆分出的高内聚导出/计算/报价执行逻辑，
+//! 保持 `EngineCommand` 在 `dispatch` 中的编译期穷举匹配与零行为变更。
+
+use super::{DocumentTab, PvEngine, normalize_doc_path_key};
+use pv_calc::{
+    MediumHazardGroup, MediumPhase, SiloDesignInput, SiloEngine, SphericalTankEngine,
+    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, WoundTubeEngine,
+    WoundTubeInput,
+};
+use pv_export::{
+    DxfExportOptions, DxfTextEncoding, ExportBomRow, ExportBomTable, ExportTechSummary,
+    FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions, PdmsExportOptions,
+    StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
+    export_html_delivery_to_file, export_pdms_macro_to_file, export_step_ap214,
+    export_visible_projection_dxf_r12,
+};
+use pv_fab_quote::{
+    BomCategory, CappEngine, PricingProfile, WeldClass, WeldConsumableEngine, WeightSource,
+};
+use pv_model::AttachmentKind;
+use pv_storage::{load_pvdoc, save_ghpv, save_pvdoc};
+
+impl PvEngine {
+    pub(crate) fn handle_compute_quote(&mut self, profile_override: Option<PricingProfile>) {
+        if let Some(tab) = self.current_mut() {
+            match tab.recompute_quote(profile_override.as_ref()) {
+                Ok(report) => {
+                    let total_cny = report.columns.col14_display_cents();
+                    let tbd_cnt = report.missing_tbd_fields.len();
+                    let seam_cnt = report.welds.seams.len();
+                    let weld_m = report.welds.total_weld_length_m;
+                    self.status_message = if tbd_cnt > 0 {
+                        format!(
+                            "报价核算完成：含税总价 ¥{total_cny:.2}（{tbd_cnt} 项厂内单价/定额待录入 TBD）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m"
+                        )
+                    } else {
+                        format!(
+                            "报价核算完成：含税总价 ¥{total_cny:.2}（成本 ¥{:.2}）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m",
+                            report.columns.col12_total_cost
+                        )
+                    };
+                }
+                Err(err) => {
+                    self.status_message = format!("报价核算失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_inspect_weld_summary(&mut self) {
+        if let Some(tab) = self.current() {
+            match WeldConsumableEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile) {
+                Ok(summary) => {
+                    let mut len_a = 0.0;
+                    let mut len_b = 0.0;
+                    let mut len_c = 0.0;
+                    let mut len_d = 0.0;
+                    let mut len_e = 0.0;
+                    let mut len_tube = 0.0;
+                    for s in &summary.seams {
+                        let m = s.length_mm / 1000.0;
+                        match s.weld_class {
+                            WeldClass::ClassA => len_a += m,
+                            WeldClass::ClassB => len_b += m,
+                            WeldClass::ClassC => len_c += m,
+                            WeldClass::ClassD => len_d += m,
+                            WeldClass::ClassE => len_e += m,
+                            WeldClass::TubeToTubesheet => len_tube += m,
+                        }
+                    }
+                    let total_consumable_kg = summary.carbon_consumable_kg
+                        + summary.stainless_consumable_kg
+                        + summary.transition_consumable_kg;
+                    self.status_message = format!(
+                        "焊缝汇总：共 {} 条，总长 {:.2} m（A:{len_a:.1}m B:{len_b:.1}m C:{len_c:.1}m D:{len_d:.1}m E:{len_e:.1}m 管头:{len_tube:.1}m）| 焊材 {total_consumable_kg:.1} kg",
+                        summary.seams.len(),
+                        summary.total_weld_length_m,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("焊缝汇总失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_step(&mut self, path: String, options: StepExportOptions) {
+        if let Some(tab) = self.current() {
+            let tech = build_export_tech_summary(tab);
+            match export_step_ap214(&path, &tab.doc, &tab.scene, Some(&tech), &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "STEP AP214 已导出至 {}（{} 实体，{} 字节，复用管束 {} 根/{} 原型）",
+                        path,
+                        report.stats.entity_count,
+                        report.stats.byte_len,
+                        report.stats.instanced_tube_count,
+                        report.stats.tube_prototype_count,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("STEP 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_dxf(&mut self, path: String, options: DxfExportOptions) {
+        if let Some(tab) = self.current() {
+            let tech = build_export_tech_summary(tab);
+            let bom = if let Some(q) = &tab.quote_cache {
+                ExportBomTable {
+                    rows: q
+                        .bom
+                        .items
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, item)| ExportBomRow {
+                            item_no: (idx + 1) as u32,
+                            standard_or_drawing: match &item.weight_source {
+                                WeightSource::StandardTable { standard } => standard.clone(),
+                                WeightSource::GeometricFallback => item.spec.clone(),
+                                WeightSource::Estimated { basis } => basis.clone(),
+                            },
+                            name: item.name.clone(),
+                            quantity: item.quantity,
+                            material: item.material.clone(),
+                            unit_weight_kg: item.unit_weight_kg,
+                            total_weight_kg: item.total_weight_kg,
+                            remark: item.spec.clone(),
+                            is_nozzle_part: matches!(
+                                item.category,
+                                BomCategory::NozzlePipe | BomCategory::StandardFlange
+                            ),
+                        })
+                        .collect(),
+                    total_weight_kg: q.bom.total_net_weight_kg,
+                }
+            } else {
+                ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene)
+            };
+            match export_dxf_r12(
+                &path,
+                &tab.doc,
+                &tab.scene,
+                Some(&bom),
+                Some(&tech),
+                &options,
+            ) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "AC1009 DXF 工程图已导出至 {}（{} 图元，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_fabrication_dxf(
+        &mut self,
+        path: String,
+        options: FabricationDxfOptions,
+    ) {
+        if let Some(tab) = self.current() {
+            match export_fabrication_dxf_r12(&path, &tab.doc, &tab.scene, &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "AC1009 制造排板与开孔下料图 DXF 已导出至 {}（{} 图元，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("制造图 DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_visible_projection_dxf(
+        &mut self,
+        path: String,
+        encoding: DxfTextEncoding,
+    ) {
+        if let Some(tab) = self.current() {
+            match export_visible_projection_dxf_r12(&path, &tab.doc, &tab.scene, encoding) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "当前可见模型投影轮廓 DXF 已导出至 {}（{} 图元，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("可见模型投影 DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_save_document(&mut self, path: String) {
+        if let Some(tab) = self.current_mut() {
+            match save_pvdoc(&path, &tab.doc) {
+                Ok(bytes) => {
+                    tab.doc.dirty = false;
+                    tab.source_path = Some(path.clone());
+                    self.status_message = format!("文档已保存至 {path}（{bytes} 字节）");
+                }
+                Err(err) => {
+                    self.status_message = format!("保存文档失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_ghpv(&mut self, path: String) {
+        if let Some(tab) = self.current() {
+            match save_ghpv(&path, &tab.doc) {
+                Ok(bytes) => {
+                    self.status_message = format!(
+                        "兼容工程模型 (.ghpv) 已导出至 {path}（{bytes} 字节，支持双向重新导入）"
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("导出 .ghpv 兼容模型失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_load_document(&mut self, path: String) {
+        let req_key = normalize_doc_path_key(&path);
+        if let Some(existing_idx) = self.tabs.iter().position(|t| {
+            t.source_path
+                .as_deref()
+                .is_some_and(|sp| normalize_doc_path_key(sp) == req_key)
+        }) {
+            self.active_tab = existing_idx;
+            let title = self.tabs[existing_idx].doc.title.clone();
+            self.status_message = format!("文档「{title}」已打开，已切换至对应标签页");
+        } else {
+            match load_pvdoc(&path) {
+                Ok(doc) => {
+                    let title = doc.title.clone();
+                    let mut tab = DocumentTab::from_document(doc);
+                    tab.source_path = Some(path.clone());
+                    self.tabs.push(tab);
+                    self.active_tab = self.tabs.len().saturating_sub(1);
+                    self.status_message = format!("已加载文档「{title}」（来自 {path}）");
+                }
+                Err(err) => {
+                    self.status_message = format!("加载文档失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_run_storage_tank_calc(
+        &mut self,
+        diameter_mm: f64,
+        total_height_mm: f64,
+    ) {
+        let res = StorageTankEngine::calculate(&StorageTankDesignInput {
+            diameter_mm,
+            total_height_mm,
+            ..Default::default()
+        });
+        let thks: Vec<String> = res
+            .courses
+            .iter()
+            .map(|c| format!("{:.0}", c.nominal_thickness_mm))
+            .collect();
+        self.status_message = format!(
+            "GB 50341 核算：容积 {:.0}m³ | {}圈壁厚 [{}]mm | 罐底 {:.0}kg | 总重 {:.0}kg",
+            res.nominal_volume_m3,
+            res.courses.len(),
+            thks.join("/"),
+            res.bottom.total_weight_kg,
+            res.total_steel_weight_kg,
+        );
+    }
+
+    pub(crate) fn handle_run_sphere_tank_calc(
+        &mut self,
+        inner_diameter_mm: f64,
+        design_pressure_mpa: f64,
+        band_count: u32,
+    ) {
+        let res = SphericalTankEngine::calculate(&SphericalTankInput {
+            inner_diameter_mm,
+            design_pressure_mpa,
+            band_count,
+            ..Default::default()
+        });
+        self.status_message = format!(
+            "GB/T 12337 球罐核算：容积 {:.0}m³ | 计厚 {:.1}mm → 推荐壁厚 {:.0}mm | {}带共{}瓣 | 球壳重 {:.0}kg",
+            res.volume_m3,
+            res.calculated_thickness_mm,
+            res.nominal_thickness_mm,
+            res.bands.len(),
+            res.total_petals,
+            res.shell_weight_kg,
+        );
+    }
+
+    pub(crate) fn handle_run_silo_calc(
+        &mut self,
+        diameter_mm: f64,
+        cylinder_height_mm: f64,
+        hopper_height_mm: f64,
+    ) {
+        let res = SiloEngine::calculate(&SiloDesignInput {
+            diameter_mm,
+            cylinder_height_mm,
+            hopper_height_mm,
+            ..Default::default()
+        });
+        self.status_message = format!(
+            "Janssen 料仓核算：容积 {:.1}m³ | 满料 {:.1}t | 最大侧压 {:.1}kPa | 推荐壁厚 {:.0}mm | 锥斗半角 {:.1}°",
+            res.total_volume_m3,
+            res.max_stored_mass_kg / 1000.0,
+            res.max_horizontal_pressure_kpa,
+            res.recommended_shell_thickness_mm,
+            res.hopper_half_angle_deg,
+        );
+    }
+
+    pub(crate) fn handle_export_sw6_transfer(&mut self, path: String) {
+        if let Some(tab) = self.current() {
+            let report = tab.build_strength_report();
+            let transfer = pv_calc::sw6_bridge::export_sw6_transfer(&tab.doc, &report);
+            match transfer.to_json() {
+                Ok(json) => match std::fs::write(&path, json.as_bytes()) {
+                    Ok(()) => {
+                        self.status_message = format!(
+                            "已导出 SW6-2011 中转文件至 {path}（{} 个受压构件 / {} 个开孔）",
+                            transfer.components.len(),
+                            transfer.nozzles.len()
+                        );
+                    }
+                    Err(e) => {
+                        self.status_message = format!("写入 {path} 失败：{e}");
+                    }
+                },
+                Err(e) => {
+                    self.status_message = format!("SW6 中转文件序列化失败：{e}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_cross_check_sw6(&mut self, sw6_json_path: String) {
+        if let Some(tab) = self.current() {
+            match std::fs::read_to_string(sw6_json_path.trim()) {
+                Ok(json) => {
+                    let report = tab.build_strength_report();
+                    match pv_calc::sw6_bridge::cross_check_from_json(&report, &json) {
+                        Ok(sheet) => {
+                            let verdict = if sheet.all_aligned {
+                                "全部对齐，可通过特检院图审"
+                            } else {
+                                "存在不一致项，禁止签发图纸"
+                            };
+                            let bad = sheet.rows.iter().filter(|r| !r.aligned).count();
+                            self.status_message = format!(
+                                "SW6 核对单：{}（{} 行 / 不一致 {} 项 / CAD缺构件 {} / SW6缺构件 {}）",
+                                verdict,
+                                sheet.rows.len(),
+                                bad,
+                                sheet.missing_in_sw6.len(),
+                                sheet.missing_in_cad.len()
+                            );
+                            self.last_sw6_sheet = Some(sheet);
+                        }
+                        Err(e) => {
+                            self.status_message = format!("SW6 计算书核对失败：{e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.status_message = format!("读取 {sw6_json_path} 失败：{e}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_fea_inp(&mut self, path: String, options: FeaExportOptions) {
+        if let Some(tab) = self.current() {
+            match export_fea_inp_to_file(&path, &tab.doc, &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "FEA 中面壳单元已导出至 {}（{} 个 S4R 单元，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("FEA 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_pdms_macro(&mut self, path: String, options: PdmsExportOptions) {
+        if let Some(tab) = self.current() {
+            match export_pdms_macro_to_file(&path, &tab.doc, &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "PDMS/E3D 宏脚本已导出至 {}（{} 个实体/管口，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("PDMS/E3D 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_nozzle_data_csv(&mut self, path: String) {
+        if let Some(tab) = self.current() {
+            use std::fmt::Write as _;
+            let mut csv = String::from(
+                "\u{feff}位号,所在主构件,DN(mm),PN(MPa),壁厚(mm),外伸H(mm),内伸L2(mm),偏心E(mm),轴向偏移(mm),方位角(deg),法兰标准,法兰型式,密封面,接管材料,法兰材料,补强圈,盲板BL,90度弯头\n",
+            );
+            let mut count = 0_usize;
+            for ap in &tab.doc.assemblies {
+                for mc in &ap.main_chain {
+                    for att in &mc.attachments {
+                        if let AttachmentKind::Nozzle {
+                            dn_mm,
+                            projection_mm,
+                            wall_thickness_mm,
+                            axial_offset_mm,
+                            angle_deg,
+                            has_repad,
+                            pn_mpa,
+                            flange_spec,
+                            ..
+                        } = &att.kind
+                        {
+                            let flg_mat = if flange_spec.flange_material.is_empty() {
+                                att.material.as_str()
+                            } else {
+                                flange_spec.flange_material.as_str()
+                            };
+                            let csv_esc = |s: &str| -> String {
+                                let starts_formula = match s.as_bytes().first() {
+                                    Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
+                                    Some(b'-') => s.len() > 1 && s.trim().parse::<f64>().is_err(),
+                                    _ => false,
+                                };
+                                let safe: std::borrow::Cow<'_, str> = if starts_formula {
+                                    std::borrow::Cow::Owned(format!("'{s}"))
+                                } else {
+                                    std::borrow::Cow::Borrowed(s)
+                                };
+                                if safe.contains([',', '"', '\n', '\r']) {
+                                    format!("\"{}\"", safe.replace('"', "\"\""))
+                                } else {
+                                    safe.into_owned()
+                                }
+                            };
+                            let _ = writeln!(
+                                csv,
+                                "{},{},{:.0},{:.2},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},{},{},{},{}",
+                                csv_esc(&att.name),
+                                csv_esc(&mc.name),
+                                dn_mm,
+                                pn_mpa,
+                                wall_thickness_mm,
+                                projection_mm,
+                                flange_spec.internal_projection_mm,
+                                flange_spec.eccentricity_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                csv_esc(&flange_spec.standard),
+                                csv_esc(&flange_spec.flange_type),
+                                csv_esc(&flange_spec.facing),
+                                csv_esc(&att.material),
+                                csv_esc(flg_mat),
+                                if *has_repad { "是" } else { "否" },
+                                if flange_spec.has_blind_flange { "是" } else { "否" },
+                                if flange_spec.has_elbow { "是" } else { "否" },
+                            );
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            let p = std::path::Path::new(&path);
+            if let Some(par) = p.parent()
+                && !par.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(par);
+            }
+            match std::fs::write(p, csv.as_bytes()) {
+                Ok(()) => {
+                    self.status_message = format!(
+                        "配管专业管口提资表 CSV 已导出至 {path}（共 {count} 个管口，兼容 SP3D/PDMS 提资）"
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("导出管口提资表失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_html_delivery(&mut self, path: String, options: HtmlDeliveryOptions) {
+        if let Some(tab) = self.current() {
+            let tech = build_export_tech_summary(tab);
+            let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
+            match export_html_delivery_to_file(
+                &path,
+                &tab.doc,
+                &tab.scene,
+                Some(&bom),
+                Some(&tech),
+                &options,
+            ) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "离线 3D 数字化交付包已导出至 {}（{} 条 3D 轮廓线，{} 字节，浏览器直接打开）",
+                        path, report.stats.entity_count, report.stats.byte_len
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("HTML 交付包导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_delivery_bundle(
+        &mut self,
+        output_dir: String,
+        dxf_opts: DxfExportOptions,
+        step_opts: StepExportOptions,
+        high_hazard_medium: bool,
+        check_full_vacuum: bool,
+    ) {
+        if let Some(tab) = self.current() {
+            let hazard = if high_hazard_medium {
+                MediumHazardGroup::Group1ToxicOrExplosive
+            } else {
+                MediumHazardGroup::Group2General
+            };
+            match tab.export_delivery_bundle(
+                &output_dir,
+                &dxf_opts,
+                &step_opts,
+                hazard,
+                check_full_vacuum,
+            ) {
+                Ok(sum) => {
+                    self.status_message = format!(
+                        "一键全套工程交付包已归档至 {}（共 {} 个文件，{:.1} KB），双击 index.html 总览并打印 PDF",
+                        sum.output_dir,
+                        sum.exported_files.len(),
+                        sum.total_bytes as f64 / 1024.0,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("一键导出工程交付包失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_generate_capp_card(&mut self, output_md_path: Option<String>) {
+        if let Some(tab) = self.current() {
+            match CappEngine::generate(&tab.doc, &tab.scene, &tab.pricing_profile) {
+                Ok(card) => {
+                    let md = CappEngine::to_markdown(&card);
+                    if let Some(path) = output_md_path {
+                        if let Some(parent) = std::path::Path::new(&path).parent()
+                            && !parent.as_os_str().is_empty()
+                        {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        match std::fs::write(&path, md.as_bytes()) {
+                            Ok(()) => {
+                                self.status_message = format!(
+                                    "CAPP 工艺过程卡已生成 {} 道工序并保存至 {path}（PWHT: {}）",
+                                    card.steps.len(),
+                                    if card.requires_pwht { "需要" } else { "免除" }
+                                );
+                            }
+                            Err(err) => {
+                                self.status_message = format!("写出 CAPP 文件失败：{err}");
+                            }
+                        }
+                    } else {
+                        self.status_message = format!(
+                            "CAPP 工艺过程卡生成完成：共 {} 道工序 | 焊缝 {:.2}m | PWHT: {}",
+                            card.steps.len(),
+                            card.total_weld_length_m,
+                            if card.requires_pwht { "需要" } else { "免除" }
+                        );
+                    }
+                }
+                Err(err) => {
+                    self.status_message = format!("CAPP 工艺卡生成失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_run_wound_tube_calc(
+        &mut self,
+        shell_inner_diameter_mm: f64,
+        bundle_height_mm: f64,
+    ) {
+        let res = WoundTubeEngine::calculate(&WoundTubeInput {
+            shell_inner_diameter_mm,
+            bundle_height_mm,
+            ..Default::default()
+        });
+        self.status_message = format!(
+            "绕管换热器核算：{}层交替缠绕 | 共{}根管 | 总管长 {:.0}m | 传热面积 {:.1}m² | 管束重 {:.0}kg",
+            res.layer_count,
+            res.total_tube_count,
+            res.total_tube_length_m,
+            res.total_heat_transfer_area_m2,
+            res.tube_bundle_weight_kg,
+        );
+    }
+}
+
+/// 为 STEP/DXF/HTML 导出构造统一的技术特性与法定划类摘要
+fn build_export_tech_summary(tab: &DocumentTab) -> ExportTechSummary {
+    let tsg = tab.classify_tsg21(
+        tab.doc.meta.design_pressure_a_mpa,
+        tab.infer_hazard_group(),
+        MediumPhase::GasOrLiquefiedGas,
+    );
+    let (st, s20) = tab.primary_shell_stresses();
+    let ptest = tab.compute_pressure_test(st, s20);
+    ExportTechSummary {
+        tsg21_category: tsg.category_name,
+        requires_gov_inspection: tsg.requires_gov_inspection,
+        pressure_test_desc: ptest.describe(),
+        ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
+        extra_tech_notes: Vec::new(),
+    }
+}

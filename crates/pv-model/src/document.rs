@@ -1,0 +1,840 @@
+//! 核心设备文档 `PvDocument`、装配点拓扑与主从构件容器
+
+use crate::attachments::AttachmentKind;
+use crate::specs::{CladSpec, ComponentDesignCondition, EnterpriseProfile, PlatformDetailSpec};
+use crate::{
+    LiningSpec, MainComponentKind, MfgStage, MfgStatus, NodeId, Orientation, PartVisual,
+    ProjectMeta, WorkMode,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// 寄生附属件节点
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Attachment {
+    /// 节点 ID
+    pub id: NodeId,
+    /// 位号/名称（如 `V1`、`D1`、`C1`、`鞍座1`）
+    pub name: String,
+    /// 材料牌号
+    pub material: String,
+    /// 材料密度（kg/m³）
+    pub density_kg_m3: f64,
+    /// 附属件参数
+    pub kind: AttachmentKind,
+    /// 颜色与显隐
+    pub visual: PartVisual,
+    /// 车间制造报工状态
+    pub mfg: MfgStatus,
+}
+
+/// 主构件节点
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MainComponent {
+    /// 节点 ID
+    pub id: NodeId,
+    /// 名称（如 `设备法兰1`、`锥壳1`、`筒体2`）
+    pub name: String,
+    /// 材料牌号
+    pub material: String,
+    /// 材料密度（kg/m³）
+    pub density_kg_m3: f64,
+    /// 主构件参数
+    pub kind: MainComponentKind,
+    /// 颜色与显隐
+    pub visual: PartVisual,
+    /// 车间制造报工状态
+    pub mfg: MfgStatus,
+    /// 挂载在此主构件上的全部附属件
+    pub attachments: Vec<Attachment>,
+}
+
+/// 装配点自定义右手局部坐标基（1:1 承接高惠 GHPV `ax3_Dir` / `ax3_XDir` 等任意空间方向）
+///
+/// 约定：
+/// - `axis_dir` 为主构件链生长方向（局部 `+Z`）；
+/// - `zero_angle_dir` 为接管/附件 0° 基准方向（局部 `+X`，与 `axis_dir` 正交）；
+/// - 局部 `+Y`（90° 方向）由右手定则 `axis_dir × zero_angle_dir` 确定。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AssemblyFrame {
+    /// 主轴延伸方向向量（局部 +Z）
+    pub axis_dir: [f64; 3],
+    /// 周向 0° 基准方向向量（局部 +X）
+    pub zero_angle_dir: [f64; 3],
+}
+
+/// 装配点节点（对应 GHPV 树 `装配点1(X:0 Y:0 Z:0 卧)`）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AssemblyPoint {
+    /// 装配点 ID
+    pub id: NodeId,
+    /// 名称
+    pub name: String,
+    /// 起点坐标（mm）
+    pub origin_mm: [f64; 3],
+    /// 姿态（立/卧/斜）
+    pub orientation: Orientation,
+    /// 可选自定义右手局部坐标基（非标准立/卧姿态如反向立式 -Z、水平偏角卧式等）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_frame: Option<AssemblyFrame>,
+    /// 首尾顺接的主构件链
+    pub main_chain: Vec<MainComponent>,
+}
+
+fn vec3_normalize(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len.is_finite() && len > 1e-9 {
+        Some([v[0] / len, v[1] / len, v[2] / len])
+    } else {
+        None
+    }
+}
+
+fn vec3_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn vec3_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+impl AssemblyPoint {
+    /// 树状展示标题
+    #[must_use]
+    pub fn display_title(&self) -> String {
+        format!(
+            "{}(X:{:.0} Y:{:.0} Z:{:.0} {})",
+            self.name,
+            self.origin_mm[0],
+            self.origin_mm[1],
+            self.origin_mm[2],
+            self.orientation.label()
+        )
+    }
+
+    /// 计算装配点在世界坐标系下的右手正交基 `(local_x_0deg, local_y_90deg, local_z_axis)`
+    ///
+    /// - 标准立式：`X=(1,0,0), Y=(0,1,0), Z=(0,0,1)`
+    /// - 标准卧式：`X=(0,0,1)[正上方0°], Y=(0,-1,0)[前侧90°], Z=(1,0,0)[向右轴向]`
+    /// - 若存在有效 `custom_frame`，按 Gram-Schmidt 正交化并由右手定则 `Y = Z × X` 构成严格正交基。
+    #[must_use]
+    pub fn world_axes(&self) -> ([f64; 3], [f64; 3], [f64; 3]) {
+        if let Some(frame) = self.custom_frame
+            && let Some(z) = vec3_normalize(frame.axis_dir)
+        {
+            let proj = vec3_dot(frame.zero_angle_dir, z);
+            let x_orth = [
+                frame.zero_angle_dir[0] - proj * z[0],
+                frame.zero_angle_dir[1] - proj * z[1],
+                frame.zero_angle_dir[2] - proj * z[2],
+            ];
+            let x = vec3_normalize(x_orth).unwrap_or_else(|| {
+                let fallback = if z[2].abs() < 0.9 {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                let p = vec3_dot(fallback, z);
+                vec3_normalize([
+                    fallback[0] - p * z[0],
+                    fallback[1] - p * z[1],
+                    fallback[2] - p * z[2],
+                ])
+                .unwrap_or([1.0, 0.0, 0.0])
+            });
+            let y = vec3_cross(z, x);
+            return (x, y, z);
+        }
+        match self.orientation {
+            Orientation::Vertical => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            Orientation::Horizontal => ([0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+            Orientation::Tilted { yaw_deg, pitch_deg } => {
+                let (sy, cy) = yaw_deg.to_radians().sin_cos();
+                let (sp, cp) = pitch_deg.to_radians().sin_cos();
+                // 等价于 Rz(yaw) * Ry(pitch) 的三列
+                let x = [cy * cp, sy * cp, -sp];
+                let y = [-sy, cy, 0.0];
+                let z = [cy * sp, sy * sp, cp];
+                (x, y, z)
+            }
+        }
+    }
+
+    /// 导出至高惠 GHPV `document.json` 所需的 `(ax3_Dir, ax3_XDir)` 向量对
+    ///
+    /// 对齐高惠实测约定：
+    /// - 立式（`|dir.z| > 0.7`）：`ax3_Dir = local_z`，`ax3_XDir = local_x`（0° 方向）
+    /// - 卧式/水平面（`|dir.z| <= 0.7`）：`ax3_Dir = local_z`，`ax3_XDir = -local_y`（270°/+Y，使得 `ax3_Dir × ax3_XDir = local_x` 指向正上方 0°）
+    #[must_use]
+    pub fn ghpv_ax3_vectors(&self) -> ([f64; 3], [f64; 3]) {
+        let (x, y, z) = self.world_axes();
+        if z[2].abs() > 0.7 {
+            (z, x)
+        } else {
+            (z, [-y[0], -y[1], -y[2]])
+        }
+    }
+}
+
+/// 三维审图批注便签（借鉴 SolidCraft `note.*` 与 GHPV View 元件记录）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReviewNote {
+    /// 批注 ID
+    pub id: u64,
+    /// 关联构件 ID（可选）
+    pub target_node: Option<NodeId>,
+    /// 提出人
+    pub author: String,
+    /// 批注内容
+    pub content: String,
+    /// 是否已销项
+    pub resolved: bool,
+}
+
+/// 命名检查点快照（借鉴 SolidCraft `edit.checkpoint`）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NamedCheckpoint {
+    /// 快照名称
+    pub label: String,
+    /// 序列化后的装配点 JSON 快照
+    pub assemblies_json: String,
+}
+
+/// 单台/组合设备顶层文档（对应一个 `.pvdoc` 文件与一个多文档标签页）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PvDocument {
+    /// 文档模式版本号
+    pub schema_version: u32,
+    /// 文件名/标签标题（如 `3E-128.pvdoc`）
+    pub title: String,
+    /// 是否有未保存修改
+    pub dirty: bool,
+    /// 当前工作模式（建模设计 vs 车间制造）
+    pub work_mode: WorkMode,
+    /// 工程设计总参数
+    pub meta: ProjectMeta,
+    /// 湖阳特种防腐内衬配方
+    pub lining: LiningSpec,
+    /// 全部装配点列表
+    pub assemblies: Vec<AssemblyPoint>,
+    /// 3D 审图批注列表
+    pub notes: Vec<ReviewNote>,
+    /// 命名检查点列表
+    pub checkpoints: Vec<NamedCheckpoint>,
+    /// 下一个分配的节点 ID
+    pub next_node_id: NodeId,
+}
+
+/// 主构件工程计算几何与统计快照（单重、容积、内外表面积、质心偏移、下料展开长）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct ComponentComputedSnapshot {
+    /// 净重/单重（kg）
+    #[serde(default)]
+    pub weight_kg: f64,
+    /// 内部容积（m³）
+    #[serde(default)]
+    pub internal_volume_m3: f64,
+    /// 外表面积（m²）
+    #[serde(default)]
+    pub outer_area_m2: f64,
+    /// 内表面积（m²）
+    #[serde(default)]
+    pub inner_area_m2: f64,
+    /// 质心距起始截面偏移（mm）
+    #[serde(default)]
+    pub cg_offset_mm: f64,
+    /// 筒节/板材下料展开长度（mm）
+    #[serde(default)]
+    pub unfold_length_mm: f64,
+}
+
+impl PvDocument {
+    /// 分配新的节点 ID
+    pub fn alloc_id(&mut self) -> NodeId {
+        let id = self.next_node_id;
+        self.next_node_id += 1;
+        id
+    }
+
+    /// 统计节点总数（对齐 GHPV 左侧树右上角节点计数）
+    #[must_use]
+    pub fn total_node_count(&self) -> usize {
+        let mut count = self.assemblies.len();
+        for ap in &self.assemblies {
+            count += ap.main_chain.len();
+            for mc in &ap.main_chain {
+                count += mc.attachments.len();
+            }
+        }
+        count
+    }
+
+    /// 统计制造完工率（已完工节点 / 总零部件节点）
+    #[must_use]
+    pub fn workshop_progress(&self) -> (usize, usize) {
+        let mut done = 0usize;
+        let mut total = 0usize;
+        for ap in &self.assemblies {
+            for mc in &ap.main_chain {
+                total += 1;
+                if mc.mfg.stage == MfgStage::Completed {
+                    done += 1;
+                }
+                for att in &mc.attachments {
+                    total += 1;
+                    if att.mfg.stage == MfgStage::Completed {
+                        done += 1;
+                    }
+                }
+            }
+        }
+        (done, total)
+    }
+
+    /// 按 ID 查找主构件（不可变）
+    #[must_use]
+    pub fn find_main(&self, id: NodeId) -> Option<&MainComponent> {
+        self.assemblies
+            .iter()
+            .flat_map(|a| a.main_chain.iter())
+            .find(|m| m.id == id)
+    }
+
+    /// 按 ID 查找主构件（可变）
+    pub fn find_main_mut(&mut self, id: NodeId) -> Option<&mut MainComponent> {
+        self.assemblies
+            .iter_mut()
+            .flat_map(|a| a.main_chain.iter_mut())
+            .find(|m| m.id == id)
+    }
+
+    /// 按 ID 查找附属件（不可变）
+    #[must_use]
+    pub fn find_attachment(&self, id: NodeId) -> Option<&Attachment> {
+        self.assemblies
+            .iter()
+            .flat_map(|a| a.main_chain.iter())
+            .flat_map(|m| m.attachments.iter())
+            .find(|att| att.id == id)
+    }
+
+    /// 按 ID 查找附属件（可变）
+    pub fn find_attachment_mut(&mut self, id: NodeId) -> Option<&mut Attachment> {
+        self.assemblies
+            .iter_mut()
+            .flat_map(|a| a.main_chain.iter_mut())
+            .flat_map(|m| m.attachments.iter_mut())
+            .find(|att| att.id == id)
+    }
+
+    /// 获取任意构件的视觉样式
+    #[must_use]
+    pub fn get_visual(&self, id: NodeId) -> Option<PartVisual> {
+        if let Some(m) = self.find_main(id) {
+            return Some(m.visual);
+        }
+        self.find_attachment(id).map(|a| a.visual)
+    }
+
+    /// 修改任意构件的视觉样式
+    pub fn set_visual(&mut self, id: NodeId, visual: PartVisual) -> bool {
+        if let Some(m) = self.find_main_mut(id) {
+            m.visual = visual;
+            self.dirty = true;
+            return true;
+        }
+        if let Some(a) = self.find_attachment_mut(id) {
+            a.visual = visual;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// 设置任意构件的制造报工阶段
+    pub fn set_mfg_stage(&mut self, id: NodeId, stage: MfgStage) -> bool {
+        if let Some(m) = self.find_main_mut(id) {
+            m.mfg.stage = stage;
+            self.dirty = true;
+            return true;
+        }
+        if let Some(a) = self.find_attachment_mut(id) {
+            a.mfg.stage = stage;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// 删除指定构件节点（主构件或附属件，同时清理关联复层/设计条件/平台细部元数据）
+    pub fn delete_node(&mut self, id: NodeId) -> bool {
+        for ap in &mut self.assemblies {
+            let before = ap.main_chain.len();
+            ap.main_chain.retain(|m| m.id != id);
+            if ap.main_chain.len() != before {
+                self.clear_node_extra_specs(id);
+                self.dirty = true;
+                return true;
+            }
+            for mc in &mut ap.main_chain {
+                let abefore = mc.attachments.len();
+                mc.attachments.retain(|a| a.id != id);
+                if mc.attachments.len() != abefore {
+                    self.clear_node_extra_specs(id);
+                    self.dirty = true;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn clear_node_extra_specs(&mut self, id: NodeId) {
+        self.meta.extra_params.remove(&format!("__clad.{id}"));
+        self.meta.extra_params.remove(&format!("__dcond.{id}"));
+        self.meta.extra_params.remove(&format!("__plat.{id}"));
+        self.meta.extra_params.remove(&format!("__subhide.{id}"));
+        self.meta.extra_params.remove(&format!("__std.{id}"));
+    }
+
+    /// 读取构件当前隐藏的子零件键列表（例如接管的 `管法兰`、`垫片`、`螺柱/螺母组`、`补强圈`）
+    #[must_use]
+    pub fn hidden_subparts_for(&self, node_id: NodeId) -> Vec<String> {
+        self.meta
+            .extra_params
+            .get(&format!("__subhide.{node_id}"))
+            .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 判断某构件的指定子零件是否处于可见状态
+    #[must_use]
+    pub fn is_subpart_visible(&self, node_id: NodeId, sub_key: &str) -> bool {
+        !self
+            .hidden_subparts_for(node_id)
+            .iter()
+            .any(|k| k == sub_key)
+    }
+
+    /// 设置某构件指定子零件的显隐状态
+    pub fn set_subpart_visible(&mut self, node_id: NodeId, sub_key: &str, visible: bool) {
+        let key = format!("__subhide.{node_id}");
+        let mut hidden = self.hidden_subparts_for(node_id);
+        if visible {
+            hidden.retain(|k| k != sub_key);
+        } else if !hidden.iter().any(|k| k == sub_key) {
+            hidden.push(sub_key.to_string());
+        }
+        if hidden.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(&hidden) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 切换某构件指定子零件的显隐状态，返回切换后的可见性
+    pub fn toggle_subpart_visible(&mut self, node_id: NodeId, sub_key: &str) -> bool {
+        let next = !self.is_subpart_visible(node_id, sub_key);
+        self.set_subpart_visible(node_id, sub_key, next);
+        next
+    }
+
+    /// 清空指定构件的所有子零件隐藏标记
+    pub fn clear_hidden_subparts_for(&mut self, node_id: NodeId) {
+        if self
+            .meta
+            .extra_params
+            .remove(&format!("__subhide.{node_id}"))
+            .is_some()
+        {
+            self.dirty = true;
+        }
+    }
+
+    /// 清空全部构件的子零件隐藏标记
+    pub fn clear_all_hidden_subparts(&mut self) {
+        let keys: Vec<String> = self
+            .meta
+            .extra_params
+            .keys()
+            .filter(|k| k.starts_with("__subhide."))
+            .cloned()
+            .collect();
+        if !keys.is_empty() {
+            for k in keys {
+                self.meta.extra_params.remove(&k);
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// 判断文档中是否存在任意被隐藏的主构件、附属件或子零件
+    #[must_use]
+    pub fn has_any_hidden(&self) -> bool {
+        for ap in &self.assemblies {
+            for mc in &ap.main_chain {
+                if !mc.visual.visible {
+                    return true;
+                }
+                for att in &mc.attachments {
+                    if !att.visual.visible {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.meta
+            .extra_params
+            .keys()
+            .any(|k| k.starts_with("__subhide."))
+    }
+
+    /// 获取主构件类型的默认执行标准
+    #[must_use]
+    pub fn default_standard_for_main(kind: &MainComponentKind) -> String {
+        match kind {
+            MainComponentKind::Cylinder { .. }
+            | MainComponentKind::Cone { .. }
+            | MainComponentKind::FlatCover { .. } => "GB/T 150.3-2024".to_string(),
+            MainComponentKind::EllipticalHead { standard, .. }
+            | MainComponentKind::SphericalDishedHead { standard, .. } => {
+                if standard.trim().is_empty() {
+                    "GB/T 25198-2023".to_string()
+                } else {
+                    standard.clone()
+                }
+            }
+            MainComponentKind::EquipmentFlange { .. } => "NB/T 47021-2012".to_string(),
+            MainComponentKind::Gasket { .. } => "NB/T 47024-2012".to_string(),
+            MainComponentKind::Tubesheet { .. } => "GB/T 151-2014".to_string(),
+            MainComponentKind::SphereShell { .. } => "GB/T 12337-2014".to_string(),
+            MainComponentKind::Skirt { .. } => "NB/T 47041-2014".to_string(),
+            MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+                "NB/T 47003.1-2022".to_string()
+            }
+            MainComponentKind::ExpansionJoint { standard, .. } => {
+                if standard.trim().is_empty() {
+                    "GB/T 16749-2018".to_string()
+                } else {
+                    standard.clone()
+                }
+            }
+        }
+    }
+
+    /// 获取附属件类型的默认执行标准
+    #[must_use]
+    pub fn default_standard_for_attachment(kind: &AttachmentKind) -> String {
+        match kind {
+            AttachmentKind::Nozzle {
+                is_manhole,
+                flange_spec,
+                ..
+            } => {
+                if !flange_spec.standard.trim().is_empty() {
+                    flange_spec.standard.clone()
+                } else if *is_manhole {
+                    "HG/T 21515-2014".to_string()
+                } else {
+                    "HG/T 20592-2009".to_string()
+                }
+            }
+            AttachmentKind::Saddle { .. } => "NB/T 47065.1-2018".to_string(),
+            AttachmentKind::SupportLeg { .. } => "NB/T 47065.2-2018".to_string(),
+            AttachmentKind::SupportLug { .. } => "NB/T 47065.3-2018".to_string(),
+            AttachmentKind::BracketSupport { .. } => "NB/T 47065.4-2018".to_string(),
+            AttachmentKind::TubeBundle { .. } => "GB/T 151-2014".to_string(),
+            AttachmentKind::SphereColumns { .. } => "GB/T 12337-2014".to_string(),
+            AttachmentKind::StiffeningRing { .. } => "GB/T 150.3-2024".to_string(),
+            AttachmentKind::Platform { .. } => "HG/T 21543-2018".to_string(),
+            AttachmentKind::Ladder { is_spiral, .. } => {
+                if *is_spiral {
+                    "HG/T 21543-2018".to_string()
+                } else {
+                    "GB 4053.1-2009".to_string()
+                }
+            }
+            AttachmentKind::PreWeldClip { .. } => "HG/T 21574-2018".to_string(),
+            AttachmentKind::LiftingLug { .. } => "HG/T 21574-2018".to_string(),
+            AttachmentKind::SightGlass { .. } => "NB/T 47017-2011".to_string(),
+            AttachmentKind::TowerInternal { .. } => "NB/T 47041-2014".to_string(),
+            AttachmentKind::NameplateAndGround { .. } => "TSG 21-2016".to_string(),
+            AttachmentKind::LevelGauge { .. } => "HG/T 21584-2016".to_string(),
+            AttachmentKind::Handhole { .. } => "HG/T 21529-2014".to_string(),
+            AttachmentKind::InsulationSupportRing { .. } => "SH/T 3098-2011".to_string(),
+            AttachmentKind::HelicalStrake { .. } => "NB/T 47041-2014".to_string(),
+            AttachmentKind::InternalBaffleOrPipe { .. } => "HG/T 20583-2020".to_string(),
+            AttachmentKind::SafetyReliefDevice { .. } => "GB/T 12243-2021".to_string(),
+            AttachmentKind::ExternalJacketOrCoil { .. } => "HG/T 20582-2020".to_string(),
+            AttachmentKind::AgitatorAssembly { .. } => "HG/T 20569-2013".to_string(),
+            AttachmentKind::BreatherAndArrestor { .. } => "SY/T 0511.1-2010".to_string(),
+            AttachmentKind::CathodicAnode { .. } => "GB/T 4948-2002".to_string(),
+            AttachmentKind::DrainAndVentSet { .. } => "HG/T 20592-2009".to_string(),
+        }
+    }
+
+    /// 读取任意主构件或附属件的有效执行标准（优先取用户自定义覆盖，否则取原生/默认标准）
+    #[must_use]
+    pub fn effective_standard(&self, node_id: NodeId) -> String {
+        if let Some(custom) = self.meta.extra_params.get(&format!("__std.{node_id}"))
+            && !custom.trim().is_empty()
+        {
+            return custom.clone();
+        }
+        for ap in &self.assemblies {
+            for mc in &ap.main_chain {
+                if mc.id == node_id {
+                    return Self::default_standard_for_main(&mc.kind);
+                }
+                for att in &mc.attachments {
+                    if att.id == node_id {
+                        return Self::default_standard_for_attachment(&att.kind);
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
+    /// 设置任意主构件或附属件的执行标准（并同步写入原生 `standard` 字段）
+    pub fn set_component_standard(&mut self, node_id: NodeId, standard: &str) -> bool {
+        let trimmed = standard.trim();
+        let mut found = false;
+        for ap in &mut self.assemblies {
+            for mc in &mut ap.main_chain {
+                if mc.id == node_id {
+                    found = true;
+                    match &mut mc.kind {
+                        MainComponentKind::EllipticalHead { standard: cur_std, .. }
+                        | MainComponentKind::SphericalDishedHead { standard: cur_std, .. }
+                        | MainComponentKind::ExpansionJoint { standard: cur_std, .. } => {
+                            cur_std.clear();
+                            cur_std.push_str(trimmed);
+                        }
+                        _ => {}
+                    }
+                    break;
+                }
+                for att in &mut mc.attachments {
+                    if att.id == node_id {
+                        found = true;
+                        if let AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind
+                            && (trimmed.contains("20592")
+                                || trimmed.contains("20615")
+                                || trimmed.contains("20623")
+                                || trimmed.contains("B16.5")
+                                || trimmed.contains("47021")
+                                || trimmed.contains("47022")
+                                || trimmed.contains("47023"))
+                        {
+                            flange_spec.standard = trimmed.to_string();
+                        }
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if !found {
+            return false;
+        }
+        let key = format!("__std.{node_id}");
+        if trimmed.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else {
+            self.meta.extra_params.insert(key, trimmed.to_string());
+        }
+        self.dirty = true;
+        true
+    }
+
+    /// 读取构件复合板/堆焊复层规格（未设置时返回默认禁用）
+    #[must_use]
+    pub fn get_clad(&self, node_id: NodeId) -> CladSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__clad.{node_id}"))
+            .and_then(|s| serde_json::from_str::<CladSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入构件复合板/堆焊复层规格
+    pub fn set_clad(&mut self, node_id: NodeId, spec: &CladSpec) {
+        let key = format!("__clad.{node_id}");
+        if !spec.enabled {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取主构件的只读工程汇总快照（单重、容积、内外表面积、距起始焊缝线质心、下料展开长）
+    #[must_use]
+    pub fn get_computed_snapshot(&self, node_id: NodeId) -> Option<ComponentComputedSnapshot> {
+        self.meta
+            .extra_params
+            .get(&format!("__snap.{node_id}"))
+            .and_then(|s| serde_json::from_str::<ComponentComputedSnapshot>(s).ok())
+    }
+
+    /// 写入主构件的工程汇总快照（用于快速汇总与历史重量偏差对比）
+    pub fn set_computed_snapshot(&mut self, node_id: NodeId, snap: &ComponentComputedSnapshot) {
+        if let Ok(json) = serde_json::to_string(snap) {
+            self.meta.extra_params.insert(format!("__snap.{node_id}"), json);
+        }
+    }
+
+    /// 读取构件级设计条件（未设置时自动继承项目总工况）
+    #[must_use]
+    pub fn get_design_cond(&self, node_id: NodeId) -> ComponentDesignCondition {
+        self.meta
+            .extra_params
+            .get(&format!("__dcond.{node_id}"))
+            .and_then(|s| serde_json::from_str::<ComponentDesignCondition>(s).ok())
+            .unwrap_or_else(|| ComponentDesignCondition::from_project_meta(&self.meta))
+    }
+
+    /// 写入构件级设计条件
+    pub fn set_design_cond(&mut self, node_id: NodeId, cond: &ComponentDesignCondition) {
+        let key = format!("__dcond.{node_id}");
+        if !cond.override_enabled {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(cond) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取 HG/T 21543 平台托架与绝热细部规格
+    #[must_use]
+    pub fn get_platform_spec(&self, node_id: NodeId) -> PlatformDetailSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__plat.{node_id}"))
+            .and_then(|s| serde_json::from_str::<PlatformDetailSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入 HG/T 21543 平台托架与绝热细部规格
+    pub fn set_platform_spec(&mut self, node_id: NodeId, spec: &PlatformDetailSpec) {
+        let key = format!("__plat.{node_id}");
+        if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取当前文档的企业数据配置（优先取文档内保存值，缺失字段回退默认企业配置）
+    #[must_use]
+    pub fn enterprise_profile(&self) -> EnterpriseProfile {
+        let mut prof = self
+            .meta
+            .extra_params
+            .get("__enterprise")
+            .and_then(|s| serde_json::from_str::<EnterpriseProfile>(s).ok())
+            .unwrap_or_default();
+        if !self.meta.company_name.trim().is_empty() && prof.company_name.trim().is_empty() {
+            prof.company_name = self.meta.company_name.clone();
+        }
+        prof
+    }
+
+    /// 将企业数据配置写入当前文档并同步 `company_name` / `design_code`
+    pub fn set_enterprise_profile(&mut self, prof: &EnterpriseProfile) {
+        if let Ok(json) = serde_json::to_string(prof) {
+            self.meta.extra_params.insert("__enterprise".to_string(), json);
+        }
+        if !prof.company_name.trim().is_empty() {
+            self.meta.company_name = prof.company_name.trim().to_string();
+        }
+        if !prof.default_design_code.trim().is_empty() && self.meta.design_code.trim().is_empty() {
+            self.meta.design_code = prof.default_design_code.trim().to_string();
+        }
+        self.dirty = true;
+    }
+
+    /// 规划主构件改径后的全链联动更新（返回需同步更新的其他同径主构件与附属件列表）
+    #[must_use]
+    #[allow(clippy::type_complexity)]
+    pub fn plan_diameter_cascade(
+        &self,
+        edited_main_id: NodeId,
+        new_kind: &MainComponentKind,
+    ) -> (
+        Vec<(NodeId, String, String, MainComponentKind)>,
+        Vec<(NodeId, String, String, AttachmentKind)>,
+    ) {
+        let mut main_updates = Vec::new();
+        let mut att_updates = Vec::new();
+        let Some(new_di) = new_kind.primary_inner_diameter_mm() else {
+            return (main_updates, att_updates);
+        };
+        for ap in &self.assemblies {
+            let Some(old_mc) = ap.main_chain.iter().find(|m| m.id == edited_main_id) else {
+                continue;
+            };
+            let Some(old_di) = old_mc.kind.primary_inner_diameter_mm() else {
+                return (main_updates, att_updates);
+            };
+            if (new_di - old_di).abs() <= 1e-3 {
+                return (main_updates, att_updates);
+            }
+            for mc in &ap.main_chain {
+                let mc_affected = if mc.id == edited_main_id {
+                    true
+                } else if let Some(linked_kind) = mc.kind.with_linked_diameter(old_di, new_di) {
+                    main_updates.push((mc.id, mc.name.clone(), mc.material.clone(), linked_kind));
+                    true
+                } else {
+                    false
+                };
+                if mc_affected {
+                    for att in &mc.attachments {
+                        if let Some(updated_att) =
+                            att.kind.with_parent_diameter_change(old_di, new_di)
+                        {
+                            att_updates.push((
+                                att.id,
+                                att.name.clone(),
+                                att.material.clone(),
+                                updated_att,
+                            ));
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        (main_updates, att_updates)
+    }
+}
+
+/// 判断当前主构件是否为套入前一件裙座顶部搭接焊的下封头（切线位于裙座顶标高）
+#[must_use]
+pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComponent) -> bool {
+    let prev_is_overlap_skirt = matches!(
+        prev.map(|m| &m.kind),
+        Some(MainComponentKind::Skirt {
+            overlap_bottom_head: true,
+            ..
+        })
+    );
+    let curr_is_bottom_head = matches!(
+        curr.kind,
+        MainComponentKind::EllipticalHead { flipped: true, .. }
+            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
+    );
+    prev_is_overlap_skirt && curr_is_bottom_head
+}
+

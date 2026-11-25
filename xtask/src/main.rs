@@ -411,7 +411,11 @@ fn parse_registry_entries(lib_text: &str) -> Vec<(String, bool)> {
     let Some(start) = lib_text.find("fn registered_commands()") else {
         return out;
     };
-    let end = lib_text[start..].find("\n        ]").map(|i| start + i).unwrap_or(lib_text.len());
+    let end = lib_text[start..]
+        .find("\n        ]")
+        .or_else(|| lib_text[start..].find("\n    ]"))
+        .map(|i| start + i)
+        .unwrap_or(lib_text.len());
     let mut rest = &lib_text[start..end];
     while let Some(pos) = rest.find("RegisteredCommand {") {
         let block = &rest[pos..];
@@ -475,9 +479,14 @@ fn check_palette_wiring_from(lib_text: &str, desktop_text: &str) -> Vec<String> 
     violations
 }
 
-/// 读取真实仓库文件执行面板接线门禁
+/// 读取真实仓库文件执行面板接线门禁（优先读取拆出后的 `registry.rs`，兼容回退 `lib.rs`）
 fn check_palette_wiring(root: &Path) -> Vec<String> {
-    let lib_path = root.join("crates/pv-engine/src/lib.rs");
+    let reg_path = root.join("crates/pv-engine/src/registry.rs");
+    let lib_path = if reg_path.is_file() {
+        reg_path
+    } else {
+        root.join("crates/pv-engine/src/lib.rs")
+    };
     let Ok(lib_text) = fs::read_to_string(&lib_path) else {
         return vec![format!("[面板接线] 无法读取 {}", lib_path.display())];
     };
@@ -544,11 +553,21 @@ fn run_metrics(root: &Path) -> Result<(), String> {
     }
     out.insert("csv_escape_definitions".into(), csv_escape_defs.to_string());
 
-    // ② 命令注册表覆盖率（pv-engine lib.rs：enum 变体数 vs registry id 数）
-    let engine_lib = root.join("crates/pv-engine/src/lib.rs");
-    if let Ok(text) = fs::read_to_string(&engine_lib) {
-        let variants = count_engine_variants(&text);
-        let registry = text
+    // ② 命令注册表覆盖率（扫描整个 crates/pv-engine/src/：enum 变体数 vs registry id 数）
+    let engine_dir = root.join("crates/pv-engine/src");
+    let mut engine_src = String::new();
+    {
+        let mut sink = |p: &Path| {
+            if let Ok(t) = fs::read_to_string(p) {
+                engine_src.push_str(&t);
+                engine_src.push('\n');
+            }
+        };
+        for_each_rs_file(&engine_dir, 0, &mut sink);
+    }
+    if !engine_src.is_empty() {
+        let variants = count_engine_variants(&engine_src);
+        let registry = engine_src
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .filter(|l| l.trim_start().starts_with("id: \""))

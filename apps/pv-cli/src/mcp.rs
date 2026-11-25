@@ -665,8 +665,13 @@ fn dispatch_tool_call(
             for p in command_path_fields(&cmd) {
                 resolve_workspace_path(p).map_err(|e| (-32002, e))?;
             }
-            engine.dispatch(cmd);
-            json!({ "status": engine.status_message })
+            let outcome = engine.dispatch_with_outcome(cmd);
+            json!({
+                "ok": outcome.ok,
+                "status": outcome.message,
+                "active_tab": outcome.active_tab,
+                "scene_revision": outcome.scene_revision,
+            })
         }
         _ => return Err((-32601, format!("未知工具: {name}"))),
     };

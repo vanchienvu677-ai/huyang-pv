@@ -19,12 +19,12 @@ use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;
 use inspector_panel::{InspectorTab, show_inspector_panel};
 use project_dialogs::{ProjectDialog, show_project_dialog};
-use pv_engine::{EngineCommand, PvEngine, RibbonTab};
+use pv_engine::{EngineCommand, PvEngine};
 use pv_model::WorkMode;
 use pv_ui_kit::theme;
 use pv_viewport_egui::show_cad_viewport;
 use pv_viewport_gpu::GpuCadResources;
-use ribbon::{show_top_chrome, show_viewport_toolbar};
+use ribbon::{RibbonTab, show_top_chrome, show_viewport_toolbar};
 use std::sync::Arc;
 use tree_panel::show_tree_panel;
 
@@ -67,6 +67,8 @@ pub struct PvStudioApp {
     pub tree_expand_override: Option<bool>,
     /// 本地 plugins/ 目录扫描到的双轨插件注册表
     pub plugins: plugins::PluginRegistry,
+    /// 后台运行中的子进程命令插件句柄（每帧非阻塞轮询，不冻结 UI）
+    pending_plugin: Option<plugins::PendingPluginJob>,
     /// 「关于 PVStudio / 软件说明」弹窗开关
     pub show_about_dialog: bool,
     /// 是否启用定时自动备份（对齐高惠手册 §3.11 `backups/` 目录）
@@ -113,6 +115,7 @@ impl PvStudioApp {
             show_inspector_panel: true,
             tree_expand_override: None,
             plugins: plugins::PluginRegistry::discover_default(),
+            pending_plugin: None,
             show_about_dialog: false,
             auto_backup_enabled: true,
             last_auto_backup: std::time::Instant::now(),
@@ -462,11 +465,13 @@ impl PvStudioApp {
         let mut failed_models = 0_usize;
         let mut first_load_err: Option<String> = None;
         for p in model_paths.into_iter().take(MAX_BATCH) {
-            self.engine.dispatch(EngineCommand::LoadDocument { path: p });
-            if self.engine.status_message.starts_with("加载文档失败") {
+            let outcome = self
+                .engine
+                .dispatch_with_outcome(EngineCommand::LoadDocument { path: p });
+            if !outcome.ok {
                 failed_models += 1;
                 if first_load_err.is_none() {
-                    first_load_err = Some(self.engine.status_message.clone());
+                    first_load_err = Some(outcome.message);
                 }
             } else {
                 loaded_models += 1;
@@ -556,35 +561,24 @@ impl PvStudioApp {
                 }
             }
             plugins::PluginKind::Command => {
+                if let Some(running) = &self.pending_plugin {
+                    self.engine.status_message = format!(
+                        "插件「{}」正在后台运行中（已耗时 {}s），请等待完成后再启动新插件",
+                        running.plugin_name,
+                        running.elapsed_secs()
+                    );
+                    return;
+                }
                 let Some(doc) = self.engine.current().map(|t| t.doc.clone()) else {
                     self.engine.status_message = "当前无打开的设备文档，无法运行插件".to_string();
                     return;
                 };
-                match plugins::run_command_plugin(&plugin, &doc) {
-                    Ok(out) => {
-                        let cmd_count = out.commands.len();
-                        for cmd in out.commands {
-                            self.engine.dispatch(cmd);
-                        }
-                        if let Some(msg) = out.status_message {
-                            self.engine.status_message = msg;
-                        } else if !out.exported_files.is_empty() {
-                            self.engine.status_message = format!(
-                                "插件「{}」已导出：{}",
-                                plugin.manifest.name,
-                                out.exported_files.join(", ")
-                            );
-                        } else {
-                            self.engine.status_message = format!(
-                                "插件「{}」执行完成（已派发 {cmd_count} 条命令）",
-                                plugin.manifest.name
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        self.engine.status_message = err;
-                    }
-                }
+                let name = plugin.manifest.name.clone();
+                self.pending_plugin = Some(plugins::start_command_plugin(plugin, doc));
+                self.engine.status_message = format!(
+                    "正在后台运行插件「{name}」（超时上限 {}s）...",
+                    plugins::PLUGIN_TIMEOUT_SECS
+                );
             }
         }
     }
@@ -1145,6 +1139,47 @@ impl PvStudioApp {
             }
         });
     }
+
+    /// 每帧非阻塞轮询后台插件任务，完成后通过单事务派发返回命令
+    fn poll_pending_plugin(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.pending_plugin else {
+            return;
+        };
+        let Some(result) = job.try_poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        };
+        let plugin_name = job.plugin_name.clone();
+        self.pending_plugin = None;
+        match result {
+            Ok(out) => {
+                let cmd_count = out.commands.len();
+                if cmd_count > 1 {
+                    self.engine.dispatch(EngineCommand::BatchTransaction {
+                        label: format!("插件「{plugin_name}」批量操作"),
+                        commands: out.commands,
+                    });
+                } else if let Some(cmd) = out.commands.into_iter().next() {
+                    self.engine.dispatch(cmd);
+                }
+                if let Some(msg) = out.status_message {
+                    self.engine.status_message = msg;
+                } else if !out.exported_files.is_empty() {
+                    self.engine.status_message = format!(
+                        "插件「{plugin_name}」已导出：{}",
+                        out.exported_files.join(", ")
+                    );
+                } else {
+                    self.engine.status_message = format!(
+                        "插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）"
+                    );
+                }
+            }
+            Err(err) => {
+                self.engine.status_message = err;
+            }
+        }
+    }
 }
 
 impl eframe::App for PvStudioApp {
@@ -1157,6 +1192,7 @@ impl eframe::App for PvStudioApp {
                 self.pending_close_action = Some(PendingCloseAction::ExitApp);
             }
         }
+        self.poll_pending_plugin(&ctx);
         self.handle_shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);

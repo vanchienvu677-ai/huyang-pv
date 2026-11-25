@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 已持久化的厂内报价与焊材定额配置表条目
@@ -297,9 +298,15 @@ fn sanitize_tag_for_filename(tag: &str) -> Result<String, StorageError> {
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let json = serde_json::to_string_pretty(value)
         .map_err(|e| StorageError::Serialize(format!("JSON 序列化失败: {e}")))?;
-    let tmp = path.with_extension("json.tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data.json");
+    let tmp = path.with_file_name(format!("{stem}.{}.{seq}.tmp", std::process::id()));
     fs::write(&tmp, json.as_bytes())
         .map_err(|e| StorageError::Io(format!("写入临时文件失败: {e}")))?;
     fs::rename(&tmp, path).map_err(|e| {

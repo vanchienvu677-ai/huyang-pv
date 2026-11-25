@@ -4,11 +4,66 @@ use crate::PvStudioApp;
 use crate::dialogs::ActiveDialog;
 use crate::inspector_panel::InspectorTab;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
-use pv_engine::{EngineCommand, RibbonTab};
+use pv_engine::EngineCommand;
 use pv_model::WorkMode;
 use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{ribbon_group, ribbon_large_btn, theme, toolbar_icon_btn};
 use pv_viewport::{DisplayMode, StandardView};
+
+/// 9 大 GHPV V2.1 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RibbonTab {
+    /// 开始
+    Start,
+    /// 主构件
+    #[default]
+    MainParts,
+    /// 附属件
+    Attachments,
+    /// 换热器
+    HeatExchanger,
+    /// 梯子平台
+    LadderPlatform,
+    /// 料仓
+    Silo,
+    /// 储罐
+    StorageTank,
+    /// 球罐
+    SphericalTank,
+    /// 输出
+    Export,
+}
+
+impl RibbonTab {
+    /// 全部 9 大页签（严格 1:1 复刻 GHPV V2.1 截图顺序）
+    pub const ALL: [Self; 9] = [
+        Self::Start,
+        Self::MainParts,
+        Self::Attachments,
+        Self::HeatExchanger,
+        Self::LadderPlatform,
+        Self::Silo,
+        Self::StorageTank,
+        Self::SphericalTank,
+        Self::Export,
+    ];
+
+    /// 中文页签名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Start => "开始",
+            Self::MainParts => "主构件",
+            Self::Attachments => "附属件",
+            Self::HeatExchanger => "换热器",
+            Self::LadderPlatform => "梯子平台",
+            Self::Silo => "料仓",
+            Self::StorageTank => "储罐",
+            Self::SphericalTank => "球罐",
+            Self::Export => "输出",
+        }
+    }
+}
 
 /// 绘制通栏水平分割底线（避免 egui Frame 仅按子控件宽度绘制半截边框）
 fn draw_row_bottom_line(ui: &Ui, rect: egui::Rect, color: Color32) {
@@ -1044,13 +1099,13 @@ fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::TubeStress20k, "2万管压测", false, None).clicked() {
             app.engine.dispatch(EngineCommand::ToggleStressTubeBundle);
         }
-        if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked() {
-            if let Some(tab) = app.engine.current_mut() {
-                let pulling = tab.viewport.bundle_pull_factor <= 0.1;
-                tab.viewport.bundle_pull_factor = if pulling { 0.85 } else { 0.0 };
-                if pulling {
-                    tab.viewport.display_mode = DisplayMode::XrayShell;
-                }
+        if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked()
+            && let Some(tab) = app.engine.current_mut()
+        {
+            let pulling = tab.viewport.bundle_pull_factor <= 0.1;
+            tab.viewport.bundle_pull_factor = if pulling { 0.85 } else { 0.0 };
+            if pulling {
+                tab.viewport.display_mode = DisplayMode::XrayShell;
             }
         }
     });
@@ -1091,16 +1146,16 @@ fn render_tab_ladder(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::LadderPlatform, "盘梯", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_ladder(true));
         }
-        if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量20层", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
-                    parent_main_id: pid,
-                    levels: 20,
-                    start_elevation_mm: 3200.0,
-                    spacing_mm: 4000.0,
-                    width_mm: 900.0,
-                });
-            }
+        if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量20层", false, None).clicked()
+            && let Some(pid) = find_target_main_id(app)
+        {
+            app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
+                parent_main_id: pid,
+                levels: 20,
+                start_elevation_mm: 3200.0,
+                spacing_mm: 4000.0,
+                width_mm: 900.0,
+            });
         }
     });
 }
@@ -1200,29 +1255,29 @@ fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             // 改为打开参数弹窗（支持高惠「角度表达式」指定方位），不再按默认值直接挂载
             app.open_new_dialog(ActiveDialog::new_pre_weld_clip());
         }
-        if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked() {
-            if let Some(pid) = find_target_main_id(app) {
-                let cmds: Vec<EngineCommand> = [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)]
-                    .into_iter()
-                    .map(|(label, lat)| EngineCommand::AttachToMain {
-                        parent_main_id: pid,
-                        name: label.to_string(),
-                        material: "Q345R".to_string(),
-                        kind: pv_model::AttachmentKind::PreWeldClip {
-                            count: 16,
-                            latitude_deg: lat,
-                            clip_width_mm: 160.0,
-                            clip_height_mm: 120.0,
-                            azimuths_deg: Vec::new(),
-                        },
-                        visual: pv_model::PartVisual::rgb(228, 134, 52),
-                    })
-                    .collect();
-                app.engine.dispatch(EngineCommand::BatchTransaction {
-                    label: "批量挂载上下温带预焊件".to_string(),
-                    commands: cmds,
-                });
-            }
+        if ribbon_large_btn(ui, CadIcon::PreWeldBatch, "批量预焊件", false, None).clicked()
+            && let Some(pid) = find_target_main_id(app)
+        {
+            let cmds: Vec<EngineCommand> = [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)]
+                .into_iter()
+                .map(|(label, lat)| EngineCommand::AttachToMain {
+                    parent_main_id: pid,
+                    name: label.to_string(),
+                    material: "Q345R".to_string(),
+                    kind: pv_model::AttachmentKind::PreWeldClip {
+                        count: 16,
+                        latitude_deg: lat,
+                        clip_width_mm: 160.0,
+                        clip_height_mm: 120.0,
+                        azimuths_deg: Vec::new(),
+                    },
+                    visual: pv_model::PartVisual::rgb(228, 134, 52),
+                })
+                .collect();
+            app.engine.dispatch(EngineCommand::BatchTransaction {
+                label: "批量挂载上下温带预焊件".to_string(),
+                commands: cmds,
+            });
         }
     });
     ribbon_group(ui, "计算工具 (GB/T 12337)", |ui| {
