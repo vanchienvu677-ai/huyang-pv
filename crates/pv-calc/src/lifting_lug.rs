@@ -350,6 +350,8 @@ impl LiftingLugEngine {
                 let r_w = sp.weld_leg_mm;
 
                 // 载荷分解（A.1.3-3/-4、A.1.4-1）：F_v 竖直；F_L=吊索载荷=F_v/cosθ=F_d；F_h=F_L·sinθ
+                // （审核A2复核：与并行会话 3e63884 在 main 的修复同解——f_v_n=K₁K₂Qg 基准竖直、
+                //   f_d_n=吊索向，本分支保留 60° 全链手算锚点测试作防回退断言）
                 let f_v = f_v_n;
                 let f_l = f_d_n;
                 let f_h = f_l * theta_rad.sin();
@@ -933,6 +935,72 @@ mod tests {
         assert!((res.pad_weld_ratio - 23.03 / 113.4).abs() < 0.02, "pad={}", res.pad_weld_ratio);
         // 挤压 679.7/690 ≈ 0.985
         assert!((res.bearing_ratio - 679.7 / 690.0).abs() < 0.05, "brg={}", res.bearing_ratio);
+    }
+
+    /// 审核 A2：θ=60° 载荷分解手算锚点（几何同 sp4_full_chain，吊索角取 60°）。
+    ///
+    /// 依据 HG/T 21574 附录 A 载荷体系（代码自注释 A.1.3-3/-4）：
+    /// F_L=K₁K₂Qg/cosθ（吊索向）、F_v=K₁K₂Qg（竖直）、F_h=F_v·tanθ。
+    /// 手算（10t、K₁K₂=1.32、g=9.80665 → 基准 F_v=129.44778 kN）：
+    /// - θ=60°：F_L=258.89556 kN、F_v=129.44778 kN、F_h=224.21947 kN
+    /// - B-B 截面（竖直系）：bb_a=(200−70)×12=1560、力臂=100+332+12+110=554；
+    ///   σ_w=6×129447.78×554/480000=896.43、τ_v=82.98、组合=900.26 MPa（与 θ=0 相同）
+    /// - 头部净截面（吊索向）：A_net=(160−80)×12+2×(160−80)×8=2240；
+    ///   σ_L=τ_L=258895.56/2240=115.58 → 比值 115.58/113.4=1.0192（θ=0 的一半）
+    /// - 吊孔挤压（∝√F_L）：θ=0 的 679.7 → 961.2 MPa，比值 ×√2=1.3930
+    ///
+    /// 旧实现把 F_L 再当竖直分量二次除 cosθ：竖直系应力 ×1/cos（60° 时 ×2）、
+    /// 吊索向 ×1/cos²（×4）、挤压 ×2——本测试全链防回退。
+    #[test]
+    fn sp4_sling_angle_60_load_decomposition_matches_hand_calc() {
+        let mut inp0 = sp_input(10.0);
+        inp0.device_dn_mm = 2000.0;
+        inp0.head_thk_mm = 16.0;
+        inp0.head_straight_mm = 40.0;
+        inp0.pin_shaft_dia_mm = 72.0;
+        inp0.yield_stress_mpa = 345.0;
+        let mut inp60 = inp0.clone();
+        inp60.sling_angle_deg = 60.0;
+        let r0 = LiftingLugEngine::calculate(&inp0);
+        let r60 = LiftingLugEngine::calculate(&inp60);
+
+        // 吊索向设计载荷：F_d(60°)=F_v/cos60°=258.89556 kN（×2 于 θ=0）
+        assert!((r60.design_load_kn - 258.89556).abs() < 0.1,
+            "F_d(60°)={}", r60.design_load_kn);
+        assert!((r60.design_load_kn - 2.0 * r0.design_load_kn).abs() < 1e-6);
+
+        // B-B 竖直系（F_v=K₁K₂Qg 与 θ 无关）：组合应力与 θ=0 完全一致，非旧实现的 ×2
+        assert!(
+            (r60.bb_comb_ratio - r0.bb_comb_ratio).abs() < 1e-9,
+            "bb 60°={} vs 0°={}（旧实现会 ×2）", r60.bb_comb_ratio, r0.bb_comb_ratio
+        );
+        // 手算锚点：σ_w=896.43、τ_v=82.98 → 组合 900.26 MPa
+        assert!((r60.bb_comb_ratio * 189.0 - 900.26).abs() < 1.0,
+            "B-B组合应力(60°)={}", r60.bb_comb_ratio * 189.0);
+
+        // 头部净截面（F_L 竖直→水平方向投影已含在 F_L 内）：×1/cosθ=×2，非旧实现 ×4
+        assert!((r60.head_net_ratio - 2.0 * r0.head_net_ratio).abs() < 1e-6,
+            "head 60°={} vs 0°={}", r60.head_net_ratio, r0.head_net_ratio);
+        assert!((r60.head_net_ratio - 115.578 / 113.4).abs() < 0.01,
+            "head_net_ratio(60°)={}（手算 115.578/113.4=1.0192）", r60.head_net_ratio);
+
+        // 吊孔挤压 ∝ √F_L：×√2
+        assert!(
+            (r60.bearing_ratio - r0.bearing_ratio * 2.0f64.sqrt()).abs() < 1e-6,
+            "brg 60°={} vs 0°={}", r60.bearing_ratio, r0.bearing_ratio
+        );
+
+        // 竖直组合（σ_v 同 θ=0、τ_h=F_v·tan60°/bb_a）：×2
+        assert!(
+            (r60.vert_comb_ratio - 2.0 * r0.vert_comb_ratio).abs() < 1e-6,
+            "vert 60°={} vs 0°={}", r60.vert_comb_ratio, r0.vert_comb_ratio
+        );
+
+        // 焊缝（τ_es ∝ F_v 不变、τ_et ∝ F_h=tan60°·F_v 且 60° 时主控）：×tan60°
+        assert!(
+            (r60.weld_ratio - r0.weld_ratio * 60f64.to_radians().tan()).abs() < 1e-6,
+            "weld 60°={} vs 0°={}", r60.weld_ratio, r0.weld_ratio
+        );
     }
 
     /// 吊索角 60° 载荷加倍且计算书打印实际角度（P0-1 回归）
