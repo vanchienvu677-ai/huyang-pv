@@ -10,7 +10,9 @@ mod routes;
 pub use http::HttpResponse;
 pub use routes::{handle_authorized_request, handle_request};
 
-use http::{READ_TIMEOUT, WRITE_TIMEOUT, read_http_request, write_http_response};
+use http::{
+    CONNECTION_TOTAL_TIMEOUT, READ_TIMEOUT, WRITE_TIMEOUT, read_http_request, write_http_response,
+};
 use pv_storage::{ProjectRepository, WorkspaceStore};
 use std::env;
 use std::net::{TcpListener, TcpStream};
@@ -77,7 +79,11 @@ fn serve_connection(mut stream: TcpStream, state: &ServerState) {
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
-    let resp = match read_http_request(&mut stream) {
+    // 审核 B1：连接总期限自线程入口（accept 后）起计，60s 后无论请求是否读完均断开，
+    // 与单次 read 的 READ_TIMEOUT 构成「距上次收到字节 10s 或总时长 60s，先到者断」。
+    let deadline = std::time::Instant::now() + CONNECTION_TOTAL_TIMEOUT;
+
+    let resp = match read_http_request(&mut stream, Some(deadline)) {
         Ok(req) => handle_authorized_request(
             state.store.as_ref(),
             &req.method,
@@ -129,10 +135,16 @@ fn main() -> ExitCode {
         }
     };
 
+    // 审核 B2：非回环监听 + 未配置令牌 = 公网完全无鉴权暴露（含报工写端点），
+    // 直接拒绝启动；回环地址无令牌放行（本地开发场景）。
     if auth_token.is_none() && !is_loopback_bind(bind_addr) {
         eprintln!(
-            "⚠️ 安全警告：正在非回环地址 {bind_addr} 监听且未配置 Bearer 令牌，建议通过 --auth-token 或 PVSTUDIO_SERVER_TOKEN 启用鉴权"
+            "❌ 拒绝启动：正在非回环地址 {bind_addr} 监听且未配置 Bearer 令牌。\n\
+             该配置会将全部 API（含报工写端点）无鉴权暴露到公网。\n\
+             请通过 --auth-token 或环境变量 PVSTUDIO_SERVER_TOKEN 配置鉴权后重试；\n\
+             本地调试请改用回环地址（如 127.0.0.1:8080）。"
         );
+        return ExitCode::FAILURE;
     }
 
     let state = Arc::new(ServerState {
@@ -297,7 +309,7 @@ mod tests {
             String::from_utf8_lossy(payload)
         );
         let mut cursor = Cursor::new(req.into_bytes());
-        let parsed = read_http_request(&mut cursor);
+        let parsed = read_http_request(&mut cursor, None);
         assert!(parsed.is_ok());
         if let Ok(p) = parsed {
             assert_eq!(p.method, "POST");
@@ -310,10 +322,47 @@ mod tests {
             http::MAX_BODY_BYTES + 1
         );
         let mut big_cursor = Cursor::new(too_large.into_bytes());
-        let res = read_http_request(&mut big_cursor);
+        let res = read_http_request(&mut big_cursor, None);
         assert!(res.is_err());
         if let Err(resp) = res {
             assert_eq!(resp.status_code, 413);
         }
+    }
+
+    /// 审核 B1：连接总期限到点后，即使请求头已完整可用也返回 408 断开。
+    /// （真·慢速流依赖真实 socket 时序，纯内存测试以「期限已过 + 数据就在缓冲区」
+    /// 覆盖判定分支本身；线程侧 60s 计时由 serve_connection 的 Instant 起点保证。）
+    #[test]
+    fn http_parser_enforces_connection_deadline() {
+        let req = b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        let mut cursor = Cursor::new(req.to_vec());
+        // Duration 经 use super::* 继承自模块顶部导入
+        let expired = std::time::Instant::now() - Duration::from_secs(1);
+        let res = read_http_request(&mut cursor, Some(expired));
+        assert!(res.is_err());
+        if let Err(resp) = res {
+            assert_eq!(resp.status_code, 408);
+        }
+
+        // 期限未到时同样请求应正常解析（对照组）
+        let mut cursor_ok = Cursor::new(req.to_vec());
+        let future = std::time::Instant::now() + Duration::from_secs(60);
+        let ok = read_http_request(&mut cursor_ok, Some(future));
+        assert!(ok.is_ok());
+        if let Ok(p) = ok {
+            assert_eq!(p.path, "/health");
+        }
+    }
+
+    /// 审核 B2：非回环绑定 + 无令牌必须拒绝启动（is_loopback_bind 判定回归）。
+    #[test]
+    fn loopback_detection_rejects_public_bind_without_token() {
+        assert!(is_loopback_bind("127.0.0.1:8080"));
+        assert!(is_loopback_bind("localhost:3000"));
+        assert!(is_loopback_bind("[::1]:8080"));
+        // 非回环：0.0.0.0、具体网卡地址、IPv6 全零
+        assert!(!is_loopback_bind("0.0.0.0:3000"));
+        assert!(!is_loopback_bind("192.168.1.10:8080"));
+        assert!(!is_loopback_bind("[::]:3000"));
     }
 }
