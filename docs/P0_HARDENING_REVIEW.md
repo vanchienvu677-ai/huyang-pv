@@ -1,4 +1,4 @@
-# HuyangPV `feat/p0-hardening` 变更审阅与本地验收清单
+# PVStudio `feat/p0-hardening` 变更审阅与本地验收清单
 
 > 分支：`feat/p0-hardening`（隔离 worktree：`/Users/apple/Desktop/开发工作区/压力容器/huyang-pv-p0-hardening`）  
 > 基线：`main`（`/Users/apple/Desktop/开发工作区/压力容器/huyang-pv`，保持 100% 干净未改动）  

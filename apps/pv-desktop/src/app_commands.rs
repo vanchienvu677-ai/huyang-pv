@@ -1,0 +1,375 @@
+//! 命令面板 / Ribbon 统一命令分发与全局快捷键处理器
+
+use crate::PvStudioApp;
+use crate::dialog_helpers;
+use crate::dialogs::ActiveDialog;
+use crate::inspector_panel::InspectorTab;
+use eframe::egui;
+use pv_engine::EngineCommand;
+use pv_model::WorkMode;
+
+impl PvStudioApp {
+    /// 供命令面板和 Ribbon 共用的命令 ID 触发分发
+    pub fn trigger_registered_command(&mut self, id: &str) {
+        let di = self.suggested_diameter_mm();
+        match id {
+            "file.new" => self.engine.dispatch(EngineCommand::NewEmptyDocument),
+            "model.add_cylinder" => {
+                self.open_new_dialog(ActiveDialog::new_cylinder(di));
+            }
+            "model.add_elliptical_head" => {
+                self.open_new_dialog(ActiveDialog::new_elliptical_head(di));
+            }
+            "model.add_cone" => {
+                self.open_new_dialog(ActiveDialog::new_cone(di));
+            }
+            "model.add_flange" => {
+                self.open_new_dialog(ActiveDialog::new_flange(di));
+            }
+            "attach.add_nozzle" => {
+                let dlg = ActiveDialog::new_nozzle_smart(self, false);
+                self.open_new_dialog(dlg);
+            }
+            "attach.add_saddle" => {
+                self.open_new_dialog(ActiveDialog::new_saddle(di));
+            }
+            "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
+            "lining.configure" => {
+                self.show_inspector_panel = true;
+                self.inspector_tab = InspectorTab::LiningQuote;
+                self.engine.status_message = "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
+            }
+            "view.fit" => self.engine.fit_current_view(),
+            "view.xray" => self.engine.toggle_xray(),
+            "view.config_bg" => {
+                if let Some(tab) = self.engine.current() {
+                    self.active_dialog = Some(ActiveDialog::ViewportConfig {
+                        scheme: tab.viewport.export_color_scheme("当前视口方案"),
+                        scheme_path: "config/viewport_scheme.json".to_string(),
+                    });
+                }
+            }
+            "mode.toggle_workshop" => {
+                let next = self
+                    .engine
+                    .current()
+                    .map(|t| match t.doc.work_mode {
+                        WorkMode::Design => WorkMode::Workshop,
+                        WorkMode::Workshop => WorkMode::Design,
+                    })
+                    .unwrap_or(WorkMode::Workshop);
+                self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
+            }
+            "edit.checkpoint" => {
+                let count = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.checkpoints.len() + 1)
+                    .unwrap_or(1);
+                self.engine.dispatch(EngineCommand::SaveCheckpoint {
+                    label: format!("方案快照 #{count}"),
+                });
+            }
+            "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
+            "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
+            "inspect.clash" => {
+                if let Some(tab) = self.engine.current_mut() {
+                    tab.viewport.highlight_clashes = !tab.viewport.highlight_clashes;
+                }
+                self.active_dialog = Some(ActiveDialog::ClashReport);
+            }
+            "quote.compute" => {
+                self.show_inspector_panel = true;
+                self.inspector_tab = InspectorTab::LiningQuote;
+                self.engine.dispatch(EngineCommand::ComputeQuote {
+                    profile_override: None,
+                });
+            }
+            "quote.update_profile" => {
+                self.show_inspector_panel = true;
+                self.inspector_tab = InspectorTab::LiningQuote;
+                self.engine.status_message =
+                    "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
+            }
+            "quote.inspect_welds" => {
+                self.engine.dispatch(EngineCommand::InspectWeldSummary);
+            }
+            "export.step" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportStep {
+                    path: format!("output/{tag}.stp"),
+                    options: pv_engine::StepExportOptions::default(),
+                });
+            }
+            "export.dxf" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportDxf {
+                    path: format!("output/{tag}.dxf"),
+                    options: pv_engine::DxfExportOptions::default(),
+                });
+            }
+            "fea.export_inp" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportFeaInp {
+                    path: format!("output/{tag}_midsurface.inp"),
+                    options: pv_engine::FeaExportOptions::default(),
+                });
+            }
+            "sphere.calc" => {
+                let p = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
+                    .unwrap_or(2.16);
+                self.engine.dispatch(EngineCommand::RunSphereTankCalc {
+                    inner_diameter_mm: di.max(4000.0),
+                    design_pressure_mpa: p,
+                    band_count: 3,
+                });
+            }
+            "silo.calc" => {
+                let mut inp = pv_engine::SiloDetailedInput::default();
+                inp.base.diameter_mm = di.max(3000.0);
+                self.open_new_dialog(ActiveDialog::SiloCalc {
+                    tab: 0,
+                    input: inp,
+                    synced_from_model: false,
+                });
+            }
+            "pdms.export_mac" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportPdmsMacro {
+                    path: format!("output/{tag}.mac"),
+                    options: pv_engine::PdmsExportOptions::default(),
+                });
+            }
+            "export.html_delivery" => {
+                let (tag, is_ws) = self
+                    .engine
+                    .current()
+                    .map(|t| {
+                        (
+                            t.doc.meta.equipment_tag.clone(),
+                            t.doc.work_mode == WorkMode::Workshop,
+                        )
+                    })
+                    .unwrap_or_else(|| ("vessel".to_string(), false));
+                self.engine.dispatch(EngineCommand::ExportHtmlDelivery {
+                    path: format!("output/{tag}_View.html"),
+                    options: pv_engine::HtmlDeliveryOptions {
+                        default_workshop_mode: is_ws,
+                        ..Default::default()
+                    },
+                });
+            }
+            "export.delivery_bundle" => {
+                let (tag, high_hazard_medium) = self
+                    .engine
+                    .current()
+                    .map(|t| {
+                        (
+                            t.doc.meta.equipment_tag.clone(),
+                            t.infer_hazard_group()
+                                == pv_engine::MediumHazardGroup::Group1ToxicOrExplosive,
+                        )
+                    })
+                    .unwrap_or_else(|| ("vessel".to_string(), false));
+                self.engine.dispatch(EngineCommand::ExportDeliveryBundle {
+                    output_dir: format!("output/{tag}_工程交付包"),
+                    dxf_opts: pv_engine::DxfExportOptions::default(),
+                    step_opts: pv_engine::StepExportOptions::default(),
+                    high_hazard_medium,
+                    check_full_vacuum: false,
+                });
+            }
+            "capp.generate" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::GenerateCappCard {
+                    output_md_path: Some(format!("output/{tag}_CAPP.md")),
+                });
+            }
+            "hx.wound_calc" => {
+                self.engine.dispatch(EngineCommand::RunWoundTubeCalc {
+                    shell_inner_diameter_mm: di.max(1200.0),
+                    bundle_height_mm: 6500.0,
+                });
+            }
+            "model.wizard" => {
+                self.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                    pv_engine::EquipmentWizardSpec::default(),
+                ));
+            }
+            "attach.batch_nozzles" => {
+                self.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
+            }
+            "assembly.duplicate" => {
+                self.engine.dispatch(EngineCommand::DuplicateAssemblyPoint {
+                    assembly_index: 0,
+                    offset_mm: [0.0, 0.0, 2600.0],
+                });
+            }
+            "project.edit_meta" => self.open_tech_spec_dialog(),
+            "project.material_preset" => self.open_material_preset_dialog(),
+            "project.enterprise_profile" => self.open_enterprise_settings_dialog(),
+            "calc.code_handbook" => self.open_code_handbook_dialog(),
+            "quote.open_dialog" => self.open_quote14_dialog(),
+            "bom.open_dialog" => self.open_bom_dialog(),
+            "capp.open_dialog" => self.open_capp_dialog(),
+            "calc.strength_report" => self.open_strength_calc_dialog(),
+            "export.config_dialog" => self.open_export_config_dialog(),
+            "export.dxf_preview" => self.open_dxf_preview_dialog(),
+            "export.fabrication_dxf" => self.open_fab_unfold_preview_dialog(),
+            "export.visible_projection_dxf" => self.open_visible_projection_preview_dialog(),
+            "export.nozzle_data_csv" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                self.engine.dispatch(EngineCommand::ExportNozzleDataCsv {
+                    path: format!("output/{tag}_管口提资表.csv"),
+                });
+            }
+            "file.save" => {
+                let _ = self.quick_save_current_document();
+            }
+            "file.open" => self.open_project_file_io_dialog(),
+            "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
+                key: "aes".to_string(),
+            }),
+            "model.add_skirt" => {
+                self.open_new_dialog(ActiveDialog::new_skirt(di));
+            }
+            "attach.nozzle_schedule" => {
+                if let Some(tab) = self.engine.current() {
+                    let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
+                    self.active_dialog = Some(dlg);
+                }
+            }
+            "ai.modeling_panel" => {
+                self.show_inspector_panel = true;
+                self.inspector_tab = InspectorTab::AiModeling;
+            }
+            "edit.batch_material" => {
+                let default_mat = dialog_helpers::primary_shell_material(self)
+                    .unwrap_or_else(|| "Q345R".to_string());
+                self.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                    scope: 1,
+                    target_material: default_mat,
+                    last_result: String::new(),
+                });
+            }
+            "edit.batch_liquid_insulation" => {
+                let cur_liq = self
+                    .engine
+                    .current()
+                    .map(|t| t.viewport.liquid_level)
+                    .unwrap_or(0.0);
+                self.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
+                    liquid_ratio: cur_liq,
+                    insulation_thk_mm: 80.0,
+                    insulation_density_kg_m3: 120.0,
+                });
+            }
+            "calc.custom_formula" => {
+                let (p, c, phi, shell_st) = self
+                    .engine
+                    .current()
+                    .map(|t| {
+                        let (st, _) = t.primary_shell_stresses();
+                        (
+                            t.doc.meta.design_pressure_a_mpa.max(0.6),
+                            t.doc.meta.corr_allow_a_mm + 0.8,
+                            t.doc.meta.weld_joint_efficiency,
+                            st,
+                        )
+                    })
+                    .unwrap_or((1.6, 2.8, 0.85, 0.0));
+                let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
+                let di = self.suggested_diameter_mm();
+                self.active_dialog = Some(ActiveDialog::CustomCalc {
+                    title: "圆筒内压计算厚度".to_string(),
+                    formula_expr: "P * D / (2 * S * phi - P) + C".to_string(),
+                    unit: "mm".to_string(),
+                    vars: vec![
+                        ("P".to_string(), p),
+                        ("D".to_string(), di),
+                        ("S".to_string(), s_t),
+                        ("phi".to_string(), phi),
+                        ("C".to_string(), c),
+                    ],
+                });
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let modal_open = self.active_dialog.is_some()
+            || self.project_dialog.is_some()
+            || self.show_about_dialog
+            || self.pending_close_action.is_some();
+        if modal_open || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::S) && !i.modifiers.command {
+                self.show_palette = !self.show_palette;
+                self.palette_query.clear();
+            }
+            if i.key_pressed(egui::Key::F) && !i.modifiers.command {
+                self.engine.fit_current_view();
+            }
+            if i.key_pressed(egui::Key::X) && !i.modifiers.command {
+                self.engine.toggle_xray();
+            }
+            if i.key_pressed(egui::Key::W) && !i.modifiers.command {
+                let next = self
+                    .engine
+                    .current()
+                    .map(|t| match t.doc.work_mode {
+                        WorkMode::Design => WorkMode::Workshop,
+                        WorkMode::Workshop => WorkMode::Design,
+                    })
+                    .unwrap_or(WorkMode::Workshop);
+                self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::Z) {
+                self.engine.dispatch(EngineCommand::Undo);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::Y) {
+                self.engine.dispatch(EngineCommand::Redo);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::N) {
+                self.engine.dispatch(EngineCommand::NewEmptyDocument);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::S) {
+                let _ = self.quick_save_current_document();
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::O) {
+                self.open_project_file_io_dialog();
+            }
+        });
+    }
+
+}

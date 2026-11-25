@@ -266,6 +266,92 @@ impl WorkspaceStore {
     }
 }
 
+
+/// 项目与车间报工统一存储后端抽象（当前由 `WorkspaceStore` JSON 目录库实现，预留 `sqlite` 后端热插拔）
+pub trait ProjectRepository: Send + Sync {
+    /// 保存设备项目文档 `.pvdoc`
+    fn save_project(&self, project_id: &str, doc: &PvDocument) -> Result<PathBuf, StorageError>;
+    /// 加载设备项目文档 `.pvdoc`
+    fn load_project(&self, project_id: &str) -> Result<PvDocument, StorageError>;
+    /// 列出项目库中所有已保存项目摘要
+    fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError>;
+    /// 保存或更新厂内报价单价表配置
+    fn save_pricing_profile(
+        &self,
+        id: &str,
+        name: &str,
+        profile_json: serde_json::Value,
+    ) -> Result<StoredPricingProfile, StorageError>;
+    /// 加载报价单价表配置
+    fn load_pricing_profile(&self, id: &str) -> Result<StoredPricingProfile, StorageError>;
+    /// 列出全部已保存的报价单价表
+    fn list_pricing_profiles(&self) -> Result<Vec<StoredPricingProfile>, StorageError>;
+    /// 追加一条车间制造报工流水记录
+    #[allow(clippy::too_many_arguments)]
+    fn append_workshop_log(
+        &self,
+        equipment_tag: &str,
+        node_id: NodeId,
+        node_name: &str,
+        stage: MfgStage,
+        operator: &str,
+        heat_no: &str,
+        remark: &str,
+    ) -> Result<WorkshopProgressLog, StorageError>;
+    /// 查询指定设备的车间报工流水列表
+    fn list_workshop_logs(&self, equipment_tag: &str) -> Result<Vec<WorkshopProgressLog>, StorageError>;
+}
+
+impl ProjectRepository for WorkspaceStore {
+    fn save_project(&self, project_id: &str, doc: &PvDocument) -> Result<PathBuf, StorageError> {
+        WorkspaceStore::save_project(self, project_id, doc)
+    }
+    fn load_project(&self, project_id: &str) -> Result<PvDocument, StorageError> {
+        WorkspaceStore::load_project(self, project_id)
+    }
+    fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError> {
+        WorkspaceStore::list_projects(self)
+    }
+    fn save_pricing_profile(
+        &self,
+        id: &str,
+        name: &str,
+        profile_json: serde_json::Value,
+    ) -> Result<StoredPricingProfile, StorageError> {
+        WorkspaceStore::save_pricing_profile(self, id, name, profile_json)
+    }
+    fn load_pricing_profile(&self, id: &str) -> Result<StoredPricingProfile, StorageError> {
+        WorkspaceStore::load_pricing_profile(self, id)
+    }
+    fn list_pricing_profiles(&self) -> Result<Vec<StoredPricingProfile>, StorageError> {
+        WorkspaceStore::list_pricing_profiles(self)
+    }
+    fn append_workshop_log(
+        &self,
+        equipment_tag: &str,
+        node_id: NodeId,
+        node_name: &str,
+        stage: MfgStage,
+        operator: &str,
+        heat_no: &str,
+        remark: &str,
+    ) -> Result<WorkshopProgressLog, StorageError> {
+        WorkspaceStore::append_workshop_log(
+            self,
+            equipment_tag,
+            node_id,
+            node_name,
+            stage,
+            operator,
+            heat_no,
+            remark,
+        )
+    }
+    fn list_workshop_logs(&self, equipment_tag: &str) -> Result<Vec<WorkshopProgressLog>, StorageError> {
+        WorkspaceStore::list_workshop_logs(self, equipment_tag)
+    }
+}
+
 fn validate_safe_id(id: &str) -> Result<(), StorageError> {
     if id.is_empty()
         || id.len() > 64

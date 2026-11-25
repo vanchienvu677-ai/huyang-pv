@@ -37,12 +37,15 @@ use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 
 mod command_palette;
 mod attachments;
+mod attachments_nozzle;
 mod attachments_process;
 mod attachments_special;
 mod main_parts;
+mod main_parts_flange_cone;
 mod main_parts_ext;
 mod tools;
 mod constructors;
+mod constructors_from_model;
 pub mod vcad_tables;
 
 pub use command_palette::show_command_palette;
