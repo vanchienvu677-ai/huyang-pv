@@ -36,15 +36,22 @@ pub(super) fn try_show_attachment_dialog(
             spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            let std_id = egui::Id::NULL.with(("pv_saddle_std_hdr", edit_id.unwrap_or(0)));
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.1-2018"));
             egui::Window::new("卧式容器鞍座 — NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
                 .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 725.0, 515.0))
+                .fixed_size(gh_window_clamp_size(ctx, 725.0, 550.0))
                 .show(ctx, |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
+                    let hdr_out =
+                        render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr);
+                    ui.add_space(3.0);
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or_else(|| app.suggested_diameter_mm());
                     let shell_thk = pctx
                         .as_ref()
@@ -69,6 +76,12 @@ pub(super) fn try_show_attachment_dialog(
                         .or(sad_bi)
                         .or(sad_bii)
                         .or(sad_a);
+                    if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                        && let Some(rec) = std_sad
+                    {
+                        *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
+                        *width_mm = rec.base_plate_len_b1;
+                    }
 
                     // 顶部高惠选型控制栏：A/BI/BII + 固定端(F)/滑动端(S) + 腹板位置 + 一键推荐
                     Frame::new()
@@ -176,11 +189,16 @@ pub(super) fn try_show_attachment_dialog(
                                         material_picker_ui(ui, "sad_pad_mat", &mut spec.repad_material, shell_mat.as_deref(), 90.0);
                                     });
                                     ui.end_row();
+                                    let dim_locked = std_hdr.lock_to_standard && std_sad.is_some();
                                     ui.label("轴向位置 / 中心高 H:");
                                     ui.horizontal(|ui| {
                                         ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0).suffix("mm"));
                                         ui.label("H:");
-                                        ui.add(egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0).suffix("mm"));
+                                        ui.add_enabled(
+                                            !dim_locked,
+                                            egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0).suffix("mm"),
+                                        )
+                                        .on_disabled_hover_text("已按 NB/T 47065.1 锁定中心高；取消「按标准锁定尺寸」可非标覆写");
                                     });
                                     ui.end_row();
                                     ui.label("包角 α / 底板宽 b1:");
@@ -192,7 +210,11 @@ pub(super) fn try_show_attachment_dialog(
                                             }
                                         }
                                         ui.label("b1:");
-                                        ui.add(egui::DragValue::new(width_mm).range(120.0..=600.0).suffix("mm"));
+                                        ui.add_enabled(
+                                            !dim_locked,
+                                            egui::DragValue::new(width_mm).range(120.0..=600.0).suffix("mm"),
+                                        )
+                                        .on_disabled_hover_text("已按 NB/T 47065.1 锁定底板宽；取消「按标准锁定尺寸」可非标覆写");
                                     });
                                     ui.end_row();
                                 });
@@ -283,6 +305,11 @@ pub(super) fn try_show_attachment_dialog(
                         }
                     }
                 });
+            if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+            } else {
+                ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+            }
         }
         ActiveDialog::SupportLug {
             edit_id,

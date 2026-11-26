@@ -1,17 +1,17 @@
 //! 高惠风格主构件三段式弹窗：裙座（5 页签）、垫片、固定管板、平盖封头
 
 use super::{
-    DialogAction, dialog_footer_checked_ui, dialog_footer_ui, exact_gb150_material,
-    gh_bottom_summary_bar, gh_group_box, gh_tab_bar, gh_validation_banner, gh_window_clamp_size,
-    material_picker_ui,
+    DialogAction, StandardDrivenHeaderState, dialog_footer_checked_ui, dialog_footer_ui,
+    exact_gb150_material, gh_bottom_summary_bar, gh_group_box, gh_tab_bar, gh_validation_banner,
+    gh_window_clamp_size, material_picker_ui, render_standard_driven_header,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::EngineCommand;
 use pv_model::{AttachmentKind, MainComponentKind, NodeId, PartVisual};
 use pv_standards::{
-    CLASS_SPIRAL_GASKET_STANDARDS, GASKET_STANDARDS, KAMMPROFILE_GASKET_STANDARDS,
-    RING_JOINT_GASKET_STANDARDS, StandardsCatalog, VESSEL_GASKET_STANDARDS, VesselGasketKind,
-    find_gasket_standard,
+    CLASS_SPIRAL_GASKET_STANDARDS, GASKET_STANDARDS, HUYANG_PTFE_GASKET_SPECS,
+    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardsCatalog,
+    VESSEL_GASKET_STANDARDS, VesselGasketKind, find_gasket_standard, find_huyang_ptfe_gasket,
 };
 use pv_ui_kit::{diagrams, theme};
 
@@ -86,6 +86,10 @@ pub fn show_skirt_dialog(
     let ui_id = egui::Id::new("pv_skirt_5tab_gh_ui");
     let mut ui_st: SkirtDialogUiState =
         ctx.data_mut(|d| d.get_temp::<SkirtDialogUiState>(ui_id)).unwrap_or_default();
+    let std_id = egui::Id::NULL.with(("pv_skirt_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47041-2014"));
     let mut action = DialogAction::None;
 
     egui::Window::new("塔器裙座 — NB/T 47041-2014 《塔式容器》（5页签完整配置）")
@@ -93,8 +97,10 @@ pub fn show_skirt_dialog(
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 690.0, 485.0))
+        .fixed_size(gh_window_clamp_size(ctx, 690.0, 520.0))
         .show(ctx, |ui| {
+            let _ = render_standard_driven_header(ui, "skirt_std_hdr_cb", "裙座", &mut std_hdr);
+            ui.add_space(3.0);
             gh_tab_bar(
                 ui,
                 &mut ui_st.tab,
@@ -619,6 +625,11 @@ pub fn show_skirt_dialog(
     }
 
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st));
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = submitted.then(|| {
         let kind = MainComponentKind::Skirt {
@@ -668,14 +679,20 @@ pub fn show_gasket_dialog(
     thickness_mm: &mut f64,
     radial_expand_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let std_id = egui::Id::NULL.with(("pv_gasket_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 20610-2009"));
     let mut action = DialogAction::None;
     egui::Window::new("法兰垫片 — HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 600.0, 365.0))
+        .fixed_size(gh_window_clamp_size(ctx, 605.0, 415.0))
         .show(ctx, |ui| {
+            let hdr_out = render_standard_driven_header(ui, "gasket_std_hdr_cb", "垫片", &mut std_hdr);
+            ui.add_space(3.0);
             let dn_u = inner_diameter_mm.round().max(0.0) as u32;
             let is_spiral = material.contains("缠绕");
             let vg_kind = if is_spiral {
@@ -689,6 +706,17 @@ pub fn show_gasket_dialog(
                 .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
                 .flatten();
             let std_gasket = find_gasket_standard(dn_u, is_spiral);
+            if hdr_out.standard_applied {
+                if let Some(vg) = std_vessel_gasket {
+                    *inner_diameter_mm = vg.inner_dia_mm;
+                    *outer_diameter_mm = vg.outer_dia_mm;
+                    *thickness_mm = vg.thickness_mm;
+                } else if let Some(g) = std_gasket {
+                    *inner_diameter_mm = g.inner_dia_mm;
+                    *outer_diameter_mm = g.outer_ring_od_mm;
+                    *thickness_mm = g.thickness_mm;
+                }
+            }
             let area_m2 = std::f64::consts::FRAC_PI_4
                 * ((*outer_diameter_mm / 1000.0).powi(2) - (*inner_diameter_mm / 1000.0).powi(2))
                     .max(0.0);
@@ -797,6 +825,19 @@ pub fn show_gasket_dialog(
                                         *material = format!("RTJ八角金属环垫({})", rtj.ring_number);
                                     }
                                 }
+                                ui.separator();
+                                ui.label(RichText::new("— 湖阳企标衬氟垫片 (PN1.0/1.6) —").size(10.5).strong());
+                                for hy in HUYANG_PTFE_GASKET_SPECS {
+                                    let lbl = format!(
+                                        "湖阳企标 DN{} PN1.0/1.6 衬氟垫 ({:.0}/{:.0})",
+                                        hy.dn_mm, hy.id_mm, hy.od_mm
+                                    );
+                                    if ui.selectable_label(false, lbl).clicked() {
+                                        *inner_diameter_mm = hy.id_mm;
+                                        *outer_diameter_mm = hy.od_mm;
+                                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                                    }
+                                }
                             });
                         ui.end_row();
                         ui.label("垫片材质:");
@@ -883,6 +924,23 @@ pub fn show_gasket_dialog(
                     }
                 });
             }
+            if let Some(hy) = find_huyang_ptfe_gasket(dn_u) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "湖阳企标衬氟垫 DN{} (PN1.0/1.6): d={:.0} / D={:.0} mm",
+                            hy.dn_mm, hy.id_mm, hy.od_mm
+                        ))
+                        .size(10.5)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    if ui.small_button("套用衬氟垫").clicked() {
+                        *inner_diameter_mm = hy.id_mm;
+                        *outer_diameter_mm = hy.od_mm;
+                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                    }
+                });
+            }
             ui.label(
                 RichText::new(format!(
                     "密封环面积: {area_m2:.4} m² | 单边宽度: {width_mm:.1} mm"
@@ -892,6 +950,11 @@ pub fn show_gasket_dialog(
             );
             action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
         });
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
         let kind = MainComponentKind::Gasket {
@@ -935,14 +998,20 @@ pub fn show_tubesheet_dialog(
     tube_pitch_mm: &mut f64,
     hole_count: &mut u32,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let std_id = egui::Id::NULL.with(("pv_tubesheet_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 151-2014"));
     let mut action = DialogAction::None;
     egui::Window::new("固定管板 — GB/T 151-2014 《热交换器》")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 640.0, 385.0))
+        .fixed_size(gh_window_clamp_size(ctx, 640.0, 425.0))
         .show(ctx, |ui| {
+            let _ = render_standard_driven_header(ui, "ts_std_hdr_cb", "管板", &mut std_hdr);
+            ui.add_space(3.0);
             let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let gross_area = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
             let hole_area = f64::from(*hole_count)
@@ -1017,6 +1086,11 @@ pub fn show_tubesheet_dialog(
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
             action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
         });
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
         let kind = MainComponentKind::Tubesheet {
@@ -1061,14 +1135,20 @@ pub fn show_flat_cover_dialog(
     outer_diameter_mm: &mut f64,
     thickness_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let std_id = egui::Id::NULL.with(("pv_flat_cover_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
     let mut action = DialogAction::None;
     egui::Window::new("平盖封头 — GB/T 150.3-2024")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 645.0, 360.0))
+        .fixed_size(gh_window_clamp_size(ctx, 645.0, 400.0))
         .show(ctx, |ui| {
+            let _ = render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr);
+            ui.add_space(3.0);
             let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
             let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
             let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
@@ -1143,6 +1223,11 @@ pub fn show_flat_cover_dialog(
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
             action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
         });
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
         let kind = MainComponentKind::FlatCover {

@@ -216,6 +216,15 @@ pub enum EngineCommand {
         /// 字符编码策略
         encoding: DxfTextEncoding,
     },
+    /// 导出土建基础提资包（地脚螺栓孔定位条件图 AC1009 DXF + 基础载荷参数表 CSV）
+    ExportFoundationPackage {
+        /// 地脚螺栓孔定位条件图 DXF 输出路径
+        dxf_path: String,
+        /// 土建基础载荷参数表 CSV 输出路径
+        csv_path: String,
+        /// DXF 字符编码策略
+        encoding: DxfTextEncoding,
+    },
     /// 将当前文档原子保存为 `.pvdoc` 或高惠 `.ghpv` 文件
     SaveDocument {
         /// 目标保存路径

@@ -13,8 +13,8 @@ use pv_export::{
     DxfExportOptions, DxfTextEncoding, ExportBomRow, ExportBomTable, ExportTechSummary,
     FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions, PdmsExportOptions,
     StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
-    export_html_delivery_to_file, export_pdms_macro_to_file, export_step_ap214,
-    export_visible_projection_dxf_r12,
+    export_foundation_dxf_to_file, export_foundation_load_csv, export_html_delivery_to_file,
+    export_pdms_macro_to_file, export_step_ap214, export_visible_projection_dxf_r12,
 };
 use pv_fab_quote::{
     BomCategory, CappEngine, PricingProfile, WeldClass, WeldConsumableEngine, WeightSource,
@@ -197,6 +197,39 @@ impl PvEngine {
                 }
                 Err(err) => {
                     self.status_message = format!("可见模型投影 DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_foundation_package(
+        &mut self,
+        dxf_path: String,
+        csv_path: String,
+        encoding: DxfTextEncoding,
+    ) {
+        if let Some(tab) = self.current() {
+            let dxf_res = export_foundation_dxf_to_file(&dxf_path, &tab.doc, &tab.scene, encoding);
+            let csv_content = export_foundation_load_csv(&tab.doc, &tab.scene);
+            let csv_p = std::path::Path::new(&csv_path);
+            if let Some(parent) = csv_p.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let csv_res = std::fs::write(csv_p, csv_content.as_bytes());
+            match (dxf_res, csv_res) {
+                (Ok(report), Ok(())) => {
+                    self.status_message = format!(
+                        "土建基础提资已导出：条件图 {}（{} 图元）+ 载荷表 {}",
+                        dxf_path, report.stats.entity_count, csv_path,
+                    );
+                }
+                (Err(err), _) => {
+                    self.status_message = format!("土建基础条件图 DXF 导出失败：{err}");
+                }
+                (_, Err(err)) => {
+                    self.status_message = format!("土建基础载荷表 CSV 导出失败：{err}");
                 }
             }
         }

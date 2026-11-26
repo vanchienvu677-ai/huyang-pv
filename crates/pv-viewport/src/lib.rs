@@ -422,6 +422,43 @@ impl OrbitCamera {
     }
 }
 
+/// 3D 视口鼠标导航方案预设（默认保留经典压力容器 CAD 习惯，可选 SolidWorks / AutoCAD）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NavigationPreset {
+    /// 经典压力容器 CAD：左键旋转 / 右键上下拖缩放 / 中键或 Shift+左键平移 / 滚轮缩放
+    #[default]
+    Classic,
+    /// SolidWorks 风格：中键旋转 / Ctrl+中键或 Shift+左键平移 / Shift+中键或滚轮缩放
+    SolidWorks,
+    /// AutoCAD 风格：中键平移 / Shift+中键或 Alt+左键旋转 / 滚轮缩放
+    AutoCad,
+}
+
+impl NavigationPreset {
+    /// 全部导航方案
+    pub const ALL: [Self; 3] = [Self::Classic, Self::SolidWorks, Self::AutoCad];
+
+    /// 中文显示名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "经典压力容器 CAD（默认）",
+            Self::SolidWorks => "SolidWorks 风格",
+            Self::AutoCad => "AutoCAD 风格",
+        }
+    }
+
+    /// 键位操作说明
+    #[must_use]
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Classic => "左键旋转 | 右键上下拖缩放 | 中键/Shift+左键平移 | 滚轮缩放",
+            Self::SolidWorks => "中键旋转 | Ctrl+中键/Shift+左键平移 | Shift+中键/滚轮缩放 | Alt+左键旋转",
+            Self::AutoCad => "中键平移 | Shift+中键/Alt+左键旋转 | 滚轮缩放",
+        }
+    }
+}
+
 /// 两点测量记录
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeasurementPair {
@@ -436,6 +473,12 @@ impl MeasurementPair {
     #[must_use]
     pub fn distance_mm(&self) -> f32 {
         self.start.distance(self.end)
+    }
+
+    /// 两点各轴分量差值 `(ΔX, ΔY, ΔZ)`（mm，带符号）
+    #[must_use]
+    pub fn delta_mm(&self) -> Vec3 {
+        self.end - self.start
     }
 }
 
@@ -494,6 +537,8 @@ pub struct ViewportState {
     pub highlight_clashes: bool,
     /// 触摸板双指滑动默认模式：`true` 双指直接旋转（macOS 推荐），`false` 竖向优先滚轮缩放
     pub trackpad_two_finger_orbit: bool,
+    /// 鼠标导航按键方案预设（默认 Classic）
+    pub nav_preset: NavigationPreset,
 }
 
 /// 组装/拆解动画模式
@@ -705,6 +750,7 @@ impl Default for ViewportState {
             measurements: Vec::new(),
             highlight_clashes: false,
             trackpad_two_finger_orbit: cfg!(target_os = "macos"),
+            nav_preset: NavigationPreset::default(),
         }
     }
 }
@@ -1116,5 +1162,26 @@ mod tests {
         let exported = state.export_color_scheme("导出验证");
         assert_eq!(exported.display_precision, 5);
         assert_eq!(exported.scheme_name, "导出验证");
+    }
+
+    #[test]
+    fn navigation_preset_and_measurement_delta_work_as_expected() {
+        let state = ViewportState::default();
+        assert_eq!(state.nav_preset, NavigationPreset::Classic);
+        assert_eq!(NavigationPreset::ALL.len(), 3);
+        for preset in NavigationPreset::ALL {
+            assert!(!preset.label().is_empty());
+            assert!(!preset.hint().is_empty());
+        }
+
+        let pair = MeasurementPair {
+            start: Vec3::new(100.0, -50.0, 200.0),
+            end: Vec3::new(400.0, 350.0, 200.0),
+        };
+        assert!((pair.distance_mm() - 500.0).abs() < 1e-4);
+        let d = pair.delta_mm();
+        assert!((d.x - 300.0).abs() < 1e-4);
+        assert!((d.y - 400.0).abs() < 1e-4);
+        assert!(d.z.abs() < 1e-4);
     }
 }

@@ -660,17 +660,68 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     StandardCitation { code_with_year: "HG/T 21528-2014", full_title: "板式平焊法兰手孔" },
     StandardCitation { code_with_year: "HG/T 21531-2014", full_title: "垂直吊盖带颈平焊法兰手孔" },
     StandardCitation { code_with_year: "HG/T 21588-2016", full_title: "玻璃板液位计" },
-    StandardCitation { code_with_year: "HG/T 21639-2014", full_title: "设备吊柱" },
     StandardCitation { code_with_year: "GB/T 567.1-2012", full_title: "爆破片安全装置 第1部分：基本要求" },
     StandardCitation { code_with_year: "GB/T 13347-2010", full_title: "石油气体管道阻火器" },
     StandardCitation { code_with_year: "SH/T 3007-2014", full_title: "石油化工储运系统罐区设计规范" },
+    // 梯子、平台与钢格栅板标准体系
+    StandardCitation { code_with_year: "GB 4053.2-2009", full_title: "固定式钢梯及平台安全要求 第2部分：钢斜梯" },
+    StandardCitation { code_with_year: "GB 4053.3-2009", full_title: "固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台" },
+    StandardCitation { code_with_year: "D-CV510901C-2024", full_title: "设备平台标准图（中石化 SEI）" },
+    StandardCitation { code_with_year: "YB/T 4001.1-2019", full_title: "钢格栅板及配套件 第1部分：钢格栅板" },
+    // 防腐衬里体系（湖阳核心特色，溯源官方原件）
     StandardCitation { code_with_year: "HG/T 20538-2016", full_title: "衬塑（PP、PE、PVC）钢管和管件" },
     StandardCitation { code_with_year: "HG/T 20677-2013", full_title: "橡胶衬里化工设备设计规范" },
+    StandardCitation { code_with_year: "HG/T 20678-2023", full_title: "化工设备衬里钢壳设计标准" },
+    StandardCitation { code_with_year: "HG/T 4088-2009", full_title: "塑料衬里设备通用技术条件" },
+    StandardCitation { code_with_year: "HG/T 4089-2022", full_title: "塑料衬里设备 水压试验方法" },
+    StandardCitation { code_with_year: "HG/T 4090-2022", full_title: "塑料衬里设备 电火花试验方法" },
+    StandardCitation { code_with_year: "HG/T 4091-2022", full_title: "塑料衬里设备 耐温试验方法" },
+    StandardCitation { code_with_year: "HG/T 4092-2022", full_title: "塑料衬里设备 热胀冷缩试验方法" },
+    StandardCitation { code_with_year: "HG/T 4093-2022", full_title: "塑料衬里设备 衬里耐负压试验方法" },
+    StandardCitation { code_with_year: "GB/T 23711.1-2019", full_title: "塑料衬里压力容器试验方法 第1部分：电火花试验" },
+    StandardCitation { code_with_year: "T/ZZB 0242-2017", full_title: "聚四氟乙烯衬里容器" },
+    StandardCitation { code_with_year: "HG/T 4112-2009", full_title: "塑料衬里储槽和罐式容器技术条件" },
+    StandardCitation { code_with_year: "HG/T 4277-2011", full_title: "钢制塑料衬里塔式容器技术条件" },
+    StandardCitation { code_with_year: "HG/T 4304-2012", full_title: "耐蚀聚烯烃（PO）塑料衬里技术条件" },
+    StandardCitation { code_with_year: "HG 20528-1992", full_title: "衬里钢管用承插环松套钢制管法兰" },
+    // 衬不锈钢人孔、管架、搅拌凸缘与管件/新国标垫片紧固件
+    StandardCitation { code_with_year: "HG/T 21596-2014", full_title: "回转盖衬不锈钢人孔" },
+    StandardCitation { code_with_year: "HG/T 21597-2014", full_title: "回转拱盖快开衬不锈钢人孔" },
+    StandardCitation { code_with_year: "HG/T 21598-2014", full_title: "水平吊盖衬不锈钢人孔" },
+    StandardCitation { code_with_year: "HG/T 21599-2014", full_title: "垂直吊盖衬不锈钢人孔" },
+    StandardCitation { code_with_year: "HG/T 21629-2021", full_title: "管架标准图" },
+    StandardCitation { code_with_year: "HG/T 21563-1995", full_title: "搅拌传动装置系统组合选用及技术要求" },
+    StandardCitation { code_with_year: "HG/T 21564-1995", full_title: "搅拌传动装置 凸缘法兰" },
+    StandardCitation { code_with_year: "GB/T 17185-2012", full_title: "钢制法兰管件" },
+    StandardCitation { code_with_year: "GB/T 13402-2019", full_title: "大直径钢制管法兰" },
+    StandardCitation { code_with_year: "GB/T 9125.1-2020", full_title: "钢制管法兰连接用紧固件 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 9125.2-2020", full_title: "钢制管法兰连接用紧固件 第2部分：Class系列" },
+    StandardCitation { code_with_year: "GB/T 9126.1-2023", full_title: "管法兰用非金属平垫片 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 9126.2-2023", full_title: "管法兰用非金属平垫片 第2部分：Class系列" },
+    StandardCitation { code_with_year: "GB/T 9128.1-2023", full_title: "钢制管法兰用金属环垫 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 9128.2-2023", full_title: "钢制管法兰用金属环垫 第2部分：Class系列" },
+    StandardCitation { code_with_year: "GB/T 19675.1-2023", full_title: "管法兰用柔性石墨复合增强垫片 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 19675.2-2023", full_title: "管法兰用柔性石墨复合增强垫片 第2部分：Class系列" },
+    StandardCitation { code_with_year: "GB/T 43079.1-2023", full_title: "钢制管法兰、垫片及紧固件选用规定 第1部分：PN系列" },
+    StandardCitation { code_with_year: "GB/T 43079.2-2023", full_title: "钢制管法兰、垫片及紧固件选用规定 第2部分：Class系列" },
+    StandardCitation { code_with_year: "HG/T 20607-2009", full_title: "钢制管法兰用聚四氟乙烯包覆垫片（PN系列）" },
+    StandardCitation { code_with_year: "HG/T 20628-2009", full_title: "钢制管法兰用聚四氟乙烯包覆垫片（Class系列）" },
     // 无损检测、焊接与涂装
     StandardCitation { code_with_year: "NB/T 47013.2-2015", full_title: "承压设备无损检测 第2部分：射线检测" },
+    StandardCitation { code_with_year: "NB/T 47013.3-2023", full_title: "承压设备无损检测 第3部分：超声检测" },
     StandardCitation { code_with_year: "NB/T 47013.4-2015", full_title: "承压设备无损检测 第4部分：磁粉检测" },
+    StandardCitation { code_with_year: "NB/T 47013.5-2015", full_title: "承压设备无损检测 第5部分：渗透检测" },
+    StandardCitation { code_with_year: "NB/T 47013.11-2023", full_title: "承压设备无损检测 第11部分：射线数字成像检测" },
+    StandardCitation { code_with_year: "NB/T 47013.14-2023", full_title: "承压设备无损检测 第14部分：射线计算机辅助成像检测" },
     StandardCitation { code_with_year: "NB/T 47015-2023", full_title: "压力容器焊接规程" },
-    StandardCitation { code_with_year: "NB/T 47018-2017", full_title: "承压设备用焊接材料订货技术条件" },
+    StandardCitation { code_with_year: "NB/T 47018.1-2017", full_title: "承压设备用焊接材料订货技术条件 第1部分：采购通则" },
+    StandardCitation { code_with_year: "NB/T 47018.2-2017", full_title: "承压设备用焊接材料订货技术条件 第2部分：钢焊条" },
+    StandardCitation { code_with_year: "NB/T 47018.3-2017", full_title: "承压设备用焊接材料订货技术条件 第3部分：气体保护电弧焊丝和填充丝" },
+    StandardCitation { code_with_year: "NB/T 47018.4-2022", full_title: "承压设备用焊接材料订货技术条件 第4部分：埋弧焊钢焊丝和焊剂" },
+    StandardCitation { code_with_year: "NB/T 47018.5-2017", full_title: "承压设备用焊接材料订货技术条件 第5部分：堆焊用不锈钢焊带和焊剂" },
+    StandardCitation { code_with_year: "NB/T 47018.6-2022", full_title: "承压设备用焊接材料订货技术条件 第6部分：铝及铝合金焊丝和填充丝" },
+    StandardCitation { code_with_year: "NB/T 47018.7-2022", full_title: "承压设备用焊接材料订货技术条件 第7部分：钛及钛合金焊丝和填充丝" },
+    StandardCitation { code_with_year: "NB/T 47018.8-2022", full_title: "承压设备用焊接材料订货技术条件 第8部分：锆及锆合金焊丝和填充丝" },
     StandardCitation { code_with_year: "NB/T 10558-2021", full_title: "压力容器涂敷与运输包装" },
 ];
 
@@ -734,6 +785,10 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
             "HG/T 21520-2014",
             "HG/T 21521-2014",
             "HG/T 21526-2014",
+            "HG/T 21596-2014",
+            "HG/T 21597-2014",
+            "HG/T 21598-2014",
+            "HG/T 21599-2014",
             "HG/T 20592-2009",
             "HG/T 20615-2009",
             "NB/T 11025-2022",
@@ -746,6 +801,18 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
             "HG/T 20592-2009",
             "HG/T 20615-2009",
         ]
+    } else if type_label.contains("弯头")
+        || type_label.contains("三通")
+        || type_label.contains("异径")
+        || type_label.contains("管帽")
+        || type_label.contains("管件")
+    {
+        &[
+            "GB/T 12459-2025",
+            "GB/T 14383-2021",
+            "GB/T 17185-2012",
+            "HG/T 20538-2016",
+        ]
     } else if type_label.contains("接管") || type_label.contains("排净") || type_label.contains("放空") {
         &[
             "HG/T 20592-2009",
@@ -753,6 +820,7 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
             "HG/T 20623-2009",
             "GB/T 9124.1-2019",
             "GB/T 9124.2-2019",
+            "GB/T 13402-2019",
             "SH/T 3406-2022",
             "ASME B16.5-2025",
             "SH/T 3430-2018",
@@ -762,6 +830,7 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
             "GB/T 3091-2025",
             "GB/T 12459-2025",
             "GB/T 14383-2021",
+            "GB/T 17185-2012",
             "NB/T 11025-2022",
         ]
     } else if type_label.contains("鞍座") {
@@ -772,10 +841,31 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
         &["NB/T 47065.3-2018", "GB/T 3274-2017"]
     } else if type_label.contains("支承") {
         &["NB/T 47065.4-2018", "NB/T 47065.5-2018", "GB/T 3274-2017"]
-    } else if type_label.contains("平台") || type_label.contains("爬梯") || type_label.contains("盘梯") {
-        &["HG/T 21543-2018", "GB 4053.1-2009", "GB/T 706-2016", "GB/T 11263-2017", "GB/T 3274-2017"]
+    } else if type_label.contains("平台")
+        || type_label.contains("爬梯")
+        || type_label.contains("盘梯")
+        || type_label.contains("直梯")
+        || type_label.contains("斜梯")
+    {
+        &[
+            "D-CV510901C-2024",
+            "HG/T 21543-2018",
+            "GB 4053.1-2009",
+            "GB 4053.2-2009",
+            "GB 4053.3-2009",
+            "YB/T 4001.1-2019",
+            "GB/T 706-2016",
+            "GB/T 11263-2017",
+            "GB/T 3274-2017",
+        ]
     } else if type_label.contains("吊耳") || type_label.contains("预焊件") {
-        &["HG/T 21574-2018", "HG/T 21639-2014", "HG/T 20583-2020", "GB/T 713.2-2023"]
+        &[
+            "HG/T 21574-2018",
+            "HG/T 21639-2005",
+            "HG/T 21629-2021",
+            "HG/T 20583-2020",
+            "GB/T 713.2-2023",
+        ]
     } else if type_label.contains("视镜") {
         &["NB/T 47017-2011", "HG/T 21619-1986", "HG/T 21620-1986"]
     } else if type_label.contains("液位计") {
@@ -787,11 +877,21 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     } else if type_label.contains("夹套") || type_label.contains("半管") {
         &["HG/T 20582-2020", "GB/T 150.3-2024", "GB/T 9948-2025"]
     } else if type_label.contains("搅拌") {
-        &["HG/T 20569-2013", "HG/T 20583-2020"]
+        &["HG/T 20569-2013", "HG/T 21563-1995", "HG/T 21564-1995", "HG/T 20583-2020"]
     } else if type_label.contains("呼吸") || type_label.contains("阻火") {
         &["SY/T 0511.1-2010", "GB/T 13347-2010", "SH/T 3007-2014", "NB/T 47003.1-2022"]
     } else if type_label.contains("衬里") || type_label.contains("四氟") || type_label.contains("衬胶") {
-        &["HG/T 20538-2016", "HG/T 20677-2013", "NB/T 10558-2021"]
+        &[
+            "HG/T 20678-2023",
+            "HG/T 4088-2009",
+            "HG/T 4090-2022",
+            "GB/T 23711.1-2019",
+            "T/ZZB 0242-2017",
+            "HG/T 4304-2012",
+            "HG/T 20538-2016",
+            "HG/T 20677-2013",
+            "NB/T 10558-2021",
+        ]
     } else if type_label.contains("阳极") {
         &["GB/T 4948-2002", "NB/T 10558-2021"]
     } else if type_label.contains("铭牌") || type_label.contains("接地") {
@@ -878,4 +978,67 @@ pub fn find_demister(mesh_type: &str) -> Option<&'static DemisterStandardRecord>
         .iter()
         .find(|r| r.mesh_type == code)
         .or_else(|| DEMISTER_STANDARDS.first())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn all_standard_citations_have_unique_codes() {
+        let mut seen = HashSet::new();
+        for c in ALL_STANDARD_CITATIONS {
+            assert!(
+                seen.insert(c.code_with_year),
+                "duplicate standard citation: {}",
+                c.code_with_year
+            );
+        }
+    }
+
+    #[test]
+    fn standard_options_cover_straight_inclined_ladders_fittings_and_linings() {
+        let straight = standard_options_for_component("直梯");
+        assert!(straight.contains(&"D-CV510901C-2024"));
+        assert!(straight.contains(&"GB 4053.1-2009"));
+        assert!(straight.contains(&"GB 4053.3-2009"));
+
+        let inclined = standard_options_for_component("斜梯");
+        assert!(inclined.contains(&"GB 4053.2-2009"));
+        assert!(inclined.contains(&"YB/T 4001.1-2019"));
+
+        let elbow = standard_options_for_component("90°弯头");
+        assert!(elbow.contains(&"GB/T 12459-2025"));
+        assert!(elbow.contains(&"GB/T 14383-2021"));
+
+        let lining = standard_options_for_component("钢衬四氟");
+        assert!(lining.contains(&"HG/T 20678-2023"));
+        assert!(lining.contains(&"GB/T 23711.1-2019"));
+    }
+
+    #[test]
+    fn welding_consumable_and_ndt_citations_match_verified_editions() {
+        let codes: HashSet<&str> = ALL_STANDARD_CITATIONS
+            .iter()
+            .map(|c| c.code_with_year)
+            .collect();
+        for expected in [
+            "NB/T 47018.1-2017",
+            "NB/T 47018.2-2017",
+            "NB/T 47018.3-2017",
+            "NB/T 47018.4-2022",
+            "NB/T 47018.5-2017",
+            "NB/T 47018.6-2022",
+            "NB/T 47018.7-2022",
+            "NB/T 47018.8-2022",
+            "NB/T 47013.3-2023",
+            "HG/T 21639-2005",
+        ] {
+            assert!(
+                codes.contains(expected),
+                "missing verified standard citation: {expected}"
+            );
+        }
+    }
 }

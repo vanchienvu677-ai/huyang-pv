@@ -598,6 +598,36 @@ pub(super) fn try_show_nozzle_dialog(
                                                     .color(theme::WORKSHOP_GREEN),
                                                 );
                                             }
+                                            if let Some(lf) = pv_standards::find_huyang_lined_fitting(dn_mm.round() as u32) {
+                                                let ptfe_face = lf
+                                                    .ptfe_elbow_face_thk_mm
+                                                    .map_or_else(|| "—".to_string(), |v| format!("{v:.0}mm"));
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "湖阳衬里弯头企标 DN{}：90° A={:.0}mm | 45° B={:.0}mm | PO厚{:.0}mm / 衬氟端面{ptfe_face}",
+                                                        lf.dn_mm,
+                                                        lf.elbow90_center_to_face_a_mm,
+                                                        lf.elbow45_center_to_face_b_mm,
+                                                        lf.po_lining_thk_mm
+                                                    ))
+                                                    .size(10.2)
+                                                    .color(theme::TEXT_SECONDARY),
+                                                );
+                                            }
+                                            if let Some(pe) = pv_standards::find_huyang_ptfe_elbow_tee_cross(dn_mm.round().max(0.0) as u32) {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "PN1.6 衬氟弯头细部 DN{}：铁胚 {} | 中心高 C1={:.0}mm | 衬厚 {:.1}mm | 通径 D1={:.0}",
+                                                        pe.dn_mm,
+                                                        pe.body_pipe_spec,
+                                                        pe.center_height_c1_mm,
+                                                        pe.lining_thk_mm,
+                                                        pe.bore_id_mm
+                                                    ))
+                                                    .size(10.2)
+                                                    .color(theme::TEXT_SECONDARY),
+                                                );
+                                            }
                                         }
                                     });
                                 }
@@ -781,6 +811,103 @@ pub(super) fn try_show_nozzle_dialog(
                                     );
                                 }
                             });
+                            let dn_u = dn_mm.round().max(0.0) as u32;
+                            let pn_bar_u = (*pn_mpa * 10.0).round().max(0.0) as u32;
+                            let hy_lin = pv_standards::find_huyang_lining_thickness(dn_u);
+                            let hy_ring = pv_standards::find_huyang_loose_flange_ring(dn_u);
+                            let hy_blind = pv_standards::find_huyang_lifting_blind(dn_u);
+                            let hy_ptfe_pipe = pv_standards::find_huyang_ptfe_lined_pipe(dn_u);
+                            let hy_pl_wt = pv_standards::find_huyang_pl_flange_weight(pn_bar_u, dn_u);
+                            if hy_lin.is_some()
+                                || hy_ring.is_some()
+                                || hy_blind.is_some()
+                                || hy_ptfe_pipe.is_some()
+                                || hy_pl_wt.is_some()
+                            {
+                                ui.add_space(4.0);
+                                gh_group_box(ui, "湖阳企标防腐/活套参考", |ui| {
+                                    if let Some(lin) = hy_lin {
+                                        gh_kv_chip(
+                                            ui,
+                                            "PO / 模压四氟",
+                                            &format!(
+                                                "PO {}/{} | PTFE {}/{} mm",
+                                                lin.po_pipe_mm,
+                                                lin.po_face_mm,
+                                                lin.ptfe_mold_pipe_mm,
+                                                lin.ptfe_mold_face_mm
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                    if let Some(ring) = hy_ring {
+                                        gh_kv_chip(
+                                            ui,
+                                            "活套环(PN1.0/1.6)",
+                                            &format!(
+                                                "外径{:.0}/{:.0} 内{:.0}×{:.0}",
+                                                ring.od_isostatic_mm,
+                                                ring.od_straight_mm,
+                                                ring.id_mm,
+                                                ring.thickness_mm
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                    if let Some(bl) = hy_blind {
+                                        gh_kv_chip(
+                                            ui,
+                                            "吊装盲板",
+                                            &format!(
+                                                "D={:.0} K={:.0} {}-Φ{:.0} δ={:.0}",
+                                                bl.od_mm,
+                                                bl.bcd_mm,
+                                                bl.bolt_count,
+                                                bl.bolt_hole_mm,
+                                                bl.thickness_mm
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                    if let Some(pl) = pv_standards::find_huyang_confirmed_pipe_liner(dn_u)
+                                        && let (Some(gb_ptfe), Some(thk)) = (pl.ptfe_gb_od_mm, pl.ptfe_thk_mm)
+                                    {
+                                        gh_kv_chip(
+                                            ui,
+                                            "内衬四氟管",
+                                            &format!("国标 Φ{gb_ptfe:.0}×{thk:.1} mm"),
+                                            false,
+                                        );
+                                    }
+                                    if let Some(pp) = hy_ptfe_pipe {
+                                        gh_kv_chip(
+                                            ui,
+                                            "衬氟直管(PN16)",
+                                            &format!(
+                                                "{} 通径{:.0} 衬厚{:.1}",
+                                                pp.steel_pipe_spec, pp.bore_id_mm, pp.lining_thk_mm
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                    if let Some(wt) = hy_pl_wt {
+                                        let bl_str = wt
+                                            .blind_weight_rf_kg
+                                            .map_or_else(String::new, |b| format!(" / 盲板{b:.2}kg"));
+                                        gh_kv_chip(
+                                            ui,
+                                            &format!("PL法兰(PN{})", wt.pn_bar),
+                                            &format!(
+                                                "D={:.0}×{:.0} RF {:.2}kg{bl_str}",
+                                                wt.flange_od_mm,
+                                                wt.thickness_mm,
+                                                wt.weight_rf_series1_kg
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                });
+                            }
                         });
                     });
 

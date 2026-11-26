@@ -7,7 +7,7 @@ use crate::project_dialogs::{NativePickTarget, ProjectDialog};
 use egui::{Context, RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
-use pv_viewport::{DisplayMode, StandardView};
+use pv_viewport::{DisplayMode, NavigationPreset, StandardView};
 
 /// 直接打开本地项目管理窗并立即唤起原生文件或目录选择器
 pub(crate) fn open_file_io_with_native_pick(
@@ -699,12 +699,29 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if let Some(tab) = app.engine.current_mut() {
-            ui.checkbox(
-                &mut tab.viewport.trackpad_two_finger_orbit,
-                "触摸板双指默认旋转（关则滚轮缩放）",
-            );
-        }
+        ui.menu_button("导航与交互偏好", |ui| {
+            if let Some(tab) = app.engine.current_mut() {
+                ui.label(
+                    RichText::new("鼠标导航按键方案")
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                );
+                for preset in NavigationPreset::ALL {
+                    let resp = ui
+                        .selectable_label(tab.viewport.nav_preset == preset, preset.label())
+                        .on_hover_text(preset.hint());
+                    if resp.clicked() {
+                        tab.viewport.nav_preset = preset;
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.checkbox(
+                    &mut tab.viewport.trackpad_two_finger_orbit,
+                    "触摸板双指默认旋转（关则滚轮缩放）",
+                );
+            }
+        });
     });
 
     // 7. 帮助

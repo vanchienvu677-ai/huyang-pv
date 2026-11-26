@@ -160,6 +160,7 @@ fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         // 落盘/读取路径字段（逐个点名，新增带路径的变体时必须在此登记）
         EngineCommand::SaveDocument { path } | EngineCommand::ExportGhpv { path } | EngineCommand::LoadDocument { path } | EngineCommand::ExportSw6Transfer { path } | EngineCommand::ExportNozzleDataCsv { path } => vec![path.as_str()],
         EngineCommand::LoadReferenceMesh { path, .. } | EngineCommand::ExportStep { path, .. } | EngineCommand::ExportDxf { path, .. } | EngineCommand::ExportFabricationDxf { path, .. } | EngineCommand::ExportVisibleProjectionDxf { path, .. } | EngineCommand::ExportFeaInp { path, .. } | EngineCommand::ExportPdmsMacro { path, .. } | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
+        EngineCommand::ExportFoundationPackage { dxf_path, csv_path, .. } => vec![dxf_path.as_str(), csv_path.as_str()],
         EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
         // 内嵌命令递归点名：BatchTransaction 的子命令可能携带路径字段
         EngineCommand::BatchTransaction { commands, .. } => commands

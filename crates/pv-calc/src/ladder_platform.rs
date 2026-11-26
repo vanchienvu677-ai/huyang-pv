@@ -7,6 +7,25 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+fn default_ladder_standard() -> String {
+    "HG/T 21543-2018".to_string()
+}
+
+/// 按所选执行标准返回默认直梯净宽（mm）
+///
+/// - 中石化 SEI `D-CV510901C-2024`（`LD5n`）：`500.0 mm`
+/// - `HG/T 21543-2018` / `GB 4053.1-2009` 常规直梯：`450.0 mm`
+#[must_use]
+pub fn default_ladder_width_for_standard(standard_code: &str) -> f64 {
+    if standard_code.to_ascii_uppercase().contains("D-CV510901C")
+        || standard_code.contains("SEI")
+    {
+        500.0
+    } else {
+        450.0
+    }
+}
+
 /// 批量塔器平台规划输入配置
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TowerPlatformBatchConfig {
@@ -24,6 +43,12 @@ pub struct TowerPlatformBatchConfig {
     pub start_angle_deg: f64,
     /// 护栏高度（mm，GB 4053.3 常用 1050 / 1200 mm）
     pub guardrail_height_mm: f64,
+    /// 执行标准号（如 `"HG/T 21543-2018"` 或 `"D-CV510901C-2024"`，自动驱动默认梯宽）
+    #[serde(default = "default_ladder_standard")]
+    pub standard_code: String,
+    /// 非标覆写梯宽（mm；`None` 时按 `standard_code` 自动取标准值）
+    #[serde(default)]
+    pub ladder_width_mm: Option<f64>,
 }
 
 impl Default for TowerPlatformBatchConfig {
@@ -36,6 +61,8 @@ impl Default for TowerPlatformBatchConfig {
             sweep_angle_deg: 150.0,
             start_angle_deg: 0.0,
             guardrail_height_mm: 1050.0,
+            standard_code: default_ladder_standard(),
+            ladder_width_mm: None,
         }
     }
 }
@@ -85,6 +112,10 @@ impl LadderPlatformPlanner {
         let width = cfg.platform_width_mm.clamp(600.0, 1800.0);
         let sweep = cfg.sweep_angle_deg.clamp(45.0, 360.0);
         let rail_h = cfg.guardrail_height_mm.clamp(1050.0, 1250.0);
+        let ladder_w = cfg
+            .ladder_width_mm
+            .unwrap_or_else(|| default_ladder_width_for_standard(&cfg.standard_code))
+            .clamp(350.0, 800.0);
 
         let mut platforms = Vec::with_capacity(levels as usize);
         let mut ladders = Vec::with_capacity(levels as usize);
@@ -114,7 +145,7 @@ impl LadderPlatformPlanner {
                 start_elevation_mm: prev_elev,
                 end_elevation_mm: elev,
                 angle_deg: ladder_angle,
-                width_mm: 450.0,
+                width_mm: ladder_w,
                 // GB 4053.1 规定攀登高度超过 3000mm 必须设置安全护笼
                 has_safety_cage: ladder_h > 3000.0,
             });
@@ -141,5 +172,32 @@ mod tests {
         assert!(plan.ladders.iter().all(|l| l.has_safety_cage));
         // 相邻层直梯方位角自动错开
         assert!((plan.ladders[0].angle_deg - plan.ladders[1].angle_deg).abs() > 10.0);
+    }
+
+    #[test]
+    fn ladder_width_follows_selected_standard_and_allows_override() {
+        let sei_cfg = TowerPlatformBatchConfig {
+            levels: 2,
+            standard_code: "D-CV510901C-2024".to_string(),
+            ..Default::default()
+        };
+        let sei_plan = LadderPlatformPlanner::batch_generate_tower_platforms(&sei_cfg);
+        assert!((sei_plan.ladders[0].width_mm - 500.0).abs() < 1e-6);
+
+        let hg_cfg = TowerPlatformBatchConfig {
+            levels: 2,
+            standard_code: "HG/T 21543-2018".to_string(),
+            ..Default::default()
+        };
+        let hg_plan = LadderPlatformPlanner::batch_generate_tower_platforms(&hg_cfg);
+        assert!((hg_plan.ladders[0].width_mm - 450.0).abs() < 1e-6);
+
+        let custom_cfg = TowerPlatformBatchConfig {
+            levels: 1,
+            ladder_width_mm: Some(520.0),
+            ..Default::default()
+        };
+        let custom_plan = LadderPlatformPlanner::batch_generate_tower_platforms(&custom_cfg);
+        assert!((custom_plan.ladders[0].width_mm - 520.0).abs() < 1e-6);
     }
 }

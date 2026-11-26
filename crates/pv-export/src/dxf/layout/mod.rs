@@ -2,7 +2,9 @@
 
 mod nozzle_and_notes;
 
-pub use nozzle_and_notes::{NozzleTableRow, draw_nozzle_table, format_pipe_spec};
+pub use nozzle_and_notes::{
+    NozzleTableRow, build_equipment_tech_notes, draw_nozzle_table, format_pipe_spec,
+};
 use nozzle_and_notes::draw_tech_notes;
 
 use crate::dto::{ExportBomTable, ExportTechSummary};
@@ -122,7 +124,7 @@ pub fn build_engineering_sheet(
     if env.is_vertical {
         let front_cx = ix0 + draw_area_w * 0.25;
         let front_cy = iy0 + draw_area_h * 0.52;
-        project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
+        project_front_view(&mut sheet, doc, bom, front_cx, front_cy, text_h);
 
         let mid_cx = ix0 + draw_area_w * 0.72;
         if options.include_nozzle_orientation_view {
@@ -168,7 +170,7 @@ pub fn build_engineering_sheet(
     } else {
         let front_cx = ix0 + draw_area_w * 0.44;
         let front_cy = iy0 + draw_area_h * 0.62;
-        project_front_view(&mut sheet, doc, front_cx, front_cy, text_h);
+        project_front_view(&mut sheet, doc, bom, front_cx, front_cy, text_h);
 
         if options.include_nozzle_orientation_view {
             let noz_cx = ix0 + draw_area_w * 0.22;

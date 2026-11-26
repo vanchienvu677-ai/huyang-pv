@@ -2,15 +2,19 @@
 
 use super::{
     NozzleFrontMode, cone_local_outer_radius, draw_symmetric_segment, front_view_side_sign,
-    is_axial_head_mount, main_outer_diameter_mm, nozzle_front_mode, platform_visible_sides,
+    is_axial_head_mount, lookup_bom_item_no, main_outer_diameter_mm, nozzle_front_mode,
+    platform_visible_sides, resolve_balloon_positions,
 };
+use crate::dto::ExportBomTable;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
 use std::f64::consts::PI;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project_assembly_front_view(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
+    bom: &ExportBomTable,
     ap: &pv_model::AssemblyPoint,
     center_x: f64,
     center_y: f64,
@@ -53,7 +57,7 @@ pub(super) fn project_assembly_front_view(
     let mut course_spans: Vec<(f64, f64)> = Vec::new();
     let mut saddle_zs: Vec<f64> = Vec::new();
     let mut nozzle_elevs: Vec<(f64, String)> = Vec::new();
-    let mut part_balloons: Vec<(f64, f64, usize)> = Vec::new();
+    let mut part_balloons: Vec<(f64, f64, u32)> = Vec::new();
 
     for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
         let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
@@ -1124,8 +1128,48 @@ pub(super) fn project_assembly_front_view(
             }
         }
 
-        if is_primary && adv >= 120.0 {
-            part_balloons.push((cursor + adv * 0.5, od * 0.5, mc_idx + 1));
+        if is_primary {
+            if adv >= 60.0
+                || matches!(
+                    mc.kind,
+                    MainComponentKind::EquipmentFlange { .. }
+                        | MainComponentKind::Tubesheet { .. }
+                        | MainComponentKind::FlatCover { .. }
+                )
+            {
+                let item_no = lookup_bom_item_no(bom, &mc.name).unwrap_or((mc_idx + 1) as u32);
+                if !part_balloons.iter().any(|b| b.2 == item_no) {
+                    part_balloons.push((cursor + adv * 0.5, od * 0.5, item_no));
+                }
+            }
+            // 主要结构附属件同步挂载动态件号（鞍座/支腿/耳座/吊耳/管束/加强圈/平台/直梯）
+            for att in &mc.attachments {
+                let anchor_zr = match &att.kind {
+                    AttachmentKind::Saddle { axial_offset_mm, center_height_mm, .. } => {
+                        Some((cursor + axial_offset_mm, (*center_height_mm).max(parent_r)))
+                    }
+                    AttachmentKind::SupportLeg { axial_offset_mm, .. }
+                    | AttachmentKind::SupportLug { axial_offset_mm, .. }
+                    | AttachmentKind::BracketSupport { axial_offset_mm, .. }
+                    | AttachmentKind::LiftingLug { axial_offset_mm, .. }
+                    | AttachmentKind::StiffeningRing { axial_offset_mm, .. } => {
+                        Some((cursor + axial_offset_mm, parent_r))
+                    }
+                    AttachmentKind::TubeBundle { axial_start_mm, length_mm, outer_limit_dia_mm, .. } => {
+                        Some((cursor + axial_start_mm + length_mm * 0.5, outer_limit_dia_mm * 0.5))
+                    }
+                    AttachmentKind::Platform { elevation_mm, width_mm, .. } => {
+                        Some((cursor + elevation_mm, parent_r + width_mm * 0.5))
+                    }
+                    _ => None,
+                };
+                if let Some((az, ar)) = anchor_zr
+                    && let Some(item_no) = lookup_bom_item_no(bom, &att.name)
+                    && !part_balloons.iter().any(|b| b.2 == item_no)
+                {
+                    part_balloons.push((az, ar, item_no));
+                }
+            }
         }
 
         if !nested_in_skirt {
@@ -1140,12 +1184,23 @@ pub(super) fn project_assembly_front_view(
         return;
     }
 
-    // 主构件件号指引线（Balloon，与右下角 BOM 明细表呼应）
-    for (idx, &(z_mid, r_part, item_no)) in part_balloons.iter().take(12).enumerate() {
-        let side = if idx % 2 == 0 { 1.0 } else { -1.0 };
-        let (px, py) = to_xy(z_mid, side * r_part);
-        let (tx, ty) = to_xy(z_mid + text_h * 1.2, side * (r_part + text_h * 4.2));
-        sheet.add_leader_balloon(px, py, tx, ty, text_h * 0.85, format!("{item_no}"));
+    // 动态件号指引线（GB/T 4458.2：严格同步 BOM 真实序号 + 左右分侧防重叠阶梯排布）
+    part_balloons.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let rail_r = max_od * 0.5 + text_h * 4.4;
+    let min_balloon_gap = (text_h * 2.6).max(80.0);
+    let mut side_groups: [Vec<(f64, f64, u32)>; 2] = [Vec::new(), Vec::new()];
+    for (idx, &entry) in part_balloons.iter().take(20).enumerate() {
+        side_groups[idx % 2].push(entry);
+    }
+    for (g_idx, group) in side_groups.iter().enumerate() {
+        let side = if g_idx == 0 { 1.0 } else { -1.0 };
+        let anchors: Vec<(f64, u32)> = group.iter().map(|&(z, _, id)| (z, id)).collect();
+        let solved = resolve_balloon_positions(&anchors, min_balloon_gap);
+        for (orig, &(label_z, item_no)) in group.iter().zip(solved.iter()) {
+            let (px, py) = to_xy(orig.0, side * orig.1);
+            let (tx, ty) = to_xy(label_z, side * rail_r);
+            sheet.add_leader_balloon(px, py, tx, ty, text_h * 0.85, format!("{item_no}"));
+        }
     }
 
     // 管口中心标高引出标注（按轴向位置去重，避免高密管口文字重叠）

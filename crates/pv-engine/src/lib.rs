@@ -794,6 +794,13 @@ impl PvEngine {
             EngineCommand::ExportVisibleProjectionDxf { path, encoding } => {
                 self.handle_export_visible_projection_dxf(path, encoding);
             }
+            EngineCommand::ExportFoundationPackage {
+                dxf_path,
+                csv_path,
+                encoding,
+            } => {
+                self.handle_export_foundation_package(dxf_path, csv_path, encoding);
+            }
             EngineCommand::SaveDocument { path } => self.handle_save_document(path),
             EngineCommand::ExportGhpv { path } => self.handle_export_ghpv(path),
             EngineCommand::LoadDocument { path } => self.handle_load_document(path),

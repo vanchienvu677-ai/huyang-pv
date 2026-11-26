@@ -119,10 +119,52 @@ pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
     }
 }
 
+/// 动态件号引线防重叠 1D 排布求解器（GB/T 4458.2 风格）
+///
+/// 输入同侧件号的 `(anchor_z, item_no)` 列表，返回按轴向排序且任意相邻球标间距
+/// `>= min_gap` 的 `(label_z, item_no)` 列表，确保高密构件件号球标互不重叠。
+#[must_use]
+pub fn resolve_balloon_positions(anchors: &[(f64, u32)], min_gap: f64) -> Vec<(f64, u32)> {
+    if anchors.is_empty() {
+        return Vec::new();
+    }
+    let gap = min_gap.max(1.0);
+    let mut out: Vec<(f64, u32)> = anchors.to_vec();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    for i in 1..out.len() {
+        if out[i].0 < out[i - 1].0 + gap {
+            out[i].0 = out[i - 1].0 + gap;
+        }
+    }
+    let orig_mean = anchors.iter().map(|(z, _)| *z).sum::<f64>() / anchors.len() as f64;
+    let new_mean = out.iter().map(|(z, _)| *z).sum::<f64>() / out.len() as f64;
+    let shift = orig_mean - new_mean;
+    if shift.abs() > 1e-3 {
+        for item in &mut out {
+            item.0 += shift;
+        }
+    }
+    out
+}
+
+/// 按构件名称从 BOM 表反查真实件号（与右下角明细表序号严格同步）
+pub(super) fn lookup_bom_item_no(bom: &crate::dto::ExportBomTable, name: &str) -> Option<u32> {
+    let key = name.trim();
+    if key.is_empty() {
+        return None;
+    }
+    bom.rows
+        .iter()
+        .find(|r| r.name.trim() == key)
+        .map(|r| r.item_no)
+}
+
 /// 在图纸上绘制主视图（支持多装配点组合设备，首装配点中心位于 `(center_x, center_y)`）
 pub fn project_front_view(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
+    bom: &crate::dto::ExportBomTable,
     center_x: f64,
     center_y: f64,
     text_h: f64,
@@ -143,7 +185,16 @@ pub fn project_front_view(
             let dz = ap.origin_mm[2] - base_o[2];
             (dx, if dz.abs() > dy.abs() { dz } else { dy })
         };
-        project_assembly_front_view(sheet, doc, ap, center_x + ox, center_y + oy, idx == 0, text_h);
+        project_assembly_front_view(
+            sheet,
+            doc,
+            bom,
+            ap,
+            center_x + ox,
+            center_y + oy,
+            idx == 0,
+            text_h,
+        );
     }
 }
 
@@ -329,5 +380,27 @@ fn main_outer_diameter_mm(kind: &MainComponentKind) -> f64 {
         } => top_diameter_mm.max(*bottom_diameter_mm) + 2.0 * thickness_mm,
         MainComponentKind::TankBottom { diameter_mm, .. }
         | MainComponentKind::TankRoof { diameter_mm, .. } => *diameter_mm,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_balloon_positions;
+
+    #[test]
+    fn resolve_balloon_positions_enforces_min_gap_and_preserves_order() {
+        let anchors = vec![(100.0, 1), (110.0, 2), (115.0, 3), (400.0, 4)];
+        let solved = resolve_balloon_positions(&anchors, 80.0);
+        assert_eq!(solved.len(), 4);
+        for pair in solved.windows(2) {
+            assert!(
+                pair[1].0 - pair[0].0 >= 80.0 - 1e-6,
+                "adjacent balloons overlapped: {} vs {}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        let ids: Vec<u32> = solved.iter().map(|(_, id)| *id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
     }
 }

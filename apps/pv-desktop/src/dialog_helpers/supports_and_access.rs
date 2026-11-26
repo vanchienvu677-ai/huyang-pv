@@ -1,8 +1,9 @@
 //! 高惠风格支座与梯台三段式弹窗：立式耳座、外压加强圈、塔器/卧式平台、直梯/盘梯
 
 use super::{
-    DialogAction, ParentMountContext, dialog_footer_ui, exact_gb150_material, gh_group_box,
-    gh_kv_chip, gh_window_clamp_size, material_picker_ui, render_parent_el_banner,
+    DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_ui,
+    exact_gb150_material, gh_group_box, gh_kv_chip, gh_window_clamp_size, material_picker_ui,
+    render_parent_el_banner, render_standard_driven_header,
 };
 use egui::{Color32, Grid, RichText, Vec2};
 use pv_engine::EngineCommand;
@@ -25,16 +26,22 @@ pub fn show_support_lug_dialog(
     start_angle_deg: &mut f64,
     slotted_hole: &mut bool,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let std_id = egui::Id::NULL.with(("pv_lug_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.3-2018"));
     let mut action = DialogAction::None;
-    egui::Window::new("立式耳式支座 — NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》")
+    egui::Window::new("立式耳式支座 — NB/T 47065.3 / NB/T 47065.5")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 605.0, 365.0))
+        .fixed_size(gh_window_clamp_size(ctx, 605.0, 405.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
+            let _ = render_standard_driven_header(ui, "lug_std_hdr_cb", "耳座", &mut std_hdr);
+            ui.add_space(3.0);
             let selected_ear = EAR_LUG_SUPPORT_STANDARDS
                 .iter()
                 .find(|r| name.contains(r.model_code))
@@ -151,6 +158,11 @@ pub fn show_support_lug_dialog(
             let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
             action = dialog_footer_ui(ui, edit_id.is_some(), false, btn);
         });
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose)
         .then(|| {
@@ -219,6 +231,10 @@ pub fn show_stiffening_ring_dialog(
     let ui_id = egui::Id::new("pv_stiffening_ring_gh_ui");
     let mut ui_st: StiffeningRingUiState =
         ctx.data_mut(|d| d.get_temp::<StiffeningRingUiState>(ui_id)).unwrap_or_default();
+    let std_id = egui::Id::NULL.with(("pv_sring_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
     let mut action = DialogAction::None;
 
     egui::Window::new("外压加强圈 — GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）")
@@ -226,10 +242,12 @@ pub fn show_stiffening_ring_dialog(
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 660.0, 425.0))
+        .fixed_size(gh_window_clamp_size(ctx, 660.0, 465.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
+            let _ = render_standard_driven_header(ui, "sring_std_hdr_cb", "加强圈", &mut std_hdr);
+            ui.add_space(3.0);
 
             let parent_di = parent_ctx.map(|p| p.parent_di_mm).unwrap_or(1400.0);
             let h = (*height_mm).max(20.0);
@@ -433,6 +451,12 @@ pub fn show_stiffening_ring_dialog(
                         gh_kv_chip(ui, "惯性矩 I", &format!("{inertia_mm4:.0} mm⁴ ({inertia_cm4:.1} cm⁴)"), true);
                         gh_kv_chip(ui, "形心距 C", &format!("{centroid_c_mm:.1} mm"), false);
                         gh_kv_chip(ui, "总估算重", &format!("{total_mass_kg:.1} kg ({eff_count} 圈)"), false);
+                        let weld_hint = if section.on_inside {
+                            "单侧焊长≥1/2周长 (净距≤8δ)"
+                        } else {
+                            "双侧交错≥1/3周长 (净距≤8δ)"
+                        };
+                        gh_kv_chip(ui, "间断焊要求", weld_hint, false);
                     });
                 });
             });
@@ -448,6 +472,11 @@ pub fn show_stiffening_ring_dialog(
         });
 
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st.clone()));
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(
         action,
@@ -541,16 +570,32 @@ pub fn show_platform_dialog(
         pspec.channel_open_dirs = dirs;
     }
 
+    let std_id = egui::Id::NULL.with(("pv_plat_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2018"));
     let mut action = DialogAction::None;
-    egui::Window::new("平台图 — 根据《HG/T 21543-2009/2018 圆形塔平台通用图》编制")
+    egui::Window::new("平台图 — HG/T 21543 / GB 4053.3 / D-CV510901C")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 840.0, 520.0))
+        .fixed_size(gh_window_clamp_size(ctx, 840.0, 555.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
             ui.add_space(4.0);
+            let hdr_out = render_standard_driven_header(ui, "plat_std_hdr_cb", "平台", &mut std_hdr);
+            ui.add_space(3.0);
+            let std_guardrail_h = if std_hdr.standard_code.contains("D-CV510901C")
+                || *elevation_mm >= 20_000.0
+            {
+                1200.0
+            } else {
+                1050.0
+            };
+            if hdr_out.standard_applied {
+                *guardrail_height_mm = std_guardrail_h;
+            }
             let (_, _, max_chord_mm) =
                 pspec.recommend_brackets(shell_r, *width_mm, *start_angle_deg, *sweep_angle_deg);
 
@@ -639,7 +684,14 @@ pub fn show_platform_dialog(
                                         }
                                     });
                                 ui.label("护栏高(mm):");
-                                ui.add(egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0));
+                                if std_hdr.lock_to_standard {
+                                    *guardrail_height_mm = std_guardrail_h;
+                                }
+                                ui.add_enabled(
+                                    !std_hdr.lock_to_standard,
+                                    egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0),
+                                )
+                                .on_disabled_hover_text("已按所选标准及标高锁定护栏高度（≥20m 或 SEI 按 1200mm）；取消锁定可非标覆写");
                                 ui.end_row();
 
                                 ui.label("垫板材料:");
@@ -733,8 +785,10 @@ pub fn show_platform_dialog(
 
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<pv_model::PlatformDetailSpec>(spec_id));
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {
         ctx.data_mut(|d| d.insert_temp(spec_id, pspec.clone()));
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
 
     let submitted = matches!(
@@ -802,21 +856,35 @@ pub fn show_ladder_dialog(
     is_spiral: &mut bool,
     has_safety_cage: &mut bool,
 ) -> (DialogAction, Option<EngineCommand>) {
+    let std_id = egui::Id::NULL.with(("pv_ladder_std_hdr", edit_id.unwrap_or(0)));
+    let mut std_hdr = ctx
+        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB 4053.1-2009"));
     let mut action = DialogAction::None;
-    egui::Window::new("钢直梯 / 螺旋盘梯 — GB 4053.1-2009 / HG/T 21543-2018")
+    egui::Window::new("钢直梯 / 螺旋盘梯 — GB 4053.1 / HG/T 21543 / D-CV510901C")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
         .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 580.0, 340.0))
+        .fixed_size(gh_window_clamp_size(ctx, 600.0, 385.0))
         .show(ctx, |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
             ui.add_space(4.0);
+            let hdr_out = render_standard_driven_header(ui, "ladder_std_hdr_cb", "直梯", &mut std_hdr);
+            ui.add_space(3.0);
             let span_mm = (*end_elevation_mm - *start_elevation_mm).max(0.0);
             let needs_cage_by_code = !*is_spiral && span_mm > 3000.0;
             let bracket_count = ((span_mm / 1500.0).ceil() as u32 + 1).max(2);
             // SEI D-CV510901C-2024 平台直爬梯 LD5n：梯梁 / 踏步 / 栏杆 / 护笼标准参数
             let sei = StandardsCatalog::get_sei_platform_standards();
+            let std_straight_width = if std_hdr.standard_code.contains("D-CV510901C") {
+                sei.ladder.width
+            } else {
+                450.0
+            };
+            if hdr_out.standard_applied && !*is_spiral {
+                *width_mm = std_straight_width;
+            }
             let rung_count = (span_mm / sei.ladder.rung_spacing.max(1.0)).round() as u32;
             ui.horizontal(|ui| {
                 ui.label(
@@ -835,8 +903,8 @@ pub fn show_ladder_dialog(
                     .size(10.8)
                     .color(theme::ACCENT_DARK),
                 );
-                if !*is_spiral && ui.small_button("按国标填充梯宽").clicked() {
-                    *width_mm = sei.ladder.width;
+                if !*is_spiral && ui.small_button("按标准填充梯宽").clicked() {
+                    *width_mm = std_straight_width;
                 }
             });
             if *has_safety_cage {
@@ -866,7 +934,7 @@ pub fn show_ladder_dialog(
                         ui.label("梯子型式:");
                         ui.horizontal(|ui| {
                             if ui.radio_value(is_spiral, false, "钢直梯").clicked() {
-                                *width_mm = 450.0;
+                                *width_mm = std_straight_width;
                             }
                             if ui.radio_value(is_spiral, true, "外沿螺旋盘梯").clicked() {
                                 *width_mm = 750.0;
@@ -891,7 +959,15 @@ pub fn show_ladder_dialog(
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
                             ui.label("W:");
-                            ui.add(egui::DragValue::new(width_mm).range(400.0..=1000.0).speed(10.0));
+                            let width_locked = std_hdr.lock_to_standard && !*is_spiral;
+                            if width_locked {
+                                *width_mm = std_straight_width;
+                            }
+                            ui.add_enabled(
+                                !width_locked,
+                                egui::DragValue::new(width_mm).range(400.0..=1000.0).speed(10.0),
+                            )
+                            .on_disabled_hover_text("已按所选标准锁定梯宽；取消顶部「按标准锁定尺寸」可进行非标覆写");
                         });
                         ui.end_row();
                         ui.label("安全护笼:");
@@ -930,6 +1006,11 @@ pub fn show_ladder_dialog(
             let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
             action = dialog_footer_ui(ui, edit_id.is_some(), true, btn);
         });
+    if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
+        ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+    } else {
+        ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+    }
 
     let cmd = matches!(
         action,

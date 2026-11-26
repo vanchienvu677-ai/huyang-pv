@@ -276,6 +276,63 @@ struct HeadBlankItem {
     blank_diameter_mm: f64,
 }
 
+/// 加强圈双侧交错间断焊放样参数（依据 GB/T 150.3-2024 §5.5.4 / HG/T 20583-2020）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StiffeningRingWeldSpec {
+    /// 是否为内加强圈（内加强圈要求单侧总焊长 >= 1/2 周长，外加强圈 >= 1/3 周长）
+    pub on_inside: bool,
+    /// 与筒体贴合圆直径（mm）
+    pub contact_dia_mm: f64,
+    /// 贴合圆周长（mm）
+    pub circumference_mm: f64,
+    /// 单侧均布焊缝段数
+    pub segment_count: u32,
+    /// 单段间断焊弧长（mm）
+    pub segment_arc_mm: f64,
+    /// 相邻焊段中心距（mm）
+    pub pitch_mm: f64,
+    /// 实际单侧间断净距（mm，须 <= 8δ）
+    pub clear_gap_mm: f64,
+    /// 单侧总有效焊长占贴合圆周长比例（0.0~1.0）
+    pub single_side_coverage: f64,
+}
+
+/// 按 GB/T 150.3-2024 §5.5.4 计算外/内加强圈双侧交错间断焊弧长与均布段数
+#[must_use]
+pub fn calc_stiffening_ring_intermittent_weld(
+    contact_dia_mm: f64,
+    shell_thk_mm: f64,
+    on_inside: bool,
+) -> StiffeningRingWeldSpec {
+    let dia = contact_dia_mm.max(100.0);
+    let thk = shell_thk_mm.max(4.0);
+    let circ = std::f64::consts::PI * dia;
+    // 单段最小焊长取 max(50mm, 4δ) 并向上圆整至 5mm 倍数
+    let raw_seg = (4.0 * thk).max(50.0);
+    let seg_len = ((raw_seg / 5.0).ceil() * 5.0).min(circ);
+    let max_clear_gap = (8.0 * thk).max(40.0);
+    let min_coverage = if on_inside { 0.50 } else { 1.0 / 3.0 };
+    let max_pitch_by_gap = seg_len + max_clear_gap;
+    let max_pitch_by_cov = seg_len / min_coverage;
+    let max_pitch = max_pitch_by_gap.min(max_pitch_by_cov).max(seg_len);
+    let count = ((circ / max_pitch).ceil() as u32).max(4);
+    let pitch = circ / f64::from(count);
+    let actual_seg = seg_len.min(pitch);
+    let clear_gap = (pitch - actual_seg).max(0.0);
+    let coverage = ((actual_seg * f64::from(count)) / circ).min(1.0);
+
+    StiffeningRingWeldSpec {
+        on_inside,
+        contact_dia_mm: dia,
+        circumference_mm: circ,
+        segment_count: count,
+        segment_arc_mm: actual_seg,
+        pitch_mm: pitch,
+        clear_gap_mm: clear_gap,
+        single_side_coverage: coverage,
+    }
+}
+
 /// 环板类下料件（基础环 / 抗风圈 / 加强环）
 #[derive(Debug, Clone)]
 struct RingBlankItem {
@@ -286,6 +343,7 @@ struct RingBlankItem {
     thickness_mm: f64,
     bolt_circle_mm: Option<f64>,
     bolt_count: u32,
+    intermittent_weld: Option<StiffeningRingWeldSpec>,
 }
 
 /// 锥壳扇形下料展开件
@@ -572,6 +630,34 @@ pub fn build_fabrication_sheet(
             TextAlign::Center,
             &rb.name,
         );
+        if let Some(weld) = rb.intermittent_weld {
+            let r_weld = if weld.on_inside { ro } else { ri };
+            let seg_deg = ((weld.segment_arc_mm / weld.circumference_mm.max(1.0)) * 360.0)
+                .clamp(2.0, 45.0);
+            // 最多绘 48 段示意弧，保证大图元密度可控
+            let draw_n = weld.segment_count.min(48);
+            let draw_step = 360.0 / f64::from(draw_n.max(1));
+            let draw_arc = seg_deg.min(draw_step * 0.75);
+            for i in 0..draw_n {
+                let a0 = f64::from(i) * draw_step;
+                sheet.add_arc("PV_WELD", cx, cy, r_weld, a0, a0 + draw_arc);
+            }
+            sheet.add_text(
+                "PV_WELD",
+                cx,
+                cy - ro - text_h * 1.6,
+                text_h * 0.72,
+                0.0,
+                TextAlign::Center,
+                format!(
+                    "间断焊: {}段×L{:.0} 距{:.0} 占比{:.0}% (GB/T 150.3)",
+                    weld.segment_count,
+                    weld.segment_arc_mm,
+                    weld.pitch_mm,
+                    weld.single_side_coverage * 100.0
+                ),
+            );
+        }
         sheet.add_text(
             "PV_TEXT",
             cx,
@@ -682,6 +768,32 @@ mod tests {
             !dxf.contains("存在不合规项，严禁下料"),
             "合规设备不应出现禁止下料措辞"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stiffening_ring_intermittent_weld_satisfies_gb150_rules_and_renders() -> Result<(), String> {
+        let ext = calc_stiffening_ring_intermittent_weld(2024.0, 12.0, false);
+        assert!(ext.segment_arc_mm >= 50.0);
+        assert!(ext.clear_gap_mm <= 8.0 * 12.0 + 1e-6);
+        assert!(ext.single_side_coverage >= (1.0 / 3.0) - 1e-6);
+
+        let inside = calc_stiffening_ring_intermittent_weld(2000.0, 14.0, true);
+        assert!(inside.segment_arc_mm >= 55.0);
+        assert!(inside.clear_gap_mm <= 8.0 * 14.0 + 1e-6);
+        assert!(inside.single_side_coverage >= 0.50 - 1e-6);
+
+        let doc = pv_model::presets::preset_y101_spray_tower();
+        let scene = pv_kernel::evaluate_document(&doc);
+        let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
+            &doc,
+            &scene,
+            &FabricationDxfOptions::default(),
+        )
+        .map_err(|e| format!("应能导出制造图：{e}"))?;
+        if dxf.contains("抗风圈") || dxf.contains("加强圈") {
+            assert!(dxf.contains("间断焊:"));
+        }
         Ok(())
     }
 }

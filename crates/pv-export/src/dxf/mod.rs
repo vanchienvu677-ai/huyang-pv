@@ -2,6 +2,7 @@
 
 pub mod details;
 pub mod fabrication;
+pub mod foundation;
 pub mod layers;
 pub mod layout;
 pub mod projection;
@@ -9,8 +10,15 @@ pub mod r12_writer;
 pub mod sei;
 pub mod sheet;
 
+pub use details::{WeldingDetailKind, select_welding_details_for_doc};
 pub use fabrication::{
-    FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams,
+    FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, StiffeningRingWeldSpec,
+    analyze_shell_weld_seams, calc_stiffening_ring_intermittent_weld,
+};
+pub use foundation::{
+    FoundationLoadSummary, FoundationSupportKind, SaddleFoundationPoint,
+    build_foundation_layout_sheet, export_foundation_dxf_to_file, export_foundation_dxf_to_string,
+    export_foundation_load_csv, extract_foundation_load_summary,
 };
 
 use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
@@ -347,7 +355,7 @@ pub fn export_visible_projection_dxf_to_file(
     Ok(report)
 }
 
-fn atomic_write_bytes(path: &Path, bytes: &[u8], err_prefix: &str) -> Result<(), ExportError> {
+pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8], err_prefix: &str) -> Result<(), ExportError> {
     let tmp_name = format!(
         "{}.tmp",
         path.file_name()
