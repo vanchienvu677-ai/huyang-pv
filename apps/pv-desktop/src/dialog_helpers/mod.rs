@@ -614,3 +614,122 @@ pub fn suggest_next_nozzle_tag(app: &PvStudioApp, is_manhole: bool) -> String {
     format!("{prefix}{}", max_n + 1)
 }
 
+/// 标准驱动编辑头部瞬态状态（执行标准 + 按标准锁定尺寸 / 非标覆写）
+#[derive(Debug, Clone)]
+pub struct StandardDrivenHeaderState {
+    pub standard_code: String,
+    pub lock_to_standard: bool,
+}
+
+impl Default for StandardDrivenHeaderState {
+    fn default() -> Self {
+        Self {
+            standard_code: String::new(),
+            lock_to_standard: true,
+        }
+    }
+}
+
+impl StandardDrivenHeaderState {
+    #[must_use]
+    pub fn new(default_standard: &str) -> Self {
+        Self {
+            standard_code: default_standard.to_string(),
+            lock_to_standard: true,
+        }
+    }
+}
+
+/// 标准驱动编辑头部交互结果
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StandardDrivenHeaderOutcome {
+    /// 用户切换了执行标准或点击了「按标准刷新」
+    pub standard_applied: bool,
+}
+
+/// 渲染通用「执行标准 + 按标准锁定尺寸 / 非标覆写」头部条（供元件弹窗复用）
+pub fn render_standard_driven_header(
+    ui: &mut Ui,
+    id_salt: &str,
+    component_keyword: &str,
+    state: &mut StandardDrivenHeaderState,
+) -> StandardDrivenHeaderOutcome {
+    let mut outcome = StandardDrivenHeaderOutcome::default();
+    let options = pv_standards::standard_options_for_component(component_keyword);
+    if state.standard_code.trim().is_empty()
+        && let Some(&first) = options.first()
+    {
+        state.standard_code = first.to_string();
+    }
+
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new("执行标准:")
+                        .size(10.8)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                egui::ComboBox::from_id_salt(id_salt)
+                    .selected_text(if state.standard_code.is_empty() {
+                        "选择执行标准"
+                    } else {
+                        state.standard_code.as_str()
+                    })
+                    .width(168.0)
+                    .show_ui(ui, |ui| {
+                        for &code in options {
+                            let label = pv_standards::ALL_STANDARD_CITATIONS
+                                .iter()
+                                .find(|c| c.code_with_year == code)
+                                .map_or_else(
+                                    || code.to_string(),
+                                    |c| format!("{code} — {}", c.full_title),
+                                );
+                            if ui
+                                .selectable_label(state.standard_code == code, label)
+                                .clicked()
+                            {
+                                state.standard_code = code.to_string();
+                                outcome.standard_applied = true;
+                            }
+                        }
+                    });
+
+                let lock_changed = ui
+                    .checkbox(&mut state.lock_to_standard, "按标准锁定尺寸")
+                    .on_hover_text("勾选时关键尺寸按所选标准自动回填；取消勾选进入「非标覆写」可自由修改")
+                    .changed();
+                if lock_changed && state.lock_to_standard {
+                    outcome.standard_applied = true;
+                }
+
+                if state.lock_to_standard {
+                    if ui
+                        .small_button("按标准刷新")
+                        .on_hover_text("按当前执行标准重新回填推荐尺寸")
+                        .clicked()
+                    {
+                        outcome.standard_applied = true;
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("非标覆写")
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_rgb(196, 108, 16)),
+                    );
+                }
+            });
+        });
+
+    outcome
+}
+
+

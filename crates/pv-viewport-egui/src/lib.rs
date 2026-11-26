@@ -12,7 +12,7 @@ use glam::Vec3;
 use pv_kernel::{EvaluatedScene, pick_ray_multi_clip};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
-use pv_viewport::{MeasurementPair, StandardView, ViewportState};
+use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewportState};
 use pv_viewport_gpu::CadViewportCallback;
 use std::sync::Arc;
 
@@ -79,24 +79,59 @@ pub fn show_cad_viewport(
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
     });
 
-    // 2. 高惠原版鼠标 + 触摸板手势控制
-    //    鼠标：左旋 / 右缩 / 中键或 Shift+左键平移 / 滚轮缩放
-    //    触摸板：双指捏合缩放 / 双指滑动旋转（含 Option+双指）/ Shift+双指平移 / Cmd(Ctrl)+双指缩放
+    // 2. 鼠标导航（支持 Classic / SolidWorks / AutoCAD 预设）+ 触摸板手势控制
     let (zoom_delta, scroll, modifiers) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.modifiers));
+    let mut live_measure_hover: Option<(Option<Vec3>, Pos2)> = None;
     if !pointer_in_cube {
         let delta = response.drag_delta();
-        if response.dragged_by(PointerButton::Primary) {
-            if modifiers.shift {
-                vp_state.camera.pan(delta.x, delta.y, rect.height());
-            } else {
-                vp_state.camera.orbit(delta.x, delta.y);
+        match vp_state.nav_preset {
+            NavigationPreset::Classic => {
+                if response.dragged_by(PointerButton::Primary) {
+                    if modifiers.shift {
+                        vp_state.camera.pan(delta.x, delta.y, rect.height());
+                    } else {
+                        vp_state.camera.orbit(delta.x, delta.y);
+                    }
+                } else if response.dragged_by(PointerButton::Middle) {
+                    vp_state.camera.pan(delta.x, delta.y, rect.height());
+                } else if response.dragged_by(PointerButton::Secondary) {
+                    let zoom_factor = (1.0 + delta.y * 0.006).clamp(0.85, 1.18);
+                    vp_state.camera.zoom(zoom_factor);
+                }
             }
-        } else if response.dragged_by(PointerButton::Middle) {
-            vp_state.camera.pan(delta.x, delta.y, rect.height());
-        } else if response.dragged_by(PointerButton::Secondary) {
-            // 高惠规范：按住鼠标右键上下拖动进行缩放
-            let zoom_factor = (1.0 + delta.y * 0.006).clamp(0.85, 1.18);
-            vp_state.camera.zoom(zoom_factor);
+            NavigationPreset::SolidWorks => {
+                if response.dragged_by(PointerButton::Middle) {
+                    if modifiers.ctrl || modifiers.command {
+                        vp_state.camera.pan(delta.x, delta.y, rect.height());
+                    } else if modifiers.shift {
+                        let zoom_factor = (1.0 + delta.y * 0.006).clamp(0.85, 1.18);
+                        vp_state.camera.zoom(zoom_factor);
+                    } else {
+                        vp_state.camera.orbit(delta.x, delta.y);
+                    }
+                } else if response.dragged_by(PointerButton::Primary) {
+                    if modifiers.shift {
+                        vp_state.camera.pan(delta.x, delta.y, rect.height());
+                    } else if modifiers.alt {
+                        vp_state.camera.orbit(delta.x, delta.y);
+                    }
+                }
+            }
+            NavigationPreset::AutoCad => {
+                if response.dragged_by(PointerButton::Middle) {
+                    if modifiers.shift {
+                        vp_state.camera.orbit(delta.x, delta.y);
+                    } else {
+                        vp_state.camera.pan(delta.x, delta.y, rect.height());
+                    }
+                } else if response.dragged_by(PointerButton::Primary) {
+                    if modifiers.alt {
+                        vp_state.camera.orbit(delta.x, delta.y);
+                    } else if modifiers.shift {
+                        vp_state.camera.pan(delta.x, delta.y, rect.height());
+                    }
+                }
+            }
         }
 
         if response.hovered() {
@@ -161,15 +196,21 @@ pub fn show_cad_viewport(
                             end: hit.point_mm,
                         };
                         let dist = pair.distance_mm();
+                        let d = pair.delta_mm();
                         if vp_state.measurements.len() >= 6 {
                             vp_state.measurements.remove(0);
                         }
                         vp_state.measurements.push(pair);
-                        events.measure_toast = Some(format!("两点实测距离：{dist:.1} mm"));
+                        events.measure_toast = Some(format!(
+                            "两点实测：L={dist:.1} mm（ΔX={:.1} ΔY={:.1} ΔZ={:.1}）",
+                            d.x.abs(),
+                            d.y.abs(),
+                            d.z.abs()
+                        ));
                     } else {
                         vp_state.pending_measure_start = Some(hit.point_mm);
                         events.measure_toast =
-                            Some("已拾取测量起点，请点击目标表面第二点".to_string());
+                            Some("已拾取测量起点，移动光标实时预览并点击第二点".to_string());
                     }
                 } else {
                     events.picked_node = Some(hit.node_id);
@@ -197,6 +238,15 @@ pub fn show_cad_viewport(
                 events.picked_node = Some(id);
             }
             events.context_menu = Some((hit_id, pos));
+        }
+
+        // 测量模式悬停实时射线预览：计算起点到当前悬停点的 3D 预览坐标
+        if vp_state.measure_mode
+            && vp_state.pending_measure_start.is_some()
+            && let Some(hpos) = response.hover_pos()
+        {
+            let hit_pt = pick_at(hpos).map(|h| h.point_mm);
+            live_measure_hover = Some((hit_pt, hpos));
         }
     }
 
@@ -367,7 +417,7 @@ pub fn show_cad_viewport(
         }
     }
 
-    // 6. 绘制两点表面测量虚线与距离读数
+    // 6. 绘制两点表面测量线段与 L / ΔX / ΔY / ΔZ 分量读数（含悬停实时预览线）
     for m in &vp_state.measurements {
         if let (Some([x0, y0]), Some([x1, y1])) = (
             vp_state.camera.project_to_screen(m.start, vp_origin, vp_size),
@@ -375,21 +425,91 @@ pub fn show_cad_viewport(
         ) {
             let p0 = pos2(x0, y0);
             let p1 = pos2(x1, y1);
-            painter.line_segment([p0, p1], Stroke::new(2.0, Color32::from_rgb(220, 48, 48)));
-            painter.circle_filled(p0, 4.0, Color32::from_rgb(220, 48, 48));
-            painter.circle_filled(p1, 4.0, Color32::from_rgb(220, 48, 48));
-            let mid = pos2((x0 + x1) * 0.5, (y0 + y1) * 0.5 - 12.0);
-            let txt = format!("{:.1} mm", m.distance_mm());
-            let box_r = Rect::from_center_size(mid, Vec2::new(72.0, 18.0));
-            painter.rect_filled(box_r, CornerRadius::same(3), Color32::from_rgb(255, 248, 220));
-            painter.rect_stroke(box_r, CornerRadius::same(3), Stroke::new(1.0, Color32::from_rgb(220, 48, 48)), egui::StrokeKind::Inside);
-            painter.text(mid, Align2::CENTER_CENTER, txt, FontId::proportional(11.0), Color32::from_rgb(175, 24, 24));
+            let red = Color32::from_rgb(220, 48, 48);
+            painter.line_segment([p0, p1], Stroke::new(2.0, red));
+            painter.circle_filled(p0, 4.0, red);
+            painter.circle_filled(p1, 4.0, red);
+            let mid = pos2((x0 + x1) * 0.5, (y0 + y1) * 0.5 - 14.0);
+            let d = m.delta_mm();
+            let txt = format!(
+                "L={:.1} mm  (ΔX {:.0}  ΔY {:.0}  ΔZ {:.0})",
+                m.distance_mm(),
+                d.x.abs(),
+                d.y.abs(),
+                d.z.abs()
+            );
+            let galley = painter.layout_no_wrap(
+                txt,
+                FontId::proportional(10.5),
+                Color32::from_rgb(175, 24, 24),
+            );
+            let box_r = Rect::from_center_size(mid, galley.size() + Vec2::new(10.0, 4.0));
+            painter.rect(
+                box_r,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(255, 248, 220, 240),
+                Stroke::new(1.0, red),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pos2(box_r.left() + 5.0, box_r.top() + 2.0), galley, Color32::BLACK);
         }
     }
     if let Some(start) = vp_state.pending_measure_start
         && let Some([x0, y0]) = vp_state.camera.project_to_screen(start, vp_origin, vp_size)
     {
-        painter.circle_filled(pos2(x0, y0), 5.0, Color32::from_rgb(232, 134, 42));
+        let p0 = pos2(x0, y0);
+        let orange = Color32::from_rgb(232, 126, 24);
+        painter.circle_filled(p0, 5.0, orange);
+        if let Some((hit_3d, hover_screen)) = live_measure_hover {
+            let p1 = hit_3d
+                .and_then(|pt| vp_state.camera.project_to_screen(pt, vp_origin, vp_size))
+                .map_or(hover_screen, |[hx, hy]| pos2(hx, hy));
+            // 分段绘制实时橙色预览虚线
+            let seg_vec = p1 - p0;
+            let total_px = seg_vec.length();
+            if total_px > 4.0 {
+                let dir = seg_vec / total_px;
+                let mut cur = 0.0_f32;
+                while cur < total_px {
+                    let a = p0 + dir * cur;
+                    let b = p0 + dir * (cur + 6.0).min(total_px);
+                    painter.line_segment([a, b], Stroke::new(1.6, orange));
+                    cur += 10.0;
+                }
+            }
+            painter.circle_stroke(p1, 4.5, Stroke::new(1.5, orange));
+            if let Some(end_pt) = hit_3d {
+                let preview = MeasurementPair { start, end: end_pt };
+                let d = preview.delta_mm();
+                let txt = format!(
+                    "预览 L={:.1} mm  (ΔX {:.0}  ΔY {:.0}  ΔZ {:.0})",
+                    preview.distance_mm(),
+                    d.x.abs(),
+                    d.y.abs(),
+                    d.z.abs()
+                );
+                let galley = painter.layout_no_wrap(
+                    txt,
+                    FontId::proportional(10.5),
+                    Color32::from_rgb(164, 78, 8),
+                );
+                let badge_center = pos2((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5 - 14.0);
+                let box_r =
+                    Rect::from_center_size(badge_center, galley.size() + Vec2::new(10.0, 4.0));
+                painter.rect(
+                    box_r,
+                    CornerRadius::same(3),
+                    Color32::from_rgba_unmultiplied(255, 250, 232, 238),
+                    Stroke::new(1.0, orange),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(
+                    pos2(box_r.left() + 5.0, box_r.top() + 2.0),
+                    galley,
+                    Color32::BLACK,
+                );
+            }
+        }
     }
 
     // 6.5 绘制 3D 空间审图批注气泡标牌（仅在显式开启时显示，默认关闭以免遮挡主模型）

@@ -64,7 +64,8 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
         EngineCommand::ExportStep { .. } => "export.step",
         EngineCommand::ExportDxf { .. } => "export.dxf",
         EngineCommand::ExportFabricationDxf { .. } => "export.fabrication_dxf",
-        EngineCommand::ExportVisibleProjectionDxf { .. } => "export.dxf_preview",
+        EngineCommand::ExportVisibleProjectionDxf { .. }
+        | EngineCommand::ExportFoundationPackage { .. } => "export.dxf_preview",
         EngineCommand::ExportFeaInp { .. } => "fea.export_inp",
         EngineCommand::ExportPdmsMacro { .. } => "pdms.export_mac",
         EngineCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",

@@ -9,6 +9,8 @@ pub mod flange_compat;
 pub mod forging;
 pub mod handbook_tables;
 pub mod head;
+pub mod huyang_enterprise;
+pub mod huyang_flange_weights;
 pub mod instrumentation_safety;
 pub mod lining_parts;
 pub mod pipe_fittings;
@@ -63,6 +65,23 @@ pub use handbook_tables::{
     recommend_nelson_steel,
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
+pub use huyang_enterprise::{
+    ConfirmedPipeLinerSpec, DrainRingSpec, HUYANG_CONFIRMED_PIPE_LINER_SPECS,
+    HUYANG_DRAIN_RING_SPECS, HUYANG_LIFTING_BLIND_SPECS, HUYANG_LINED_FITTING_SPECS,
+    HUYANG_LINING_THICKNESS_SPECS, HUYANG_LOOSE_FLANGE_RING_SPECS,
+    HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS, HUYANG_PTFE_FLARE_MOLD_ASME_SPECS,
+    HUYANG_PTFE_FLARE_MOLD_GB_SPECS, HUYANG_PTFE_GASKET_SPECS, HUYANG_PTFE_LINED_PIPE_SPECS,
+    HUYANG_PTFE_REDUCER_SPECS, HUYANG_PTFE_SIGHT_GLASS_SPECS, LiftingBlindSpec, LinedFittingSpec,
+    LiningThicknessSpec, LooseFlangeRingSpec, PtfeElbowTeeCrossSpec, PtfeFlareMoldSpec,
+    PtfeGasketSpec, PtfeLinedPipeSpec, PtfeReducerSpec, PtfeSightGlassSpec,
+    find_huyang_confirmed_pipe_liner, find_huyang_drain_ring, find_huyang_lifting_blind,
+    find_huyang_lined_fitting, find_huyang_lining_thickness, find_huyang_loose_flange_ring,
+    find_huyang_ptfe_elbow_tee_cross, find_huyang_ptfe_flare_mold, find_huyang_ptfe_gasket,
+    find_huyang_ptfe_lined_pipe, find_huyang_ptfe_reducer, find_huyang_ptfe_sight_glass,
+};
+pub use huyang_flange_weights::{
+    HUYANG_PL_FLANGE_WEIGHT_SPECS, PlFlangeWeightSpec, find_huyang_pl_flange_weight,
+};
 pub use instrumentation_safety::{
     BREATHER_ARRESTOR_STANDARDS, BreatherArrestorRecord, LEVEL_GAUGE_STANDARDS,
     LevelGaugeStandardRecord, RUPTURE_DISC_STANDARDS, RuptureDiscStandardRecord,

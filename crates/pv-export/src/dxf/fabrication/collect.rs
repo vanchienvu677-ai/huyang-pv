@@ -2,7 +2,7 @@
 
 use super::{
     CollectedFabricationItems, ConeBlankItem, HeadBlankItem, RingBlankItem, ShellUnfoldCourse,
-    StripBlankItem, TubesheetBlankItem, UnfoldOpening,
+    StripBlankItem, TubesheetBlankItem, UnfoldOpening, calc_stiffening_ring_intermittent_weld,
 };
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_geom::formulas::elliptical_head_blank_diameter_mm;
@@ -69,6 +69,16 @@ pub(super) fn collect_fabrication_items(
                                     let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
                                     (shell_od, shell_od + 2.0 * height_mm)
                                 };
+                                let contact_dia = if section.on_inside {
+                                    ring_od
+                                } else {
+                                    ring_id
+                                };
+                                let weld_spec = calc_stiffening_ring_intermittent_weld(
+                                    contact_dia,
+                                    *thickness_mm,
+                                    section.on_inside,
+                                );
                                 rings.push(RingBlankItem {
                                     name: att.name.clone(),
                                     material: att.material.clone(),
@@ -77,6 +87,7 @@ pub(super) fn collect_fabrication_items(
                                     thickness_mm: *ring_t,
                                     bolt_circle_mm: None,
                                     bolt_count: 0,
+                                    intermittent_weld: Some(weld_spec),
                                 });
                             }
                             AttachmentKind::HelicalStrake {
@@ -189,6 +200,7 @@ pub(super) fn collect_fabrication_items(
                             bolt_circle_mm: (*anchor_bolt_count > 0)
                                 .then_some(*anchor_bolt_circle_mm),
                             bolt_count: *anchor_bolt_count,
+                            intermittent_weld: None,
                         });
                     }
 

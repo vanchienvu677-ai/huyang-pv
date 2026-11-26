@@ -125,6 +125,8 @@ pub struct PvStudioApp {
     pub review_mode_active: bool,
     /// 审图「AI 试改」受控预览态（未采纳前拦截 Ctrl+S 覆写源文件）
     pub ai_trial_preview: Option<review_mode::AiTrialPreviewState>,
+    /// 双击 Ribbon 页签折叠/展开大图标区（保留 9 大页签条，释放约 72px 3D 视口高度）
+    pub ribbon_collapsed: bool,
 }
 
 impl PvStudioApp {
@@ -177,6 +179,7 @@ impl PvStudioApp {
             recent_files: project_dialogs::load_recent_files(),
             review_mode_active: false,
             ai_trial_preview: None,
+            ribbon_collapsed: false,
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页

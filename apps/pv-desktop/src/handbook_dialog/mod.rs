@@ -7,6 +7,7 @@
 //! - HG/T 20592-2009 管法兰不同温度下的最大允许工作压力 (MAWP)
 //! - 基于当前 3D 模型的油漆/保温工程量与任意液位充液容积速算
 
+mod huyang_tables;
 mod tables;
 
 use crate::PvStudioApp;
@@ -45,6 +46,8 @@ pub enum HandbookTab {
     WeldAndRal,
     /// 过程设备设计百问与审图避坑速查（国标/行标实战问答）
     DesignQa,
+    /// 企业内部防腐衬里与管件标准原表（7 张内部台账）
+    EnterpriseLining,
 }
 
 /// 工程规范速查工具箱状态
@@ -75,6 +78,10 @@ pub struct CodeHandbookState {
     pub qa_query: String,
     /// 设计百问专业分类筛选（空串表示全部）
     pub qa_category: String,
+    /// 企标衬里与管件子表索引（0..=6）
+    pub huyang_table_idx: usize,
+    /// 企标衬里与管件 DN / 工艺筛选关键词
+    pub huyang_dn_filter: String,
 }
 
 impl CodeHandbookState {
@@ -140,6 +147,8 @@ impl CodeHandbookState {
             hazard_query: String::new(),
             qa_query: String::new(),
             qa_category: String::new(),
+            huyang_table_idx: 0,
+            huyang_dn_filter: String::new(),
         }
     }
 }
@@ -339,6 +348,11 @@ pub fn show_code_handbook_window(
                     HandbookTab::DesignQa,
                     "11. 设计百问速查",
                 );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    HandbookTab::EnterpriseLining,
+                    "12. 企标衬里与管件",
+                );
             });
             ui.separator();
 
@@ -354,6 +368,9 @@ pub fn show_code_handbook_window(
                 HandbookTab::NelsonAndHazard => tables::render_nelson_and_hazard_tab(ui, state),
                 HandbookTab::WeldAndRal => tables::render_weld_and_ral_tab(ui),
                 HandbookTab::DesignQa => tables::render_design_qa_tab(ui, state),
+                HandbookTab::EnterpriseLining => {
+                    huyang_tables::render_huyang_enterprise_tab(ui, state);
+                }
             }
         });
 }

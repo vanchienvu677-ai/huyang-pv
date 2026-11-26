@@ -590,7 +590,50 @@ pub(super) fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
 }
 
 pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
-    ribbon_group(ui, "数字化交付与工程图", |ui| {
+    ribbon_group(ui, "2D 工程图与预览", |ui| {
+        if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D图预览", false, None).clicked() {
+            app.open_dxf_preview_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "环纵焊缝展开", false, None).clicked() {
+            app.open_fab_unfold_preview_dialog();
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "可见轮廓DXF", false, None)
+            .on_hover_text("导出当前 3D 可见构件的正交投影轮廓 DXF（可先隔离/隐藏构件）")
+            .clicked()
+        {
+            app.trigger_registered_command("export.visible_projection_dxf");
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, None).clicked() {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            let path = app.export_file_path(&format!("{tag}.dxf"));
+            app.engine.dispatch(EngineCommand::ExportDxf {
+                path,
+                options: pv_engine::DxfExportOptions::default(),
+            });
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "土建基础提资", false, None)
+            .on_hover_text("一键导出 1:1 地脚螺栓孔定位条件图 (DXF) + 基础载荷参数表 (CSV)")
+            .clicked()
+        {
+            let tag = app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.equipment_tag.clone())
+                .unwrap_or_else(|| "vessel".to_string());
+            let dxf_path = app.export_file_path(&format!("{tag}_基础条件图.dxf"));
+            let csv_path = app.export_file_path(&format!("{tag}_基础载荷表.csv"));
+            app.engine.dispatch(EngineCommand::ExportFoundationPackage {
+                dxf_path,
+                csv_path,
+                encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
+            });
+        }
+    });
+    ribbon_group(ui, "3D 与工程数据交换", |ui| {
         if ribbon_large_btn(ui, CadIcon::ExportStep, "STEP导出", false, None).clicked() {
             let tag = app
                 .engine
@@ -630,30 +673,6 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             let path = app.export_file_path(&format!("{tag}.ghpv"));
             app.engine.dispatch(EngineCommand::ExportGhpv { path });
         }
-        if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D图预览", false, None).clicked() {
-            app.open_dxf_preview_dialog();
-        }
-        if ribbon_large_btn(ui, CadIcon::ExportDxf, "2D施工图", false, None).clicked() {
-            let tag = app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.equipment_tag.clone())
-                .unwrap_or_else(|| "vessel".to_string());
-            let path = app.export_file_path(&format!("{tag}.dxf"));
-            app.engine.dispatch(EngineCommand::ExportDxf {
-                path,
-                options: pv_engine::DxfExportOptions::default(),
-            });
-        }
-        if ribbon_large_btn(ui, CadIcon::ExportDxf, "环纵焊缝展开", false, None).clicked() {
-            app.open_fab_unfold_preview_dialog();
-        }
-        if ribbon_large_btn(ui, CadIcon::ExportDxf, "可见轮廓DXF", false, None)
-            .on_hover_text("导出当前 3D 可见构件的正交投影轮廓 DXF（可先隔离/隐藏构件）")
-            .clicked()
-        {
-            app.trigger_registered_command("export.visible_projection_dxf");
-        }
         if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元FEA", false, None).clicked() {
             let tag = app
                 .engine
@@ -666,7 +685,6 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 options: pv_engine::FeaExportOptions::default(),
             });
         }
-        // SEC-27：SW6-2011 力学计算数据桥（JSON 中转导出 + 计算书核对）
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "SW6数据桥", false, None).clicked() {
             let tag = app
                 .engine
@@ -682,18 +700,20 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .current()
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
-            app.engine.dispatch(EngineCommand::CrossCheckSw6 {
-                sw6_json_path: format!("output/{tag}_sw6_calc_result.json"),
-            });
+            let sw6_json_path = app.export_file_path(&format!("{tag}_sw6_calc_result.json"));
+            app.engine
+                .dispatch(EngineCommand::CrossCheckSw6 { sw6_json_path });
         }
-        if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {
-            app.open_export_config_dialog();
-        }
+    });
+    ribbon_group(ui, "交付打包与配置", |ui| {
         if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "一键交付包", false, None).clicked() {
             app.trigger_registered_command("export.delivery_bundle");
         }
         if ribbon_large_btn(ui, CadIcon::WorkshopMode, "View交付包", false, None).clicked() {
             app.trigger_registered_command("export.html_delivery");
+        }
+        if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {
+            app.open_export_config_dialog();
         }
     });
     ribbon_group(ui, "清单、报价与工艺", |ui| {

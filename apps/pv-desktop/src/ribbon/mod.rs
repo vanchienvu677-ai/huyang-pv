@@ -298,17 +298,40 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             se: 0,
                         }),
                     );
-                    if active {
+                    if active && !app.ribbon_collapsed {
                         active_tab_rect = Some(resp.rect);
                     }
-                    if resp.clicked() {
+                    if resp.double_clicked() {
                         app.active_ribbon = tab;
+                        app.ribbon_collapsed = !app.ribbon_collapsed;
+                    } else if resp.clicked() {
+                        if app.active_ribbon != tab {
+                            app.active_ribbon = tab;
+                            app.ribbon_collapsed = false;
+                        } else if app.ribbon_collapsed {
+                            app.ribbon_collapsed = false;
+                        }
                     }
                 }
-
-                // 右侧：轻量「示例设备」快捷切换下拉（对齐 aistudio-x 清爽顶栏布局）
+                // 右侧：Ribbon 折叠开关 + 轻量「示例设备」快捷切换下拉
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
+                    let toggle_txt = if app.ribbon_collapsed { "▾ 展开" } else { "▴ 折叠" };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(toggle_txt)
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("折叠或展开 Ribbon 大图标区（也可双击任意页签）")
+                        .clicked()
+                    {
+                        app.ribbon_collapsed = !app.ribbon_collapsed;
+                    }
+                    ui.separator();
                     egui::ComboBox::from_id_salt("ribbon_preset_quick_pick")
                         .width(142.0)
                         .selected_text(RichText::new("切换内置示例...").size(10.8).color(theme::TEXT_SECONDARY))
@@ -341,6 +364,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
             [egui::pos2(r.left() + 1.0, y), egui::pos2(r.right() - 1.0, y)],
             Stroke::new(2.0, theme::SURFACE_WHITE),
         );
+    }
+
+    if app.ribbon_collapsed {
+        return;
     }
 
     // 第 3 行：通栏当前页签对应的紧凑 Ribbon 大图标按钮分组区

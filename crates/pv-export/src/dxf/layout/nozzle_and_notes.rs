@@ -613,6 +613,8 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                     }
                     AttachmentKind::Platform { .. } => {
                         push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
+                        push_unique("GB 4053.3-2009 《固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台》");
+                        push_unique("YB/T 4001.1-2019 《钢格栅板及配套件 第1部分：钢格栅板》");
                     }
                     AttachmentKind::Ladder { is_spiral, .. } => {
                         if *is_spiral {
@@ -682,15 +684,13 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
     refs
 }
 
-pub(super) fn draw_tech_notes(
-    sheet: &mut DrawingSheet,
+/// 按设备类型（通用/换热器/塔器/储罐/卧式鞍座/防腐衬里）自动拼装国标技术要求条款（对标 VCAD 技术要求模板）
+#[must_use]
+pub fn build_equipment_tech_notes(
     doc: &PvDocument,
     tech: Option<&ExportTechSummary>,
-    x: f64,
-    start_y: f64,
-    text_h: f64,
     lang: DrawingLanguage,
-) {
+) -> Vec<String> {
     let note_1 = match lang {
         DrawingLanguage::English => format!(
             "1. Fabrication, inspection and acceptance per {} and TSG 21-2016.",
@@ -707,10 +707,11 @@ pub(super) fn draw_tech_notes(
     };
     let note_2 = match lang {
         DrawingLanguage::English => {
-            "2. Welding per NB/T 47015-2023; NDT per NB/T 47013.2~5-2015.".to_string()
+            "2. Welding per NB/T 47015-2023; NDT per NB/T 47013.2~5 (UT per NB/T 47013.3-2023)."
+                .to_string()
         }
         _ => {
-            "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5-2015 《承压设备无损检测》 执行。".to_string()
+            "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5（超声检测按 NB/T 47013.3-2023）执行。".to_string()
         }
     };
     let mut lines = vec![
@@ -729,9 +730,59 @@ pub(super) fn draw_tech_notes(
         note_no += 1;
     }
 
+    // 按设备类型自动识别并追加专有技术要求（换热器 / 塔器 / 立式储罐 / 卧式鞍座）
+    let mut is_hx = false;
+    let mut is_tower = false;
+    let mut is_tank = false;
+    let mut has_saddle = false;
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            match &mc.kind {
+                MainComponentKind::Tubesheet { .. } => is_hx = true,
+                MainComponentKind::Skirt { .. } => is_tower = true,
+                MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
+                    is_tank = true;
+                }
+                _ => {}
+            }
+            for att in &mc.attachments {
+                match &att.kind {
+                    AttachmentKind::TubeBundle { .. } => is_hx = true,
+                    AttachmentKind::TowerInternal { .. } => is_tower = true,
+                    AttachmentKind::Saddle { .. } => has_saddle = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if is_hx {
+        lines.push(format!(
+            "{note_no}. 换热器管板钻孔、换热管与管板连接及壳/管程分级耐压试验按 GB/T 151-2014 执行。"
+        ));
+        note_no += 1;
+    }
+    if is_tower {
+        lines.push(format!(
+            "{note_no}. 塔器制造、铅垂度偏差与裙座基础环平面度按 NB/T 47041-2014 验收，梯台预焊件须在耐压试验前焊妥。"
+        ));
+        note_no += 1;
+    }
+    if is_tank {
+        lines.push(format!(
+            "{note_no}. 常压储罐罐底焊缝采用真空箱法检漏，充水试验及基础沉降观测按 GB 50341-2014 执行。"
+        ));
+        note_no += 1;
+    }
+    if has_saddle {
+        lines.push(format!(
+            "{note_no}. 卧式鞍座安装按 NB/T 47065.1-2018 执行，滑动端地脚螺栓应置于长圆孔中部并留出热膨胀间隙。"
+        ));
+        note_no += 1;
+    }
+
     if let Some(card) = build_document_lining_card(doc) {
         lines.push(format!(
-            "{note_no}. 防腐内衬按 HG/T 20678-2000 《衬里钢壳设计技术规定》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
+            "{note_no}. 防腐内衬按 HG/T 20678-2023 《衬里钢壳设计技术规定》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
             card.lining_system_category,
             card.surface_prep_gate.max_weld_reinforcement_mm,
             card.surface_prep_gate.min_internal_corner_radius_r_mm
@@ -741,6 +792,10 @@ pub(super) fn draw_tech_notes(
             lines.push(format!(
                 "{note_no}. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。"
             ));
+        } else {
+            lines.push(format!(
+                "{note_no}. 衬里成品水压、电火花、耐温及耐负压检验按 HG/T 4089~4093-2022 对应条款执行。"
+            ));
         }
     }
 
@@ -749,7 +804,19 @@ pub(super) fn draw_tech_notes(
             lines.push(note.clone());
         }
     }
+    lines
+}
 
+pub(super) fn draw_tech_notes(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    tech: Option<&ExportTechSummary>,
+    x: f64,
+    start_y: f64,
+    text_h: f64,
+    lang: DrawingLanguage,
+) {
+    let lines = build_equipment_tech_notes(doc, tech, lang);
     let step = text_h * 1.65;
     for (idx, line) in lines.iter().enumerate() {
         sheet.add_text(
@@ -761,5 +828,30 @@ pub(super) fn draw_tech_notes(
             TextAlign::Left,
             line,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::presets;
+
+    #[test]
+    fn equipment_tech_notes_match_exchanger_tower_and_lining_templates() {
+        let hx = presets::preset_3e_128_kettle_exchanger();
+        let hx_notes = build_equipment_tech_notes(&hx, None, DrawingLanguage::Chinese).join("\n");
+        assert!(hx_notes.contains("GB/T 151-2014"));
+        assert!(hx_notes.contains("NB/T 47065.1-2018"));
+
+        let tower = presets::preset_y101_spray_tower();
+        let tower_notes =
+            build_equipment_tech_notes(&tower, None, DrawingLanguage::Chinese).join("\n");
+        assert!(tower_notes.contains("NB/T 47041-2014"));
+
+        let ptfe = presets::preset_v1101_vertical_ptfe_tank();
+        let ptfe_notes =
+            build_equipment_tech_notes(&ptfe, None, DrawingLanguage::Chinese).join("\n");
+        assert!(ptfe_notes.contains("HG/T 20678-2023"));
+        assert!(ptfe_notes.contains("HG/T 4089~4093-2022"));
     }
 }

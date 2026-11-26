@@ -41,15 +41,27 @@ pub(super) fn try_show_process_attachment_dialog(
                 LegType::TypeC => "C",
             };
             let std_leg = StandardsCatalog::find_leg_support(grp, *section_size_mm);
+            let std_id = egui::Id::NULL.with(("pv_leg_std_hdr", edit_id.unwrap_or(0)));
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.2-2018"));
             egui::Window::new("立式腿式支座 — NB/T 47065.2-2018 《容器支座 第2部分：腿式支座》")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
                 .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 695.0, 475.0))
+                .fixed_size(gh_window_clamp_size(ctx, 695.0, 515.0))
                 .show(ctx, |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
+                    let hdr_out = render_standard_driven_header(ui, "leg_std_hdr_cb", "支腿", &mut std_hdr);
+                    ui.add_space(3.0);
+                    if hdr_out.standard_applied
+                        && let Some(rec) = std_leg
+                    {
+                        *section_size_mm = rec.section_size_mm;
+                        *leg_height_mm = rec.default_height_mm;
+                    }
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(425.0);
@@ -117,11 +129,20 @@ pub(super) fn try_show_process_attachment_dialog(
                                         ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
                                     });
                                     ui.end_row();
+                                    if std_hdr.lock_to_standard
+                                        && let Some(rec) = std_leg
+                                    {
+                                        *section_size_mm = rec.section_size_mm;
+                                    }
                                     ui.label("支腿高度 H(mm):");
                                     ui.add(egui::DragValue::new(leg_height_mm).range(300.0..=4500.0).speed(20.0));
                                     ui.end_row();
                                     ui.label("型材规格(mm):");
-                                    ui.add(egui::DragValue::new(section_size_mm).range(60.0..=360.0).speed(5.0));
+                                    ui.add_enabled(
+                                        !std_hdr.lock_to_standard,
+                                        egui::DragValue::new(section_size_mm).range(60.0..=360.0).speed(5.0),
+                                    )
+                                    .on_disabled_hover_text("已按 NB/T 47065.2-2018 锁定型材规格；取消顶部「按标准锁定尺寸」可非标覆写");
                                     ui.end_row();
                                     ui.label("轴向安装高(mm):");
                                     ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=10000.0).speed(20.0));
@@ -219,6 +240,11 @@ pub(super) fn try_show_process_attachment_dialog(
                         }
                     }
                 });
+            if close_clicked || !keep_open {
+                ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+            } else {
+                ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+            }
         }
         ActiveDialog::LiftingLug {
             edit_id,
