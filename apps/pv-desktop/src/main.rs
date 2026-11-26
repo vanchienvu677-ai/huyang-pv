@@ -113,8 +113,18 @@ pub struct PvStudioApp {
     pub last_export_dir: Option<std::path::PathBuf>,
     /// 右侧属性栏整机元数据输入草稿（失焦/松手时一次性提交 Undo 快照）
     pub inspector_meta_draft: Option<(usize, pv_model::ProjectMeta)>,
+    /// 右侧属性栏装配点快速编辑草稿（失焦/松手时一次性提交 Undo 快照）
+    pub inspector_assembly_draft: Option<(usize, usize, String, [f64; 3], pv_model::Orientation)>,
     /// 右侧属性栏换热管壁厚拖拽草稿（松手/失焦时提交）
     pub inspector_tube_wt_draft: Option<(pv_model::NodeId, f64)>,
+    /// 左侧元件树当前选中的 4 级子零件 `(父构件ID, 子零件名, 规格摘要)`
+    pub selected_sub_part: Option<(pv_model::NodeId, String, String)>,
+    /// 左侧元件树当前选中的装配点索引（未选中具体单体时用于在右侧展示并编辑装配点属性）
+    pub selected_assembly_idx: Option<usize>,
+    /// 右侧属性栏底部工程释义条当前检视字段 `(字段名, 工程释义)`
+    pub active_field_hint: Option<(String, String)>,
+    /// 右侧「属性」页签三联子页签索引：`0 = 构件属性`、`1 = 整机参数`、`2 = DRC 门禁`
+    pub prop_subtab: u8,
     /// 右下角短暂非阻塞分级提示 Toast（文案、是否错误、触发时刻）
     pub status_toast: Option<(String, bool, std::time::Instant)>,
     /// 上一帧状态栏文本（用于检测新消息触发 Toast）
@@ -173,7 +183,12 @@ impl PvStudioApp {
             inspector_panel_width: 300.0,
             last_export_dir: None,
             inspector_meta_draft: None,
+            inspector_assembly_draft: None,
             inspector_tube_wt_draft: None,
+            selected_sub_part: None,
+            selected_assembly_idx: None,
+            active_field_hint: None,
+            prop_subtab: 0,
             status_toast: None,
             last_status_seen: String::new(),
             recent_files: project_dialogs::load_recent_files(),
@@ -752,7 +767,11 @@ impl PvStudioApp {
             self.project_dialog = None;
             self.viewport_context_menu = None;
             self.inspector_meta_draft = None;
+            self.inspector_assembly_draft = None;
             self.inspector_tube_wt_draft = None;
+            self.selected_sub_part = None;
+            self.selected_assembly_idx = None;
+            self.active_field_hint = None;
         }
     }
 
@@ -1039,6 +1058,7 @@ impl eframe::App for PvStudioApp {
                     if open_drc_inspector {
                         self.show_inspector_panel = true;
                         self.inspector_tab = InspectorTab::Properties;
+                        self.prop_subtab = 2;
                     }
                 });
             });
@@ -1276,23 +1296,76 @@ impl eframe::App for PvStudioApp {
                                 self.project_dialog = None;
                                 self.viewport_context_menu = None;
                                 self.inspector_meta_draft = None;
+                                self.inspector_assembly_draft = None;
                                 self.inspector_tube_wt_draft = None;
+                                self.selected_sub_part = None;
+                                self.selected_assembly_idx = None;
+                                self.active_field_hint = None;
                             }
                             if let Some(i) = close_idx {
                                 self.request_close_tab(i);
                             }
 
-                            if !self.show_inspector_panel {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !self.show_inspector_panel
+                                    && ui
                                         .small_button("属性 «")
                                         .on_hover_text("展开右侧属性与数据面板")
                                         .clicked()
-                                    {
-                                        self.show_inspector_panel = true;
+                                {
+                                    self.show_inspector_panel = true;
+                                }
+                                // 借鉴 aistudio-x 视口提示细条（复用文档标签栏右侧空间，零额外高度损耗）
+                                if let Some(tab) = self.engine.current() {
+                                    let (hint_text, hint_color) = if tab.viewport.measure_mode {
+                                        if tab.viewport.pending_measure_start.is_some() {
+                                            (
+                                                "测量模式: 请点击第 2 个表面测点 (1/2)".to_string(),
+                                                egui::Color32::from_rgb(185, 28, 28),
+                                            )
+                                        } else if let Some(last) = tab.viewport.measurements.last() {
+                                            (
+                                                format!(
+                                                    "测量结果: {:.1} mm（继续点击重测）",
+                                                    last.distance_mm()
+                                                ),
+                                                egui::Color32::from_rgb(185, 28, 28),
+                                            )
+                                        } else {
+                                            (
+                                                "测量模式: 请在模型上依次点击两点 (0/2)".to_string(),
+                                                egui::Color32::from_rgb(185, 28, 28),
+                                            )
+                                        }
+                                    } else if tab.viewport.explode_factor > 0.01 {
+                                        (
+                                            format!(
+                                                "爆炸视图 {:.0}% · 左键旋转 · 滚轮缩放 · 双击编辑",
+                                                tab.viewport.explode_factor * 100.0
+                                            ),
+                                            theme::ACCENT_DARK,
+                                        )
+                                    } else if central_rect.width() >= 680.0 {
+                                        (
+                                            "左键旋转 · 滚轮缩放 · 中键平移 · 单击选中 · 双击编辑"
+                                                .to_string(),
+                                            theme::TEXT_MUTED,
+                                        )
+                                    } else {
+                                        (String::new(), theme::TEXT_MUTED)
+                                    };
+                                    if !hint_text.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(hint_text)
+                                                    .size(10.3)
+                                                    .color(hint_color),
+                                            )
+                                            .truncate(),
+                                        );
                                     }
-                                });
-                            }
+                                }
+                            });
                         });
                     });
                 ui.painter().line_segment(
@@ -1333,6 +1406,9 @@ impl eframe::App for PvStudioApp {
                             "已点选只读参考底模（不计入设备重量与 BOM，可在 视图 菜单中显隐或清空）".to_string();
                     } else if let Some(tab) = self.engine.current_mut() {
                         tab.selected_node = Some(picked);
+                        self.selected_sub_part = None;
+                        self.selected_assembly_idx = None;
+                        self.active_field_hint = None;
                         if let Some(m) = tab.doc.find_main(picked) {
                             self.engine.status_message =
                                 format!("3D 拾取主构件「{}」— {}", m.name, m.kind.spec_description());
@@ -1343,6 +1419,9 @@ impl eframe::App for PvStudioApp {
                     }
                 } else if events.clear_selection {
                     self.viewport_context_menu = None;
+                    self.selected_sub_part = None;
+                    self.selected_assembly_idx = None;
+                    self.active_field_hint = None;
                     if let Some(tab) = self.engine.current_mut()
                         && tab.selected_node.take().is_some()
                     {

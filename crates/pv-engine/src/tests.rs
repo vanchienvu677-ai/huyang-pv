@@ -496,3 +496,30 @@ fn fit_selected_node_focuses_selected_part_and_rejects_empty_selection() -> Resu
     assert!(engine.status_message.contains("已缩放到选中构件"));
     Ok(())
 }
+
+#[test]
+fn undo_and_redo_depth_reflect_history_transitions() -> Result<(), &'static str> {
+    let mut engine = PvEngine::new();
+    let tab0 = engine.current().ok_or("default tab")?;
+    assert_eq!(tab0.undo_depth(), 0);
+    assert_eq!(tab0.redo_depth(), 0);
+
+    engine.dispatch(EngineCommand::AddAssemblyPoint {
+        origin_mm: [0.0, 2600.0, 0.0],
+        orientation: Orientation::Horizontal,
+    });
+    let tab1 = engine.current().ok_or("after add")?;
+    assert_eq!(tab1.undo_depth(), 1);
+    assert_eq!(tab1.redo_depth(), 0);
+
+    engine.dispatch(EngineCommand::Undo);
+    let tab2 = engine.current().ok_or("after undo")?;
+    assert_eq!(tab2.undo_depth(), 0);
+    assert_eq!(tab2.redo_depth(), 1);
+
+    engine.dispatch(EngineCommand::Redo);
+    let tab3 = engine.current().ok_or("after redo")?;
+    assert_eq!(tab3.undo_depth(), 1);
+    assert_eq!(tab3.redo_depth(), 0);
+    Ok(())
+}

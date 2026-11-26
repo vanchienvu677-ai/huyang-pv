@@ -473,25 +473,35 @@ impl PvDocument {
         }
     }
 
-    /// 判断文档中是否存在任意被隐藏的主构件、附属件或子零件
+    /// 统计文档中被隐藏的主构件、附属件及子零件总数量
     #[must_use]
-    pub fn has_any_hidden(&self) -> bool {
+    pub fn hidden_node_count(&self) -> usize {
+        let mut hidden = 0usize;
         for ap in &self.assemblies {
             for mc in &ap.main_chain {
                 if !mc.visual.visible {
-                    return true;
+                    hidden += 1;
                 }
                 for att in &mc.attachments {
                     if !att.visual.visible {
-                        return true;
+                        hidden += 1;
                     }
                 }
             }
         }
-        self.meta
-            .extra_params
-            .keys()
-            .any(|k| k.starts_with("__subhide."))
+        hidden
+            + self
+                .meta
+                .extra_params
+                .keys()
+                .filter(|k| k.starts_with("__subhide."))
+                .count()
+    }
+
+    /// 判断文档中是否存在任意被隐藏的主构件、附属件或子零件
+    #[must_use]
+    pub fn has_any_hidden(&self) -> bool {
+        self.hidden_node_count() > 0
     }
 
     /// 获取主构件类型的默认执行标准
@@ -843,5 +853,43 @@ pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComp
             | MainComponentKind::SphericalDishedHead { flipped: true, .. }
     );
     prev_is_overlap_skirt && curr_is_bottom_head
+}
+
+#[cfg(test)]
+mod hidden_count_tests {
+    #[test]
+    fn hidden_node_count_tracks_main_attachment_and_subparts() -> Result<(), &'static str> {
+        let mut doc = crate::presets::preset_3e_128_kettle_exchanger();
+        assert_eq!(doc.hidden_node_count(), 0);
+        assert!(!doc.has_any_hidden());
+
+        let first_main = doc
+            .assemblies
+            .get_mut(0)
+            .and_then(|a| a.main_chain.get_mut(0))
+            .ok_or("preset should have first main component")?;
+        first_main.visual.visible = false;
+        let first_main_id = first_main.id;
+        assert_eq!(doc.hidden_node_count(), 1);
+        assert!(doc.has_any_hidden());
+
+        if let Some(att) = doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|a| a.main_chain.iter_mut())
+            .flat_map(|m| m.attachments.iter_mut())
+            .next()
+        {
+            att.visual.visible = false;
+        }
+        assert_eq!(doc.hidden_node_count(), 2);
+
+        doc.set_subpart_visible(first_main_id, "法兰本体", false);
+        assert_eq!(doc.hidden_node_count(), 3);
+
+        doc.clear_all_hidden_subparts();
+        assert_eq!(doc.hidden_node_count(), 2);
+        Ok(())
+    }
 }
 

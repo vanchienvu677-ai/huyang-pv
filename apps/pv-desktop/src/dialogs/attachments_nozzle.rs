@@ -604,7 +604,7 @@ pub(super) fn try_show_nozzle_dialog(
                                                     .map_or_else(|| "—".to_string(), |v| format!("{v:.0}mm"));
                                                 ui.label(
                                                     RichText::new(format!(
-                                                        "湖阳衬里弯头企标 DN{}：90° A={:.0}mm | 45° B={:.0}mm | PO厚{:.0}mm / 衬氟端面{ptfe_face}",
+                                                        "衬里弯头企标 DN{}：90° A={:.0}mm | 45° B={:.0}mm | PO厚{:.0}mm / 衬氟端面{ptfe_face}",
                                                         lf.dn_mm,
                                                         lf.elbow90_center_to_face_a_mm,
                                                         lf.elbow45_center_to_face_b_mm,
@@ -825,7 +825,7 @@ pub(super) fn try_show_nozzle_dialog(
                                 || hy_pl_wt.is_some()
                             {
                                 ui.add_space(4.0);
-                                gh_group_box(ui, "湖阳企标防腐/活套参考", |ui| {
+                                gh_group_box(ui, "企标防腐/活套参考", |ui| {
                                     if let Some(lin) = hy_lin {
                                         gh_kv_chip(
                                             ui,

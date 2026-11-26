@@ -23,7 +23,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
 
-                        // 缩放适配 + 7 个 3D 立方体视角图标（对齐高惠手册 §3.5）
+                        // 分组 1：视口方向（缩放适配 + 7 个 3D 立方体视角图标）
+                        ui.label(
+                            RichText::new("视口方向")
+                                .size(10.0)
+                                .color(theme::TEXT_MUTED),
+                        );
                         if toolbar_icon_btn(ui, CadIcon::ZoomFit, "缩放适配全机 (F)", false)
                             .clicked()
                         {
@@ -46,7 +51,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                         ui.separator();
 
                         if let Some(tab) = app.engine.current_mut() {
-                            // 透视/正交
+                            // 分组 2：呈现模式（正交/透视 + 实体边线 / 线框 / 消隐线框 / 壳体半透明）
+                            ui.label(
+                                RichText::new("呈现")
+                                    .size(10.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
                             let ortho_lbl = if tab.viewport.camera.orthographic {
                                 "正交"
                             } else {
@@ -113,6 +123,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
 
                             ui.separator();
 
+                            // 分组 3：操作与分析（剖切 / 爆炸抽芯 / 测量 / 三轴 / 标牌 / 重心 / 尺寸 / 批注）
+                            ui.label(
+                                RichText::new("操作")
+                                    .size(10.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
                             // 剖视图图标按钮（弹窗控制 X/Y/Z 独立三向正反向剖切；实时滑块收归右下角「剖视图」停靠抽屉）
                             let tri_cnt = tab.viewport.tri_clip.enabled_count();
                             let clip_active =

@@ -239,6 +239,18 @@ impl DocumentTab {
         !self.redo_stack.is_empty()
     }
 
+    /// 当前撤销历史栈深度
+    #[must_use]
+    pub fn undo_depth(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    /// 当前重做历史栈深度
+    #[must_use]
+    pub fn redo_depth(&self) -> usize {
+        self.redo_stack.len()
+    }
+
     /// 执行当前文档的工程与内衬制造门禁校验
     #[must_use]
     pub fn validate_engineering_gates(&self) -> Vec<ValidationIssue> {

@@ -10,7 +10,7 @@ use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::icons::CadIcon;
-use pv_ui_kit::{theme, toolbar_icon_btn};
+use pv_ui_kit::{theme, toolbar_icon_btn, toolbar_icon_btn_enabled};
 use tabs::{
     render_tab_attachments, render_tab_export, render_tab_heat_exchanger, render_tab_ladder,
     render_tab_main_parts, render_tab_silo, render_tab_spherical_tank, render_tab_start,
@@ -118,10 +118,29 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 {
                     let _ = app.quick_save_current_document();
                 }
-                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
+                let (undo_depth, redo_depth) = app
+                    .engine
+                    .current()
+                    .map(|t| (t.undo_depth(), t.redo_depth()))
+                    .unwrap_or((0, 0));
+                let undo_tip = if undo_depth > 0 {
+                    format!("撤销 (Ctrl+Z，可撤销 {undo_depth} 步)")
+                } else {
+                    "撤销 (Ctrl+Z，暂无可撤销步骤)".to_string()
+                };
+                if toolbar_icon_btn_enabled(ui, CadIcon::Undo, &undo_tip, false, undo_depth > 0)
+                    .clicked()
+                {
                     app.engine.dispatch(EngineCommand::Undo);
                 }
-                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
+                let redo_tip = if redo_depth > 0 {
+                    format!("重做 (Ctrl+Y，可重做 {redo_depth} 步)")
+                } else {
+                    "重做 (Ctrl+Y，暂无可重做步骤)".to_string()
+                };
+                if toolbar_icon_btn_enabled(ui, CadIcon::Redo, &redo_tip, false, redo_depth > 0)
+                    .clicked()
+                {
                     app.engine.dispatch(EngineCommand::Redo);
                 }
                 if toolbar_icon_btn(
@@ -332,9 +351,26 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         app.ribbon_collapsed = !app.ribbon_collapsed;
                     }
                     ui.separator();
+                    let current_preset_label = app
+                        .engine
+                        .current()
+                        .map(|t| {
+                            let tag = t.doc.meta.equipment_tag.trim();
+                            let name = t.doc.meta.equipment_name.trim();
+                            if !tag.is_empty() && !name.is_empty() {
+                                format!("{tag} {name}")
+                            } else {
+                                t.doc.title.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| "切换内置示例...".to_string());
                     egui::ComboBox::from_id_salt("ribbon_preset_quick_pick")
-                        .width(142.0)
-                        .selected_text(RichText::new("切换内置示例...").size(10.8).color(theme::TEXT_SECONDARY))
+                        .width(164.0)
+                        .selected_text(
+                            RichText::new(current_preset_label)
+                                .size(10.8)
+                                .color(theme::TEXT_PRIMARY),
+                        )
                         .show_ui(ui, |ui| {
                             for (key, lbl) in [
                                 ("3e128", "3E-128 卧式扩径换热器"),
@@ -353,7 +389,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                             }
                         });
-                    ui.label(RichText::new("示例:").size(10.8).color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("设备:").size(10.8).color(theme::TEXT_MUTED));
                 });
             });
         });

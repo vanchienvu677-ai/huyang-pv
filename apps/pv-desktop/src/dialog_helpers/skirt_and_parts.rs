@@ -826,16 +826,16 @@ pub fn show_gasket_dialog(
                                     }
                                 }
                                 ui.separator();
-                                ui.label(RichText::new("— 湖阳企标衬氟垫片 (PN1.0/1.6) —").size(10.5).strong());
+                                ui.label(RichText::new("— 企标衬氟垫片 (PN1.0/1.6) —").size(10.5).strong());
                                 for hy in HUYANG_PTFE_GASKET_SPECS {
                                     let lbl = format!(
-                                        "湖阳企标 DN{} PN1.0/1.6 衬氟垫 ({:.0}/{:.0})",
+                                        "企标 DN{} PN1.0/1.6 衬氟垫 ({:.0}/{:.0})",
                                         hy.dn_mm, hy.id_mm, hy.od_mm
                                     );
                                     if ui.selectable_label(false, lbl).clicked() {
                                         *inner_diameter_mm = hy.id_mm;
                                         *outer_diameter_mm = hy.od_mm;
-                                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                                        *material = "PTFE衬氟垫片(企标)".to_string();
                                     }
                                 }
                             });
@@ -928,7 +928,7 @@ pub fn show_gasket_dialog(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "湖阳企标衬氟垫 DN{} (PN1.0/1.6): d={:.0} / D={:.0} mm",
+                            "企标衬氟垫 DN{} (PN1.0/1.6): d={:.0} / D={:.0} mm",
                             hy.dn_mm, hy.id_mm, hy.od_mm
                         ))
                         .size(10.5)
@@ -937,7 +937,7 @@ pub fn show_gasket_dialog(
                     if ui.small_button("套用衬氟垫").clicked() {
                         *inner_diameter_mm = hy.id_mm;
                         *outer_diameter_mm = hy.od_mm;
-                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                        *material = "PTFE衬氟垫片(企标)".to_string();
                     }
                 });
             }
