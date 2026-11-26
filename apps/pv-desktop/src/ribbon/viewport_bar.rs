@@ -113,7 +113,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
 
                             ui.separator();
 
-                            // 剖视图图标按钮（弹窗控制 X/Y/Z 独立三向正反向剖切）
+                            // 剖视图图标按钮（弹窗控制 X/Y/Z 独立三向正反向剖切；实时滑块收归右下角「剖视图」停靠抽屉）
                             let tri_cnt = tab.viewport.tri_clip.enabled_count();
                             let clip_active =
                                 tri_cnt > 0 || tab.viewport.clip_axis != pv_viewport::ClipAxis::Off;
@@ -121,12 +121,11 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if toolbar_icon_btn(
                                 ui,
                                 CadIcon::Clip,
-                                "剖视图控制 (X/Y/Z 独立三向正反向剖切)",
+                                "剖视图控制 (X/Y/Z 独立三向正反向剖切，亦可在右下角抽屉实时拖动)",
                                 clip_active,
                             )
                             .clicked()
                             {
-                                // 若此前使用旧版单轴剖切，打开三向弹窗时平滑迁移过去保持状态一致
                                 if tri_cnt == 0 && tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
                                     let plane = pv_viewport::AxisClipPlane {
                                         enabled: true,
@@ -143,246 +142,171 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                                 open_tri_clip = true;
                             }
-                            if tri_cnt > 0 {
-                                ui.label(
-                                    RichText::new(format!("×{tri_cnt}"))
-                                        .size(10.5)
-                                        .color(theme::ACCENT_DARK),
-                                );
-                            }
                             if open_tri_clip {
                                 app.active_dialog = Some(ActiveDialog::TriClip);
                             }
 
-                            // 对标 GHPV View：工具条内嵌快速剖切轴切换 + 进度滑块（免弹窗实时拖剖面）
-                            let quick_clip_lbl = if tri_cnt > 0 {
-                                format!("剖切:三向×{tri_cnt}")
-                            } else {
-                                match tab.viewport.clip_axis {
-                                    pv_viewport::ClipAxis::Off => "剖切:关".to_string(),
-                                    pv_viewport::ClipAxis::X => "剖切:X".to_string(),
-                                    pv_viewport::ClipAxis::Y => "剖切:Y".to_string(),
-                                    pv_viewport::ClipAxis::Z => "剖切:Z".to_string(),
-                                }
-                            };
-                            egui::ComboBox::from_id_salt("ribbon_quick_clip_axis")
-                                .selected_text(RichText::new(quick_clip_lbl).size(11.0))
-                                .width(74.0)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(
-                                            tri_cnt == 0 && tab.viewport.clip_axis == pv_viewport::ClipAxis::Off,
-                                            "关闭剖切",
-                                        )
-                                        .clicked()
-                                    {
-                                        tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
-                                        tab.viewport.tri_clip.reset();
-                                    }
-                                    for (ax, lbl) in [
-                                        (pv_viewport::ClipAxis::X, "X 轴剖切"),
-                                        (pv_viewport::ClipAxis::Y, "Y 轴剖切"),
-                                        (pv_viewport::ClipAxis::Z, "Z 轴剖切"),
-                                    ] {
-                                        if ui
-                                            .selectable_label(
-                                                tri_cnt == 0 && tab.viewport.clip_axis == ax,
-                                                lbl,
-                                            )
-                                            .clicked()
-                                        {
-                                            tab.viewport.clip_axis = ax;
-                                            tab.viewport.tri_clip.reset();
-                                        }
-                                    }
-                                });
-                            if tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
-                                let prev_sw = ui.spacing().slider_width;
-                                ui.spacing_mut().slider_width = 62.0;
-                                ui.add(
-                                    egui::Slider::new(&mut tab.viewport.clip_ratio, 0.02..=0.98)
-                                        .show_value(false),
-                                )
-                                .on_hover_text("拖动实时调节剖切平面位置");
-                                ui.spacing_mut().slider_width = prev_sw;
-                            }
-
-                            // 对标 GHPV View：内嵌爆炸图迷你滑块 + 动画下拉菜单
-                            ui.label(RichText::new("爆炸").size(11.0).color(theme::TEXT_SECONDARY));
-                            {
-                                let prev_sw = ui.spacing().slider_width;
-                                ui.spacing_mut().slider_width = 56.0;
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
-                                            .show_value(false),
-                                    )
-                                    .on_hover_text("拖动实时展开整机爆炸图")
-                                    .changed()
-                                {
-                                    tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
-                                    tab.viewport.assembly_anim.playing = false;
-                                }
-                                ui.spacing_mut().slider_width = prev_sw;
-                            }
+                            // 爆炸图 / 5 阶段组装动画 / 换热器抽芯：统一收归紧凑弹出菜单，保持工具条清爽纯图标感
+                            let exp_active = tab.viewport.explode_factor > 0.01
+                                || tab.viewport.bundle_pull_factor > 0.01
+                                || tab.viewport.assembly_anim.mode
+                                    != pv_viewport::AssemblyAnimMode::Off;
                             let exp_lbl = if tab.viewport.assembly_anim.playing {
-                                format!(
-                                    "▶ 组装 {:.0}%",
-                                    tab.viewport.assembly_anim.progress * 100.0
-                                )
-                            } else if tab.viewport.assembly_anim.mode
-                                != pv_viewport::AssemblyAnimMode::Off
-                            {
-                                format!(
-                                    "动画 {:.0}%",
-                                    tab.viewport.assembly_anim.progress * 100.0
-                                )
+                                format!("▶ {:.0}%", tab.viewport.assembly_anim.progress * 100.0)
                             } else if tab.viewport.explode_factor > 0.01 {
-                                format!("{:.0}%", tab.viewport.explode_factor * 100.0)
+                                format!("爆炸 {:.0}%", tab.viewport.explode_factor * 100.0)
+                            } else if tab.viewport.bundle_pull_factor > 0.01 {
+                                format!("抽芯 {:.0}%", tab.viewport.bundle_pull_factor * 100.0)
                             } else {
-                                "动画".to_string()
+                                "爆炸/抽芯".to_string()
                             };
-                            ui.menu_button(RichText::new(exp_lbl).size(11.2), |ui| {
-                                ui.set_min_width(245.0);
-                                ui.label(
-                                    RichText::new("整机爆炸与 5 阶段制造工序组装动画")
-                                        .size(11.5)
-                                        .strong(),
-                                );
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
-                                            .text("手动爆炸"),
-                                    )
-                                    .changed()
-                                {
-                                    tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
-                                    tab.viewport.assembly_anim.playing = false;
-                                }
-                                ui.separator();
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("模式:").size(11.0));
-                                    ui.selectable_value(
-                                        &mut tab.viewport.assembly_anim.mode,
-                                        pv_viewport::AssemblyAnimMode::StagedAssembly,
-                                        "5阶段工序",
-                                    );
-                                    ui.selectable_value(
-                                        &mut tab.viewport.assembly_anim.mode,
-                                        pv_viewport::AssemblyAnimMode::UniformExplode,
-                                        "整体平滑",
-                                    );
-                                });
-                                if tab.viewport.assembly_anim.mode != pv_viewport::AssemblyAnimMode::Off {
+                            ui.menu_button(
+                                RichText::new(exp_lbl).size(11.0).color(if exp_active {
+                                    theme::ACCENT_DARK
+                                } else {
+                                    theme::TEXT_PRIMARY
+                                }),
+                                |ui| {
+                                    ui.set_min_width(245.0);
                                     ui.label(
-                                        RichText::new(format!(
-                                            "当前工序：{}",
-                                            tab.viewport.current_assembly_stage_label()
-                                        ))
-                                        .size(11.0)
-                                        .strong()
-                                        .color(theme::ACCENT_DARK),
+                                        RichText::new("整机爆炸、管束抽芯与 5 阶段工序动画")
+                                            .size(11.5)
+                                            .strong(),
                                     );
-                                }
-                                if ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut tab.viewport.assembly_anim.progress,
-                                            0.0..=1.0,
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
+                                                .text("手动爆炸"),
                                         )
-                                        .text("组装进度"),
-                                    )
-                                    .changed()
-                                {
-                                    if tab.viewport.assembly_anim.mode == pv_viewport::AssemblyAnimMode::Off {
-                                        tab.viewport.assembly_anim.mode =
-                                            pv_viewport::AssemblyAnimMode::StagedAssembly;
-                                    }
-                                    tab.viewport.assembly_anim.playing = false;
-                                }
-                                ui.horizontal(|ui| {
-                                    if ui.small_button("▶ 工序组装").clicked() {
-                                        if tab.viewport.assembly_anim.mode == pv_viewport::AssemblyAnimMode::Off {
-                                            tab.viewport.assembly_anim.mode =
-                                                pv_viewport::AssemblyAnimMode::StagedAssembly;
-                                        }
-                                        if tab.viewport.assembly_anim.progress >= 0.99 {
-                                            tab.viewport.assembly_anim.progress = 0.0;
-                                        }
-                                        tab.viewport.assembly_anim.reverse = false;
-                                        tab.viewport.assembly_anim.playing = true;
-                                    }
-                                    if ui.small_button("◀ 拆解回放").clicked() {
-                                        if tab.viewport.assembly_anim.mode == pv_viewport::AssemblyAnimMode::Off {
-                                            tab.viewport.assembly_anim.mode =
-                                                pv_viewport::AssemblyAnimMode::StagedAssembly;
-                                        }
-                                        if tab.viewport.assembly_anim.progress <= 0.01 {
-                                            tab.viewport.assembly_anim.progress = 1.0;
-                                        }
-                                        tab.viewport.assembly_anim.reverse = true;
-                                        tab.viewport.assembly_anim.playing = true;
-                                    }
-                                    let pause_lbl = if tab.viewport.assembly_anim.playing {
-                                        "⏸ 暂停"
-                                    } else {
-                                        "▶ 继续"
-                                    };
-                                    if ui.small_button(pause_lbl).clicked() {
-                                        if tab.viewport.assembly_anim.mode == pv_viewport::AssemblyAnimMode::Off {
-                                            tab.viewport.assembly_anim.mode =
-                                                pv_viewport::AssemblyAnimMode::StagedAssembly;
-                                            tab.viewport.assembly_anim.progress = 0.0;
-                                        }
-                                        tab.viewport.assembly_anim.playing =
-                                            !tab.viewport.assembly_anim.playing;
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("倍速:").size(11.0));
-                                    for spd in [0.5_f32, 1.0, 1.5, 2.0] {
-                                        ui.selectable_value(
-                                            &mut tab.viewport.assembly_anim.speed,
-                                            spd,
-                                            format!("{spd}×"),
-                                        );
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut tab.viewport.assembly_anim.looping, "循环");
-                                    ui.checkbox(&mut tab.viewport.assembly_anim.orbit_camera, "镜头环绕");
-                                    if ui.small_button("归零复位").clicked() {
-                                        tab.viewport.explode_factor = 0.0;
+                                        .changed()
+                                    {
                                         tab.viewport.assembly_anim.mode =
                                             pv_viewport::AssemblyAnimMode::Off;
                                         tab.viewport.assembly_anim.playing = false;
-                                        tab.viewport.assembly_anim.progress = 1.0;
                                     }
-                                });
-                            });
-
-                            let pull_lbl = if tab.viewport.bundle_pull_factor > 0.01 {
-                                format!("抽芯 {:.0}%", tab.viewport.bundle_pull_factor * 100.0)
-                            } else {
-                                "抽芯".to_string()
-                            };
-                            ui.menu_button(RichText::new(pull_lbl).size(11.5), |ui| {
-                                ui.label(
-                                    RichText::new("换热器管束/折流板独立抽芯")
-                                        .size(11.5)
-                                        .strong(),
-                                );
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut tab.viewport.bundle_pull_factor,
-                                        0.0..=1.0,
-                                    )
-                                    .text("抽出度"),
-                                );
-                                if ui.small_button("推回复位").clicked() {
-                                    tab.viewport.bundle_pull_factor = 0.0;
-                                }
-                            });
+                                    ui.add(
+                                        egui::Slider::new(
+                                            &mut tab.viewport.bundle_pull_factor,
+                                            0.0..=1.0,
+                                        )
+                                        .text("管束抽芯"),
+                                    );
+                                    ui.separator();
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("动画:").size(11.0));
+                                        ui.selectable_value(
+                                            &mut tab.viewport.assembly_anim.mode,
+                                            pv_viewport::AssemblyAnimMode::StagedAssembly,
+                                            "5阶段工序",
+                                        );
+                                        ui.selectable_value(
+                                            &mut tab.viewport.assembly_anim.mode,
+                                            pv_viewport::AssemblyAnimMode::UniformExplode,
+                                            "整体平滑",
+                                        );
+                                    });
+                                    if tab.viewport.assembly_anim.mode
+                                        != pv_viewport::AssemblyAnimMode::Off
+                                    {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "当前工序：{}",
+                                                tab.viewport.current_assembly_stage_label()
+                                            ))
+                                            .size(11.0)
+                                            .strong()
+                                            .color(theme::ACCENT_DARK),
+                                        );
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Slider::new(
+                                                &mut tab.viewport.assembly_anim.progress,
+                                                0.0..=1.0,
+                                            )
+                                            .text("组装进度"),
+                                        )
+                                        .changed()
+                                    {
+                                        if tab.viewport.assembly_anim.mode
+                                            == pv_viewport::AssemblyAnimMode::Off
+                                        {
+                                            tab.viewport.assembly_anim.mode =
+                                                pv_viewport::AssemblyAnimMode::StagedAssembly;
+                                        }
+                                        tab.viewport.assembly_anim.playing = false;
+                                    }
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("▶ 工序组装").clicked() {
+                                            if tab.viewport.assembly_anim.mode
+                                                == pv_viewport::AssemblyAnimMode::Off
+                                            {
+                                                tab.viewport.assembly_anim.mode =
+                                                    pv_viewport::AssemblyAnimMode::StagedAssembly;
+                                            }
+                                            if tab.viewport.assembly_anim.progress >= 0.99 {
+                                                tab.viewport.assembly_anim.progress = 0.0;
+                                            }
+                                            tab.viewport.assembly_anim.reverse = false;
+                                            tab.viewport.assembly_anim.playing = true;
+                                        }
+                                        if ui.small_button("◀ 拆解回放").clicked() {
+                                            if tab.viewport.assembly_anim.mode
+                                                == pv_viewport::AssemblyAnimMode::Off
+                                            {
+                                                tab.viewport.assembly_anim.mode =
+                                                    pv_viewport::AssemblyAnimMode::StagedAssembly;
+                                            }
+                                            if tab.viewport.assembly_anim.progress <= 0.01 {
+                                                tab.viewport.assembly_anim.progress = 1.0;
+                                            }
+                                            tab.viewport.assembly_anim.reverse = true;
+                                            tab.viewport.assembly_anim.playing = true;
+                                        }
+                                        let pause_lbl = if tab.viewport.assembly_anim.playing {
+                                            "⏸ 暂停"
+                                        } else {
+                                            "▶ 继续"
+                                        };
+                                        if ui.small_button(pause_lbl).clicked() {
+                                            if tab.viewport.assembly_anim.mode
+                                                == pv_viewport::AssemblyAnimMode::Off
+                                            {
+                                                tab.viewport.assembly_anim.mode =
+                                                    pv_viewport::AssemblyAnimMode::StagedAssembly;
+                                                tab.viewport.assembly_anim.progress = 0.0;
+                                            }
+                                            tab.viewport.assembly_anim.playing =
+                                                !tab.viewport.assembly_anim.playing;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("倍速:").size(11.0));
+                                        for spd in [0.5_f32, 1.0, 1.5, 2.0] {
+                                            ui.selectable_value(
+                                                &mut tab.viewport.assembly_anim.speed,
+                                                spd,
+                                                format!("{spd}×"),
+                                            );
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(&mut tab.viewport.assembly_anim.looping, "循环");
+                                        ui.checkbox(
+                                            &mut tab.viewport.assembly_anim.orbit_camera,
+                                            "镜头环绕",
+                                        );
+                                        if ui.small_button("全部复位").clicked() {
+                                            tab.viewport.explode_factor = 0.0;
+                                            tab.viewport.bundle_pull_factor = 0.0;
+                                            tab.viewport.assembly_anim.mode =
+                                                pv_viewport::AssemblyAnimMode::Off;
+                                            tab.viewport.assembly_anim.playing = false;
+                                            tab.viewport.assembly_anim.progress = 1.0;
+                                        }
+                                    });
+                                },
+                            );
 
                             ui.separator();
 

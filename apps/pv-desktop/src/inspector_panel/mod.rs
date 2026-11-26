@@ -150,13 +150,13 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         show_selection_header(app, &mut content_ui);
     }
 
-    // 2. 页签主体内容（底部为常驻剖视图停靠区预留高度）
+    // 2. 页签主体内容（底部为常驻剖视图停靠区 + 总重/容积汇总条预留高度）
     let clip_open_id = egui::Id::NULL.with("pv_docked_clip_open");
     let clip_open = content_ui
         .ctx()
         .data_mut(|d| d.get_temp::<bool>(clip_open_id))
         .unwrap_or(false);
-    let dock_reserve = if clip_open { 188.0 } else { 28.0 };
+    let dock_reserve = if clip_open { 212.0 } else { 52.0 };
     let body_max_h = (content_ui.available_height() - dock_reserve).max(140.0);
     if app.inspector_tab == InspectorTab::AiModeling {
         content_ui.allocate_ui_with_layout(
@@ -192,10 +192,54 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
 
     // 3. 右下角常驻可折叠「剖视图」停靠区
     show_docked_clip_panel(app, &mut content_ui, clip_open_id);
+
+    // 4. 最底缘常驻「总重 / 容积」实时工程汇总条
+    show_inspector_summary_strip(app, &mut content_ui);
+}
+
+fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) {
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+    let s = &tab.scene.summary;
+    let strip = Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("总重: {:.1} kg", s.dry_weight_kg))
+                        .size(10.8)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .on_hover_text(format!(
+                    "金属净重: {:.1} kg\n操作总重: {:.1} kg\n充水试压重: {:.1} kg",
+                    s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("容积: {:.2} m³", s.total_internal_vol_m3))
+                            .size(10.8)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    )
+                    .on_hover_text(format!("设备总内容积: {:.4} m³", s.total_internal_vol_m3));
+                });
+            });
+        });
+    ui.painter().line_segment(
+        [strip.response.rect.left_top(), strip.response.rect.right_top()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
 }
 
 fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id) {
+    let tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
     let mut is_open = ui.ctx().data_mut(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    // 0 = 剖视图，1 = 视角微调
+    let mut dock_tab = ui.ctx().data_mut(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
     let Some(tab) = app.engine.current_mut() else {
         return;
     };
@@ -206,22 +250,63 @@ fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 let arrow = if is_open { "▾" } else { "▸" };
-                let title = if active_cnt > 0 {
-                    format!("{arrow} 剖视图 (已启用 {active_cnt} 轴)")
-                } else {
-                    format!("{arrow} 剖视图 (X/Y/Z 实时停靠)")
-                };
                 if ui
-                    .add(egui::Button::new(RichText::new(title).size(11.2).strong().color(theme::TEXT_PRIMARY)).frame(false))
+                    .add(
+                        egui::Button::new(
+                            RichText::new(arrow).size(11.2).strong().color(theme::TEXT_PRIMARY),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text("展开或折叠底部工具停靠区")
                     .clicked()
                 {
                     is_open = !is_open;
                 }
+                let clip_lbl = if active_cnt > 0 {
+                    format!("剖视图×{active_cnt}")
+                } else {
+                    "剖视图".to_string()
+                };
+                if ui
+                    .selectable_label(
+                        is_open && dock_tab == 0,
+                        RichText::new(clip_lbl).size(11.0).strong(),
+                    )
+                    .clicked()
+                {
+                    if is_open && dock_tab == 0 {
+                        is_open = false;
+                    } else {
+                        dock_tab = 0;
+                        is_open = true;
+                    }
+                }
+                if ui
+                    .selectable_label(
+                        is_open && dock_tab == 1,
+                        RichText::new("视角").size(11.0).strong(),
+                    )
+                    .on_hover_text("精确调节水平角、俯仰角与缩放比例")
+                    .clicked()
+                {
+                    if is_open && dock_tab == 1 {
+                        is_open = false;
+                    } else {
+                        dock_tab = 1;
+                        is_open = true;
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if active_cnt > 0 && ui.small_button("重置").clicked() {
+                    if dock_tab == 0 && active_cnt > 0 && ui.small_button("重置").clicked() {
                         tab.viewport.tri_clip.reset();
                         tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                    } else if dock_tab == 1 && is_open && ui.small_button("复位").clicked() {
+                        tab.viewport
+                            .camera
+                            .set_standard_view(pv_viewport::StandardView::Isometric);
+                        tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
                     }
                 });
             });
@@ -237,52 +322,159 @@ fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id)
             .inner_margin(Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                let axes: [(&str, &mut pv_viewport::AxisClipPlane); 3] = [
-                    ("X 平面", &mut tab.viewport.tri_clip.x),
-                    ("Y 平面", &mut tab.viewport.tri_clip.y),
-                    ("Z 平面", &mut tab.viewport.tri_clip.z),
-                ];
-                for (lbl, plane) in axes {
+                if dock_tab == 0 {
+                    let axes: [(&str, &mut pv_viewport::AxisClipPlane); 3] = [
+                        ("X 平面", &mut tab.viewport.tri_clip.x),
+                        ("Y 平面", &mut tab.viewport.tri_clip.y),
+                        ("Z 平面", &mut tab.viewport.tri_clip.z),
+                    ];
+                    for (lbl, plane) in axes {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if ui.checkbox(&mut plane.enabled, RichText::new(lbl).size(10.8)).changed()
+                                && plane.enabled
+                            {
+                                tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add_enabled(
+                                        plane.enabled,
+                                        egui::Button::new(
+                                            RichText::new(if plane.invert { "反" } else { "正" })
+                                                .size(10.0),
+                                        ),
+                                    )
+                                    .on_hover_text("翻转剖切保留侧")
+                                    .clicked()
+                                {
+                                    plane.invert = !plane.invert;
+                                }
+                                ui.add_enabled(
+                                    plane.enabled,
+                                    egui::DragValue::new(&mut plane.ratio)
+                                        .range(0.02..=0.98)
+                                        .speed(0.01)
+                                        .fixed_decimals(2),
+                                );
+                            });
+                        });
+                        let prev_sw = ui.spacing().slider_width;
+                        ui.spacing_mut().slider_width = (ui.available_width() - 6.0).max(80.0);
+                        ui.add_enabled(
+                            plane.enabled,
+                            egui::Slider::new(&mut plane.ratio, 0.02..=0.98).show_value(false),
+                        );
+                        ui.spacing_mut().slider_width = prev_sw;
+                        ui.add_space(2.0);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut tab.viewport.show_clip_planes,
+                            RichText::new("显示剖切参考面").size(10.5),
+                        );
+                    });
+                } else {
+                    // 视角精确微调页签：水平角 / 俯仰角 / 缩放比 + 一键归零
+                    let mut yaw_deg = tab.viewport.camera.yaw.to_degrees().rem_euclid(360.0);
+                    if yaw_deg > 180.0 {
+                        yaw_deg -= 360.0;
+                    }
+                    let mut pitch_deg = tab.viewport.camera.pitch.to_degrees().clamp(-85.0, 85.0);
+                    let base_fit_dist = if tab.scene.total_aabb.is_valid() {
+                        (tab.scene.total_aabb.diagonal() * 1.18).max(400.0)
+                    } else {
+                        11_500.0
+                    };
+                    let mut zoom_pct =
+                        ((base_fit_dist / tab.viewport.camera.distance.max(50.0)) * 100.0)
+                            .clamp(40.0, 250.0);
+
+                    let prev_sw = ui.spacing().slider_width;
+                    ui.spacing_mut().slider_width = (ui.available_width() - 118.0).max(60.0);
+
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        if ui.checkbox(&mut plane.enabled, RichText::new(lbl).size(10.8)).changed() && plane.enabled {
-                            tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                        ui.label(RichText::new("水平角").size(10.6).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut yaw_deg, -180.0..=180.0)
+                                    .suffix("°")
+                                    .fixed_decimals(0),
+                            )
+                            .changed()
+                        {
+                            tab.viewport.camera.yaw = yaw_deg.to_radians();
                         }
+                        if ui.small_button("归零").clicked() {
+                            tab.viewport.camera.yaw = -std::f32::consts::FRAC_PI_2;
+                        }
+                    });
+                    ui.add_space(3.0);
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("俯仰角").size(10.6).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut pitch_deg, -85.0..=85.0)
+                                    .suffix("°")
+                                    .fixed_decimals(0),
+                            )
+                            .changed()
+                        {
+                            tab.viewport.camera.pitch = pitch_deg.to_radians().clamp(-1.54, 1.54);
+                        }
+                        if ui.small_button("归零").clicked() {
+                            tab.viewport.camera.pitch = 0.0;
+                        }
+                    });
+                    ui.add_space(3.0);
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("缩放比").size(10.6).color(theme::TEXT_SECONDARY));
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut zoom_pct, 40.0..=250.0)
+                                    .suffix("%")
+                                    .fixed_decimals(0),
+                            )
+                            .changed()
+                        {
+                            tab.viewport.camera.distance =
+                                (base_fit_dist * (100.0 / zoom_pct)).clamp(150.0, 200_000.0);
+                        }
+                        if ui.small_button("100%").clicked() {
+                            tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+                        }
+                    });
+
+                    ui.spacing_mut().slider_width = prev_sw;
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut tab.viewport.camera.orthographic,
+                            RichText::new("正交投影").size(10.5),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(
-                                    plane.enabled,
-                                    egui::Button::new(RichText::new(if plane.invert { "反" } else { "正" }).size(10.0)),
-                                )
-                                .on_hover_text("翻转剖切保留侧")
-                                .clicked()
-                            {
-                                plane.invert = !plane.invert;
+                            if ui.small_button("等轴测").clicked() {
+                                tab.viewport
+                                    .camera
+                                    .set_standard_view(pv_viewport::StandardView::Isometric);
                             }
-                            ui.add_enabled(
-                                plane.enabled,
-                                egui::DragValue::new(&mut plane.ratio)
-                                    .range(0.02..=0.98)
-                                    .speed(0.01)
-                                    .fixed_decimals(2),
-                            );
+                            if ui.small_button("适配全机").clicked() {
+                                tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+                            }
                         });
                     });
-                    let prev_sw = ui.spacing().slider_width;
-                    ui.spacing_mut().slider_width = (ui.available_width() - 6.0).max(80.0);
-                    ui.add_enabled(
-                        plane.enabled,
-                        egui::Slider::new(&mut plane.ratio, 0.02..=0.98).show_value(false),
-                    );
-                    ui.spacing_mut().slider_width = prev_sw;
-                    ui.add_space(2.0);
                 }
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut tab.viewport.show_clip_planes, RichText::new("显示剖切参考面").size(10.5));
-                });
             });
     }
-    ui.ctx().data_mut(|d| d.insert_temp(open_id, is_open));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(open_id, is_open);
+        d.insert_temp(tab_id, dock_tab);
+    });
 }
 
 fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {

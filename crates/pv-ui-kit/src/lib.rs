@@ -13,7 +13,7 @@ pub mod theme;
 use egui::{Color32, CornerRadius, Response, Sense, Stroke, Ui, Vec2};
 use icons::CadIcon;
 
-/// 在 Ribbon 分组内渲染一个高惠风格大图标竖排按钮（上 30×30 SVG 彩色矢量图标 + 下中文短标）
+/// 在 Ribbon 分组内渲染一个高惠风格大图标竖排按钮（上 26×26 SVG 彩色矢量图标 + 下中文短标）
 pub fn ribbon_large_btn(
     ui: &mut Ui,
     icon: CadIcon,
@@ -21,17 +21,17 @@ pub fn ribbon_large_btn(
     active: bool,
     planned_badge: Option<&str>,
 ) -> Response {
-    // 根据中文短标实际宽度自适应扩展（最小 58px，防止 5~7 字按钮文字裁切或挤压）
+    // 根据中文短标实际宽度自适应扩展（最小 54px，防止 5~7 字按钮文字裁切或挤压）
     let text_w = ui
         .painter()
         .layout_no_wrap(
             label.to_string(),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(10.5),
             theme::TEXT_PRIMARY,
         )
         .size()
         .x;
-    let desired = Vec2::new((text_w + 12.0).max(58.0), 56.0);
+    let desired = Vec2::new((text_w + 10.0).max(54.0), 48.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -54,10 +54,10 @@ pub fn ribbon_large_btn(
         let painter = ui.painter();
         painter.rect(rect, CornerRadius::same(4), bg, border, egui::StrokeKind::Inside);
 
-        // 图标区（30×30 SVG 纹理居中靠上）
+        // 图标区（26×26 SVG 纹理居中靠上）
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() + 19.0),
-            Vec2::splat(30.0),
+            egui::pos2(rect.center().x, rect.top() + 16.0),
+            Vec2::splat(26.0),
         );
         let dim = planned_badge.is_some();
         icons::paint_icon(painter, icon_rect, icon, dim);
@@ -87,10 +87,10 @@ pub fn ribbon_large_btn(
             theme::TEXT_PRIMARY
         };
         painter.text(
-            egui::pos2(rect.center().x, rect.bottom() - 9.0),
+            egui::pos2(rect.center().x, rect.bottom() - 8.0),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(10.5),
             text_color,
         );
     }
@@ -132,16 +132,16 @@ pub fn toolbar_icon_btn(
     response.on_hover_text(tooltip)
 }
 
-/// 标准 GHPV V2.1 Ribbon 分组容器（固定高度 74px 顶对齐 + 底部淡灰居中分组名 + 右侧细竖分割线）
+/// 标准 GHPV V2.1 Ribbon 分组容器（紧凑高度 62px 顶对齐 + 底部淡灰居中分组名 + 右侧细竖分割线）
 ///
 /// 使用显式 `top_down` 与 `left_to_right(Center)` 固定高度，避免外层嵌套 `horizontal` 引起
 /// 多个分组之间逐组垂直阶梯下沉。调用方需置于 `Layout::left_to_right(Align::TOP)` 容器内。
 pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
-    const GROUP_HEIGHT: f32 = 74.0;
-    const BTN_ROW_HEIGHT: f32 = 56.0;
-    const TITLE_HEIGHT: f32 = 18.0;
+    const GROUP_HEIGHT: f32 = 62.0;
+    const BTN_ROW_HEIGHT: f32 = 48.0;
+    const TITLE_HEIGHT: f32 = 14.0;
 
-    let title_font = egui::FontId::proportional(10.5);
+    let title_font = egui::FontId::proportional(9.5);
     let title_w = ui
         .painter()
         .layout_no_wrap(title.to_string(), title_font.clone(), theme::TEXT_MUTED)
@@ -157,11 +157,11 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
                 Vec2::new(0.0, BTN_ROW_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     add_contents(ui);
                 },
             );
-            let content_w = btn_row.response.rect.width().max(title_w + 10.0);
+            let content_w = btn_row.response.rect.width().max(title_w + 8.0);
             let (cap_rect, _) =
                 ui.allocate_exact_size(Vec2::new(content_w, TITLE_HEIGHT), Sense::hover());
             ui.painter().text(
@@ -175,12 +175,12 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
     );
 
     // 右侧细竖向分组线（与分组容器严格等高顶对齐）
-    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(11.0, GROUP_HEIGHT), Sense::hover());
+    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(9.0, GROUP_HEIGHT), Sense::hover());
     let x = sep_rect.center().x;
     ui.painter().line_segment(
         [
-            egui::pos2(x, sep_rect.top() + 5.0),
-            egui::pos2(x, sep_rect.bottom() - 5.0),
+            egui::pos2(x, sep_rect.top() + 4.0),
+            egui::pos2(x, sep_rect.bottom() - 4.0),
         ],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );

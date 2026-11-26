@@ -235,7 +235,7 @@ pub fn show_cad_viewport(
         draw_overall_dims_overlay(&painter, &scene, vp_state, vp_origin, vp_size, rect);
     }
 
-    // 4. 绘制 3D 管口位号浮标（默认高惠 V2.1 无框黑字描边，可选胶囊标牌）
+    // 4. 绘制 3D 管口位号浮标（默认高惠 V2.1 无框黑字描边，可选胶囊标牌；支持单击反选与双击编辑）
     if vp_state.show_nozzle_labels {
         for part in &scene.parts {
             if !part.visual.visible {
@@ -251,18 +251,64 @@ pub fn show_cad_viewport(
                 {
                     let base_font = vp_state.nozzle_label_font_size.clamp(8.0, 24.0);
                     let is_sel = selected == Some(part.node_id);
-                    if vp_state.nozzle_label_pill || is_sel {
+                    let pill_font_size = (base_font - 1.5).clamp(8.0, 24.0);
+                    let hit_galley = painter.layout_no_wrap(
+                        label.clone(),
+                        FontId::proportional(if vp_state.nozzle_label_pill || is_sel {
+                            pill_font_size
+                        } else {
+                            base_font
+                        }),
+                        Color32::BLACK,
+                    );
+                    let tag_rect = Rect::from_center_size(
+                        pos2(sx, sy),
+                        hit_galley.size() + Vec2::new(10.0, 4.0),
+                    );
+
+                    // 非测距模式下支持点击管口浮标直接选中、双击打开参数弹窗
+                    let mut is_hovered = false;
+                    if !vp_state.measure_mode {
+                        let tag_resp = ui
+                            .interact(
+                                tag_rect,
+                                ui.scope_id().with(("nozzle_tag", part.node_id)),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!("点击选中管口 {label}（双击编辑参数）"));
+                        is_hovered = tag_resp.hovered();
+                        if tag_resp.double_clicked() {
+                            events.picked_node = Some(part.node_id);
+                            events.double_clicked_node = Some(part.node_id);
+                            events.clear_selection = false;
+                        } else if tag_resp.clicked() {
+                            events.picked_node = Some(part.node_id);
+                            events.clear_selection = false;
+                        }
+                    }
+
+                    if vp_state.nozzle_label_pill || is_sel || is_hovered {
+                        let text_col = if is_sel {
+                            Color32::WHITE
+                        } else if is_hovered {
+                            theme::ACCENT_DARK
+                        } else {
+                            Color32::from_rgb(32, 38, 48)
+                        };
                         let galley = painter.layout_no_wrap(
                             label.clone(),
-                            FontId::proportional((base_font - 1.5).clamp(8.0, 24.0)),
-                            if is_sel { Color32::WHITE } else { Color32::from_rgb(32, 38, 48) },
+                            FontId::proportional(pill_font_size),
+                            text_col,
                         );
-                        let tag_rect = Rect::from_center_size(
+                        let draw_rect = Rect::from_center_size(
                             pos2(sx, sy),
                             galley.size() + Vec2::new(10.0, 4.0),
                         );
                         let fill = if is_sel {
                             theme::ACCENT_BLUE
+                        } else if is_hovered {
+                            theme::HOVER_FILL
                         } else {
                             // 对标 GHPV View 清晰浅白半透明圆角位号标牌（叠加彩色模型前高对比不粘连）
                             Color32::from_rgba_unmultiplied(255, 255, 255, 232)
@@ -271,13 +317,15 @@ pub fn show_cad_viewport(
                             0.9,
                             if is_sel {
                                 theme::ACCENT_DARK
+                            } else if is_hovered {
+                                theme::ACCENT_BLUE
                             } else {
                                 Color32::from_rgba_unmultiplied(168, 184, 202, 220)
                             },
                         );
-                        painter.rect(tag_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
+                        painter.rect(draw_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
                         painter.galley(
-                            pos2(tag_rect.left() + 5.0, tag_rect.top() + 2.0),
+                            pos2(draw_rect.left() + 5.0, draw_rect.top() + 2.0),
                             galley,
                             Color32::BLACK,
                         );

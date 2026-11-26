@@ -339,13 +339,13 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
 /// Ribbon 组内紧凑纵向小按钮列：锁定最小宽度与单行不折行，防止在 `ribbon_group` 的 0 宽初始行中被挤成竖排单字
 fn ribbon_stacked_col(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
-        egui::vec2(width, 56.0),
+        egui::vec2(width, 48.0),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             ui.set_min_width(width);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 1.0);
+            ui.spacing_mut().button_padding = egui::vec2(5.0, 0.5);
             add_contents(ui);
         },
     );

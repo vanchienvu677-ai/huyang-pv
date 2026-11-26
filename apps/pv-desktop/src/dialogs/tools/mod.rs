@@ -766,65 +766,256 @@ pub(super) fn try_show_tool_dialog(
             submit_cmd = cmd;
         }
         ActiveDialog::ClashReport => {
+            let mut locate_node: Option<NodeId> = None;
             egui::Window::new("3D 干涉与 50mm 安全净距检查报告")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
                 .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 540.0, 360.0))
+                .default_size(gh_window_clamp_size(ctx, 640.0, 420.0))
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current() {
+                        let total_alerts = tab.scene.clash_alerts.len();
+                        let hard_count = tab
+                            .scene
+                            .clash_alerts
+                            .iter()
+                            .filter(|a| a.is_hard_clash)
+                            .count();
+                        let soft_count = total_alerts.saturating_sub(hard_count);
+
+                        // 顶部 3 格 KPI 摘要卡片（对标高惠 V2.1 干涉检查看板）
+                        ui.columns(3, |cols| {
+                            Frame::new()
+                                .fill(theme::SURFACE_WHITE)
+                                .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(&mut cols[0], |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new("检出告警总数")
+                                            .size(10.5)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{total_alerts} 处"))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(theme::TEXT_PRIMARY),
+                                    );
+                                });
+
+                            let (hard_bg, hard_border, hard_col) = if hard_count > 0 {
+                                (
+                                    Color32::from_rgb(254, 242, 242),
+                                    Color32::from_rgb(248, 160, 160),
+                                    Color32::from_rgb(208, 36, 36),
+                                )
+                            } else {
+                                (
+                                    Color32::from_rgb(236, 253, 245),
+                                    Color32::from_rgb(134, 239, 172),
+                                    Color32::from_rgb(21, 128, 61),
+                                )
+                            };
+                            Frame::new()
+                                .fill(hard_bg)
+                                .stroke(Stroke::new(0.9, hard_border))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(&mut cols[1], |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new("红线硬干涉")
+                                            .size(10.5)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{hard_count} 处"))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(hard_col),
+                                    );
+                                });
+
+                            let (soft_bg, soft_border, soft_col) = if soft_count > 0 {
+                                (
+                                    Color32::from_rgb(255, 251, 235),
+                                    Color32::from_rgb(245, 198, 102),
+                                    Color32::from_rgb(180, 96, 12),
+                                )
+                            } else {
+                                (
+                                    theme::SURFACE_WHITE,
+                                    theme::BORDER_LIGHT,
+                                    theme::TEXT_SECONDARY,
+                                )
+                            };
+                            Frame::new()
+                                .fill(soft_bg)
+                                .stroke(Stroke::new(0.9, soft_border))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(&mut cols[2], |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new("50mm 净距预警")
+                                            .size(10.5)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{soft_count} 处"))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(soft_col),
+                                    );
+                                });
+                        });
+
+                        ui.add_space(8.0);
+
                         if tab.scene.clash_alerts.is_empty() {
-                            ui.label(
-                                RichText::new("✅ 全机未检测到硬碰撞或小于 50mm 的安全净距告警。")
-                                    .color(theme::WORKSHOP_GREEN)
-                                    .strong(),
-                            );
+                            Frame::new()
+                                .fill(Color32::from_rgb(236, 253, 245))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(134, 239, 172)))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new("✓ 干涉检查全部通过（0 处冲突）")
+                                            .size(13.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(21, 128, 61)),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "当前三维模型的管口法兰包络与支座区域均满足 50mm 安全净距要求，可直接进行工程出图。",
+                                        )
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(22, 101, 52)),
+                                    );
+                                });
                         } else {
-                            let hard_count = tab
-                                .scene
-                                .clash_alerts
-                                .iter()
-                                .filter(|a| a.is_hard_clash)
-                                .count();
-                            let soft_count = tab.scene.clash_alerts.len() - hard_count;
-                            ui.label(
-                                RichText::new(format!(
-                                    "共发现 {} 处：红线硬干涉 {} 处，50mm 安全净距预警 {} 处",
-                                    tab.scene.clash_alerts.len(),
-                                    hard_count,
-                                    soft_count
-                                ))
-                                .strong(),
-                            );
-                            ui.add_space(4.0);
                             let mut ordered: Vec<&pv_kernel::ClashAlert> =
                                 tab.scene.clash_alerts.iter().collect();
                             ordered.sort_by_key(|a| !a.is_hard_clash);
+
+                            let resolve_node = |part_name: &str| -> Option<NodeId> {
+                                tab.scene
+                                    .parts
+                                    .iter()
+                                    .find(|p| p.name == part_name)
+                                    .map(|p| p.node_id)
+                            };
+
                             egui::ScrollArea::vertical()
                                 .id_salt("clash_report_scroll")
                                 .max_height(280.0)
                                 .show(ui, |ui| {
                                     for alert in ordered {
-                                        let col = if alert.is_hard_clash {
-                                            Color32::from_rgb(208, 42, 42)
-                                        } else {
-                                            Color32::from_rgb(198, 128, 18)
-                                        };
-                                        let prefix = if alert.is_hard_clash {
-                                            "[红线干涉]"
-                                        } else {
-                                            "[净距预警]"
-                                        };
-                                        ui.label(
-                                            RichText::new(format!("{prefix} {}", alert.message))
-                                                .color(col),
-                                        );
+                                        let (badge_txt, badge_bg, badge_col, border_col) =
+                                            if alert.is_hard_clash {
+                                                (
+                                                    "红线干涉",
+                                                    Color32::from_rgb(254, 226, 226),
+                                                    Color32::from_rgb(185, 28, 28),
+                                                    Color32::from_rgb(248, 160, 160),
+                                                )
+                                            } else {
+                                                (
+                                                    "净距预警",
+                                                    Color32::from_rgb(254, 243, 199),
+                                                    Color32::from_rgb(146, 64, 14),
+                                                    Color32::from_rgb(245, 198, 102),
+                                                )
+                                            };
+                                        let node_a = resolve_node(&alert.part_a);
+                                        let node_b = resolve_node(&alert.part_b);
+
+                                        Frame::new()
+                                            .fill(theme::SURFACE_WHITE)
+                                            .stroke(Stroke::new(0.8, border_col))
+                                            .corner_radius(CornerRadius::same(4))
+                                            .inner_margin(Margin::symmetric(8, 6))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                ui.horizontal(|ui| {
+                                                    Frame::new()
+                                                        .fill(badge_bg)
+                                                        .corner_radius(CornerRadius::same(3))
+                                                        .inner_margin(Margin::symmetric(5, 1))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                RichText::new(badge_txt)
+                                                                    .size(10.0)
+                                                                    .strong()
+                                                                    .color(badge_col),
+                                                            );
+                                                        });
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{} ↔ {}",
+                                                            alert.part_a, alert.part_b
+                                                        ))
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(theme::TEXT_PRIMARY),
+                                                    );
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                        |ui| {
+                                                            if let Some(nb) = node_b
+                                                                && ui
+                                                                    .small_button(format!(
+                                                                        "定位 {}",
+                                                                        alert.part_b
+                                                                    ))
+                                                                    .on_hover_text(
+                                                                        "在 3D 视口中选中并居中聚焦该构件",
+                                                                    )
+                                                                    .clicked()
+                                                            {
+                                                                locate_node = Some(nb);
+                                                            }
+                                                            if let Some(na) = node_a
+                                                                && node_a != node_b
+                                                                && ui
+                                                                    .small_button(format!(
+                                                                        "定位 {}",
+                                                                        alert.part_a
+                                                                    ))
+                                                                    .on_hover_text(
+                                                                        "在 3D 视口中选中并居中聚焦该构件",
+                                                                    )
+                                                                    .clicked()
+                                                            {
+                                                                locate_node = Some(na);
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                                ui.add_space(2.0);
+                                                ui.label(
+                                                    RichText::new(&alert.message)
+                                                        .size(11.0)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                );
+                                            });
+                                        ui.add_space(4.0);
                                     }
                                 });
                         }
                     }
                 });
+            if let Some(nid) = locate_node {
+                if let Some(tab) = app.engine.current_mut() {
+                    tab.selected_node = Some(nid);
+                }
+                app.engine.fit_selected_node();
+            }
         }
         _ => {
             return calc_tools::try_show_calc_tool_dialog(dlg, app, ctx, state);
