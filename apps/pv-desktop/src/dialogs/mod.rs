@@ -1033,7 +1033,10 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
         return 0;
     };
     let Some(sel) = tab.selected_node else {
-        return 0;
+        return app
+            .selected_assembly_idx
+            .filter(|&idx| idx < tab.doc.assemblies.len())
+            .unwrap_or(0);
     };
     for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
         if ap.id == sel
@@ -1045,5 +1048,7 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
             return ap_idx;
         }
     }
-    0
+    app.selected_assembly_idx
+        .filter(|&idx| idx < tab.doc.assemblies.len())
+        .unwrap_or(0)
 }

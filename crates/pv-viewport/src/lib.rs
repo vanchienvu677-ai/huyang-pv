@@ -221,7 +221,7 @@ const fn default_part_palette() -> [[u8; 3]; 7] {
 impl Default for ViewportColorScheme {
     fn default() -> Self {
         Self {
-            scheme_name: "GHPV V2.1 柔和青白".to_string(),
+            scheme_name: "经典柔和青白".to_string(),
             background: BackgroundConfig::default(),
             nozzle_label_font_size: default_nozzle_font_size(),
             nozzle_label_pill: true,

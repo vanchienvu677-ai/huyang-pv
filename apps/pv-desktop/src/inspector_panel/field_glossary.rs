@@ -335,11 +335,89 @@ fn classify_sub_part(sub_name: &str) -> (&'static str, &'static str, &'static st
             "GB/T 12337-2014",
             "组成球罐分带压制球壳或赤道抗风抗震柱脚拉杆体系的关键结构件。",
         )
+    } else if sub_name.contains("腿柱") || sub_name.contains("支座本体") || sub_name.contains("耳座本体") || sub_name.contains("固定支耳") {
+        (
+            "容器支承支座本体",
+            "NB/T 47065.2~47065.4",
+            "承受立式或卧式容器自重、操作载荷与风震弯矩的型钢支腿、支承支座或耳式支座主体。",
+        )
+    } else if sub_name.contains("手孔筒节") {
+        (
+            "手孔承压筒节",
+            "HG/T 21528~21535",
+            "供小型容器清灰、内检与手部检修作业的承压手孔短节。",
+        )
+    } else if sub_name.contains("视镜玻璃") {
+        (
+            "视镜光学视窗组件",
+            "HG/T 21619 / HG/T 21620",
+            "用于在线观察容器内部液位、反应泡沫或喷淋状态的耐压钢化/硼硅视镜玻璃与密封件。",
+        )
+    } else if sub_name.contains("液位计") || sub_name.contains("引出管") {
+        (
+            "液位测量仪表组件",
+            "HG/T 21584 / HG/T 21592",
+            "通过上下工艺引出管与容器连通的磁翻板或玻璃板液位计，用于实时监测介质液位。",
+        )
+    } else if sub_name.contains("呼吸阀") || sub_name.contains("阻火器") {
+        (
+            "常压储罐呼吸防爆组件",
+            "SY/T 0511 / GB/T 13347",
+            "维持常压储罐正负压平衡并在火焰回窜时截断传播的呼吸阀与波纹板阻火器组合。",
+        )
+    } else if sub_name.contains("安全阀") || sub_name.contains("爆破片") {
+        (
+            "超压安全泄放装置",
+            "TSG 21 / GB/T 12241",
+            "当容器超压达到整定压力 Pset 时自动启跳泄压的安全阀或爆破片超压保护装置。",
+        )
+    } else if sub_name.contains("搅拌") || sub_name.contains("驱动电机") {
+        (
+            "搅拌传动与混合部件",
+            "HG/T 20569 / JB/T 4710",
+            "提供反应器内部强制传质与混合动力的顶置驱动机架、搅拌轴与多层桨叶组件。",
+        )
+    } else if sub_name.contains("破风") || sub_name.contains("覆罩") {
+        (
+            "塔器防风振破风组件",
+            "NB/T 47041-2014",
+            "破坏高耸塔器背风面卡门涡街脱落、抑制横向风致共振的螺旋破风板条结构。",
+        )
+    } else if sub_name.contains("预焊支耳") || sub_name.contains("安装纬带") {
+        (
+            "球壳/壳体预焊附件",
+            "GB/T 12337-2014",
+            "在壳体热处理前预焊于外壁的保温、管道或梯台支撑耳板，避免焊后热处理破坏。",
+        )
+    } else if sub_name.contains("保温支承") || sub_name.contains("环板截面") {
+        (
+            "保温层支承环组件",
+            "HG/T 21506 / GB 50264",
+            "沿壳体轴向分段焊接的环形支承板，防止立式设备外保温绝热层因自重滑坠。",
+        )
+    } else if sub_name.contains("加强圈") {
+        (
+            "外压壳体加强圈",
+            "GB/T 150.3-2024",
+            "焊于真空/外压筒体周向的型钢或扁钢加强环，缩短外压计算长度以提高抗失稳能力。",
+        )
+    } else if sub_name.contains("铭牌") || sub_name.contains("静电接地") {
+        (
+            "设备铭牌与安全接地",
+            "TSG 21 / HG/T 20675",
+            "安装特种设备法定铭牌的外伸铭牌座及导除工艺介质静电荷的 M10 接地端子。",
+        )
+    } else if sub_name.contains("夹套") || sub_name.contains("盘管") {
+        (
+            "壳体夹套/外盘管换热结构",
+            "GB/T 150.3-2024",
+            "包覆或螺旋焊于壳体外部用于通入蒸汽/导热油/冷却水的整体夹套或半管盘管传热结构。",
+        )
     } else {
         (
             "构件组成子零件",
             "GB/T 150-2024",
-            "归属于当前父构件的细部组成零件，双击树节点或点击「编辑父构件参数」可调整成套规格。",
+            "归属于当前父构件的细部组成零件，双击树节点或点击「详细参数」可调整成套规格。",
         )
     }
 }
@@ -411,6 +489,72 @@ mod tests {
                 assert!(
                     !text.contains(forbidden),
                     "释义字段 {key} 不应包含受限公司名称 {forbidden}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sub_part_classifier_covers_specialized_attachments() {
+        let specialized_cases = [
+            ("安全阀", "超压安全泄放装置"),
+            ("液位计本体", "液位测量仪表组件"),
+            ("搅拌桨叶", "搅拌传动与混合部件"),
+            ("螺旋破风板条", "塔器防风振破风组件"),
+            ("加强圈截面", "外压壳体加强圈"),
+            ("静电接地极", "设备铭牌与安全接地"),
+            ("波纹板阻火器", "常压储罐呼吸防爆组件"),
+            ("视镜玻璃组件", "视镜光学视窗组件"),
+            ("外半管盘管", "壳体夹套/外盘管换热结构"),
+            ("型钢腿柱", "容器支承支座本体"),
+        ];
+        for (name, expected_cat) in specialized_cases {
+            let (cat, std_code, desc) = classify_sub_part(name);
+            assert_eq!(cat, expected_cat, "子零件「{name}」应命中专属工程分类");
+            assert!(!std_code.is_empty());
+            assert!(!desc.is_empty());
+        }
+    }
+
+    #[test]
+    fn defaults_and_presets_contain_no_restricted_company_names() {
+        let profile = pv_model::EnterpriseProfile::default();
+        let db = pv_model::EnterpriseDatabase::default_seed();
+        let scheme = pv_viewport::ViewportColorScheme::default();
+        let check_texts = [
+            profile.company_name.as_str(),
+            profile.design_unit.as_str(),
+            db.db_name.as_str(),
+            scheme.scheme_name.as_str(),
+        ];
+        for txt in check_texts {
+            for forbidden in ["高惠", "GHPV", "湖阳", "新疆湖阳"] {
+                assert!(
+                    !txt.contains(forbidden),
+                    "默认配置文本不应包含受限公司名称 {forbidden}: {txt}"
+                );
+            }
+        }
+
+        let preset_docs = [
+            pv_model::presets::preset_3e_128_kettle_exchanger(),
+            pv_model::presets::preset_u_tube_exchanger(),
+            pv_model::presets::preset_e301_spiral_wound_exchanger(),
+            pv_model::presets::preset_aes_floating_head_exchanger(),
+            pv_model::presets::preset_v1101_vertical_ptfe_tank(),
+            pv_model::presets::preset_y101_spray_tower(),
+            pv_model::presets::preset_pressure_transfer_drum_10m3(),
+            pv_model::presets::preset_spherical_tank(),
+            pv_model::presets::preset_t301_atmospheric_storage_tank(),
+            pv_model::presets::preset_s401_industrial_silo(),
+        ];
+        for doc in preset_docs {
+            for forbidden in ["高惠", "GHPV", "湖阳", "新疆湖阳"] {
+                assert!(
+                    !doc.meta.company_name.contains(forbidden),
+                    "预设 {} 不应包含受限公司名称 {forbidden}: {}",
+                    doc.meta.equipment_tag,
+                    doc.meta.company_name
                 );
             }
         }

@@ -71,6 +71,18 @@ fn glossary_key_label(
     }
 }
 
+/// 当右侧输入/操作控件悬停或获焦时同步更新底部国标释义条
+fn track_field_hover(
+    resp: &egui::Response,
+    key: &str,
+    hovered_hint: &mut Option<(String, String)>,
+) {
+    if resp.hovered() || resp.has_focus() {
+        let meaning = lookup_field_meaning(key);
+        *hovered_hint = Some((key.to_string(), meaning.into_owned()));
+    }
+}
+
 /// 计算单个装配点的工程汇总 `(主构件数, 附属件数, 轴向总长mm, 最大包络内径mm)`
 fn summarize_assembly_point(ap: &AssemblyPoint) -> (usize, usize, f64, f64) {
     let main_cnt = ap.main_chain.len();
@@ -188,6 +200,14 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .size(10.2)
                             .color(theme::ACCENT_BLUE),
                         );
+                        ui.label(
+                            RichText::new(format!(
+                                "所属父件：{}  |  材料：{}",
+                                detail.parent_name, detail.parent_material
+                            ))
+                            .size(10.1)
+                            .color(theme::TEXT_SECONDARY),
+                        );
                         if !detail.spec_summary.is_empty() {
                             ui.add_space(2.0);
                             ui.label(
@@ -204,7 +224,13 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 .color(theme::TEXT_SECONDARY),
                         );
                     });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("父构件完整工程属性")
+                        .size(10.3)
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.add_space(2.0);
             }
 
             let props = tab.scene.props_by_id.get(&sel_id).copied().unwrap_or_default();
@@ -672,6 +698,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .on_hover_text(
                                         "拖拽或输入换热管壁厚，松手/确认后一次性提交（防刷爆撤销栈）",
                                     );
+                                track_field_hover(&wt_resp, "管壁厚 δ(mm)", &mut hovered_hint);
                                 if wt_resp.dragged() || wt_resp.has_focus() {
                                     tube_wt_draft_next = Some((att.id, wt));
                                 }
@@ -911,6 +938,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     glossary_key_label(ui, "装配点名", ak, &mut hovered_hint);
                     let r_name =
                         ui.add(egui::TextEdit::singleline(&mut ap_name).desired_width(input_w));
+                    track_field_hover(&r_name, "装配点名", &mut hovered_hint);
                     if r_name.has_focus() {
                         ap_editing = true;
                     }
@@ -922,19 +950,15 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     glossary_key_label(ui, "方位型式", ak, &mut hovered_hint);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        if ui
-                            .selectable_label(ap_orient == Orientation::Horizontal, "卧式")
-                            .clicked()
-                            && ap_orient != Orientation::Horizontal
-                        {
+                        let r_h = ui.selectable_label(ap_orient == Orientation::Horizontal, "卧式");
+                        track_field_hover(&r_h, "方位型式", &mut hovered_hint);
+                        if r_h.clicked() && ap_orient != Orientation::Horizontal {
                             ap_orient = Orientation::Horizontal;
                             ap_commit = true;
                         }
-                        if ui
-                            .selectable_label(ap_orient == Orientation::Vertical, "立式")
-                            .clicked()
-                            && ap_orient != Orientation::Vertical
-                        {
+                        let r_v = ui.selectable_label(ap_orient == Orientation::Vertical, "立式");
+                        track_field_hover(&r_v, "方位型式", &mut hovered_hint);
+                        if r_v.clicked() && ap_orient != Orientation::Vertical {
                             ap_orient = Orientation::Vertical;
                             ap_commit = true;
                         }
@@ -953,6 +977,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 .speed(25.0)
                                 .max_decimals(1),
                         );
+                        track_field_hover(&resp, axis_lbl, &mut hovered_hint);
                         if resp.dragged() || resp.has_focus() {
                             ap_editing = true;
                         }
@@ -995,7 +1020,12 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     );
                 });
 
-            let ap_differs = ap.name != ap_name
+            let normalized_name = if ap_name.trim().is_empty() {
+                ap.name.clone()
+            } else {
+                ap_name.trim().to_string()
+            };
+            let ap_differs = ap.name != normalized_name
                 || ap.orientation != ap_orient
                 || (ap.origin_mm[0] - ap_origin[0]).abs() > 1e-4
                 || (ap.origin_mm[1] - ap_origin[1]).abs() > 1e-4
@@ -1003,11 +1033,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             if ap_commit && ap_differs {
                 ap_update_cmd = Some(EngineCommand::UpdateAssemblyPoint {
                     assembly_index: ap_idx,
-                    name: if ap_name.trim().is_empty() {
-                        ap.name.clone()
-                    } else {
-                        ap_name.trim().to_string()
-                    },
+                    name: normalized_name,
                     origin_mm: ap_origin,
                     orientation: ap_orient,
                 });
@@ -1033,14 +1059,18 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.active_field_hint = None;
     }
     if let Some(cmd) = ap_update_cmd {
-        app.engine.dispatch(cmd);
+        if app.can_mutate_geometry("修改装配点属性") {
+            app.engine.dispatch(cmd);
+        }
         app.inspector_assembly_draft = None;
     } else if ap_draft_touched {
         app.inspector_assembly_draft = ap_draft_next;
     }
 
     app.inspector_tube_wt_draft = tube_wt_draft_next;
-    if let Some((node_id, name, material, kind)) = quick_att_update {
+    if let Some((node_id, name, material, kind)) = quick_att_update
+        && app.can_mutate_geometry("修改换热管壁厚")
+    {
         app.engine.dispatch(EngineCommand::UpdateAttachment {
             node_id,
             name,
@@ -1092,6 +1122,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 let r_tag = ui.add(
                     egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(input_w),
                 );
+                track_field_hover(&r_tag, "设备位号", &mut hovered_hint);
                 if r_tag.has_focus() {
                     meta_editing = true;
                 }
@@ -1104,6 +1135,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 let r_name = ui.add(
                     egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(input_w),
                 );
+                track_field_hover(&r_name, "设备名称", &mut hovered_hint);
                 if r_name.has_focus() {
                     meta_editing = true;
                 }
@@ -1115,6 +1147,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 glossary_key_label(ui, "建设单位", ak, &mut hovered_hint);
                 let r_cli =
                     ui.add(egui::TextEdit::singleline(&mut meta.client).desired_width(input_w));
+                track_field_hover(&r_cli, "建设单位", &mut hovered_hint);
                 if r_cli.has_focus() {
                     meta_editing = true;
                 }
@@ -1132,6 +1165,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(-0.1..=40.0)
                             .speed(0.05),
                     );
+                    track_field_hover(&r1, "壳/管压力(MPa)", &mut hovered_hint);
                     if r1.dragged() || r1.has_focus() {
                         meta_editing = true;
                     }
@@ -1147,6 +1181,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(-0.1..=40.0)
                             .speed(0.05),
                     );
+                    track_field_hover(&r2, "壳/管压力(MPa)", &mut hovered_hint);
                     if r2.dragged() || r2.has_focus() {
                         meta_editing = true;
                     }
@@ -1166,6 +1201,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(-196.0..=650.0)
                             .speed(2.0),
                     );
+                    track_field_hover(&r1, "壳/管温度(℃)", &mut hovered_hint);
                     if r1.dragged() || r1.has_focus() {
                         meta_editing = true;
                     }
@@ -1181,6 +1217,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(-196.0..=650.0)
                             .speed(2.0),
                     );
+                    track_field_hover(&r2, "壳/管温度(℃)", &mut hovered_hint);
                     if r2.dragged() || r2.has_focus() {
                         meta_editing = true;
                     }
@@ -1200,6 +1237,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(0.0..=12.0)
                             .speed(0.5),
                     );
+                    track_field_hover(&r1, "腐蚀裕量(mm)", &mut hovered_hint);
                     if r1.dragged() || r1.has_focus() {
                         meta_editing = true;
                     }
@@ -1215,6 +1253,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             .range(0.0..=12.0)
                             .speed(0.5),
                     );
+                    track_field_hover(&r2, "腐蚀裕量(mm)", &mut hovered_hint);
                     if r2.dragged() || r2.has_focus() {
                         meta_editing = true;
                     }
@@ -1230,6 +1269,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 glossary_key_label(ui, "工作介质", ak, &mut hovered_hint);
                 let r_med =
                     ui.add(egui::TextEdit::singleline(&mut meta.medium).desired_width(input_w));
+                track_field_hover(&r_med, "工作介质", &mut hovered_hint);
                 if r_med.has_focus() {
                     meta_editing = true;
                 }
@@ -1298,7 +1338,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     }
     if let Some(meta) = meta_to_dispatch {
-        app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+        if app.can_mutate_geometry("修改整机工程参数") {
+            app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+        }
         app.inspector_meta_draft = None;
     } else if meta_draft_touched {
         app.inspector_meta_draft = meta_draft_next;

@@ -77,12 +77,16 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 app.engine.dispatch(EngineCommand::ShowAllParts);
                             }
                         }
-                        ui.label(
-                            RichText::new(format!("{ap_cnt}装·{node_cnt}项"))
-                                .size(10.5)
-                                .color(theme::TEXT_MUTED),
-                        )
-                        .on_hover_text(format!("共 {ap_cnt} 个装配点，合计 {node_cnt} 个构件"));
+                        if ui.available_width() >= 66.0 {
+                            ui.label(
+                                RichText::new(format!("{ap_cnt}装·{node_cnt}项"))
+                                    .size(10.3)
+                                    .color(theme::TEXT_MUTED),
+                            )
+                            .on_hover_text(format!(
+                                "共 {ap_cnt} 个装配点，合计 {node_cnt} 个构件"
+                            ));
+                        }
                     }
                 });
             });
@@ -176,7 +180,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             .stroke(Stroke::new(0.8, Color32::from_rgb(166, 202, 244))),
                         )
                         .on_hover_text(
-                            "按各装配点最大包络直径与安全间距自动排列 Y 坐标防重叠（支持 Ctrl+Z 一步撤销）",
+                            "按各装配点最大包络直径与安全间距沿 Y 轴并排对齐标高防重叠（支持 Ctrl+Z 一步撤销）",
                         );
                     if arrange_resp.clicked() && app.can_mutate_geometry("自动排布多装配点") {
                         let cmds: Vec<EngineCommand> = app
@@ -1025,6 +1029,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         app.selected_assembly_idx = Some(ap_idx);
         app.active_field_hint = None;
         app.inspector_assembly_draft = None;
+        if app.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
+            app.prop_subtab = 0;
+        }
     } else if let Some(id) = pending_select {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(id);
@@ -1032,6 +1039,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         app.selected_assembly_idx = None;
         app.selected_sub_part = pending_select_sub;
         app.active_field_hint = None;
+        if app.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
+            app.prop_subtab = 0;
+        }
     }
     if pending_fit_node {
         app.engine.fit_selected_node();
@@ -1129,7 +1139,7 @@ fn main_component_matches_query(
         })
 }
 
-/// 计算多装配点防重叠自动排布坐标：沿 Y 轴按各装配点包络直径与安全通道间距依次排布
+/// 计算多装配点防重叠自动排布坐标：以首装配点为基准，沿 Y 轴按各装配点包络直径与安全通道间距并排对齐标高
 fn compute_auto_arrange_origins(assemblies: &[pv_model::AssemblyPoint]) -> Vec<[f64; 3]> {
     if assemblies.is_empty() {
         return Vec::new();
@@ -1146,7 +1156,9 @@ fn compute_auto_arrange_origins(assemblies: &[pv_model::AssemblyPoint]) -> Vec<[
         .collect();
 
     let mut out = Vec::with_capacity(assemblies.len());
-    let mut cursor_y = 0.0_f64;
+    let base_y = assemblies[0].origin_mm[1];
+    let base_z = assemblies[0].origin_mm[2];
+    let mut cursor_y = base_y;
     for (idx, ap) in assemblies.iter().enumerate() {
         if idx > 0 {
             let prev_d = diameters[idx - 1];
@@ -1154,7 +1166,7 @@ fn compute_auto_arrange_origins(assemblies: &[pv_model::AssemblyPoint]) -> Vec<[
             let gap = ((prev_d + cur_d) * 0.35).clamp(600.0, 2200.0);
             cursor_y += prev_d * 0.5 + cur_d * 0.5 + gap;
         }
-        out.push([ap.origin_mm[0], cursor_y.round(), ap.origin_mm[2]]);
+        out.push([ap.origin_mm[0], cursor_y.round(), base_z]);
     }
     out
 }
@@ -1203,18 +1215,31 @@ mod tests {
         assert_eq!(single.len(), 1);
         assert!((single[0][1] - 0.0).abs() < 1e-6);
 
+        if let Some(first) = doc.assemblies.first_mut() {
+            first.origin_mm = [100.0, 500.0, 300.0];
+        }
         if let Some(first) = doc.assemblies.first().cloned() {
             let mut second = first;
             second.id = 99;
-            second.origin_mm = [0.0, 0.0, 0.0];
+            second.origin_mm = [100.0, 500.0, 2900.0];
             doc.assemblies.push(second);
         }
         let multi = compute_auto_arrange_origins(&doc.assemblies);
         assert_eq!(multi.len(), 2);
         assert!(
-            multi[1][1] >= 1600.0,
-            "相邻装配点应至少按包络外径与安全通道拉开间距，实际 Y={}",
-            multi[1][1]
+            (multi[0][1] - 500.0).abs() < 1e-6,
+            "首装配点 Y 基准应保持不变，实际={}",
+            multi[0][1]
+        );
+        assert!(
+            (multi[1][2] - 300.0).abs() < 1e-6,
+            "多装配点并排时应统一对齐首装配点标高 Z=300，实际={}",
+            multi[1][2]
+        );
+        assert!(
+            multi[1][1] - multi[0][1] >= 1600.0,
+            "相邻装配点应至少按包络外径与安全通道拉开间距，实际增量={}",
+            multi[1][1] - multi[0][1]
         );
     }
 }

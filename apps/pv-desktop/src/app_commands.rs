@@ -408,8 +408,9 @@ impl PvStudioApp {
                 sv,
             )
         });
-        // 单层 Esc 状态机：测距起点 → 退出测距模式 → 取消构件选中（顶层弹窗与右键菜单已提前拦截）
+        // 单层 Esc 状态机：测距起点 → 退出测距模式 → 取消构件/子零件/装配点选中（顶层弹窗与右键菜单已提前拦截）
         if press_esc {
+            let mut cleared_sel = false;
             if let Some(tab) = self.engine.current_mut() {
                 if tab.viewport.measure_mode {
                     if tab.viewport.pending_measure_start.take().is_some() {
@@ -418,9 +419,22 @@ impl PvStudioApp {
                         tab.viewport.measure_mode = false;
                         self.engine.status_message = "已退出两点测距模式".to_string();
                     }
-                } else if tab.selected_node.take().is_some() {
-                    self.engine.status_message = "已取消构件选中".to_string();
+                    return;
                 }
+                if tab.selected_node.take().is_some() {
+                    cleared_sel = true;
+                }
+            }
+            if self.selected_sub_part.take().is_some() {
+                cleared_sel = true;
+            }
+            if self.selected_assembly_idx.take().is_some() {
+                cleared_sel = true;
+            }
+            self.inspector_assembly_draft = None;
+            self.active_field_hint = None;
+            if cleared_sel {
+                self.engine.status_message = "已取消选中".to_string();
             }
             return;
         }

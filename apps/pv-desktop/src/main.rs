@@ -137,6 +137,8 @@ pub struct PvStudioApp {
     pub ai_trial_preview: Option<review_mode::AiTrialPreviewState>,
     /// 双击 Ribbon 页签折叠/展开大图标区（保留 9 大页签条，释放约 72px 3D 视口高度）
     pub ribbon_collapsed: bool,
+    /// 上一帧 UI 状态同步快照 `(active_tab, scene_revision, selected_node)`，用于自动清理失效选中与草稿
+    last_ui_sync_state: (usize, u64, Option<pv_model::NodeId>),
 }
 
 impl PvStudioApp {
@@ -195,6 +197,7 @@ impl PvStudioApp {
             review_mode_active: false,
             ai_trial_preview: None,
             ribbon_collapsed: false,
+            last_ui_sync_state: (0, 0, None),
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
@@ -874,6 +877,114 @@ impl PvStudioApp {
             }
         }
     }
+
+    /// 统一校准跨面板 UI 选中态与输入草稿，防止切换页签、撤销/重做或删除装配点后产生悬空引用与脏草稿
+    pub(crate) fn reconcile_ui_selection_state(&mut self) {
+        let active_tab = self.engine.active_tab;
+        let Some(tab) = self.engine.current() else {
+            self.selected_sub_part = None;
+            self.selected_assembly_idx = None;
+            self.active_field_hint = None;
+            self.inspector_assembly_draft = None;
+            self.inspector_meta_draft = None;
+            self.inspector_tube_wt_draft = None;
+            return;
+        };
+        let rev = tab.scene.revision;
+        let sel_node = tab.selected_node;
+        let ap_len = tab.doc.assemblies.len();
+        let (prev_tab, prev_rev, prev_sel) = self.last_ui_sync_state;
+
+        if active_tab != prev_tab {
+            self.selected_sub_part = None;
+            self.selected_assembly_idx = None;
+            self.active_field_hint = None;
+            self.inspector_assembly_draft = None;
+            self.inspector_meta_draft = None;
+            self.inspector_tube_wt_draft = None;
+        } else {
+            if rev != prev_rev {
+                // 模型发生撤销/重做、删除、弹窗编辑或自动排布时，作废旧输入草稿避免覆盖新状态
+                self.inspector_assembly_draft = None;
+                self.inspector_meta_draft = None;
+                self.inspector_tube_wt_draft = None;
+            }
+            if sel_node != prev_sel {
+                if sel_node.is_some() {
+                    self.selected_assembly_idx = None;
+                }
+                self.active_field_hint = None;
+            }
+        }
+
+        if let Some(ap_idx) = self.selected_assembly_idx
+            && ap_idx >= ap_len
+        {
+            self.selected_assembly_idx = None;
+            self.inspector_assembly_draft = None;
+            self.active_field_hint = None;
+        }
+
+        if let Some((parent_id, _, _)) = &self.selected_sub_part {
+            let parent_exists =
+                tab.doc.find_main(*parent_id).is_some() || tab.doc.find_attachment(*parent_id).is_some();
+            if !parent_exists || sel_node != Some(*parent_id) {
+                self.selected_sub_part = None;
+            }
+        }
+
+        self.last_ui_sync_state = (active_tab, rev, sel_node);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Self {
+        let engine = PvEngine::new();
+        let init_rev = engine.current().map(|t| t.scene.revision).unwrap_or(0);
+        Self {
+            engine,
+            active_ribbon: RibbonTab::MainParts,
+            tree_search: String::new(),
+            inspector_tab: InspectorTab::Properties,
+            active_dialog: None,
+            project_dialog: None,
+            viewport_context_menu: None,
+            show_palette: false,
+            palette_query: String::new(),
+            note_draft: String::new(),
+            checkpoint_draft: "报价方案V1".to_string(),
+            show_tree_panel: true,
+            show_inspector_panel: true,
+            tree_expand_override: None,
+            plugins: plugins::PluginRegistry::default(),
+            pending_plugin: None,
+            show_about_dialog: false,
+            auto_backup_enabled: false,
+            last_auto_backup: std::time::Instant::now(),
+            drc_bar_cache: None,
+            ai_modeling: ai_modeling_panel::AiModelingState::default(),
+            pending_close_action: None,
+            pending_after_save_close: None,
+            pending_delete_action: None,
+            allow_force_exit: false,
+            tree_panel_width: 228.0,
+            inspector_panel_width: 300.0,
+            last_export_dir: None,
+            inspector_meta_draft: None,
+            inspector_assembly_draft: None,
+            inspector_tube_wt_draft: None,
+            selected_sub_part: None,
+            selected_assembly_idx: None,
+            active_field_hint: None,
+            prop_subtab: 0,
+            status_toast: None,
+            last_status_seen: String::new(),
+            recent_files: Vec::new(),
+            review_mode_active: false,
+            ai_trial_preview: None,
+            ribbon_collapsed: false,
+            last_ui_sync_state: (0, init_rev, None),
+        }
+    }
 }
 
 impl eframe::App for PvStudioApp {
@@ -889,6 +1000,7 @@ impl eframe::App for PvStudioApp {
         self.poll_pending_plugin(&ctx);
         self.handle_shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
+        self.reconcile_ui_selection_state();
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
         if let Some(tab) = self.engine.current_mut()
             && tab.viewport.step_animation(dt)
@@ -1409,6 +1521,9 @@ impl eframe::App for PvStudioApp {
                         self.selected_sub_part = None;
                         self.selected_assembly_idx = None;
                         self.active_field_hint = None;
+                        if self.inspector_tab == InspectorTab::Properties {
+                            self.prop_subtab = 0;
+                        }
                         if let Some(m) = tab.doc.find_main(picked) {
                             self.engine.status_message =
                                 format!("3D 拾取主构件「{}」— {}", m.name, m.kind.spec_description());

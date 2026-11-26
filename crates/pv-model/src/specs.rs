@@ -541,9 +541,9 @@ const fn default_ent_phi() -> f64 {
 impl Default for EnterpriseProfile {
     fn default() -> Self {
         Self {
-            company_name: "新疆湖阳工业设备有限公司".to_string(),
-            design_unit: "新疆湖阳工业设备有限公司压力容器技术部".to_string(),
-            license_no: "TS2265000-2028 (D类压力容器)".to_string(),
+            company_name: String::new(),
+            design_unit: String::new(),
+            license_no: String::new(),
             project_name: String::new(),
             unit_name: String::new(),
             contract_no: String::new(),

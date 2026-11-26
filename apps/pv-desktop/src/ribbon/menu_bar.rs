@@ -296,11 +296,32 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
 
     // 2. 编辑
     ui.menu_button("编辑", |ui| {
-        if ui.button("撤销 (Ctrl+Z)").clicked() {
+        let (undo_depth, redo_depth) = app
+            .engine
+            .current()
+            .map(|t| (t.undo_depth(), t.redo_depth()))
+            .unwrap_or((0, 0));
+        let undo_lbl = if undo_depth > 0 {
+            format!("撤销 (Ctrl+Z · 剩余 {undo_depth} 步)")
+        } else {
+            "撤销 (Ctrl+Z)".to_string()
+        };
+        if ui
+            .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
+            .clicked()
+        {
             app.engine.dispatch(EngineCommand::Undo);
             ui.close();
         }
-        if ui.button("重做 (Ctrl+Y)").clicked() {
+        let redo_lbl = if redo_depth > 0 {
+            format!("重做 (Ctrl+Y · 剩余 {redo_depth} 步)")
+        } else {
+            "重做 (Ctrl+Y)".to_string()
+        };
+        if ui
+            .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))
+            .clicked()
+        {
             app.engine.dispatch(EngineCommand::Redo);
             ui.close();
         }

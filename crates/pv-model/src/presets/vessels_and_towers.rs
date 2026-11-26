@@ -908,7 +908,7 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
             equipment_tag: "YDT-10".to_string(),
             equipment_name: "压送桶 VN=10m³".to_string(),
             client: String::new(),
-            company_name: "新疆湖阳工业设备有限公司".to_string(),
+            company_name: String::new(),
             design_code: "GB/T 150-2024 《压力容器》 / NB/T 47003.1-2022".to_string(),
             design_life_years: 10,
             equipment_type: "立式压力容器 (第II类)".to_string(),

@@ -48,6 +48,10 @@ impl InspectorTab {
 
 /// 渲染右侧模型数据面板（固定内容区 + 最右缘 32px 竖向图标切换条）
 pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
+    let _ = show_inspector_panel_with_metrics(app, ui);
+}
+
+fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Option<egui::Rect> {
     let full_rect = ui.available_rect_before_wrap();
     let strip_w = 32.0_f32;
     let body_rect = egui::Rect::from_min_max(
@@ -164,7 +168,7 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         show_selection_header(app, &mut content_ui);
     }
 
-    // 2. 页签主体内容（底部为工程释义条 + 操作/剖视/视角停靠抽屉 + 总重/容积汇总条预留高度）
+    // 2. 页签主体内容（按上帧实测底部三件套总高精确分配滚动区高度，杜绝 1080×680 矮窗口裁切汇总条）
     let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
     let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
     let dock_open = content_ui
@@ -175,22 +179,18 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         .ctx()
         .data_mut(|d| d.get_temp::<u8>(dock_tab_id))
         .unwrap_or(0);
-    let glossary_reserve = if app.inspector_tab == InspectorTab::Properties {
-        42.0
-    } else {
-        0.0
-    };
-    let dock_body_reserve = if dock_open {
-        match dock_tab {
-            0 => 116.0, // 操作视图（爆炸 + 抽芯 + 复位）
-            1 => 168.0, // 剖视图三轴滑块
-            _ => 148.0, // 视角微调
-        }
-    } else {
-        0.0
-    };
-    let dock_reserve = 52.0 + glossary_reserve + dock_body_reserve;
-    let body_max_h = (content_ui.available_height() - dock_reserve).max(120.0);
+    let bottom_h_id = egui::Id::NULL.with((
+        "pv_inspector_bottom_h",
+        app.inspector_tab as u8,
+        dock_open,
+        dock_tab,
+    ));
+    let default_bottom_h = estimate_bottom_stack_height(app.inspector_tab, dock_open, dock_tab);
+    let cached_bottom_h = content_ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<f32>(bottom_h_id))
+        .unwrap_or(default_bottom_h);
+    let body_max_h = (content_ui.available_height() - cached_bottom_h).max(40.0);
 
     if app.inspector_tab == InspectorTab::AiModeling {
         content_ui.allocate_ui_with_layout(
@@ -226,16 +226,41 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             });
     }
 
-    // 3. 工程属性国标/行标释义条（仅在「属性」页签显示，悬停或点击属性字段即时联动）
+    // 3~5. 底部三件套：工程释义条 + 操作/剖视/视角三联停靠抽屉 + 总重/容积汇总条
+    let bottom_top_y = content_ui.cursor().top();
     if app.inspector_tab == InspectorTab::Properties {
         show_field_glossary_strip(app, &mut content_ui);
     }
-
-    // 4. 右下角常驻可折叠三联停靠区（操作视图 | 剖视图 | 视角）
     show_docked_tools_panel(app, &mut content_ui, dock_open_id, dock_tab_id);
+    let summary_rect = show_inspector_summary_strip(app, &mut content_ui);
+    let actual_bottom_h = (content_ui.cursor().top() - bottom_top_y).max(24.0);
+    if (actual_bottom_h - cached_bottom_h).abs() > 0.5 {
+        content_ui
+            .ctx()
+            .data_mut(|d| d.insert_temp(bottom_h_id, actual_bottom_h));
+        content_ui.ctx().request_repaint();
+    }
+    summary_rect
+}
 
-    // 5. 最底缘常驻「总重 / 容积」实时工程汇总条
-    show_inspector_summary_strip(app, &mut content_ui);
+/// 估算底部三件套（释义条 + 停靠抽屉 + 汇总条）的首帧高度，随后自动按实测像素收敛
+const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_tab: u8) -> f32 {
+    let glossary_h = if matches!(tab, InspectorTab::Properties) {
+        44.0
+    } else {
+        0.0
+    };
+    let dock_body_h = if dock_open {
+        match dock_tab {
+            0 => 132.0, // 操作视图（爆炸 + 抽芯 + 复位）
+            1 => 184.0, // 剖视图三轴滑块
+            _ => 158.0, // 视角微调
+        }
+    } else {
+        0.0
+    };
+    // 汇总条 (~25px) + 停靠区标题条 (~26px) + 释义条 + 展开体
+    51.0 + glossary_h + dock_body_h
 }
 
 /// 渲染属性面板底部的工程属性国标/行标释义条
@@ -251,59 +276,68 @@ fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui) {
         .fill(Color32::from_rgb(246, 249, 253))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(30.0);
-            if let Some((label, meaning)) = &app.active_field_hint {
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    &format!("{label}："),
-                    0.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.3),
-                        color: theme::ACCENT_DARK,
-                        ..Default::default()
-                    },
-                );
-                job.append(
-                    meaning,
-                    0.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.2),
-                        color: theme::TEXT_SECONDARY,
-                        ..Default::default()
-                    },
-                );
-                ui.add(egui::Label::new(job).wrap())
-                    .on_hover_text(format!("{label}：{meaning}"));
-            } else if let Some((sub_name, desc)) = sub_fallback {
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    &format!("{sub_name}："),
-                    0.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.3),
-                        color: theme::ACCENT_DARK,
-                        ..Default::default()
-                    },
-                );
-                job.append(
-                    &desc,
-                    0.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.2),
-                        color: theme::TEXT_SECONDARY,
-                        ..Default::default()
-                    },
-                );
-                ui.add(egui::Label::new(job).wrap())
-                    .on_hover_text(format!("{sub_name}：{desc}"));
-            } else {
-                ui.label(
-                    RichText::new("悬停或点击任意属性字段，查看国标/行标工程释义")
-                        .size(10.2)
-                        .color(theme::TEXT_MUTED),
-                );
-            }
+            let strip_w = ui.available_width();
+            ui.set_min_width(strip_w);
+            ScrollArea::vertical()
+                .id_salt("pv_field_glossary_scroll")
+                .max_height(34.0)
+                .min_scrolled_height(34.0)
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| {
+                    ui.set_width((strip_w - 2.0).max(80.0));
+                    if let Some((label, meaning)) = &app.active_field_hint {
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(
+                            &format!("{label}："),
+                            0.0,
+                            egui::TextFormat {
+                                font_id: egui::FontId::proportional(10.3),
+                                color: theme::ACCENT_DARK,
+                                ..Default::default()
+                            },
+                        );
+                        job.append(
+                            meaning,
+                            0.0,
+                            egui::TextFormat {
+                                font_id: egui::FontId::proportional(10.2),
+                                color: theme::TEXT_SECONDARY,
+                                ..Default::default()
+                            },
+                        );
+                        ui.add(egui::Label::new(job).wrap())
+                            .on_hover_text(format!("{label}：{meaning}"));
+                    } else if let Some((sub_name, desc)) = sub_fallback {
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(
+                            &format!("{sub_name}："),
+                            0.0,
+                            egui::TextFormat {
+                                font_id: egui::FontId::proportional(10.3),
+                                color: theme::ACCENT_DARK,
+                                ..Default::default()
+                            },
+                        );
+                        job.append(
+                            &desc,
+                            0.0,
+                            egui::TextFormat {
+                                font_id: egui::FontId::proportional(10.2),
+                                color: theme::TEXT_SECONDARY,
+                                ..Default::default()
+                            },
+                        );
+                        ui.add(egui::Label::new(job).wrap())
+                            .on_hover_text(format!("{sub_name}：{desc}"));
+                    } else {
+                        ui.label(
+                            RichText::new("悬停或点击任意属性字段，查看国标/行标工程释义")
+                                .size(10.2)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    }
+                });
         });
     ui.painter().line_segment(
         [
@@ -314,10 +348,8 @@ fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui) {
     );
 }
 
-fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) {
-    let Some(tab) = app.engine.current() else {
-        return;
-    };
+fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) -> Option<egui::Rect> {
+    let tab = app.engine.current()?;
     let s = &tab.scene.summary;
     let strip = Frame::new()
         .fill(theme::SURFACE_TOP)
@@ -353,6 +385,7 @@ fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) {
         ],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
+    Some(strip.response.rect)
 }
 
 /// 渲染右下角常驻可折叠三联停靠抽屉：`0 = 操作(爆炸/抽芯)`、`1 = 剖视图`、`2 = 视角`
@@ -402,14 +435,14 @@ fn show_docked_tools_panel(
                 }
 
                 let ops_lbl = if explode_pct > 0 {
-                    format!("操作 {explode_pct}%")
+                    format!("操作{explode_pct}%")
                 } else {
                     "操作视图".to_string()
                 };
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 0,
-                        RichText::new(ops_lbl).size(10.8).strong(),
+                        RichText::new(ops_lbl).size(10.5).strong(),
                     )
                     .on_hover_text("实时控制三维爆炸视图与换热器管束抽芯")
                     .clicked()
@@ -430,7 +463,7 @@ fn show_docked_tools_panel(
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 1,
-                        RichText::new(clip_lbl).size(10.8).strong(),
+                        RichText::new(clip_lbl).size(10.5).strong(),
                     )
                     .on_hover_text("X/Y/Z 独立三向正反向剖切平面")
                     .clicked()
@@ -446,7 +479,7 @@ fn show_docked_tools_panel(
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 2,
-                        RichText::new("视角").size(10.8).strong(),
+                        RichText::new("视角").size(10.5).strong(),
                     )
                     .on_hover_text("精确调节水平角、俯仰角与缩放比例")
                     .clicked()
@@ -756,34 +789,49 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     && let Some(ap) = tab.doc.assemblies.get(ap_idx)
                 {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("装配点 · {}", ap.name))
-                                .size(12.2)
-                                .strong()
-                                .color(theme::ACCENT_DARK),
-                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             if ui.small_button("坐标弹窗").clicked() {
                                 open_ap_dialog = Some(ap_idx);
                             }
                             if has_hidden && ui.small_button("全显").clicked() {
                                 show_all_req = true;
                             }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                let ap_hdr = format!("装配点 · {}", ap.name);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&ap_hdr)
+                                            .size(12.2)
+                                            .strong()
+                                            .color(theme::ACCENT_DARK),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(ap_hdr);
+                            });
                         });
                     });
                     return;
                 }
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("整机 · {}", tab.doc.meta.equipment_tag))
-                            .size(12.0)
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if has_hidden && ui.small_button("恢复全显").clicked() {
                             show_all_req = true;
                         }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let tag_hdr = format!("整机 · {}", tab.doc.meta.equipment_tag);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&tag_hdr)
+                                        .size(12.0)
+                                        .strong()
+                                        .color(theme::TEXT_PRIMARY),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(tag_hdr);
+                        });
                     });
                 });
                 return;
@@ -812,17 +860,8 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                 };
             let current_std = tab.doc.effective_standard(sel_id);
 
-            // 第 1 行：构件名 + 最高频操作（详细参数 / 独显 / 全显）
+            // 第 1 行：右侧固定高频操作（详细参数 / 全显 / 独显），左侧剩余宽度截断显示构件名，杜绝长名称挤出按钮
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&name)
-                            .size(12.5)
-                            .strong()
-                            .color(theme::ACCENT_DARK),
-                    )
-                    .truncate(),
-                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
                     if can_edit && ui.small_button("详细参数").clicked() {
@@ -843,6 +882,18 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     {
                         isolate_req = Some(sel_id);
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&name)
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&name);
+                    });
                 });
             });
 
@@ -1061,5 +1112,173 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             is_vertical: matches!(ap.orientation, pv_model::Orientation::Vertical),
             dup_offset_mm: [0.0, 0.0, 2600.0],
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_model::Orientation;
+
+    #[test]
+    fn inspector_bottom_summary_never_overflows_at_min_window_height() -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        let first_main_id = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies.first())
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "初始文档应包含至少一个主构件".to_string())?;
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(first_main_id);
+        }
+        // 使用最长工程释义测试固定高度防撑爆
+        app.active_field_hint = Some((
+            "展开尺寸(mm)".to_string(),
+            field_glossary::lookup_field_meaning("展开尺寸(mm)").into_owned(),
+        ));
+
+        let ctx = egui::Context::default();
+        // 强制展开外观与标准 + 分别压测 3 个底部停靠抽屉（操作视图/剖视图/视角）
+        let appear_open_id = egui::Id::NULL.with("pv_inspector_appear_open");
+        let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
+        let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
+
+        // 模拟 1080×680 最小窗口下的右侧面板区域（300×520）
+        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(300.0, 520.0));
+
+        for dock_tab in 0u8..=2u8 {
+            ctx.data_mut(|d| {
+                d.insert_temp(appear_open_id, true);
+                d.insert_temp(dock_open_id, true);
+                d.insert_temp(dock_tab_id, dock_tab);
+            });
+
+            let mut summary_rect: Option<egui::Rect> = None;
+            for _frame in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1080.0, 680.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("test_insp_panel", dock_tab))
+                            .max_rect(panel_rect),
+                    );
+                    summary_rect = show_inspector_panel_with_metrics(&mut app, &mut child);
+                });
+                out.textures_delta.clear();
+            }
+
+            let rect = summary_rect.ok_or_else(|| "应渲染底部总重/容积汇总条".to_string())?;
+            assert!(
+                rect.bottom() <= panel_rect.bottom() + 1.0,
+                "dock_tab={dock_tab} 在 1080×680 最小窗口下底栏汇总条发生溢出: bottom={:.1} > {:.1}",
+                rect.bottom(),
+                panel_rect.bottom()
+            );
+            assert!(
+                rect.height() >= 18.0,
+                "dock_tab={dock_tab} 底部汇总条高度异常被压缩: height={:.1}",
+                rect.height()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tree_panel_renders_cleanly_at_narrow_width_with_hidden_and_multi_assemblies() {
+        let mut app = PvStudioApp::new_for_test();
+        app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+            origin_mm: [0.0, 2600.0, 0.0],
+            orientation: Orientation::Horizontal,
+        });
+        if let Some(id) = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies.first())
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+        {
+            app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+        }
+
+        let ctx = egui::Context::default();
+        for width in [180.0_f32, 228.0_f32] {
+            let tree_rect =
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, 520.0));
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1080.0, 680.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("test_tree_panel", width as i32))
+                        .max_rect(tree_rect),
+                );
+                crate::tree_panel::show_tree_panel(&mut app, &mut child);
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn selection_reconcile_and_resolve_active_assembly_work_across_mutations() -> Result<(), String>
+    {
+        let mut app = PvStudioApp::new_for_test();
+        app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+            origin_mm: [0.0, 2600.0, 0.0],
+            orientation: Orientation::Horizontal,
+        });
+        app.reconcile_ui_selection_state();
+
+        // 选中第 2 个装配点（未选具体构件）时，resolve_active_assembly_index 必须返回 1
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = None;
+        }
+        app.selected_assembly_idx = Some(1);
+        app.inspector_assembly_draft =
+            Some((0, 1, "草稿名".to_string(), [0.0, 2600.0, 0.0], Orientation::Horizontal));
+        assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 1);
+
+        // 删除第 2 个装配点后，reconcile 自动清理越界索引与失效草稿
+        app.engine.dispatch(EngineCommand::DeleteAssemblyPoint {
+            assembly_index: 1,
+        });
+        app.reconcile_ui_selection_state();
+        assert_eq!(app.selected_assembly_idx, None);
+        assert!(app.inspector_assembly_draft.is_none());
+        assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 0);
+
+        // 选中主构件及其子零件后，若外部切换选中节点或撤销，失效子零件自动清理
+        let first_id = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies.first())
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "应存在主构件".to_string())?;
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(first_id);
+        }
+        app.selected_sub_part = Some((first_id, "法兰本体".to_string(), "PN1.6".to_string()));
+        app.reconcile_ui_selection_state();
+        assert!(app.selected_sub_part.is_some());
+
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = None;
+        }
+        app.reconcile_ui_selection_state();
+        assert!(app.selected_sub_part.is_none());
+        Ok(())
     }
 }
