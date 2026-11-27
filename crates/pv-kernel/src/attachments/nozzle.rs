@@ -468,7 +468,7 @@ pub(super) fn build_nozzle_attachment(
                     node_id: att.id,
                     sub_part_key: Some(sk.to_string()),
                     name: format!("{}-管法兰", att.name),
-                    type_label: "接管法兰".to_string(),
+                    type_label: att.kind.nozzle_flange_label().to_string(),
                     spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
                     is_shell: false,
                     visual: PartVisual {
@@ -499,8 +499,8 @@ pub(super) fn build_nozzle_attachment(
                     node_id: att.id,
                     sub_part_key: Some(sk.to_string()),
                     name: format!("{}-垫片", att.name),
-                    type_label: "密封垫片".to_string(),
-                    spec: format!("DN{dn_mm:.0} 密封垫片"),
+                    type_label: "垫片".to_string(),
+                    spec: format!("DN{dn_mm:.0} 垫片"),
                     is_shell: false,
                     visual: PartVisual {
                         r: 226,

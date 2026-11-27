@@ -589,7 +589,8 @@ pub fn part_assembly_stage(type_label: &str, is_shell: bool) -> u8 {
     if type_label == "法兰紧固件" {
         3
     } else if type_label == "补强圈"
-        || type_label == "接管法兰"
+        || type_label == "管口法兰"
+        || type_label == "人孔法兰"
         || type_label.contains("接管")
         || type_label.contains("人孔")
         || type_label.contains("手孔")
@@ -1132,7 +1133,8 @@ mod tests {
             assert!(state.effective_explode_for_stage(s) < 1e-5);
         }
         assert_eq!(part_assembly_stage("法兰紧固件", false), 3);
-        assert_eq!(part_assembly_stage("接管法兰", false), 4);
+        assert_eq!(part_assembly_stage("管口法兰", false), 4);
+        assert_eq!(part_assembly_stage("人孔法兰", false), 4);
         assert_eq!(part_assembly_stage("鞍座底板", false), 0);
     }
 

@@ -10,7 +10,9 @@ publish = false
 workspace = true
 
 [dependencies]
+# L1 -> L0 合法依赖：内衬材料密度必须与 pv-model 共用 pv-standards 唯一真值表
 pv-geom = { workspace = true }
+pv-standards = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }

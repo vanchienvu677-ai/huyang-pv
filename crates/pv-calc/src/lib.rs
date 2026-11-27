@@ -315,3 +315,30 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
     }
     (vol, max_di)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P0 回归：内衬密度必须只有 pv-standards 一个真值源，
+    /// pv-model 侧（GUI/风载）与 pv-lining 侧（报价）不得出现双口径。
+    #[test]
+    fn lining_density_has_single_source_across_model_and_lining() {
+        for kind in LiningKind::ALL {
+            let spec = LiningSpec {
+                kind,
+                thickness_mm: 4.0,
+                spark_test_kv: 10.0,
+                vent_hole: false,
+                extend_bolts: false,
+            };
+            let model_density = kind.density_kg_m3();
+            let lining_density = lining_spec_to_system(&spec).density_kg_m3();
+            assert_eq!(
+                model_density, lining_density,
+                "内衬 {:?} 出现密度双口径: model={}, lining={}",
+                kind, model_density, lining_density
+            );
+        }
+    }
+}

@@ -1038,6 +1038,17 @@ impl AttachmentKind {
         }
     }
 
+    /// 管口/人孔法兰子件统一类型名：用户可见层用「管口」/「人孔」，「接管」仅保留在制造语境。
+    ///
+    /// kernel 生成 RenderPart、GUI 子件树与 BOM 分类必须共用此方法，避免同物多名。
+    #[must_use]
+    pub const fn nozzle_flange_label(&self) -> &'static str {
+        match self {
+            Self::Nozzle { is_manhole: true, .. } => "人孔法兰",
+            _ => "管口法兰",
+        }
+    }
+
     /// 规格描述
     #[must_use]
     pub fn spec_description(&self) -> String {
