@@ -13,10 +13,13 @@ use serde::{Deserialize, Serialize};
 pub struct ExportBomRow {
     /// 件号（对应图纸球标序号，从 1 开始）
     pub item_no: u32,
-    /// 标准号或图号（如 `GB/T 25198` / `HG/T 20592`）
+    /// 标准号或图号（如 `GB/T 25198-2023` / `HG/T 20592-2009`）
     pub standard_or_drawing: String,
     /// 零部件名称
     pub name: String,
+    /// 规格/型号（如 `DN1200×12 L=3000` / `WN 200-16RF` / `M30`）
+    #[serde(default)]
+    pub spec: String,
     /// 数量
     pub quantity: u32,
     /// 材料牌号
@@ -25,11 +28,37 @@ pub struct ExportBomRow {
     pub unit_weight_kg: f64,
     /// 总重（kg）
     pub total_weight_kg: f64,
-    /// 规格或备注
+    /// 工艺备注（如 `热镀锌` / `甲供` / `II级锻件`；旧调用方未填 `spec` 时可暂存规格）
     pub remark: String,
     /// 是否属于管口/法兰/人手孔/紧固件等管口成套零件（用于主体与管口明细表分离）
     #[serde(default)]
     pub is_nozzle_part: bool,
+    /// 所属管口代号（如 `N1` / `A` / `M1`，用于管口明细表按管口分组展示）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nozzle_tag: Option<String>,
+}
+
+impl ExportBomRow {
+    /// 获取用于图面「规格」列的有效规格文本（优先 `spec`，为空时回退兼容旧 `remark`）
+    #[must_use]
+    pub fn effective_spec(&self) -> &str {
+        let s = self.spec.trim();
+        if !s.is_empty() {
+            s
+        } else {
+            self.remark.trim()
+        }
+    }
+
+    /// 获取用于图面「备注」列的有效备注文本（若 `spec` 为空且 `remark` 已被用作规格，则返回空避免重复）
+    #[must_use]
+    pub fn effective_remark(&self) -> &str {
+        if self.spec.trim().is_empty() {
+            ""
+        } else {
+            self.remark.trim()
+        }
+    }
 }
 
 /// 零部件明细表（BOM）只读输入容器
@@ -57,14 +86,16 @@ impl ExportBomTable {
                     .unwrap_or(0.0);
                 rows.push(ExportBomRow {
                     item_no,
-                    standard_or_drawing: mc.kind.type_label().to_string(),
+                    standard_or_drawing: PvDocument::default_standard_for_main(&mc.kind),
                     name: mc.name.clone(),
+                    spec: mc.kind.spec_description(),
                     quantity: 1,
                     material: mc.material.clone(),
                     unit_weight_kg: wt,
                     total_weight_kg: wt,
-                    remark: mc.kind.spec_description(),
+                    remark: String::new(),
                     is_nozzle_part: false,
+                    nozzle_tag: None,
                 });
                 item_no += 1;
 
@@ -86,14 +117,16 @@ impl ExportBomTable {
                     );
                     rows.push(ExportBomRow {
                         item_no,
-                        standard_or_drawing: att.kind.type_label().to_string(),
+                        standard_or_drawing: PvDocument::default_standard_for_attachment(&att.kind),
                         name: att.name.clone(),
+                        spec: att.kind.spec_description(),
                         quantity: 1,
                         material: att.material.clone(),
                         unit_weight_kg: awt,
                         total_weight_kg: awt,
-                        remark: att.kind.spec_description(),
+                        remark: String::new(),
                         is_nozzle_part,
+                        nozzle_tag: is_nozzle_part.then(|| att.name.clone()),
                     });
                     item_no += 1;
                 }

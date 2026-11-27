@@ -3,9 +3,9 @@
 use super::skill_ref::skill_reference_text;
 use super::{AiToolContext, AiToolResult, command_path_fields, resolve_workspace_path_in};
 use crate::{
-    DxfExportOptions, EngineCommand, FabricationDxfOptions, HlrDxfOptions, HlrViewPreset,
-    MeshExportFormat, MeshExportOptions, MeshExportQuality, PvEngine, StepExportMode,
-    StepExportOptions,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand,
+    FabricationDxfOptions, HlrDxfOptions, HlrViewPreset, MeshExportFormat, MeshExportOptions,
+    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions,
 };
 use pv_calc::validation::IssueSeverity;
 use pv_fab_quote::PricingProfile;
@@ -178,6 +178,50 @@ pub(super) fn dispatch_inner(
             });
             summary_line = engine.status_message.clone();
             json!({ "path": path_str, "status": engine.status_message })
+        }
+        "export_dwg" => {
+            let raw = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
+            let path = resolve_path_for_ctx(ctx, raw)?;
+            let path_str = path.to_string_lossy().into_owned();
+            let include_unfold = args
+                .get("include_unfold")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            engine.dispatch(EngineCommand::ExportDwg {
+                path: path_str.clone(),
+                options: DwgExportOptions {
+                    dxf_options: DxfExportOptions {
+                        include_unfold_sheet: include_unfold,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            });
+            summary_line = engine.status_message.clone();
+            json!({ "path": path_str, "status": engine.status_message })
+        }
+        "export_part_drawings" => {
+            let raw = args
+                .get("output_dir")
+                .and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 output_dir 参数".to_string()))?;
+            let path = resolve_path_for_ctx(ctx, raw)?;
+            let dir_str = path.to_string_lossy().into_owned();
+            let also_export_dwg = args
+                .get("also_export_dwg")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            engine.dispatch(EngineCommand::ExportPartDrawings {
+                output_dir: dir_str.clone(),
+                encoding: DxfTextEncoding::default(),
+                also_export_dwg,
+                dwg_version: DwgVersion::R2018,
+            });
+            summary_line = engine.status_message.clone();
+            json!({ "output_dir": dir_str, "also_export_dwg": also_export_dwg, "status": engine.status_message })
         }
         "export_fabrication_dxf" => {
             let raw = args
@@ -1311,6 +1355,8 @@ fn parse_batch_step(step: &Value) -> Result<(String, Value), (i32, String)> {
                 | "compute_quote"
                 | "export_step"
                 | "export_dxf"
+                | "export_dwg"
+                | "export_part_drawings"
                 | "export_fabrication_dxf"
                 | "export_mesh"
                 | "export_hlr_dxf"

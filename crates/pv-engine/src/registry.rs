@@ -207,6 +207,22 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: true,
         },
         RegisteredCommand {
+            id: "export.dwg",
+            title: "导出：原生二进制 AutoCAD 2018 (.dwg) 2D 施工图",
+            category: "输出",
+            shortcut: "",
+            description: "纯 Rust 原生写出 AC1032 .dwg 施工图（零外部转换器，含重读自检与 I/II/III 节点放大圈）",
+            palette_visible: true,
+        },
+        RegisteredCommand {
+            id: "export.part_drawings",
+            title: "导出：独立部件图集（管板/支座/裙座/法兰人孔/筒节封头 DXF+DWG）",
+            category: "输出",
+            shortcut: "",
+            description: "一键批量导出带独立 A2/A3 图框、标题栏与公差粗糙度的零件/部件图（同步输出 .dxf 与原生 .dwg）",
+            palette_visible: true,
+        },
+        RegisteredCommand {
             id: "export.fabrication_dxf",
             title: "导出：独立车间制造排板与开孔下料图 (DXF R12)",
             category: "输出",

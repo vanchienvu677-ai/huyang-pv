@@ -166,6 +166,8 @@ pub(super) fn try_show_export_and_file_io(
                 PickDir,
                 OpenDir(String),
                 StepSlim,
+                NativeDwg,
+                PartDrawings,
                 FabDxf,
                 HlrIsoDxf,
                 Ghpv(String),
@@ -426,6 +428,18 @@ pub(super) fn try_show_export_and_file_io(
                                 if ui.button("HLR 轴测消隐图").clicked() {
                                     app_actions.push(PendingAppExport::HlrIsoDxf);
                                 }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("导出原生 DWG").color(Color32::WHITE))
+                                            .fill(Color32::from_rgb(24, 128, 72)),
+                                    )
+                                    .clicked()
+                                {
+                                    app_actions.push(PendingAppExport::NativeDwg);
+                                }
+                                if ui.button("部件图集(DXF+DWG)").clicked() {
+                                    app_actions.push(PendingAppExport::PartDrawings);
+                                }
                             },
                         );
 
@@ -548,7 +562,7 @@ pub(super) fn try_show_export_and_file_io(
                     } else {
                         gh_group_box(ui, "默认导出目录与全局交付规则", |ui| {
                             ui.label(
-                                RichText::new("设置新建或一键导出工程包、2D DXF、STEP 与工艺卡时的默认输出文件夹及公共预设。")
+                                RichText::new("设置新建或一键导出 12 合 1 全套交付包（含 DXF+DWG 施工图、独立部件图集、STEP、计算书、报价/BOM 与工艺卡）时的默认输出文件夹及公共预设。")
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -644,7 +658,19 @@ pub(super) fn try_show_export_and_file_io(
                                             });
                                         }
                                     }
-                                    if ui.button("导出环纵焊缝展开图").clicked() {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("导出原生 DWG").color(Color32::WHITE))
+                                                .fill(Color32::from_rgb(24, 128, 72)),
+                                        )
+                                        .clicked()
+                                    {
+                                        app_actions.push(PendingAppExport::NativeDwg);
+                                    }
+                                    if ui.button("导出部件图集(DXF+DWG)").clicked() {
+                                        app_actions.push(PendingAppExport::PartDrawings);
+                                    }
+                                    if ui.button("导出环纵焊缝展开图 DXF").clicked() {
                                         app_actions.push(PendingAppExport::FabDxf);
                                     }
                                 });
@@ -758,6 +784,37 @@ pub(super) fn try_show_export_and_file_io(
                         slim.mode = StepExportMode::PipingSimplified;
                         let path = app.export_file_path(&format!("{eq_tag}_配管提资精简.stp"));
                         cmds.push(EngineCommand::ExportStep { path, options: slim });
+                    }
+                    PendingAppExport::NativeDwg => {
+                        let p = dxf_path.trim();
+                        let dwg_out = if p.is_empty() {
+                            app.export_file_path(&format!("{eq_tag}.dwg"))
+                        } else {
+                            let lower = p.to_ascii_lowercase();
+                            if lower.ends_with(".dxf") {
+                                format!("{}.dwg", &p[..p.len() - 4])
+                            } else if lower.ends_with(".dwg") {
+                                p.to_string()
+                            } else {
+                                format!("{p}.dwg")
+                            }
+                        };
+                        cmds.push(EngineCommand::ExportDwg {
+                            path: dwg_out,
+                            options: pv_engine::DwgExportOptions {
+                                dxf_options: dxf_opts.clone(),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                    PendingAppExport::PartDrawings => {
+                        let output_dir = app.export_file_path(&format!("{eq_tag}_部件图集"));
+                        cmds.push(EngineCommand::ExportPartDrawings {
+                            output_dir,
+                            encoding: dxf_opts.encoding,
+                            also_export_dwg: true,
+                            dwg_version: pv_engine::DwgVersion::R2018,
+                        });
                     }
                     PendingAppExport::FabDxf => {
                         let path = app.export_file_path(&format!("{eq_tag}_环纵焊缝展开图.dxf"));

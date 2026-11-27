@@ -565,7 +565,6 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             let (wt, src) = if let Some(rec) = EAR_LUG_SUPPORT_STANDARDS
                 .iter()
                 .find(|r| att.name.contains(r.model_code))
-                .or_else(|| StandardsCatalog::find_ear_lug_support(40.0))
             {
                 (
                     rec.unit_weight_kg * f64::from(*count),
@@ -574,6 +573,10 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     },
                 )
             } else {
+                ctx.warnings.push(format!(
+                    "耳座「{}」名称未匹配 NB/T 47065.3 标准代号，BOM 暂按 3D 几何估算重，请人工核定单重",
+                    att.name
+                ));
                 (att_props.weight_kg, WeightSource::GeometricFallback)
             };
             ctx.items.push(BomItem {

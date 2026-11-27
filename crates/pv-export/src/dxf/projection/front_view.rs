@@ -6,6 +6,7 @@ use super::{
     platform_visible_sides, resolve_balloon_positions,
 };
 use crate::dto::ExportBomTable;
+use crate::dxf::details::{WeldingDetailKind, roman_detail_index, select_welding_details_for_doc};
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
 use std::f64::consts::PI;
@@ -1294,6 +1295,9 @@ pub(super) fn project_assembly_front_view(
         );
     }
 
+    // 主视图局部放大索引圈（I / II / III...），与详图区 `I处放大` 严格一一联动
+    draw_front_view_detail_callouts(sheet, doc, ap, &to_xy, max_od, text_h);
+
     sheet.add_text(
         "PV_TEXT",
         center_x,
@@ -1303,5 +1307,131 @@ pub(super) fn project_assembly_front_view(
         TextAlign::Center,
         "主视图",
     );
+}
+
+/// 在主视图对应焊缝/管口/支座/管板真实位置标注局部放大圆圈与罗马数字（`I`、`II`、`III`...）
+fn draw_front_view_detail_callouts<F>(
+    sheet: &mut DrawingSheet,
+    doc: &PvDocument,
+    ap: &pv_model::AssemblyPoint,
+    to_xy: &F,
+    max_od: f64,
+    text_h: f64,
+)
+where
+    F: Fn(f64, f64) -> (f64, f64),
+{
+    let details = select_welding_details_for_doc(doc);
+    let mut chain_cursor = 0.0_f64;
+    let mut seam_anchor: Option<(f64, f64)> = None;
+    let mut nozzle_anchor: Option<(f64, f64)> = None;
+    let mut skirt_anchor: Option<(f64, f64)> = None;
+    let mut tubesheet_anchor: Option<(f64, f64)> = None;
+    let mut saddle_anchor: Option<(f64, f64)> = None;
+    let mut vert_support_anchor: Option<(f64, f64)> = None;
+    let mut unequal_anchor: Option<(f64, f64)> = None;
+    let mut prev_shell_thk: Option<f64> = None;
+
+    for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+        let prev = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+        let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev, mc);
+        let adv = mc.kind.axial_advance_mm();
+        let cursor = if nested_in_skirt {
+            chain_cursor - adv
+        } else {
+            chain_cursor
+        };
+        let od = main_outer_diameter_mm(&mc.kind);
+        let r = od * 0.5;
+
+        let cur_thk = match mc.kind {
+            MainComponentKind::Cylinder { thickness_mm, .. }
+            | MainComponentKind::EllipticalHead { thickness_mm, .. }
+            | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+            | MainComponentKind::Cone { thickness_mm, .. } => Some(thickness_mm),
+            _ => None,
+        };
+        if let Some(c) = cur_thk {
+            if let Some(p) = prev_shell_thk {
+                if seam_anchor.is_none() {
+                    seam_anchor = Some((cursor, r));
+                }
+                if unequal_anchor.is_none() && (p - c).abs() >= 2.0 {
+                    unequal_anchor = Some((cursor, -r));
+                }
+            }
+            prev_shell_thk = Some(c);
+        }
+
+        match mc.kind {
+            MainComponentKind::Skirt { height_mm, .. } if skirt_anchor.is_none() => {
+                skirt_anchor = Some((cursor + height_mm, r));
+            }
+            MainComponentKind::Tubesheet { .. } if tubesheet_anchor.is_none() => {
+                tubesheet_anchor = Some((cursor + adv * 0.5, r));
+            }
+            _ => {}
+        }
+
+        for att in &mc.attachments {
+            match att.kind {
+                AttachmentKind::Nozzle {
+                    axial_offset_mm,
+                    ..
+                } if nozzle_anchor.is_none() => {
+                    nozzle_anchor = Some((cursor + axial_offset_mm, r));
+                }
+                AttachmentKind::Saddle {
+                    axial_offset_mm,
+                    ..
+                } if saddle_anchor.is_none() => {
+                    saddle_anchor = Some((cursor + axial_offset_mm, -r));
+                }
+                AttachmentKind::SupportLeg { axial_offset_mm, .. }
+                | AttachmentKind::SupportLug { axial_offset_mm, .. }
+                | AttachmentKind::BracketSupport { axial_offset_mm, .. }
+                    if vert_support_anchor.is_none() =>
+                {
+                    vert_support_anchor = Some((cursor + axial_offset_mm, -r));
+                }
+                _ => {}
+            }
+        }
+
+        if !nested_in_skirt {
+            chain_cursor += adv;
+        }
+    }
+
+    let circle_r = (max_od * 0.065).clamp(text_h * 1.15, text_h * 2.2);
+    for (idx, kind) in details.iter().enumerate() {
+        let anchor = match *kind {
+            WeldingDetailKind::AbButtWeld => seam_anchor,
+            WeldingDetailKind::NozzleShellWeld { .. } => nozzle_anchor,
+            WeldingDetailKind::SkirtHeadLapWeld => skirt_anchor,
+            WeldingDetailKind::TubesheetShellTubeWeld => tubesheet_anchor,
+            WeldingDetailKind::SaddleShellWeld => saddle_anchor,
+            WeldingDetailKind::EarOrLegSupportWeld => vert_support_anchor,
+            WeldingDetailKind::UnequalThicknessTaperWeld => unequal_anchor,
+            _ => None,
+        };
+        let Some((az, ar)) = anchor else {
+            continue;
+        };
+        let (cx, cy) = to_xy(az, ar);
+        let sign = if ar >= 0.0 { 1.0 } else { -1.0 };
+        let (lx, ly) = to_xy(az + circle_r * 1.1, ar + sign * circle_r * 1.65);
+        sheet.add_circle("PV_DIM", cx, cy, circle_r);
+        sheet.add_line("PV_DIM", cx, cy + sign * circle_r * 0.7, lx, ly);
+        sheet.add_text(
+            "PV_DIM",
+            lx + text_h * 0.25,
+            ly + text_h * 0.15,
+            text_h * 0.85,
+            0.0,
+            TextAlign::Left,
+            roman_detail_index(idx),
+        );
+    }
 }
 

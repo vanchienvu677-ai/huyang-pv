@@ -53,6 +53,7 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         EngineCommand::LoadReferenceMesh { path, .. }
         | EngineCommand::ExportStep { path, .. }
         | EngineCommand::ExportDxf { path, .. }
+        | EngineCommand::ExportDwg { path, .. }
         | EngineCommand::ExportFabricationDxf { path, .. }
         | EngineCommand::ExportVisibleProjectionDxf { path, .. }
         | EngineCommand::ExportMesh { path, .. }
@@ -63,7 +64,8 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         EngineCommand::ExportFoundationPackage {
             dxf_path, csv_path, ..
         } => vec![dxf_path.as_str(), csv_path.as_str()],
-        EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
+        EngineCommand::ExportDeliveryBundle { output_dir, .. }
+        | EngineCommand::ExportPartDrawings { output_dir, .. } => vec![output_dir.as_str()],
         EngineCommand::BatchTransaction { commands, .. } => {
             commands.iter().flat_map(command_path_fields).collect()
         }
@@ -430,6 +432,30 @@ pub fn ai_tool_definitions() -> Value {
                 "properties": {
                     "path": { "type": "string" },
                     "include_unfold": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_dwg",
+            "description": "导出原生二进制 AutoCAD 2018 (AC1032) .dwg 2D 工程施工图（零外部转换器依赖）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "include_unfold": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_part_drawings",
+            "description": "批量导出独立部件制造图集（管板/支座/法兰人孔/筒节封头，支持 DXF + 原生 DWG）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["output_dir"],
+                "properties": {
+                    "output_dir": { "type": "string" },
+                    "also_export_dwg": { "type": "boolean" }
                 }
             }
         },

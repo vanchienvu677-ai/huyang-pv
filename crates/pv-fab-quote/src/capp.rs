@@ -237,8 +237,13 @@ impl CappEngine {
                     doc.lining.spark_test_kv
                 )
             } else {
+                let vent_note = if doc.lining.vent_hole {
+                    "；按图开设 Φ6 通气/检漏孔并复验畅通"
+                } else {
+                    ""
+                };
                 format!(
-                    "内壁喷砂除锈至 Sa2.5 级，施工 {} {:.1}mm（内表面积 {:.2} m²）；翻边法兰配置加长螺栓，完成 {:.1}kV 高压电火花全检",
+                    "内壁喷砂除锈至 Sa2.5 级，施工 {} {:.1}mm（内表面积 {:.2} m²）；翻边法兰配置加长螺栓{vent_note}，完成 {:.1}kV 高压电火花全检",
                     doc.lining.kind.label(),
                     doc.lining.thickness_mm,
                     scene.summary.total_inner_area_m2,
