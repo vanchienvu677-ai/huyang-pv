@@ -5,7 +5,7 @@ use super::{
     write_utf8_csv,
 };
 use crate::PvStudioApp;
-use egui::{Color32, Context, CornerRadius, Grid, RichText, ScrollArea, Stroke};
+use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
     CappEngine, IssueSeverity, MediumHazardGroup, QuoteEngine, StrengthReportEngine, WeldClass,
 };
@@ -13,6 +13,41 @@ use pv_model::policy::csv_escape;
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
 use std::sync::Arc;
+
+/// 顶部 KPI 摘要卡片样式与文案
+struct KpiCard<'a> {
+    title: &'a str,
+    value: &'a str,
+    sub: &'a str,
+    fill: Color32,
+    stroke: Color32,
+    value_color: Color32,
+}
+
+fn render_kpi_card(ui: &mut egui::Ui, card: &KpiCard<'_>) {
+    Frame::new()
+        .fill(card.fill)
+        .stroke(Stroke::new(1.0, card.stroke))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(card.title)
+                    .size(10.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(card.value)
+                    .size(14.5)
+                    .strong()
+                    .color(card.value_color),
+            );
+            ui.add_space(1.0);
+            ui.label(RichText::new(card.sub).size(10.0).color(theme::TEXT_MUTED));
+        });
+}
 
 pub(super) fn try_show_capp_strength(
     dlg: &mut ProjectDialog,
@@ -30,7 +65,7 @@ pub(super) fn try_show_capp_strength(
             egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")
                 .open(keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(880.0, 520.0))
+                .default_size(clamp_sz(900.0, 560.0))
                 .show(ctx, |ui| {
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
@@ -66,7 +101,8 @@ pub(super) fn try_show_capp_strength(
                         *cache = None;
                     }
                     if let Some((card, rep)) = cache.as_ref().and_then(|c| c.data.as_ref()) {
-                        let (mut a, mut b, mut c, mut d, mut e, mut tube) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        let (mut a, mut b, mut c, mut d, mut e, mut tube) =
+                            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
                         for s in &rep.welds.seams {
                             let m = s.length_mm / 1000.0;
                             match s.weld_class {
@@ -78,19 +114,89 @@ pub(super) fn try_show_capp_strength(
                                 WeldClass::TubeToTubesheet => tube += m,
                             }
                         }
-                        ui.label(
-                            RichText::new(format!(
-                                "{} ({}) | 工序 {} 道 | PWHT: {} | 焊缝总长 {:.2}m（A:{a:.1} B:{b:.1} C:{c:.1} D:{d:.1} E:{e:.1} 管头:{tube:.1}m）",
-                                card.equipment_tag,
-                                card.equipment_name,
-                                card.steps.len(),
-                                if card.requires_pwht { "需要" } else { "免除" },
-                                card.total_weld_length_m,
-                            ))
-                            .size(11.5)
-                            .strong()
-                            .color(theme::ACCENT_DARK),
-                        );
+                        let h_cnt = card
+                            .steps
+                            .iter()
+                            .filter(|s| s.qc_point.code() == "H")
+                            .count();
+                        let w_cnt = card
+                            .steps
+                            .iter()
+                            .filter(|s| s.qc_point.code() == "W")
+                            .count();
+
+                        ui.columns(4, |cols| {
+                            render_kpi_card(
+                                &mut cols[0],
+                                &KpiCard {
+                                    title: "制造工艺路线",
+                                    value: &format!("{} 道工序", card.steps.len()),
+                                    sub: &format!("{} · {}", card.equipment_tag, card.equipment_name),
+                                    fill: Color32::from_rgb(239, 246, 255),
+                                    stroke: Color32::from_rgb(147, 197, 253),
+                                    value_color: Color32::from_rgb(29, 78, 216),
+                                },
+                            );
+                            render_kpi_card(
+                                &mut cols[1],
+                                &KpiCard {
+                                    title: "整机焊缝总长",
+                                    value: &format!("{:.2} m", card.total_weld_length_m),
+                                    sub: &format!("A:{a:.1} B:{b:.1} C:{c:.1} D:{d:.1} m"),
+                                    fill: theme::SURFACE_TOP,
+                                    stroke: theme::BORDER_LIGHT,
+                                    value_color: theme::TEXT_PRIMARY,
+                                },
+                            );
+                            render_kpi_card(
+                                &mut cols[2],
+                                &KpiCard {
+                                    title: "质量控制点 (H / W)",
+                                    value: &format!("H:{h_cnt} · W:{w_cnt}"),
+                                    sub: "H 停工待检点 · W 现场见证点",
+                                    fill: if h_cnt > 0 {
+                                        Color32::from_rgb(255, 251, 235)
+                                    } else {
+                                        theme::SURFACE_TOP
+                                    },
+                                    stroke: if h_cnt > 0 {
+                                        Color32::from_rgb(245, 158, 11)
+                                    } else {
+                                        theme::BORDER_LIGHT
+                                    },
+                                    value_color: if h_cnt > 0 {
+                                        Color32::from_rgb(180, 83, 9)
+                                    } else {
+                                        theme::TEXT_PRIMARY
+                                    },
+                                },
+                            );
+                            render_kpi_card(
+                                &mut cols[3],
+                                &KpiCard {
+                                    title: "焊后热处理 (PWHT)",
+                                    value: if card.requires_pwht { "需要 PWHT" } else { "免除 PWHT" },
+                                    sub: &format!("E类:{e:.1}m · 管头:{tube:.1}m"),
+                                    fill: if card.requires_pwht {
+                                        Color32::from_rgb(254, 242, 242)
+                                    } else {
+                                        Color32::from_rgb(240, 253, 244)
+                                    },
+                                    stroke: if card.requires_pwht {
+                                        Color32::from_rgb(248, 113, 113)
+                                    } else {
+                                        Color32::from_rgb(134, 239, 172)
+                                    },
+                                    value_color: if card.requires_pwht {
+                                        Color32::from_rgb(185, 28, 28)
+                                    } else {
+                                        Color32::from_rgb(21, 128, 61)
+                                    },
+                                },
+                            );
+                        });
+
+                        ui.add_space(6.0);
                         ui.separator();
                         ScrollArea::vertical().max_height(390.0).show(ui, |ui| {
                             Grid::new("capp_steps_grid")
@@ -176,7 +282,7 @@ pub(super) fn try_show_capp_strength(
             egui::Window::new("GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书")
                 .open(keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(920.0, 560.0))
+                .default_size(clamp_sz(940.0, 620.0))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("TSG 21-2016 介质分组:").size(11.5).strong());
@@ -218,40 +324,114 @@ pub(super) fn try_show_capp_strength(
                         }
                         if let Some(rep) = cache.as_ref().map(|c| &c.report) {
                         let unchecked_n = rep.unchecked_components.len();
-                        let status_col = if !rep.all_passed {
-                            Color32::from_rgb(206, 42, 42)
-                        } else if unchecked_n > 0 {
-                            Color32::from_rgb(186, 102, 16)
+                        let passed_comp_n = rep.components.iter().filter(|c| c.passed).count();
+                        let total_comp_n = rep.components.len();
+                        let noz_pass_n = rep.nozzle_checks.iter().filter(|n| n.passed).count();
+                        let noz_total_n = rep.nozzle_checks.len();
+                        let (verdict_txt, verdict_fill, verdict_stroke, verdict_col) =
+                            if !rep.all_passed {
+                                (
+                                    "存在不合格项",
+                                    Color32::from_rgb(254, 242, 242),
+                                    Color32::from_rgb(248, 113, 113),
+                                    Color32::from_rgb(185, 28, 28),
+                                )
+                            } else if unchecked_n > 0 {
+                                (
+                                    "部分元件未校核",
+                                    Color32::from_rgb(255, 251, 235),
+                                    Color32::from_rgb(245, 158, 11),
+                                    Color32::from_rgb(180, 83, 9),
+                                )
+                            } else {
+                                (
+                                    "整机全部合格",
+                                    Color32::from_rgb(240, 253, 244),
+                                    Color32::from_rgb(134, 239, 172),
+                                    Color32::from_rgb(21, 128, 61),
+                                )
+                            };
+                        let verdict_sub = if unchecked_n > 0 {
+                            format!("已校核 {passed_comp_n}/{total_comp_n} 项 · 未校核 {unchecked_n} 项")
                         } else {
-                            Color32::from_rgb(16, 132, 58)
+                            format!("受压元件 {passed_comp_n}/{total_comp_n} 项通过")
                         };
-                        ui.label(
-                            RichText::new(format!(
-                                "{} ({}) | {} | {} | 监检: {} | 推荐无损检测: {:.0}% | 整机结论: {}",
-                                rep.equipment_tag,
-                                rep.equipment_name,
-                                rep.tsg21.category_name,
-                                rep.tsg21.min_license_level,
-                                if rep.tsg21.requires_gov_inspection { "需要" } else { "免监检" },
-                                rep.tsg21.recommended_ndt_ratio_pct,
-                                if !rep.all_passed {
-                                    if unchecked_n > 0 {
-                                        format!("存在不合格项（另有 {unchecked_n} 个受压元件未校核）")
-                                    } else {
-                                        "存在不合格项".to_string()
-                                    }
-                                } else if unchecked_n == 0 {
-                                    "全部合格".to_string()
-                                } else if rep.components.is_empty() {
-                                    format!("无已校核受压主件，{unchecked_n} 个受压元件未校核")
-                                } else {
-                                    format!("已校核项合格，{unchecked_n} 个受压元件未校核")
+                        let noz_val = if noz_total_n == 0 {
+                            "无开孔校核".to_string()
+                        } else {
+                            format!("{noz_pass_n}/{noz_total_n} 通过")
+                        };
+                        let noz_ok = noz_pass_n == noz_total_n;
+
+                        ui.columns(4, |cols| {
+                            render_kpi_card(
+                                &mut cols[0],
+                                &KpiCard {
+                                    title: "整机强度校核结论",
+                                    value: verdict_txt,
+                                    sub: &verdict_sub,
+                                    fill: verdict_fill,
+                                    stroke: verdict_stroke,
+                                    value_color: verdict_col,
                                 },
-                            ))
-                            .size(11.5)
-                            .strong()
-                            .color(status_col),
-                        );
+                            );
+                            render_kpi_card(
+                                &mut cols[1],
+                                &KpiCard {
+                                    title: "TSG 21 容器划类",
+                                    value: &rep.tsg21.category_name,
+                                    sub: &format!(
+                                        "{} · {}",
+                                        rep.tsg21.min_license_level,
+                                        if rep.tsg21.requires_gov_inspection {
+                                            "需法定监检"
+                                        } else {
+                                            "免监检"
+                                        }
+                                    ),
+                                    fill: Color32::from_rgb(239, 246, 255),
+                                    stroke: Color32::from_rgb(147, 197, 253),
+                                    value_color: Color32::from_rgb(29, 78, 216),
+                                },
+                            );
+                            render_kpi_card(
+                                &mut cols[2],
+                                &KpiCard {
+                                    title: "推荐无损检测 (NDT)",
+                                    value: &format!("{:.0}% RT/UT", rep.tsg21.recommended_ndt_ratio_pct),
+                                    sub: &format!("{} · {}", rep.equipment_tag, rep.design_code),
+                                    fill: theme::SURFACE_TOP,
+                                    stroke: theme::BORDER_LIGHT,
+                                    value_color: theme::TEXT_PRIMARY,
+                                },
+                            );
+                            render_kpi_card(
+                                &mut cols[3],
+                                &KpiCard {
+                                    title: "开孔补强 / 门禁告警",
+                                    value: &noz_val,
+                                    sub: &format!("门禁告警 {} 项", rep.validation_issues.len()),
+                                    fill: if noz_ok && rep.validation_issues.is_empty() {
+                                        theme::SURFACE_TOP
+                                    } else {
+                                        Color32::from_rgb(255, 251, 235)
+                                    },
+                                    stroke: if noz_ok && rep.validation_issues.is_empty() {
+                                        theme::BORDER_LIGHT
+                                    } else {
+                                        Color32::from_rgb(245, 158, 11)
+                                    },
+                                    value_color: if !noz_ok {
+                                        Color32::from_rgb(185, 28, 28)
+                                    } else if !rep.validation_issues.is_empty() {
+                                        Color32::from_rgb(180, 83, 9)
+                                    } else {
+                                        Color32::from_rgb(21, 128, 61)
+                                    },
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
                         if !rep.unchecked_components.is_empty() {
                             ui.label(
                                 RichText::new(format!(
@@ -268,7 +448,7 @@ pub(super) fn try_show_capp_strength(
                             format!("耐压试验 (GB/T 150.1-2024): {}", rep.pressure_test.describe())
                         };
                         ui.label(
-                            RichText::new(format!("设计规范: {} | {test_desc}", rep.design_code))
+                            RichText::new(format!("{} ({}) | {test_desc}", rep.equipment_tag, rep.equipment_name))
                                 .size(11.0)
                                 .color(theme::TEXT_SECONDARY),
                         );

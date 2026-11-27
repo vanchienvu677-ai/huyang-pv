@@ -896,33 +896,19 @@ impl eframe::App for PvStudioApp {
         let (status_color, _) = Self::classify_status_message(&self.engine.status_message);
         let export_dir_to_open = self.last_export_dir.clone();
         egui::Panel::bottom("ghpv_status_bar")
-            .exact_size(25.0)
+            .exact_size(27.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::SURFACE_TOP)
-                    .inner_margin(egui::Margin::symmetric(10, 3))
+                    .inner_margin(egui::Margin::symmetric(10, 2))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER_LIGHT)),
             )
             .show(ui, |ui| {
                 let status_w = ui.available_width();
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&self.engine.status_message)
-                                .size(11.5)
-                                .color(status_color),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&self.engine.status_message);
-                    if let Some(dir) = &export_dir_to_open
-                        && ui
-                            .small_button("打开导出目录")
-                            .on_hover_text(format!("在系统文件管理器中打开 {}", dir.display()))
-                            .clicked()
-                    {
-                        Self::open_directory_in_os(dir);
-                    }
+                ui.spacing_mut().button_padding = egui::vec2(6.0, 1.5);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // 先从右向左布局固定工程摘要与操作，剩余左侧全部空间安全截断显示状态文本，防止任何窄屏互盖
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut trigger_quote = false;
                     let mut open_drc_inspector = false;
                     let active_tab_idx = self.engine.active_tab;
@@ -955,81 +941,110 @@ impl eframe::App for PvStudioApp {
                         } else {
                             format!("参考含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
                         };
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if drc_cnt == 0 {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("✓ DRC合规")
-                                                .size(11.0)
-                                                .color(egui::Color32::from_rgb(16, 132, 58)),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .on_hover_text("实时工程与制造门禁全部通过（点击查看详情）")
-                                    .clicked()
-                                {
-                                    open_drc_inspector = true;
-                                }
-                            } else {
-                                let drc_col = if drc_err > 0 {
-                                    egui::Color32::from_rgb(206, 42, 42)
-                                } else {
-                                    egui::Color32::from_rgb(186, 102, 16)
-                                };
-                                if ui
-                                    .small_button(
-                                        egui::RichText::new(format!("⚠ DRC: {drc_cnt}项告警"))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(drc_col),
-                                    )
-                                    .on_hover_text("点击展开右侧属性面板查看并一键定位/修复 DRC 门禁告警")
-                                    .clicked()
-                                {
-                                    open_drc_inspector = true;
-                                }
-                            }
-                            ui.separator();
+                        if drc_cnt == 0 {
                             if ui
-                                .small_button("核算报价")
-                                .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("✓ DRC合规")
+                                            .size(11.0)
+                                            .color(egui::Color32::from_rgb(16, 132, 58)),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("实时工程与制造门禁全部通过（点击查看详情）")
                                 .clicked()
                             {
-                                trigger_quote = true;
+                                open_drc_inspector = true;
                             }
-                            ui.label(
-                                egui::RichText::new(quote_label)
-                                    .size(11.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.separator();
-                            let wt_txt = if status_w < 1220.0 {
-                                format!("净重: {:.0}kg", s.dry_weight_kg)
+                        } else {
+                            let drc_col = if drc_err > 0 {
+                                egui::Color32::from_rgb(206, 42, 42)
                             } else {
-                                format!(
-                                    "净重: {:.0}kg | 操作重: {:.0}kg | 试压重: {:.0}kg",
-                                    s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
-                                )
+                                egui::Color32::from_rgb(186, 102, 16)
                             };
-                            ui.label(
-                                egui::RichText::new(wt_txt)
-                                    .size(11.5)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                            if status_w >= 1340.0 {
-                                ui.separator();
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "面数: {} | 实例管: {} | {}",
-                                        s.triangle_count, s.instance_count, s.tsg21_category
-                                    ))
-                                    .size(11.0)
-                                    .color(theme::TEXT_MUTED),
-                                );
+                            if ui
+                                .small_button(
+                                    egui::RichText::new(format!("⚠ DRC: {drc_cnt}项告警"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(drc_col),
+                                )
+                                .on_hover_text("点击展开右侧属性面板查看并一键定位/修复 DRC 门禁告警")
+                                .clicked()
+                            {
+                                open_drc_inspector = true;
                             }
-                        });
+                        }
+                        ui.separator();
+                        if ui
+                            .small_button(egui::RichText::new("核算报价").size(11.0))
+                            .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
+                            .clicked()
+                        {
+                            trigger_quote = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(quote_label)
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        );
+                        ui.separator();
+                        let wt_txt = if status_w < 1220.0 {
+                            format!("净重: {:.0}kg", s.dry_weight_kg)
+                        } else {
+                            format!(
+                                "净重: {:.0}kg | 操作重: {:.0}kg | 试压重: {:.0}kg",
+                                s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
+                            )
+                        };
+                        ui.label(
+                            egui::RichText::new(wt_txt)
+                                .size(11.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        if status_w >= 1340.0 {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "面数: {} | 实例管: {} | {}",
+                                    s.triangle_count, s.instance_count, s.tsg21_category
+                                ))
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                            );
+                        }
+                    }
+                    let rem_size = ui.available_size();
+                    if rem_size.x > 16.0 {
+                        ui.allocate_ui_with_layout(
+                            rem_size,
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                if let Some(dir) = &export_dir_to_open
+                                    && ui
+                                        .small_button(
+                                            egui::RichText::new("打开导出目录").size(11.0),
+                                        )
+                                        .on_hover_text(format!(
+                                            "在系统文件管理器中打开 {}",
+                                            dir.display()
+                                        ))
+                                        .clicked()
+                                {
+                                    Self::open_directory_in_os(dir);
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&self.engine.status_message)
+                                            .size(11.5)
+                                            .color(status_color),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&self.engine.status_message);
+                            },
+                        );
                     }
                     if trigger_quote {
                         self.engine.dispatch(EngineCommand::ComputeQuote {
@@ -1124,6 +1139,7 @@ impl eframe::App for PvStudioApp {
                         egui::pos2(tree_rect.right() - 1.0, tree_rect.bottom()),
                     )),
             );
+            tree_ui.set_clip_rect(tree_rect);
             show_tree_panel(self, &mut tree_ui);
         }
 
@@ -1141,6 +1157,7 @@ impl eframe::App for PvStudioApp {
                         insp_rect.right_bottom(),
                     )),
             );
+            insp_ui.set_clip_rect(insp_rect);
             show_inspector_panel(self, &mut insp_ui);
         }
 
@@ -1151,6 +1168,7 @@ impl eframe::App for PvStudioApp {
                 .id_salt("ghpv_central_manual")
                 .max_rect(central_rect),
         );
+        central_child.set_clip_rect(central_rect);
         egui::Frame::new()
             .fill(theme::SURFACE_TOP)
             .show(&mut central_child, |ui| {

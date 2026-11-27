@@ -404,7 +404,7 @@ pub(super) fn try_show_tech_quote_bom(
             egui::Window::new("压力容器 14 列设备报价单 & 单价配置表 (PricingProfile)")
                 .open(keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(840.0, 560.0))
+                .default_size(clamp_sz(860.0, 620.0))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("配置表名称:").size(11.5));
@@ -515,6 +515,130 @@ pub(super) fn try_show_tech_quote_bom(
                         *cache = None;
                     }
                     if let Some(rep) = cache.as_ref().and_then(|c| c.report.as_ref()) {
+                        let c = &rep.columns;
+                        // 顶部 4 卡核心造价 KPI 摘要带（借鉴高惠 Web 成本估算弹窗视觉层次）
+                        let mat_lining_total = round_cent(
+                            c.col01_main_material + c.col02_standard_parts + c.col03_lining_cost,
+                        );
+                        let fab_mgmt_total = round_cent(
+                            c.col04_welding_consumables
+                                + c.col05_cold_machining
+                                + c.col06_welding_labor
+                                + c.col07_ndt_inspection
+                                + c.col08_pwht
+                                + c.col09_surface_coating
+                                + c.col10_packing_transport
+                                + c.col11_design_mgmt,
+                        );
+                        let mat_has_tbd =
+                            rep.column_is_tbd(1) || rep.column_is_tbd(2) || rep.column_is_tbd(3);
+                        let fab_has_tbd = (4..=11).any(|idx| rep.column_is_tbd(idx));
+                        let mat_val_txt = if mat_has_tbd && mat_lining_total.abs() < 1e-6 {
+                            "TBD".to_string()
+                        } else if mat_has_tbd {
+                            format!("¥{mat_lining_total:.0}+")
+                        } else {
+                            format!("¥{mat_lining_total:.0}")
+                        };
+                        let fab_val_txt = if fab_has_tbd && fab_mgmt_total.abs() < 1e-6 {
+                            "TBD".to_string()
+                        } else if fab_has_tbd {
+                            format!("¥{fab_mgmt_total:.0}+")
+                        } else {
+                            format!("¥{fab_mgmt_total:.0}")
+                        };
+                        let vat_pct = (profile.vat_rate * 100.0).round();
+                        let total_incl_txt = rep.format_column_amount(14, c.col14_tax_inclusive_total);
+                        let per_kg_txt = if rep.bom.total_net_weight_kg > 1e-3
+                            && c.col14_tax_inclusive_total > 1e-6
+                        {
+                            format!(
+                                "¥{:.1} /kg",
+                                c.col14_tax_inclusive_total / rep.bom.total_net_weight_kg
+                            )
+                        } else {
+                            "TBD".to_string()
+                        };
+
+                        ui.columns(4, |cols| {
+                            let render_kpi = |ui: &mut egui::Ui,
+                                              title: &str,
+                                              value: &str,
+                                              sub: &str,
+                                              fill: Color32,
+                                              stroke_col: Color32,
+                                              val_col: Color32| {
+                                Frame::new()
+                                    .fill(fill)
+                                    .stroke(Stroke::new(1.0, stroke_col))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new(title)
+                                                .size(10.5)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(value)
+                                                .size(15.5)
+                                                .strong()
+                                                .color(val_col),
+                                        );
+                                        ui.add_space(1.0);
+                                        ui.label(
+                                            RichText::new(sub)
+                                                .size(10.0)
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    });
+                            };
+
+                            render_kpi(
+                                &mut cols[0],
+                                "主材、标准件与内衬",
+                                &mat_val_txt,
+                                &format!("设备净重 {:.1} kg", rep.bom.total_net_weight_kg),
+                                theme::SURFACE_TOP,
+                                theme::BORDER_LIGHT,
+                                theme::TEXT_PRIMARY,
+                            );
+                            render_kpi(
+                                &mut cols[1],
+                                "加工、检测与管理费",
+                                &fab_val_txt,
+                                &format!("焊缝 {:.1} m · 含冷作/NDT/涂装", rep.welds.total_weld_length_m),
+                                theme::SURFACE_TOP,
+                                theme::BORDER_LIGHT,
+                                theme::TEXT_PRIMARY,
+                            );
+                            render_kpi(
+                                &mut cols[2],
+                                &format!("含税出厂总报价 ({vat_pct:.0}% VAT)"),
+                                &total_incl_txt,
+                                &format!(
+                                    "不含税 ¥{:.0} · 利润 ¥{:.0}",
+                                    round_cent(c.col12_total_cost),
+                                    round_cent(c.col13_profit)
+                                ),
+                                Color32::from_rgb(255, 251, 235),
+                                Color32::from_rgb(245, 158, 11),
+                                Color32::from_rgb(180, 83, 9),
+                            );
+                            render_kpi(
+                                &mut cols[3],
+                                "综合含税公斤单价",
+                                &per_kg_txt,
+                                &format!("单吨成本 ¥{:.0}/t · {}", c.unit_cost_cny_per_ton, rep.tsg21_category),
+                                Color32::from_rgb(239, 246, 255),
+                                Color32::from_rgb(147, 197, 253),
+                                Color32::from_rgb(29, 78, 216),
+                            );
+                        });
+
+                        ui.add_space(6.0);
                         if !rep.missing_tbd_fields.is_empty() {
                             ui.label(
                                 RichText::new(format!(
@@ -525,8 +649,8 @@ pub(super) fn try_show_tech_quote_bom(
                                 .size(11.0)
                                 .color(Color32::from_rgb(186, 102, 16)),
                             );
+                            ui.add_space(2.0);
                         }
-                        let c = &rep.columns;
                         let rows = [
                             ("第01列", "主材费（碳钢/不锈钢/复合板）", c.col01_main_material),
                             ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts),
@@ -761,51 +885,96 @@ pub(super) fn try_show_tech_quote_bom(
                                 toggle_internals = Some(inc);
                             }
                         });
-                        // 顶部高惠 BOM 汇总头栏
-                        Frame::new()
-                            .fill(theme::SURFACE_TOP)
-                            .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::symmetric(8, 5))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ({}) | 净重：{:.1} kg | 碳钢：{:.1} kg | 不锈钢：{:.1} kg | 复合板：{:.1} kg | 外购标准件：{:.1} kg | 螺栓：{} 套",
-                                            rep.equipment_tag,
-                                            eq_name,
-                                            bom.total_net_weight_kg,
-                                            bom.carbon_steel_weight_kg,
-                                            bom.stainless_steel_weight_kg,
-                                            bom.clad_plate_weight_kg,
-                                            bom.standard_parts_weight_kg,
-                                            bom.total_bolts,
-                                        ))
-                                        .size(11.5)
-                                        .strong()
-                                        .color(theme::ACCENT_DARK),
-                                    );
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    let hx_suffix = if bom.total_heat_transfer_area_m2 > 0.0 {
-                                        format!("  |  换热管束面积：{:.2} m²", bom.total_heat_transfer_area_m2)
-                                    } else {
-                                        String::new()
-                                    };
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "衬里内表面积：{:.2} m²  |  油漆外表面积：{:.2} m²  |  设备总容积：{:.3} m³  |  管板钻孔：{} 孔{hx_suffix}",
-                                            bom.total_lining_inner_area_m2,
-                                            bom.total_paint_outer_area_m2,
-                                            bom.total_internal_volume_m3,
-                                            bom.total_tubesheet_holes,
-                                        ))
-                                        .size(11.0)
-                                        .strong()
-                                        .color(Color32::from_rgb(16, 132, 58)),
-                                    );
-                                });
-                            });
+                        // 顶部 4 卡 BOM 核心工程量 KPI 摘要带
+                        ui.columns(4, |cols| {
+                            let render_bom_kpi = |ui: &mut egui::Ui,
+                                                  title: &str,
+                                                  value: &str,
+                                                  sub: &str,
+                                                  fill: Color32,
+                                                  stroke_col: Color32,
+                                                  val_col: Color32| {
+                                Frame::new()
+                                    .fill(fill)
+                                    .stroke(Stroke::new(1.0, stroke_col))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new(title)
+                                                .size(10.5)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(value)
+                                                .size(14.5)
+                                                .strong()
+                                                .color(val_col),
+                                        );
+                                        ui.add_space(1.0);
+                                        ui.label(
+                                            RichText::new(sub)
+                                                .size(10.0)
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    });
+                            };
+
+                            render_bom_kpi(
+                                &mut cols[0],
+                                "设备金属总净重",
+                                &format!("{:.1} kg", bom.total_net_weight_kg),
+                                &format!(
+                                    "碳钢 {:.0} · 不锈钢 {:.0} · 复合板 {:.0} kg",
+                                    bom.carbon_steel_weight_kg,
+                                    bom.stainless_steel_weight_kg,
+                                    bom.clad_plate_weight_kg
+                                ),
+                                Color32::from_rgb(239, 246, 255),
+                                Color32::from_rgb(147, 197, 253),
+                                Color32::from_rgb(29, 78, 216),
+                            );
+                            render_bom_kpi(
+                                &mut cols[1],
+                                "零部件与外购标准件",
+                                &format!("{} 项 · {} 套螺栓", bom.items.len(), bom.total_bolts),
+                                &format!("外购标准件重 {:.1} kg", bom.standard_parts_weight_kg),
+                                theme::SURFACE_TOP,
+                                theme::BORDER_LIGHT,
+                                theme::TEXT_PRIMARY,
+                            );
+                            let area_sub = if bom.total_heat_transfer_area_m2 > 0.0 {
+                                format!(
+                                    "换热管束 {:.2} m² · 钻孔 {} 孔",
+                                    bom.total_heat_transfer_area_m2, bom.total_tubesheet_holes
+                                )
+                            } else {
+                                format!("管板钻孔 {} 孔（衬里内/油漆外）", bom.total_tubesheet_holes)
+                            };
+                            render_bom_kpi(
+                                &mut cols[2],
+                                "衬里内 / 油漆外表面积",
+                                &format!(
+                                    "{:.2} / {:.2} m²",
+                                    bom.total_lining_inner_area_m2, bom.total_paint_outer_area_m2
+                                ),
+                                &area_sub,
+                                Color32::from_rgb(240, 253, 244),
+                                Color32::from_rgb(134, 239, 172),
+                                Color32::from_rgb(21, 128, 61),
+                            );
+                            render_bom_kpi(
+                                &mut cols[3],
+                                "设备几何总容积",
+                                &format!("{:.3} m³", bom.total_internal_volume_m3),
+                                &format!("{} · {eq_name}", rep.equipment_tag),
+                                theme::SURFACE_TOP,
+                                theme::BORDER_LIGHT,
+                                theme::TEXT_PRIMARY,
+                            );
+                        });
 
                         ui.add_space(4.0);
                         // 三视图切换页签 + 实时过滤

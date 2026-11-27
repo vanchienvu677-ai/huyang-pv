@@ -539,6 +539,64 @@ pub struct ViewportState {
     pub trackpad_two_finger_orbit: bool,
     /// 鼠标导航按键方案预设（默认 Classic）
     pub nav_preset: NavigationPreset,
+    /// 右上角 3D ViewCube 导航组件视觉风格（支持一键切换）
+    pub view_cube_style: ViewCubeStyle,
+}
+
+/// 右上角 3D ViewCube 导航组件视觉风格（6 款可切换）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ViewCubeStyle {
+    /// 1. 冰蓝经典立方体（高惠 / Inventor 风）
+    #[default]
+    IceBlueClassic,
+    /// 2. 极简毛玻璃立方体（Fusion 360 / macOS 轻透风）
+    FrostedGlass,
+    /// 3. 深灰工业高对比（深色磨砂白字）
+    DarkIndustrial,
+    /// 4. 极简三轴彩球（Blender 风格，无立方体遮挡）
+    AxisGizmo,
+    /// 5. 26 向切角精密体（Onshape 切角八边形 + 可点角点切轴测）
+    Chamfered26,
+    /// 6. 管口方位罗盘立方体（压力容器专属 0°/90°/180°/270° 刻度环）
+    VesselCompass,
+}
+
+impl ViewCubeStyle {
+    /// 全部 6 款样式
+    pub const ALL: [Self; 6] = [
+        Self::IceBlueClassic,
+        Self::FrostedGlass,
+        Self::DarkIndustrial,
+        Self::AxisGizmo,
+        Self::Chamfered26,
+        Self::VesselCompass,
+    ];
+
+    /// 中文显示名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::IceBlueClassic => "1. 冰蓝经典",
+            Self::FrostedGlass => "2. 极简毛玻璃",
+            Self::DarkIndustrial => "3. 深灰工业",
+            Self::AxisGizmo => "4. 三轴彩球",
+            Self::Chamfered26 => "5. 26向切角",
+            Self::VesselCompass => "6. 方位罗盘",
+        }
+    }
+
+    /// 循环切换下一款样式（供右键 ViewCube 快捷切换）
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::IceBlueClassic => Self::FrostedGlass,
+            Self::FrostedGlass => Self::DarkIndustrial,
+            Self::DarkIndustrial => Self::AxisGizmo,
+            Self::AxisGizmo => Self::Chamfered26,
+            Self::Chamfered26 => Self::VesselCompass,
+            Self::VesselCompass => Self::IceBlueClassic,
+        }
+    }
 }
 
 /// 组装/拆解动画模式
@@ -751,6 +809,7 @@ impl Default for ViewportState {
             highlight_clashes: false,
             trackpad_two_finger_orbit: cfg!(target_os = "macos"),
             nav_preset: NavigationPreset::default(),
+            view_cube_style: ViewCubeStyle::default(),
         }
     }
 }

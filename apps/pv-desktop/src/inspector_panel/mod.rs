@@ -150,33 +150,49 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         show_selection_header(app, &mut content_ui);
     }
 
-    // 2. 页签主体内容（底部为常驻剖视图停靠区 + 总重/容积汇总条预留高度）
+    // 2. 页签主体内容（底部为常驻剖视图/视角停靠区 + 总重/容积汇总条动态精确锚底）
     let clip_open_id = egui::Id::NULL.with("pv_docked_clip_open");
+    let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
     let clip_open = content_ui
         .ctx()
         .data_mut(|d| d.get_temp::<bool>(clip_open_id))
         .unwrap_or(false);
-    let dock_reserve = if clip_open { 212.0 } else { 52.0 };
-    let body_max_h = (content_ui.available_height() - dock_reserve).max(140.0);
+    let dock_tab = content_ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<u8>(dock_tab_id))
+        .unwrap_or(0);
+    let bottom_h_id = egui::Id::NULL.with(("pv_insp_bottom_h", clip_open, dock_tab));
+    let default_bottom_h = if clip_open {
+        if dock_tab == 0 { 234.0 } else { 164.0 }
+    } else {
+        57.0
+    };
+    let bottom_h = content_ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<f32>(bottom_h_id))
+        .unwrap_or(default_bottom_h);
+    let body_max_h = (content_ui.available_height() - bottom_h).max(120.0);
+    let (_, body_rect) =
+        content_ui.allocate_space(egui::vec2(content_ui.available_width(), body_max_h));
+    let mut body_ui = content_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("pv_inspector_body_region")
+            .max_rect(body_rect),
+    );
+    body_ui.set_clip_rect(body_rect);
     if app.inspector_tab == InspectorTab::AiModeling {
-        content_ui.allocate_ui_with_layout(
-            egui::vec2(content_ui.available_width(), body_max_h),
-            egui::Layout::top_down(egui::Align::LEFT),
-            |ui| {
+        Frame::new()
+            .inner_margin(Margin::symmetric(9, 7))
+            .show(&mut body_ui, |ui| {
                 ui.spacing_mut().item_spacing.y = prev_item_y;
-                Frame::new()
-                    .inner_margin(Margin::symmetric(9, 7))
-                    .show(ui, |ui| {
-                        crate::ai_modeling_panel::render_ai_modeling_tab(app, ui);
-                    });
-            },
-        );
+                crate::ai_modeling_panel::render_ai_modeling_tab(app, ui);
+            });
     } else {
         ScrollArea::vertical()
             .id_salt("ghpv_inspector_scroll")
             .max_height(body_max_h)
             .auto_shrink([false, false])
-            .show(&mut content_ui, |ui| {
+            .show(&mut body_ui, |ui| {
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 Frame::new()
                     .inner_margin(Margin::symmetric(9, 7))
@@ -190,11 +206,19 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             });
     }
 
+    let bottom_start_y = content_ui.cursor().top();
     // 3. 右下角常驻可折叠「剖视图」停靠区
     show_docked_clip_panel(app, &mut content_ui, clip_open_id);
 
     // 4. 最底缘常驻「总重 / 容积」实时工程汇总条
     show_inspector_summary_strip(app, &mut content_ui);
+    let actual_bottom_h = (content_ui.cursor().top() - bottom_start_y).max(40.0);
+    if (actual_bottom_h - bottom_h).abs() > 0.5 {
+        content_ui
+            .ctx()
+            .data_mut(|d| d.insert_temp(bottom_h_id, actual_bottom_h));
+        content_ui.ctx().request_repaint();
+    }
 }
 
 fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) {
@@ -453,6 +477,23 @@ fn show_docked_clip_panel(app: &mut PvStudioApp, ui: &mut Ui, open_id: egui::Id)
                     ui.spacing_mut().slider_width = prev_sw;
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("导航器").size(10.5).color(theme::TEXT_SECONDARY));
+                        egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
+                            .width((ui.available_width() - 44.0).max(110.0))
+                            .selected_text(tab.viewport.view_cube_style.label())
+                            .show_ui(ui, |ui| {
+                                for style in pv_viewport::ViewCubeStyle::ALL {
+                                    ui.selectable_value(
+                                        &mut tab.viewport.view_cube_style,
+                                        style,
+                                        style.label(),
+                                    );
+                                }
+                            });
+                    });
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
                         ui.checkbox(
                             &mut tab.viewport.camera.orthographic,
                             RichText::new("正交投影").size(10.5),
@@ -486,11 +527,17 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut std_update: Option<(u64, String)> = None;
     let mut open_edit = false;
     let has_copied = app.engine.copied_visual.is_some();
+    let appear_open_id = egui::Id::NULL.with("pv_inspector_appear_open");
+    let mut appear_open = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<bool>(appear_open_id))
+        .unwrap_or(false);
 
-    Frame::new()
+    let hdr_resp = Frame::new()
         .fill(theme::SURFACE_WHITE)
-        .inner_margin(Margin::symmetric(10, 7))
+        .inner_margin(Margin::symmetric(9, 5))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             let Some(tab) = app.engine.current() else {
                 return;
             };
@@ -498,9 +545,10 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             let Some(sel_id) = tab.selected_node else {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("当前选择")
-                            .size(10.5)
-                            .color(theme::TEXT_MUTED),
+                        RichText::new(format!("整机 · {}", tab.doc.meta.equipment_tag))
+                            .size(12.0)
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if has_hidden && ui.small_button("恢复全显").clicked() {
@@ -508,17 +556,6 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                     });
                 });
-                ui.label(
-                    RichText::new(format!("PVStudio Document · {}", tab.doc.meta.equipment_tag))
-                        .size(12.5)
-                        .strong()
-                        .color(theme::TEXT_PRIMARY),
-                );
-                ui.label(
-                    RichText::new("工程 / 元件节点 · 点击元件树或 3D 模型拾取单体")
-                        .size(10.5)
-                        .color(theme::TEXT_MUTED),
-                );
                 return;
             };
 
@@ -545,14 +582,16 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                 };
             let current_std = tab.doc.effective_standard(sel_id);
 
+            // 第 1 行：构件名 + 最高频操作（详细参数 / 独显 / 全显）
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(&name)
-                        .size(13.0)
+                        .size(12.5)
                         .strong()
                         .color(theme::ACCENT_DARK),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     if can_edit && ui.small_button("详细参数").clicked() {
                         open_edit = true;
                     }
@@ -571,119 +610,173 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     {
                         isolate_req = Some(sel_id);
                     }
-                    if has_copied && ui.small_button("贴色").clicked() {
-                        paste_req = Some(sel_id);
-                    }
-                    if ui.small_button("吸色").clicked() {
-                        copy_req = Some(vis);
-                    }
                 });
             });
-            ui.label(RichText::new(spec).size(10.8).color(theme::TEXT_MUTED));
-            ui.add_space(5.0);
 
-            // 全构件统一「执行标准」下拉选型 + 自定义编辑
-            let std_options = pv_standards::standard_options_for_component(&type_label);
-            let buf_id = egui::Id::NULL.with(("pv_std_edit_buf", sel_id));
-            let sync_id = egui::Id::NULL.with(("pv_std_edit_sync", sel_id));
-            let mut std_buf = ui.ctx().data_mut(|d| {
-                let last_synced = d.get_temp::<String>(sync_id).unwrap_or_default();
-                if last_synced != current_std {
-                    d.insert_temp(sync_id, current_std.clone());
-                    d.insert_temp(buf_id, current_std.clone());
-                    current_std.clone()
+            // 第 2 行：一行可折叠「外观与标准」色块开关（默认收起，保持清爽）
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let arrow = if appear_open { "▾" } else { "▸" };
+                let (swatch_r, swatch_resp) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::click());
+                ui.painter().rect(
+                    swatch_r,
+                    CornerRadius::same(2),
+                    Color32::from_rgb(vis.r, vis.g, vis.b),
+                    Stroke::new(0.8, theme::BORDER_LIGHT),
+                    egui::StrokeKind::Inside,
+                );
+                let toggle_lbl = if current_std.is_empty() {
+                    format!("{arrow} 外观与标准")
                 } else {
-                    d.get_temp::<String>(buf_id)
-                        .unwrap_or_else(|| current_std.clone())
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(
-                    RichText::new("执行标准")
-                        .size(11.2)
-                        .color(theme::TEXT_SECONDARY),
-                );
-                let te_resp = ui.add(
-                    egui::TextEdit::singleline(&mut std_buf)
-                        .desired_width((ui.available_width() - 62.0).max(88.0))
-                        .hint_text("输入或右侧选标准"),
-                );
-                if te_resp.lost_focus() && std_buf.trim() != current_std.trim() {
-                    std_update = Some((sel_id, std_buf.trim().to_string()));
-                }
-                egui::ComboBox::from_id_salt(("pv_std_combo", sel_id))
-                    .width(24.0)
-                    .selected_text("▾")
-                    .show_ui(ui, |ui| {
-                        for &opt in std_options {
-                            if ui.selectable_label(current_std == opt, opt).clicked() {
-                                std_buf = opt.to_string();
-                                std_update = Some((sel_id, opt.to_string()));
-                            }
-                        }
-                    });
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(buf_id, std_buf));
-            ui.add_space(4.0);
-
-            let orig = vis;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("颜色").size(11.2).color(theme::TEXT_SECONDARY));
-                let mut rgb = [vis.r, vis.g, vis.b];
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    vis.r = rgb[0];
-                    vis.g = rgb[1];
-                    vis.b = rgb[2];
-                }
-                for swatch in pv_viewport::DEFAULT_PART_PALETTE {
-                    let c = Color32::from_rgb(swatch[0], swatch[1], swatch[2]);
-                    let (sr, sresp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
-                    let selected_sw = vis.r == swatch[0] && vis.g == swatch[1] && vis.b == swatch[2];
-                    ui.painter().rect(
-                        sr,
-                        CornerRadius::same(3),
-                        c,
-                        Stroke::new(
-                            if selected_sw { 1.6 } else { 0.7 },
-                            if selected_sw { theme::TEXT_PRIMARY } else { theme::BORDER_LIGHT },
-                        ),
-                        egui::StrokeKind::Inside,
-                    );
-                    if sresp.clicked() {
-                        vis.r = swatch[0];
-                        vis.g = swatch[1];
-                        vis.b = swatch[2];
-                    }
-                }
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("透明度").size(11.2).color(theme::TEXT_SECONDARY));
-                let mut transparency_pct =
-                    ((1.0 - f32::from(vis.alpha) / 255.0) * 100.0).round().clamp(0.0, 85.0) as u8;
-                let prev_slider = ui.spacing().slider_width;
-                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).clamp(80.0, 185.0);
-                if ui
-                    .add(
-                        egui::Slider::new(&mut transparency_pct, 0..=85)
-                            .suffix("%")
-                            .show_value(true),
-                    )
-                    .on_hover_text("0% 为实心不透明，数值越大越透明")
-                    .changed()
+                    format!("{arrow} {current_std}")
+                };
+                if swatch_resp.clicked()
+                    || ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(toggle_lbl)
+                                    .size(10.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text(format!("规格: {spec}\n点击展开/收起执行标准、颜色与透明度"))
+                        .clicked()
                 {
-                    vis.alpha = ((1.0 - f32::from(transparency_pct) / 100.0) * 255.0)
-                        .round()
-                        .clamp(35.0, 255.0) as u8;
+                    appear_open = !appear_open;
                 }
-                ui.spacing_mut().slider_width = prev_slider;
             });
-            if vis != orig {
-                visual_update = Some((sel_id, vis));
+
+            if appear_open {
+                ui.add_space(4.0);
+                // 执行标准
+                let std_options = pv_standards::standard_options_for_component(&type_label);
+                let buf_id = egui::Id::NULL.with(("pv_std_edit_buf", sel_id));
+                let sync_id = egui::Id::NULL.with(("pv_std_edit_sync", sel_id));
+                let mut std_buf = ui.ctx().data_mut(|d| {
+                    let last_synced = d.get_temp::<String>(sync_id).unwrap_or_default();
+                    if last_synced != current_std {
+                        d.insert_temp(sync_id, current_std.clone());
+                        d.insert_temp(buf_id, current_std.clone());
+                        current_std.clone()
+                    } else {
+                        d.get_temp::<String>(buf_id)
+                            .unwrap_or_else(|| current_std.clone())
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(
+                        RichText::new("执行标准")
+                            .size(10.8)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    let te_resp = ui.add(
+                        egui::TextEdit::singleline(&mut std_buf)
+                            .desired_width((ui.available_width() - 62.0).max(80.0))
+                            .hint_text("输入或右侧选标准"),
+                    );
+                    if te_resp.lost_focus() && std_buf.trim() != current_std.trim() {
+                        std_update = Some((sel_id, std_buf.trim().to_string()));
+                    }
+                    egui::ComboBox::from_id_salt(("pv_std_combo", sel_id))
+                        .width(24.0)
+                        .selected_text("▾")
+                        .show_ui(ui, |ui| {
+                            for &opt in std_options {
+                                if ui.selectable_label(current_std == opt, opt).clicked() {
+                                    std_buf = opt.to_string();
+                                    std_update = Some((sel_id, opt.to_string()));
+                                }
+                            }
+                        });
+                });
+                ui.ctx().data_mut(|d| d.insert_temp(buf_id, std_buf));
+                ui.add_space(3.0);
+
+                // 颜色 + 7 色板 + 吸色/贴色
+                let orig = vis;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.5;
+                    ui.label(RichText::new("颜色").size(10.8).color(theme::TEXT_SECONDARY));
+                    let mut rgb = [vis.r, vis.g, vis.b];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        vis.r = rgb[0];
+                        vis.g = rgb[1];
+                        vis.b = rgb[2];
+                    }
+                    for swatch in pv_viewport::DEFAULT_PART_PALETTE {
+                        let c = Color32::from_rgb(swatch[0], swatch[1], swatch[2]);
+                        let (sr, sresp) =
+                            ui.allocate_exact_size(egui::vec2(13.0, 13.0), egui::Sense::click());
+                        let selected_sw =
+                            vis.r == swatch[0] && vis.g == swatch[1] && vis.b == swatch[2];
+                        ui.painter().rect(
+                            sr,
+                            CornerRadius::same(3),
+                            c,
+                            Stroke::new(
+                                if selected_sw { 1.6 } else { 0.7 },
+                                if selected_sw {
+                                    theme::TEXT_PRIMARY
+                                } else {
+                                    theme::BORDER_LIGHT
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        if sresp.clicked() {
+                            vis.r = swatch[0];
+                            vis.g = swatch[1];
+                            vis.b = swatch[2];
+                        }
+                    }
+                    if ui.small_button("吸").on_hover_text("吸取当前外观颜色").clicked() {
+                        copy_req = Some(vis);
+                    }
+                    if has_copied
+                        && ui.small_button("贴").on_hover_text("应用已吸取的外观颜色").clicked()
+                    {
+                        paste_req = Some(sel_id);
+                    }
+                });
+                ui.add_space(3.0);
+
+                // 透明度
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("透明度").size(10.8).color(theme::TEXT_SECONDARY));
+                    let mut transparency_pct = ((1.0 - f32::from(vis.alpha) / 255.0) * 100.0)
+                        .round()
+                        .clamp(0.0, 85.0) as u8;
+                    let prev_slider = ui.spacing().slider_width;
+                    ui.spacing_mut().slider_width = (ui.available_width() - 56.0).clamp(76.0, 175.0);
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut transparency_pct, 0..=85)
+                                .suffix("%")
+                                .show_value(true),
+                        )
+                        .on_hover_text("0% 为实心不透明，数值越大越透明")
+                        .changed()
+                    {
+                        vis.alpha = ((1.0 - f32::from(transparency_pct) / 100.0) * 255.0)
+                            .round()
+                            .clamp(35.0, 255.0) as u8;
+                    }
+                    ui.spacing_mut().slider_width = prev_slider;
+                });
+                if vis != orig {
+                    visual_update = Some((sel_id, vis));
+                }
             }
         });
+    ui.painter().line_segment(
+        [hdr_resp.response.rect.left_bottom(), hdr_resp.response.rect.right_bottom()],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(appear_open_id, appear_open));
 
     if let Some(vis) = copy_req {
         app.engine.copied_visual = Some(vis);

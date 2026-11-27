@@ -6,25 +6,60 @@ use pv_engine::{EngineCommand, IssueSeverity};
 use pv_model::{AttachmentKind, MainComponentKind, NodeId, PvDocument};
 use pv_ui_kit::{prop_row, theme};
 
-/// 1:1 复刻高惠手册第 7 页 Property/Value 双列表 + GHPV View 整机工程参数
+/// 1:1 复刻高惠手册第 7 页 Property/Value 双列表 + 三联子页签「构件属性 | 整机参数 | DRC 门禁」
 pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut open_edit = false;
+    let mut open_tech_spec = false;
     let mut quick_att_update: Option<(NodeId, String, String, AttachmentKind)> = None;
     let mut tube_wt_draft_next: Option<(NodeId, f64)> = None;
     let active_tab_idx = app.engine.active_tab;
-    let Some(tab) = app.engine.current() else {
-        return;
-    };
 
-    if let Some(sel_id) = tab.selected_node {
-        let props = tab.scene.props_by_id.get(&sel_id).copied().unwrap_or_default();
-        ui.label(
-            RichText::new("选中构件属性（属性即结果，改数即算）")
-                .size(11.5)
-                .strong()
-                .color(theme::TEXT_PRIMARY),
+    let subtab_id = egui::Id::NULL.with("pv_prop_subtab");
+    let mut subtab = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<u8>(subtab_id))
+        .unwrap_or(0);
+
+    let (drc_err_cnt, drc_total_cnt) = app
+        .engine
+        .current()
+        .map(|tab| {
+            let issues = tab.validate_engineering_gates();
+            let errs = issues
+                .iter()
+                .filter(|i| i.severity == IssueSeverity::Error)
+                .count();
+            (errs, issues.len())
+        })
+        .unwrap_or((0, 0));
+
+    // 轻量三联子页签条：避免「构件属性 + 整机参数 + DRC 门禁」同屏无限向下堆叠
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.selectable_value(&mut subtab, 0, RichText::new("构件属性").size(11.0).strong());
+        ui.selectable_value(&mut subtab, 1, RichText::new("整机参数").size(11.0).strong());
+        let (drc_lbl, drc_col) = if drc_total_cnt == 0 {
+            ("DRC ✓".to_string(), Color32::from_rgb(16, 122, 54))
+        } else if drc_err_cnt > 0 {
+            (format!("DRC ✖{drc_total_cnt}"), Color32::from_rgb(192, 36, 36))
+        } else {
+            (format!("DRC ⚠{drc_total_cnt}"), Color32::from_rgb(176, 96, 12))
+        };
+        ui.selectable_value(
+            &mut subtab,
+            2,
+            RichText::new(drc_lbl).size(11.0).strong().color(drc_col),
         );
-        ui.add_space(4.0);
+    });
+    ui.add_space(3.0);
+    ui.separator();
+    ui.add_space(4.0);
+
+    if subtab == 0
+        && let Some(tab) = app.engine.current()
+    {
+        if let Some(sel_id) = tab.selected_node {
+            let props = tab.scene.props_by_id.get(&sel_id).copied().unwrap_or_default();
 
         Grid::new("ghpv_prop_grid")
             .num_columns(2)
@@ -367,34 +402,59 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     });
             });
         }
+        } else {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("点击左侧结构树或 3D 模型拾取单体即可查看属性。")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(6.0);
+            if ui.small_button("切换到整机参数 →").clicked() {
+                subtab = 1;
+            }
+        }
     }
 
-    ui.add_space(10.0);
-    ui.separator();
-    ui.add_space(4.0);
-    let mut open_tech_spec = false;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("整机工程参数（可直接修改）")
-                .size(11.5)
-                .strong()
-                .color(theme::TEXT_PRIMARY),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("完整特性表...").clicked() {
-                open_tech_spec = true;
-            }
+    app.inspector_tube_wt_draft = tube_wt_draft_next;
+    if let Some((node_id, name, material, kind)) = quick_att_update {
+        app.engine.dispatch(EngineCommand::UpdateAttachment {
+            node_id,
+            name,
+            material,
+            kind,
         });
-    });
-    ui.add_space(4.0);
+    }
 
-    let mut meta = match &app.inspector_meta_draft {
-        Some((tidx, draft)) if *tidx == active_tab_idx => draft.clone(),
-        _ => tab.doc.meta.clone(),
-    };
-    let mut meta_editing = false;
-    let mut meta_commit = false;
-    let s = tab.scene.summary.clone();
+    let mut meta_to_dispatch = None;
+    let mut meta_draft_next = None;
+    let mut meta_draft_touched = false;
+    if subtab == 1
+        && let Some(tab) = app.engine.current()
+    {
+        meta_draft_touched = true;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("整机工程参数（可直接修改）")
+                    .size(11.5)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("完整特性表...").clicked() {
+                    open_tech_spec = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        let mut meta = match &app.inspector_meta_draft {
+            Some((tidx, draft)) if *tidx == active_tab_idx => draft.clone(),
+            _ => tab.doc.meta.clone(),
+        };
+        let mut meta_editing = false;
+        let mut meta_commit = false;
+        let s = tab.scene.summary.clone();
     let input_w = (ui.available_width() - 108.0).clamp(96.0, 174.0);
     Grid::new("ghpv_doc_meta_grid")
         .num_columns(2)
@@ -519,20 +579,8 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             );
         });
 
-    app.inspector_tube_wt_draft = tube_wt_draft_next;
-    if let Some((node_id, name, material, kind)) = quick_att_update {
-        app.engine.dispatch(EngineCommand::UpdateAttachment {
-            node_id,
-            name,
-            material,
-            kind,
-        });
-    }
-    let meta_actually_differs = app
-        .engine
-        .current()
-        .is_some_and(|t| {
-            let cur = &t.doc.meta;
+        let meta_actually_differs = {
+            let cur = &tab.doc.meta;
             cur.equipment_tag != meta.equipment_tag
                 || cur.equipment_name != meta.equipment_name
                 || cur.client != meta.client
@@ -543,20 +591,26 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 || (cur.design_temp_b_c - meta.design_temp_b_c).abs() > 1e-6
                 || (cur.corr_allow_a_mm - meta.corr_allow_a_mm).abs() > 1e-6
                 || (cur.corr_allow_b_mm - meta.corr_allow_b_mm).abs() > 1e-6
-        });
-    if meta_commit && meta_actually_differs {
+        };
+        if meta_commit && meta_actually_differs {
+            meta_to_dispatch = Some(meta);
+        } else if meta_editing {
+            meta_draft_next = Some((active_tab_idx, meta));
+        }
+    }
+    if let Some(meta) = meta_to_dispatch {
         app.engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
         app.inspector_meta_draft = None;
-    } else if meta_editing {
-        app.inspector_meta_draft = Some((active_tab_idx, meta));
-    } else {
-        app.inspector_meta_draft = None;
+    } else if meta_draft_touched {
+        app.inspector_meta_draft = meta_draft_next;
     }
 
     // 实时 DRC 工程与制造门禁看板（支持一键定位违规构件与 DRC-3 外伸修复）
     let mut focus_drc_node: Option<NodeId> = None;
     let mut fix_drc_cmd: Option<EngineCommand> = None;
-    if let Some(tab) = app.engine.current() {
+    if subtab == 2
+        && let Some(tab) = app.engine.current()
+    {
         let issues = tab.validate_engineering_gates();
         let err_cnt = issues
             .iter()
@@ -566,10 +620,6 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .iter()
             .filter(|i| i.severity == IssueSeverity::Warning)
             .count();
-
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
         if issues.is_empty() {
             Frame::new()
                 .fill(Color32::from_rgb(238, 250, 242))
@@ -779,6 +829,8 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     if let Some(cmd) = fix_drc_cmd {
         app.engine.dispatch(cmd);
     }
+
+    ui.ctx().data_mut(|d| d.insert_temp(subtab_id, subtab));
 
     if open_edit {
         app.open_edit_dialog_for_selected();

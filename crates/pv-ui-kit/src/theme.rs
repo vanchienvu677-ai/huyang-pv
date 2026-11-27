@@ -108,10 +108,10 @@ pub fn apply_ghpv_light_theme(ctx: &Context) {
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-/// 跨平台探测并注入系统中文字体（优先 macOS 苹方 PingFang SC / Windows 微软雅黑 / Linux Noto CJK）
+/// 跨平台探测并注入系统中文字体与工程符号回退字体（macOS / Windows / Linux）
 fn install_cjk_fonts(ctx: &Context) {
     let candidates = [
-        // macOS 现代 UI 首选：苹方（字形清晰、标点与数字比例极佳）
+        // macOS 现代 UI 首选：苹方 / 冬青黑体 / 华文黑体
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
@@ -125,10 +125,23 @@ fn install_cjk_fonts(ctx: &Context) {
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ];
+    // 系统符号与箭头回退字体（补全 ▸▾▴⚠✓✖✗↔⇄ 等在 CJK 字体中缺失的字形）
+    let symbol_candidates = [
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/ZapfDingbats.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "C:\\Windows\\Fonts\\seguisym.ttf",
+        "C:\\Windows\\Fonts\\segmdl2.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ];
+
+    let mut fonts = FontDefinitions::default();
+    let mut loaded_any = false;
 
     for path in candidates {
         if let Ok(bytes) = fs::read(path) {
-            let mut fonts = FontDefinitions::default();
             fonts.font_data.insert(
                 "cjk_system".to_string(),
                 Arc::new(FontData::from_owned(bytes)),
@@ -139,8 +152,28 @@ fn install_cjk_fonts(ctx: &Context) {
             if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
                 fam.push("cjk_system".to_string());
             }
-            ctx.set_fonts(fonts);
-            return;
+            loaded_any = true;
+            break;
         }
+    }
+
+    for (idx, path) in symbol_candidates.iter().enumerate() {
+        if let Ok(bytes) = fs::read(path) {
+            let key = format!("sys_sym_{idx}");
+            fonts
+                .font_data
+                .insert(key.clone(), Arc::new(FontData::from_owned(bytes)));
+            if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
+                fam.push(key.clone());
+            }
+            if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                fam.push(key);
+            }
+            loaded_any = true;
+        }
+    }
+
+    if loaded_any {
+        ctx.set_fonts(fonts);
     }
 }

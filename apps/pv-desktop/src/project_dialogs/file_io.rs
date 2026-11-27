@@ -7,6 +7,82 @@ use pv_engine::{DxfTextEncoding, EngineCommand, PaperSize, StepExportMode, StepU
 use pv_ui_kit::theme;
 use std::sync::Arc;
 
+/// 导出中心多格式卡片元数据
+struct ExportFormatCard<'a> {
+    ext_badge: &'a str,
+    badge_color: Color32,
+    title: &'a str,
+    recommended: bool,
+    description: &'a str,
+    compatible_hint: &'a str,
+}
+
+/// 渲染导出中心单张多格式卡片（左侧后缀徽章 + 中间标题/说明/适用软件 + 右侧一键导出按钮）
+fn render_export_format_card(
+    ui: &mut egui::Ui,
+    card: &ExportFormatCard<'_>,
+    actions: impl FnOnce(&mut egui::Ui),
+) {
+    Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                Frame::new()
+                    .fill(card.badge_color)
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(7, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(card.ext_badge)
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                    });
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(card.title)
+                                .size(12.2)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        if card.recommended {
+                            Frame::new()
+                                .fill(Color32::from_rgb(220, 252, 231))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(5, 1))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("推荐")
+                                            .size(9.8)
+                                            .strong()
+                                            .color(Color32::from_rgb(21, 128, 61)),
+                                    );
+                                });
+                        }
+                    });
+                    ui.label(
+                        RichText::new(card.description)
+                            .size(10.8)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.label(
+                        RichText::new(card.compatible_hint)
+                            .size(10.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+            });
+        });
+    ui.add_space(5.0);
+}
+
 pub(super) fn try_show_export_and_file_io(
     dlg: &mut ProjectDialog,
     app: &mut PvStudioApp,
@@ -29,273 +105,532 @@ pub(super) fn try_show_export_and_file_io(
             step_path,
             step_opts,
         } => {
-            egui::Window::new("全套工程交付包 & 2D DXF / STEP AP214 导出配置")
+            // 提前提取模型摘要信息，避免闭包内与 app.export_file_path 借用冲突
+            let (eq_tag, eq_name, part_count, tri_count, dry_wt_kg, env_label) = app
+                .engine
+                .current()
+                .map(|t| {
+                    let aabb = t.scene.total_aabb;
+                    let env = if aabb.is_valid() {
+                        format!(
+                            "{:.0}×{:.0}×{:.0} mm",
+                            (aabb.max[0] - aabb.min[0]).max(0.0),
+                            (aabb.max[1] - aabb.min[1]).max(0.0),
+                            (aabb.max[2] - aabb.min[2]).max(0.0),
+                        )
+                    } else {
+                        "—".to_string()
+                    };
+                    (
+                        t.doc.meta.equipment_tag.clone(),
+                        t.doc.meta.equipment_name.clone(),
+                        t.scene.parts.len(),
+                        t.scene.summary.triangle_count,
+                        t.scene.summary.dry_weight_kg,
+                        env,
+                    )
+                })
+                .unwrap_or_else(|| {
+                    (
+                        "vessel".to_string(),
+                        "未命名设备".to_string(),
+                        0,
+                        0,
+                        0.0,
+                        "—".to_string(),
+                    )
+                });
+
+            let tab_id = egui::Id::NULL.with("pv_export_center_tab");
+            let mut active_tab = ctx.data_mut(|d| d.get_temp::<u8>(tab_id).unwrap_or(0));
+
+            egui::Window::new("工程模型与全套交付导出中心")
                 .open(keep_open)
                 .resizable(true)
-                .default_size(clamp_sz(720.0, 540.0))
+                .default_size(clamp_sz(780.0, 610.0))
                 .show(ctx, |ui| {
-                    // 零、一键全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）
+                    // 顶部当前模型摘要条（位号 / 名称 / 构件数 / 三角面 / 包络尺寸 / 净重）
                     Frame::new()
-                        .fill(Color32::from_rgb(238, 245, 254))
-                        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("零、一键导出全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.label(
-                                RichText::new("自动同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、BOM 明细表、CAPP 工艺卡、离线 3D 看图包与 .pvdoc 源文档。")
-                                    .size(11.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                            ui.add_space(4.0);
-                            ui.checkbox(
-                                high_hazard_medium,
-                                "第一组高危介质（剧毒/高度危害/易爆，已按当前文档介质自动推断，可人工覆写）",
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label("交付目录:");
-                                ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(390.0));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("一键导出全套工程交付包").color(Color32::WHITE),
-                                            )
-                                            .fill(theme::ACCENT_BLUE),
-                                        )
-                                        .clicked()
-                                    {
-                                        let dir = bundle_dir.trim();
-                                        if dir.is_empty() {
-                                            *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportDeliveryBundle {
-                                                output_dir: dir.to_string(),
-                                                dxf_opts: dxf_opts.clone(),
-                                                step_opts: step_opts.clone(),
-                                                high_hazard_medium: *high_hazard_medium,
-                                                check_full_vacuum: false,
-                                            });
-                                        }
-                                    }
-                                });
-                            });
-                        });
-
-                    ui.add_space(8.0);
-
-                    // 一、2D DXF 配置
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
+                        .fill(Color32::from_rgb(248, 250, 252))
                         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(10, 6))
                         .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("一、AutoCAD R12 (AC1009) 2D DXF 施工图导出（GB/T 14689-2008）")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.add_space(4.0);
-                            Grid::new("dxf_cfg_grid")
-                                .num_columns(2)
-                                .spacing([10.0, 5.0])
-                                .show(ui, |ui| {
-                                    ui.label("输出文件路径:");
-                                    ui.add(egui::TextEdit::singleline(dxf_path).desired_width(420.0));
-                                    ui.end_row();
-
-                                    ui.label("标准图幅:");
-                                    ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut dxf_opts.paper_size, None, "自动匹配");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A0), "A0");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A1), "A1");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A2), "A2");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A3), "A3");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("出图比例:");
-                                    ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut dxf_opts.forced_scale, None, "自动匹配");
-                                        for s in [10.0, 20.0, 25.0, 50.0] {
-                                            ui.selectable_value(&mut dxf_opts.forced_scale, Some(s), format!("1:{s:.0}"));
-                                        }
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("字符编码:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
-                                        ui.radio_value(
-                                            &mut dxf_opts.encoding,
-                                            DxfTextEncoding::AutoCadUnicode,
-                                            "AutoCAD/中望/浩辰 无乱码 (\\U+XXXX)",
-                                        );
-                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("图纸语言:");
-                                    ui.horizontal(|ui| {
-                                        for lang in pv_engine::DrawingLanguage::ALL {
-                                            ui.selectable_value(&mut dxf_opts.language, lang, lang.label());
-                                        }
-                                    });
-                                    ui.end_row();
-                                });
                             ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
-                                ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
-                                ui.checkbox(&mut dxf_opts.separate_nozzle_bom, "主体/管口明细表分离");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = dxf_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 DXF 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportDxf {
-                                                path: p.to_string(),
-                                                options: dxf_opts.clone(),
-                                            });
-                                        }
-                                    }
-                                    if ui.button("导出环纵焊缝展开图 DXF").clicked() {
-                                        let tag = app
-                                            .engine
-                                            .current()
-                                            .map(|t| t.doc.meta.equipment_tag.clone())
-                                            .unwrap_or_else(|| "vessel".to_string());
-                                        let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
-                                        cmds.push(EngineCommand::ExportFabricationDxf {
-                                            path,
-                                            options: pv_engine::FabricationDxfOptions {
-                                                paper_size: dxf_opts.paper_size,
-                                                forced_scale: dxf_opts.forced_scale,
-                                                encoding: dxf_opts.encoding,
-                                                ..pv_engine::FabricationDxfOptions::default()
-                                            },
-                                        });
-                                    }
-                                });
-                            });
-                        });
-
-                    ui.add_space(8.0);
-
-                    // 二、STEP AP214 配置
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("二、ISO 10303-21 STEP AP214 三维装配模型导出")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.add_space(4.0);
-                            Grid::new("step_cfg_grid")
-                                .num_columns(2)
-                                .spacing([10.0, 5.0])
-                                .show(ui, |ui| {
-                                    ui.label("输出文件路径:");
-                                    ui.add(egui::TextEdit::singleline(step_path).desired_width(420.0));
-                                    ui.end_row();
-
-                                    ui.label("万管导出策略:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("向上坐标轴:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::ZUp, "Z 轴向上 (PDMS/AutoCAD)");
-                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::YUp, "Y 轴向上 (SolidWorks/Inventor)");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("构件过滤选项:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.checkbox(&mut step_opts.main_components_only, "仅导出主体壳体");
-                                        ui.checkbox(&mut step_opts.hide_bolts_gaskets, "省略垫片细节");
-                                        ui.checkbox(&mut step_opts.hide_internals, "省略内部件(管束/塔盘/搅拌)");
-                                    });
-                                    ui.end_row();
-                                });
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut step_opts.prefer_analytic_brep, "优先解析回转体精确 B-Rep");
-                                ui.checkbox(&mut step_opts.use_workshop_colors, "导出车间报工配色");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 STEP AP214 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = step_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportStep {
-                                                path: p.to_string(),
-                                                options: step_opts.clone(),
-                                            });
-                                        }
-                                    }
-                                });
-                            });
-                        });
-
-                    ui.add_space(8.0);
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("三、第三方兼容工程模型导出 (.ghpv)")
+                                    RichText::new(format!("{eq_tag}  {eq_name}"))
                                         .size(12.5)
                                         .strong()
                                         .color(theme::ACCENT_DARK),
                                 );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 .ghpv 兼容模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = step_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 .ghpv 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportGhpv {
-                                                path: derive_ghpv_path(p),
+                                ui.separator();
+                                ui.label(
+                                    RichText::new(format!("构件 {part_count} 项"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.label(
+                                    RichText::new(format!("· 三角面 {tri_count}"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.label(
+                                    RichText::new(format!("· 包络 {env_label}"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.label(
+                                    RichText::new(format!("· 金属净重 {dry_wt_kg:.1} kg"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                            });
+                        });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut active_tab, 0, "快捷导出中心（多格式卡片）");
+                        ui.selectable_value(&mut active_tab, 1, "高级出图与 STEP 参数配置");
+                    });
+                    ui.separator();
+
+                    if active_tab == 0 {
+                        ScrollArea::vertical()
+                            .id_salt("export_center_cards_scroll")
+                            .max_height(490.0)
+                            .show(ui, |ui| {
+                                // 置顶主推卡片：一键全套工程与商务交付包（8 合 1）
+                                Frame::new()
+                                    .fill(Color32::from_rgb(238, 245, 254))
+                                    .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            Frame::new()
+                                                .fill(theme::ACCENT_BLUE)
+                                                .corner_radius(CornerRadius::same(4))
+                                                .inner_margin(Margin::symmetric(6, 2))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("8合1")
+                                                            .size(10.5)
+                                                            .strong()
+                                                            .color(Color32::WHITE),
+                                                    );
+                                                });
+                                            ui.label(
+                                                RichText::new("全套工程与商务交付包（含离线目录索引 index.html）")
+                                                    .size(12.5)
+                                                    .strong()
+                                                    .color(theme::ACCENT_DARK),
+                                            );
+                                            Frame::new()
+                                                .fill(Color32::from_rgb(219, 234, 254))
+                                                .corner_radius(CornerRadius::same(4))
+                                                .inner_margin(Margin::symmetric(5, 1))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("推荐")
+                                                            .size(10.0)
+                                                            .strong()
+                                                            .color(Color32::from_rgb(29, 78, 216)),
+                                                    );
+                                                });
+                                        });
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new("同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、BOM 明细表、CAPP 工艺卡、离线 3D 看图包与 .pvdoc 源文档。")
+                                                .size(11.0)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(4.0);
+                                        ui.checkbox(
+                                            high_hazard_medium,
+                                            "第一组高危介质（剧毒/高度危害/易爆，已按当前介质自动推断，可人工覆写）",
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.label("交付目录:");
+                                            ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(420.0));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("一键导出全套交付包").color(Color32::WHITE),
+                                                        )
+                                                        .fill(theme::ACCENT_BLUE),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    let dir = bundle_dir.trim();
+                                                    if dir.is_empty() {
+                                                        *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
+                                                    } else {
+                                                        cmds.push(EngineCommand::ExportDeliveryBundle {
+                                                            output_dir: dir.to_string(),
+                                                            dxf_opts: dxf_opts.clone(),
+                                                            step_opts: step_opts.clone(),
+                                                            high_hazard_medium: *high_hazard_medium,
+                                                            check_full_vacuum: false,
+                                                        });
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
+
+                                ui.add_space(6.0);
+
+                                // 卡片 1：STEP AP214 (.stp)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".stp",
+                                        badge_color: Color32::from_rgb(29, 78, 216),
+                                        title: "ISO 10303-21 STEP AP214 三维装配模型",
+                                        recommended: true,
+                                        description: "保留完整装配树、图层颜色与解析回转体 B-Rep；可在「高级参数」切换 Z/Y 向上与构件过滤。",
+                                        compatible_hint: "适用：SolidWorks · Inventor · UG/NX · AutoCAD · PDMS",
+                                    },
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("导出 STEP").color(Color32::WHITE))
+                                                    .fill(theme::ACCENT_BLUE),
+                                            )
+                                            .clicked()
+                                        {
+                                            let p = step_path.trim();
+                                            if p.is_empty() {
+                                                *toast_msg = Some("请先在高级参数中输入有效的 STEP 输出路径。".to_string());
+                                            } else {
+                                                cmds.push(EngineCommand::ExportStep {
+                                                    path: p.to_string(),
+                                                    options: step_opts.clone(),
+                                                });
+                                            }
+                                        }
+                                        if ui
+                                            .button("精简提资版")
+                                            .on_hover_text("使用配管提资精简模式 (<2MB) 快速导出轻量 STEP")
+                                            .clicked()
+                                        {
+                                            let mut slim = step_opts.clone();
+                                            slim.mode = StepExportMode::PipingSimplified;
+                                            let path = app.export_file_path(&format!("{eq_tag}_配管提资精简.stp"));
+                                            cmds.push(EngineCommand::ExportStep { path, options: slim });
+                                        }
+                                    },
+                                );
+
+                                // 卡片 2：AutoCAD R12 2D DXF (.dxf)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".dxf",
+                                        badge_color: Color32::from_rgb(15, 118, 110),
+                                        title: "AutoCAD R12 (AC1009) 2D 工程施工图",
+                                        recommended: true,
+                                        description: "GB/T 14689 标准图框，含三视图、管口方位图、技术特性表、BOM 明细及可选展开排板图。",
+                                        compatible_hint: "适用：AutoCAD · 中望 CAD · 浩辰 CAD",
+                                    },
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("导出施工图").color(Color32::WHITE))
+                                                    .fill(theme::ACCENT_BLUE),
+                                            )
+                                            .clicked()
+                                        {
+                                            let p = dxf_path.trim();
+                                            if p.is_empty() {
+                                                *toast_msg = Some("请先在高级参数中输入有效的 DXF 输出路径。".to_string());
+                                            } else {
+                                                cmds.push(EngineCommand::ExportDxf {
+                                                    path: p.to_string(),
+                                                    options: dxf_opts.clone(),
+                                                });
+                                            }
+                                        }
+                                        if ui.button("焊缝展开图").clicked() {
+                                            let path = app.export_file_path(&format!("{eq_tag}_环纵焊缝展开图.dxf"));
+                                            cmds.push(EngineCommand::ExportFabricationDxf {
+                                                path,
+                                                options: pv_engine::FabricationDxfOptions {
+                                                    paper_size: dxf_opts.paper_size,
+                                                    forced_scale: dxf_opts.forced_scale,
+                                                    encoding: dxf_opts.encoding,
+                                                    ..pv_engine::FabricationDxfOptions::default()
+                                                },
                                             });
                                         }
-                                    }
-                                });
+                                    },
+                                );
+
+                                // 卡片 3：高惠兼容包 (.ghpv)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".ghpv",
+                                        badge_color: Color32::from_rgb(124, 58, 237),
+                                        title: "第三方兼容工程模型包 (.ghpv)",
+                                        recommended: false,
+                                        description: "标准 ZIP 归档结构，包含整机技术特性表、装配点、主构件与附属件全量参数，支持跨软件互导。",
+                                        compatible_hint: "适用：高惠 PV · 湖阳压力容器桌面端",
+                                    },
+                                    |ui| {
+                                        if ui.button("导出 .ghpv").clicked() {
+                                            let p = step_path.trim();
+                                            let out_path = if p.is_empty() {
+                                                app.export_file_path(&format!("{eq_tag}.ghpv"))
+                                            } else {
+                                                derive_ghpv_path(p)
+                                            };
+                                            cmds.push(EngineCommand::ExportGhpv { path: out_path });
+                                        }
+                                    },
+                                );
+
+                                // 卡片 4：离线 3D HTML 交互交付包 (.html)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".html",
+                                        badge_color: Color32::from_rgb(217, 119, 6),
+                                        title: "离线 3D 交互看图与商务交付页",
+                                        recommended: false,
+                                        description: "单文件零插件离线浏览，附带设备参数、BOM 汇总与交互 3D 旋转剖切，方便客户评审。",
+                                        compatible_hint: "适用：Chrome · Edge · Safari（免安装 CAD 软件）",
+                                    },
+                                    |ui| {
+                                        if ui.button("导出 HTML").clicked() {
+                                            let path = app.export_file_path(&format!("{eq_tag}_离线3D看图.html"));
+                                            cmds.push(EngineCommand::ExportHtmlDelivery {
+                                                path,
+                                                options: pv_engine::HtmlDeliveryOptions::default(),
+                                            });
+                                        }
+                                    },
+                                );
+
+                                // 卡片 5：有限元壳单元网格 (.inp)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".inp",
+                                        badge_color: Color32::from_rgb(190, 24, 93),
+                                        title: "有限元分析壳单元网格 (CalculiX / Abaqus)",
+                                        recommended: false,
+                                        description: "自动导出承压壳体中面节点、壳单元、支座边界约束与设计内压载荷，直接进入应力分析。",
+                                        compatible_hint: "适用：CalculiX · Abaqus · ANSYS 导入",
+                                    },
+                                    |ui| {
+                                        if ui.button("导出 .inp").clicked() {
+                                            let path = app.export_file_path(&format!("{eq_tag}_fea.inp"));
+                                            cmds.push(EngineCommand::ExportFeaInp {
+                                                path,
+                                                options: pv_engine::FeaExportOptions::default(),
+                                            });
+                                        }
+                                    },
+                                );
+
+                                // 卡片 6：PDMS / E3D 配管接口宏 (.mac)
+                                render_export_format_card(
+                                    ui,
+                                    &ExportFormatCard {
+                                        ext_badge: ".mac",
+                                        badge_color: Color32::from_rgb(71, 85, 105),
+                                        title: "PDMS / E3D 化工厂区三维配管接口宏",
+                                        recommended: false,
+                                        description: "输出设备基本体几何与全部管口世界坐标/法兰连接点 (P-Point)，用于工厂总图布置与管道碰撞检查。",
+                                        compatible_hint: "适用：AVEVA PDMS · AVEVA E3D",
+                                    },
+                                    |ui| {
+                                        if ui.button("导出 .mac").clicked() {
+                                            let path = app.export_file_path(&format!("{eq_tag}_pdms.mac"));
+                                            cmds.push(EngineCommand::ExportPdmsMacro {
+                                                path,
+                                                options: pv_engine::PdmsExportOptions::default(),
+                                            });
+                                        }
+                                    },
+                                );
                             });
-                            ui.label(
-                                RichText::new("导出标准 ZIP 归档结构的 .ghpv 兼容工程包（含整机技术特性表、装配点、主构件与附属件全量参数）。")
-                                    .size(11.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                        });
+                    } else {
+                        ScrollArea::vertical()
+                            .id_salt("export_center_advanced_scroll")
+                            .max_height(490.0)
+                            .show(ui, |ui| {
+                                // 一、2D DXF 配置
+                                Frame::new()
+                                    .fill(theme::SURFACE_TOP)
+                                    .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("一、AutoCAD R12 (AC1009) 2D DXF 施工图导出（GB/T 14689-2008）")
+                                                .size(12.5)
+                                                .strong()
+                                                .color(theme::ACCENT_DARK),
+                                        );
+                                        ui.add_space(4.0);
+                                        Grid::new("dxf_cfg_grid")
+                                            .num_columns(2)
+                                            .spacing([10.0, 5.0])
+                                            .show(ui, |ui| {
+                                                ui.label("输出文件路径:");
+                                                ui.add(egui::TextEdit::singleline(dxf_path).desired_width(440.0));
+                                                ui.end_row();
+
+                                                ui.label("标准图幅:");
+                                                ui.horizontal(|ui| {
+                                                    ui.selectable_value(&mut dxf_opts.paper_size, None, "自动匹配");
+                                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A0), "A0");
+                                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A1), "A1");
+                                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A2), "A2");
+                                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A3), "A3");
+                                                });
+                                                ui.end_row();
+
+                                                ui.label("出图比例:");
+                                                ui.horizontal(|ui| {
+                                                    ui.selectable_value(&mut dxf_opts.forced_scale, None, "自动匹配");
+                                                    for s in [10.0, 20.0, 25.0, 50.0] {
+                                                        ui.selectable_value(&mut dxf_opts.forced_scale, Some(s), format!("1:{s:.0}"));
+                                                    }
+                                                });
+                                                ui.end_row();
+
+                                                ui.label("字符编码:");
+                                                ui.horizontal(|ui| {
+                                                    ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
+                                                    ui.radio_value(
+                                                        &mut dxf_opts.encoding,
+                                                        DxfTextEncoding::AutoCadUnicode,
+                                                        "AutoCAD/中望/浩辰 无乱码 (\\U+XXXX)",
+                                                    );
+                                                    ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
+                                                });
+                                                ui.end_row();
+
+                                                ui.label("图纸语言:");
+                                                ui.horizontal(|ui| {
+                                                    for lang in pv_engine::DrawingLanguage::ALL {
+                                                        ui.selectable_value(&mut dxf_opts.language, lang, lang.label());
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            });
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
+                                            ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
+                                            ui.checkbox(&mut dxf_opts.separate_nozzle_bom, "主体/管口明细表分离");
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui
+                                                    .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                                    .clicked()
+                                                {
+                                                    let p = dxf_path.trim();
+                                                    if p.is_empty() {
+                                                        *toast_msg = Some("请先输入有效的 DXF 输出文件路径。".to_string());
+                                                    } else {
+                                                        cmds.push(EngineCommand::ExportDxf {
+                                                            path: p.to_string(),
+                                                            options: dxf_opts.clone(),
+                                                        });
+                                                    }
+                                                }
+                                                if ui.button("导出环纵焊缝展开图 DXF").clicked() {
+                                                    let path = app.export_file_path(&format!("{eq_tag}_环纵焊缝展开图.dxf"));
+                                                    cmds.push(EngineCommand::ExportFabricationDxf {
+                                                        path,
+                                                        options: pv_engine::FabricationDxfOptions {
+                                                            paper_size: dxf_opts.paper_size,
+                                                            forced_scale: dxf_opts.forced_scale,
+                                                            encoding: dxf_opts.encoding,
+                                                            ..pv_engine::FabricationDxfOptions::default()
+                                                        },
+                                                    });
+                                                }
+                                            });
+                                        });
+                                    });
+
+                                ui.add_space(8.0);
+
+                                // 二、STEP AP214 配置
+                                Frame::new()
+                                    .fill(theme::SURFACE_TOP)
+                                    .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("二、ISO 10303-21 STEP AP214 三维装配模型导出")
+                                                .size(12.5)
+                                                .strong()
+                                                .color(theme::ACCENT_DARK),
+                                        );
+                                        ui.add_space(4.0);
+                                        Grid::new("step_cfg_grid")
+                                            .num_columns(2)
+                                            .spacing([10.0, 5.0])
+                                            .show(ui, |ui| {
+                                                ui.label("输出文件路径:");
+                                                ui.add(egui::TextEdit::singleline(step_path).desired_width(440.0));
+                                                ui.end_row();
+
+                                                ui.label("万管导出策略:");
+                                                ui.horizontal(|ui| {
+                                                    ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
+                                                    ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
+                                                    ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
+                                                });
+                                                ui.end_row();
+
+                                                ui.label("向上坐标轴:");
+                                                ui.horizontal(|ui| {
+                                                    ui.radio_value(&mut step_opts.up_axis, StepUpAxis::ZUp, "Z 轴向上 (PDMS/AutoCAD)");
+                                                    ui.radio_value(&mut step_opts.up_axis, StepUpAxis::YUp, "Y 轴向上 (SolidWorks/Inventor)");
+                                                });
+                                                ui.end_row();
+
+                                                ui.label("构件过滤选项:");
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.checkbox(&mut step_opts.main_components_only, "仅导出主体壳体");
+                                                    ui.checkbox(&mut step_opts.hide_bolts_gaskets, "省略垫片细节");
+                                                    ui.checkbox(&mut step_opts.hide_internals, "省略内部件(管束/塔盘/搅拌)");
+                                                });
+                                                ui.end_row();
+                                            });
+                                        ui.horizontal(|ui| {
+                                            ui.checkbox(&mut step_opts.prefer_analytic_brep, "优先解析回转体精确 B-Rep");
+                                            ui.checkbox(&mut step_opts.use_workshop_colors, "导出车间报工配色");
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui
+                                                    .add(egui::Button::new(RichText::new("导出 STEP AP214 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                                    .clicked()
+                                                {
+                                                    let p = step_path.trim();
+                                                    if p.is_empty() {
+                                                        *toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
+                                                    } else {
+                                                        cmds.push(EngineCommand::ExportStep {
+                                                            path: p.to_string(),
+                                                            options: step_opts.clone(),
+                                                        });
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
+                            });
+                    }
                 });
+
+            ctx.data_mut(|d| d.insert_temp(tab_id, active_tab));
         }
         ProjectDialog::ProjectFileIo {
             save_path,
