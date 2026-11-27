@@ -861,6 +861,7 @@ pub(super) fn try_show_tool_dialog(
         }
         ActiveDialog::ClashReport => {
             let mut locate_node: Option<NodeId> = None;
+            let mut auto_fix_requested = false;
             let close_now = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_7",
@@ -1101,13 +1102,51 @@ pub(super) fn try_show_tool_dialog(
                                         ui.add_space(4.0);
                                     }
                                 });
+
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(
+                                        "检查标准：三维网格精确净距 ≥ 50mm（自动避让支持 Ctrl+Z 撤销）",
+                                    )
+                                    .size(10.5)
+                                    .color(theme::TEXT_MUTED),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("一键自动避让")
+                                                        .color(Color32::WHITE)
+                                                        .strong(),
+                                                )
+                                                .fill(Color32::from_rgb(208, 42, 42)),
+                                            )
+                                            .on_hover_text(
+                                                "自动平移或错开碰撞的管口/吊耳，单次事务提交，可随时 Ctrl+Z 撤销",
+                                            )
+                                            .clicked()
+                                        {
+                                            auto_fix_requested = true;
+                                        }
+                                    },
+                                );
+                            });
                         }
                     }
                 },
                 |ui| {
                     let mut clicked = false;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("点击「定位」可在三维视口聚焦对应构件").size(11.0).color(theme::TEXT_MUTED));
+                        ui.label(
+                            RichText::new("点击「定位」可在三维视口聚焦对应构件")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add(
@@ -1128,6 +1167,25 @@ pub(super) fn try_show_tool_dialog(
             .unwrap_or(false);
             if close_now {
                 close_clicked = true;
+            }
+            if auto_fix_requested
+                && let Some(tab) = app.engine.current()
+            {
+                let (cmds, notes) = build_clash_autofix_commands(&tab.doc, &tab.scene);
+                if cmds.is_empty() {
+                    app.engine.status_message =
+                        "当前干涉项需人工调整（仅支持自动避让管口、鞍座与吊耳冲突）".to_string();
+                } else {
+                    let count = cmds.len();
+                    submit_cmd = Some(EngineCommand::BatchTransaction {
+                        label: "干涉一键自动避让".to_string(),
+                        commands: cmds,
+                    });
+                    app.engine.status_message = format!(
+                        "已自动避让 {count} 个构件：{}",
+                        notes.join("；")
+                    );
+                }
             }
             if let Some(nid) = locate_node {
                 if let Some(tab) = app.engine.current_mut() {
@@ -1154,4 +1212,198 @@ pub(super) fn try_show_tool_dialog(
         state.apply_scheme = apply_scheme;
     }
     handled
+}
+
+/// 查找附属件所在父主构件的有效轴向长度（mm）
+fn find_attachment_parent_length_mm(doc: &pv_model::PvDocument, att_id: NodeId) -> f64 {
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if mc.attachments.iter().any(|a| a.id == att_id) {
+                return mc.kind.axial_advance_mm().max(600.0);
+            }
+        }
+    }
+    2400.0
+}
+
+/// 根据 3D 干涉与 50mm 净距告警列表生成「一键自动避让」事务命令（单节点去重，支持 Ctrl+Z 整体撤销）
+fn build_clash_autofix_commands(
+    doc: &pv_model::PvDocument,
+    scene: &pv_kernel::EvaluatedScene,
+) -> (Vec<EngineCommand>, Vec<String>) {
+    let mut cmds = Vec::new();
+    let mut notes = Vec::new();
+    let mut touched = std::collections::HashSet::<NodeId>::new();
+
+    let resolve_node = |part_name: &str| -> Option<NodeId> {
+        scene
+            .parts
+            .iter()
+            .find(|p| p.name == part_name)
+            .map(|p| p.node_id)
+    };
+
+    for alert in &scene.clash_alerts {
+        let (Some(na), Some(nb)) = (resolve_node(&alert.part_a), resolve_node(&alert.part_b))
+        else {
+            continue;
+        };
+        if na == nb {
+            continue;
+        }
+        let (Some(att_a), Some(att_b)) = (doc.find_attachment(na), doc.find_attachment(nb)) else {
+            continue;
+        };
+
+        // 1. 管口 ↔ 鞍座：保持鞍座受力跨距不动，沿远离鞍座方向平移管口
+        let nozzle_saddle = match (&att_a.kind, &att_b.kind) {
+            (
+                AttachmentKind::Nozzle { .. },
+                AttachmentKind::Saddle {
+                    axial_offset_mm: sad_ax,
+                    width_mm: sad_w,
+                    ..
+                },
+            ) => Some((att_a, *sad_ax, *sad_w)),
+            (
+                AttachmentKind::Saddle {
+                    axial_offset_mm: sad_ax,
+                    width_mm: sad_w,
+                    ..
+                },
+                AttachmentKind::Nozzle { .. },
+            ) => Some((att_b, *sad_ax, *sad_w)),
+            _ => None,
+        };
+        if let Some((noz, sad_ax, sad_w)) = nozzle_saddle {
+            if touched.contains(&noz.id) {
+                continue;
+            }
+            let mut kind = noz.kind.clone();
+            if let AttachmentKind::Nozzle {
+                dn_mm,
+                axial_offset_mm,
+                ..
+            } = &mut kind
+            {
+                let parent_len = find_attachment_parent_length_mm(doc, noz.id);
+                let margin = (sad_w * 0.5 + *dn_mm * 0.65 + 120.0).max(260.0);
+                let lo = 120.0_f64;
+                let hi = (parent_len - 120.0).max(lo);
+                let right_pos = sad_ax + margin;
+                let left_pos = sad_ax - margin;
+                let next_ax = if *axial_offset_mm >= sad_ax {
+                    if right_pos <= hi {
+                        right_pos
+                    } else {
+                        left_pos.clamp(lo, hi)
+                    }
+                } else if left_pos >= lo {
+                    left_pos
+                } else {
+                    right_pos.clamp(lo, hi)
+                };
+                *axial_offset_mm = next_ax.round();
+                touched.insert(noz.id);
+                notes.push(format!("{} 平移至 L={:.0}mm 避让鞍座", noz.name, *axial_offset_mm));
+                cmds.push(EngineCommand::UpdateAttachment {
+                    node_id: noz.id,
+                    name: noz.name.clone(),
+                    material: noz.material.clone(),
+                    kind,
+                });
+            }
+            continue;
+        }
+
+        // 2. 管口 ↔ 管口：优先轴向错开，超出壳体长度时改转方位角 45°
+        if let (
+            AttachmentKind::Nozzle {
+                dn_mm: dn_a,
+                axial_offset_mm: ax_a,
+                ..
+            },
+            AttachmentKind::Nozzle {
+                dn_mm: dn_b,
+                axial_offset_mm: ax_b,
+                ..
+            },
+        ) = (&att_a.kind, &att_b.kind)
+        {
+            let (mover, anchor_ax) = if *ax_b >= *ax_a && !touched.contains(&att_b.id) {
+                (att_b, *ax_a)
+            } else if !touched.contains(&att_a.id) {
+                (att_a, *ax_b)
+            } else {
+                continue;
+            };
+            let mut kind = mover.kind.clone();
+            if let AttachmentKind::Nozzle {
+                axial_offset_mm,
+                angle_deg,
+                ..
+            } = &mut kind
+            {
+                let parent_len = find_attachment_parent_length_mm(doc, mover.id);
+                let sep = ((*dn_a + *dn_b) * 0.55 + 160.0).max(260.0);
+                let lo = 120.0_f64;
+                let hi = (parent_len - 120.0).max(lo);
+                let cand = if *axial_offset_mm >= anchor_ax {
+                    anchor_ax + sep
+                } else {
+                    anchor_ax - sep
+                };
+                if cand >= lo && cand <= hi && (cand - anchor_ax).abs() >= sep * 0.85 {
+                    *axial_offset_mm = cand.round();
+                    notes.push(format!("{} 平移至 L={:.0}mm", mover.name, *axial_offset_mm));
+                } else {
+                    *angle_deg = (*angle_deg + 45.0).rem_euclid(360.0);
+                    notes.push(format!("{} 方位角转至 {:.0}°", mover.name, *angle_deg));
+                }
+                touched.insert(mover.id);
+                cmds.push(EngineCommand::UpdateAttachment {
+                    node_id: mover.id,
+                    name: mover.name.clone(),
+                    material: mover.material.clone(),
+                    kind,
+                });
+            }
+            continue;
+        }
+
+        // 3. 吊耳或管口与平台/梯子/吊耳冲突：优先周向旋转 30° 避让
+        let rotate_target = match (&att_a.kind, &att_b.kind) {
+            (AttachmentKind::LiftingLug { .. }, _) if !touched.contains(&att_a.id) => Some(att_a),
+            (_, AttachmentKind::LiftingLug { .. }) if !touched.contains(&att_b.id) => Some(att_b),
+            (AttachmentKind::Nozzle { .. }, _) if !touched.contains(&att_a.id) => Some(att_a),
+            (_, AttachmentKind::Nozzle { .. }) if !touched.contains(&att_b.id) => Some(att_b),
+            _ => None,
+        };
+        if let Some(target) = rotate_target {
+            let mut kind = target.kind.clone();
+            let rotated_deg = match &mut kind {
+                AttachmentKind::LiftingLug { start_angle_deg, .. } => {
+                    *start_angle_deg = (*start_angle_deg + 30.0).rem_euclid(360.0);
+                    Some(*start_angle_deg)
+                }
+                AttachmentKind::Nozzle { angle_deg, .. } => {
+                    *angle_deg = (*angle_deg + 30.0).rem_euclid(360.0);
+                    Some(*angle_deg)
+                }
+                _ => None,
+            };
+            if let Some(deg) = rotated_deg {
+                touched.insert(target.id);
+                notes.push(format!("{} 方位角避让至 {:.0}°", target.name, deg));
+                cmds.push(EngineCommand::UpdateAttachment {
+                    node_id: target.id,
+                    name: target.name.clone(),
+                    material: target.material.clone(),
+                    kind,
+                });
+            }
+        }
+    }
+
+    (cmds, notes)
 }
