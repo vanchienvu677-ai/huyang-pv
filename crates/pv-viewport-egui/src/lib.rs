@@ -9,7 +9,7 @@
 
 use egui::{Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2};
 use glam::Vec3;
-use pv_kernel::{EvaluatedScene, pick_ray_multi_clip};
+use pv_kernel::{EvaluatedScene, pick_ray_with_clip_equations};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
 use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState};
@@ -172,7 +172,7 @@ pub fn show_cad_viewport(
         }
 
         let pick_camera = vp_state.camera;
-        let pick_clips = vp_state.active_clip_planes(&scene.total_aabb);
+        let pick_clip_eqs = vp_state.active_clip_equations(&scene.total_aabb);
         let pick_explode = vp_state.explode_factor;
         let pick_bundle_pull = vp_state.bundle_pull_factor;
 
@@ -181,13 +181,13 @@ pub fn show_cad_viewport(
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
             let aspect = rect.width() / rect.height().max(1.0);
             let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
-            pick_ray_multi_clip(
+            pick_ray_with_clip_equations(
                 &scene,
                 ray_o,
                 ray_d,
                 pick_explode,
                 pick_bundle_pull,
-                pick_clips,
+                &pick_clip_eqs,
             )
         };
 
@@ -686,8 +686,7 @@ pub fn show_cad_viewport(
         if dock_ui.selectable_label(is_exp, "爆炸图").clicked() {
             vp_state.explode_factor = if is_exp { 0.0 } else { 0.45 };
         }
-        let tri_active = vp_state.tri_clip.enabled_count() > 0
-            || vp_state.clip_axis != pv_viewport::ClipAxis::Off;
+        let tri_active = vp_state.has_any_clip();
         if dock_ui.selectable_label(tri_active, "剖切").clicked() {
             events.open_tri_clip = true;
         }
@@ -783,7 +782,11 @@ fn draw_clip_planes_overlay(
         return;
     }
     let planes = vp_state.active_clip_planes(aabb);
-    if planes.iter().all(Option::is_none) {
+    let has_custom = vp_state
+        .custom_clip_planes
+        .iter()
+        .any(|p| p.plane_equation().is_some());
+    if planes.iter().all(Option::is_none) && !has_custom {
         return;
     }
     let pad = (aabb.diagonal() * 0.05).max(80.0);
@@ -865,6 +868,70 @@ fn draw_clip_planes_overlay(
                 CornerRadius::same(4),
                 Color32::from_rgba_unmultiplied(255, 255, 255, 232),
                 Stroke::new(1.0, border_col),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pos2(tag_r.left() + 5.0, tag_r.top() + 2.0), galley, Color32::BLACK);
+        }
+    }
+
+    // 额外绘制用户启用的自定义斜剖平面参考框与名称角标
+    let half_span = (aabb.diagonal() * 0.42).max(200.0);
+    let custom_border = Color32::from_rgb(139, 92, 246);
+    let custom_fill = Color32::from_rgba_unmultiplied(139, 92, 246, 28);
+    for cp in &vp_state.custom_clip_planes {
+        let Some(eq) = cp.plane_equation() else {
+            continue;
+        };
+        let n = Vec3::new(eq[0], eq[1], eq[2]);
+        let origin = Vec3::from(cp.origin);
+        let ref_up = if n.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+        let u = n.cross(ref_up).normalize_or_zero();
+        let v = n.cross(u).normalize_or_zero();
+        if u.length_squared() < 0.5 || v.length_squared() < 0.5 {
+            continue;
+        }
+        let corners = [
+            origin - u * half_span - v * half_span,
+            origin + u * half_span - v * half_span,
+            origin + u * half_span + v * half_span,
+            origin - u * half_span + v * half_span,
+        ];
+        if let Some(proj_pts) = corners
+            .iter()
+            .map(|c| {
+                vp_state
+                    .camera
+                    .project_to_screen(*c, vp_origin, vp_size)
+                    .map(|p| pos2(p[0], p[1]))
+            })
+            .collect::<Option<Vec<_>>>()
+            && proj_pts.iter().any(|p| clip_rect.contains(*p))
+        {
+            painter.add(egui::Shape::convex_polygon(proj_pts, custom_fill, Stroke::NONE));
+        }
+        for i in 0..4 {
+            if let Some((p0, p1)) = project_clipped_segment_3d(
+                corners[i],
+                corners[(i + 1) % 4],
+                &vp_state.camera,
+                vp_origin,
+                vp_size,
+            ) {
+                painter.line_segment([p0, p1], Stroke::new(1.5, custom_border));
+            }
+        }
+        let label_world = (corners[2] + corners[3]) * 0.5;
+        if let Some([lx, ly]) = vp_state.camera.project_to_screen(label_world, vp_origin, vp_size)
+            && clip_rect.contains(pos2(lx, ly))
+        {
+            let txt = format!("斜剖: {}", cp.name);
+            let galley = painter.layout_no_wrap(txt, FontId::proportional(10.5), custom_border);
+            let tag_r = Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
+            painter.rect(
+                tag_r,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 232),
+                Stroke::new(1.0, custom_border),
                 egui::StrokeKind::Inside,
             );
             painter.galley(pos2(tag_r.left() + 5.0, tag_r.top() + 2.0), galley, Color32::BLACK);
@@ -1530,8 +1597,8 @@ fn layout_design_hud_chips(
     }
 
     // 2. 剖切激活提示（一键关闭全部剖切面）
-    let clip_cnt = vp_state.tri_clip.enabled_count();
-    if clip_cnt > 0 || vp_state.clip_axis != pv_viewport::ClipAxis::Off {
+    let clip_cnt = vp_state.active_clip_equations(&scene.total_aabb).len();
+    if clip_cnt > 0 || vp_state.has_any_clip() {
         let lbl = if clip_cnt > 0 {
             format!("剖切({clip_cnt}) ×")
         } else {
@@ -1679,8 +1746,7 @@ fn draw_and_handle_design_hud(
                     vp_state.camera.orthographic = !vp_state.camera.orthographic;
                 }
                 ViewportHudAction::ClearClip => {
-                    vp_state.tri_clip.reset();
-                    vp_state.clip_axis = pv_viewport::ClipAxis::Off;
+                    vp_state.reset_all_clips();
                 }
                 ViewportHudAction::ResetExplode => {
                     vp_state.explode_factor = 0.0;

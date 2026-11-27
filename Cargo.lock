@@ -2037,7 +2037,9 @@ dependencies = [
  "solidcore-ops",
  "solidcore-record",
  "solidcore-step",
+ "solidcore-tess",
  "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]
@@ -2661,7 +2663,7 @@ dependencies = [
 [[package]]
 name = "solidcore"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "serde",
  "spade",
@@ -2671,7 +2673,7 @@ dependencies = [
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -2680,7 +2682,7 @@ dependencies = [
 [[package]]
 name = "solidcore-ops"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "serde",
  "solidcore",
@@ -2691,7 +2693,7 @@ dependencies = [
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "serde",
  "serde_json",
@@ -2701,7 +2703,7 @@ dependencies = [
 [[package]]
 name = "solidcore-step"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "solidcore",
  "solidcore-convert",
@@ -2712,7 +2714,7 @@ dependencies = [
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore.git?rev=a99ddcaba75b90288c0f369234fc8f474ce88e3b#a99ddcaba75b90288c0f369234fc8f474ce88e3b"
+source = "git+https://github.com/tangency-labs/solidcore.git?rev=d48d68e4ca37d259a5d6d150f95a53d6df56f4c7#d48d68e4ca37d259a5d6d150f95a53d6df56f4c7"
 dependencies = [
  "rayon",
  "serde",

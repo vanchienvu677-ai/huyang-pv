@@ -6,8 +6,8 @@
 use crate::nozzle_schedule;
 use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
 use pv_export::{
-    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
-    HtmlDeliveryOptions, PdmsExportOptions, StepExportOptions,
+    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions,
+    HtmlDeliveryOptions, MeshExportOptions, PdmsExportOptions, StepExportOptions,
 };
 use pv_fab_quote::PricingProfile;
 use pv_model::{
@@ -215,6 +215,20 @@ pub enum EngineCommand {
         path: String,
         /// 字符编码策略
         encoding: DxfTextEncoding,
+    },
+    /// 导出高精度三维网格（STL / 3MF / GLB，支持 Standard / Fine / Finest 弦高档位）
+    ExportMesh {
+        /// 目标输出文件路径（扩展名自动识别或按 options 指定）
+        path: String,
+        /// 网格导出配置
+        options: MeshExportOptions,
+    },
+    /// 基于 SolidCore `hlr` 导出真三维 B-Rep 精确消隐等轴测图 / 任意正交视图 AC1009 DXF
+    ExportHlrIsometricDxf {
+        /// 目标输出文件路径（如 `output/V-1101_HLR消隐轴测.dxf`）
+        path: String,
+        /// HLR 消隐投影配置
+        options: HlrDxfOptions,
     },
     /// 导出土建基础提资包（地脚螺栓孔定位条件图 AC1009 DXF + 基础载荷参数表 CSV）
     ExportFoundationPackage {

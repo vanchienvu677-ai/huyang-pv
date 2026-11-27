@@ -1,36 +1,43 @@
-//! L5 原生 `wgpu` 3D 硬件渲染管线（工业级离屏 Color+Depth32Float 渲染目标 + Blit 嵌接 egui）
+//! L5 原生 `wgpu` 3D 硬件渲染管线（离屏 Color+Depth24PlusStencil8、Stencil 实心剖切封口、Hatch 剖面线、曲面轮廓线）
 //!
-//! 架构优势（对标 SolidCraft `viewport-gpu`）：
-//! 1. 独立离屏 `Rgba8Unorm` + `Depth32Float` 渲染目标，100% 避免与 egui 主通道深度附件冲突；
-//! 2. 渲染五阶段 Pass：高惠青蓝渐变背景 → GPU Instancing 万管 → 不透明实体 → 半透明壳体 → 黑色硬边线；
-//! 3. 按 `EvaluatedScene::revision` 缓存顶点/索引/边线/实例 GPU 缓冲，每帧仅更新轻量 Uniform；
-//! 4. `paint()` 阶段仅执行一次全屏纹理 Blit，零拷贝精准贴合中央视口矩形。
+//! 架构优势（全面对标 SolidCraft `0.51.0` `viewport-gpu`）：
+//! 1. 独立离屏 `Rgba8Unorm` + `Depth24PlusStencil8` 渲染目标，完整支持 8-bit 硬件模板缓冲，绝不与 egui 主通道冲突；
+//! 2. 剖切开启实心封口时执行四趟 Stencil 交叉计数管线（`Count -> Fill -> Cap -> Rest`）：
+//!    支持最多 6 个任意法向平面联合剖切，精确覆写切面深度 `@builtin(frag_depth)` 遮挡内腔，按零件错开 45°/135° 斜线阴影；
+//! 3. 片元导数曲面轮廓线（Silhouette，1.5px 丝滑边缘）+ 纯投影深度边线偏置 + 视锥 AABB 剔除；
+//! 4. 按 `EvaluatedScene::revision` 缓存顶点/索引/边线/实例 GPU 缓冲，每帧仅刷新轻量 Uniform。
 
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt;
-use glam::{Mat4, Vec3};
-use pv_geom::{InstanceRaw, MeshVertex};
+use glam::{Mat4, Vec3, Vec4};
+use pv_geom::{Aabb, InstanceRaw, MeshVertex};
 use pv_kernel::EvaluatedScene;
 use pv_model::{MfgStage, NodeId, WorkMode};
 use pv_viewport::{
     DisplayMode, ViewportState, apply_clash_highlight, build_liquid_level_mesh,
-    collect_clash_sets, is_gasket_render_part, part_clash_edge_rgba, resolve_part_rgba,
+    collect_clash_sets, hatch, is_gasket_render_part, part_clash_edge_rgba, resolve_part_rgba,
 };
 use std::sync::Arc;
 
 const OFFSCREEN_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const OFFSCREEN_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const OFFSCREEN_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
+/// Stencil 交叉计数起始基准（半值 128：背面进入 +1，正面离开 -1，最终 > 128 表示位于闭合实体内部）
+const STENCIL_BASE: u32 = 128;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
-    camera_pos: [f32; 4],
-    clip_cuts: [f32; 4],
-    clip_modes: [f32; 4],
+    camera_pos: [f32; 4], // xyz = eye, w = 1 透视 / 0 正交
+    look_dir: [f32; 4],   // xyz = 相机正前方视线单位向量（供正交投影与轮廓边）, w = ortho_span
+    clip_planes: [[f32; 4]; 6],
+    plane_hatch: [[f32; 4]; 6],
+    hatch_tints: [[f32; 4]; 4],
     bg_top: [f32; 4],
     bg_bottom: [f32; 4],
+    flags: [f32; 4], // x = clip_count, y = cap_enable, z = hatch_enable, w = silhouette_enable
 }
 
 #[repr(C)]
@@ -39,6 +46,7 @@ struct PartUniforms {
     explode_offset: [f32; 4],
     color: [f32; 4],
     edge_color: [f32; 4],
+    meta: [f32; 4], // x = hatch_index (0..6), y = is_solid_closed (0/1)
 }
 
 /// 单帧 GPU 渲染统计（供 60fps 万管性能监控与回归测试）
@@ -58,9 +66,11 @@ struct GpuPartBuffer {
     scene_part_index: usize,
     node_id: NodeId,
     name: String,
+    hatch_index: u8,
     visible: bool,
     is_shell: bool,
     assembly_stage: u8,
+    local_aabb: Aabb,
     base_rgba: [f32; 4],
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
@@ -79,8 +89,10 @@ struct GpuInstancedBatch {
     scene_batch_index: usize,
     node_id: NodeId,
     name: String,
+    hatch_index: u8,
     is_fastener: bool,
     assembly_stage: u8,
+    local_aabb: Aabb,
     visible: bool,
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
@@ -112,6 +124,14 @@ struct OffscreenTarget {
     blit_bg: wgpu::BindGroup,
 }
 
+/// 4-Pass Stencil 实心剖切封口渲染管线组（对标 SolidCraft `Cut`）
+struct CutPipelines {
+    count: wgpu::RenderPipeline,
+    fill: wgpu::RenderPipeline,
+    cap: wgpu::RenderPipeline,
+    rest: wgpu::RenderPipeline,
+}
+
 /// 驻留于 `egui_wgpu::CallbackResources` 的工业 CAD GPU 渲染引擎
 pub struct GpuCadResources {
     bg_pipeline: wgpu::RenderPipeline,
@@ -119,6 +139,8 @@ pub struct GpuCadResources {
     solid_alpha_pipeline: wgpu::RenderPipeline,
     hidden_depth_pipeline: wgpu::RenderPipeline,
     instanced_pipeline: wgpu::RenderPipeline,
+    cut_solid: CutPipelines,
+    cut_instanced: CutPipelines,
     edge_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
     blit_bgl: wgpu::BindGroupLayout,
@@ -200,16 +222,26 @@ impl GpuCadResources {
             ..Default::default()
         });
 
+        let default_frame = FrameUniforms {
+            view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            camera_pos: [0.0; 4],
+            look_dir: [0.0, 0.0, -1.0, 0.0],
+            clip_planes: [[0.0; 4]; 6],
+            plane_hatch: [[1.0 / 9.0, 1.0 / 9.0, 0.0, 0.0]; 6],
+            hatch_tints: [
+                hatch::HATCH_TINTS[0],
+                hatch::HATCH_TINTS[1],
+                hatch::HATCH_TINTS[2],
+                [0.26, 0.34, 0.44, 1.0],
+            ],
+            bg_top: [1.0, 1.0, 1.0, 1.0],
+            bg_bottom: [56.0 / 255.0, 200.0 / 255.0, 205.0 / 255.0, 1.0],
+            flags: [0.0, 1.0, 1.0, 1.0],
+        };
+
         let frame_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("frame_ubuf"),
-            contents: bytemuck::bytes_of(&FrameUniforms {
-                view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-                camera_pos: [0.0; 4],
-                clip_cuts: [0.0; 4],
-                clip_modes: [0.0; 4],
-                bg_top: [1.0, 1.0, 1.0, 1.0],
-                bg_bottom: [56.0 / 255.0, 200.0 / 255.0, 205.0 / 255.0, 1.0],
-            }),
+            contents: bytemuck::bytes_of(&default_frame),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -316,7 +348,7 @@ impl GpuCadResources {
                 module: &shader,
                 entry_point: Some("vs_instanced"),
                 compilation_options: Default::default(),
-                buffers: &[Some(mesh_vbuf_layout), Some(instance_vbuf_layout)],
+                buffers: &[Some(mesh_vbuf_layout.clone()), Some(instance_vbuf_layout.clone())],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -330,7 +362,6 @@ impl GpuCadResources {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                // 实例化换热管为闭合外法线圆柱，启用背面剔除可将 2 万管片元开销减半
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
@@ -345,6 +376,23 @@ impl GpuCadResources {
             multiview_mask: None,
             cache: None,
         });
+
+        let cut_solid = create_cut_pipelines(
+            device,
+            &shader,
+            &cad_layout,
+            std::slice::from_ref(&mesh_vbuf_layout),
+            "vs_solid",
+            "solid",
+        );
+        let cut_instanced = create_cut_pipelines(
+            device,
+            &shader,
+            &cad_layout,
+            &[mesh_vbuf_layout, instance_vbuf_layout],
+            "vs_instanced",
+            "instanced",
+        );
 
         let edge_vbuf_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<[f32; 3]>() as wgpu::BufferAddress,
@@ -379,7 +427,6 @@ impl GpuCadResources {
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
-                // wgpu 规范禁止非三角形拓扑携带 depth bias（见 vs_edge 内的顶点拉近替代）
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState::default(),
@@ -387,7 +434,6 @@ impl GpuCadResources {
             cache: None,
         });
 
-        // 零深度附件 Blit 管线，安全融入 egui 主 RenderPass
         let blit_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("blit_pipeline"),
             layout: Some(&blit_layout),
@@ -420,6 +466,8 @@ impl GpuCadResources {
             solid_alpha_pipeline,
             hidden_depth_pipeline,
             instanced_pipeline,
+            cut_solid,
+            cut_instanced,
             edge_pipeline,
             blit_pipeline,
             blit_bgl,
@@ -465,7 +513,7 @@ impl GpuCadResources {
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cad_offscreen_depth"),
+            label: Some("cad_offscreen_depth_stencil"),
             size: wgpu::Extent3d {
                 width: w,
                 height: h,
@@ -516,6 +564,7 @@ impl GpuCadResources {
             explode_offset: [0.0; 4],
             color: [1.0; 4],
             edge_color: [0.10, 0.13, 0.18, 0.85],
+            meta: [0.0, 1.0, 0.0, 0.0],
         };
 
         for (scene_part_index, part) in scene.parts.iter().enumerate() {
@@ -556,13 +605,18 @@ impl GpuCadResources {
                 (None, 0)
             };
 
+            let hatch_index =
+                hatch::part_hatch_index(&part.name, part.node_id, part.sub_part_key.as_deref());
+
             self.cached_parts.push(GpuPartBuffer {
                 scene_part_index,
                 node_id: part.node_id,
                 name: part.name.clone(),
+                hatch_index,
                 visible: part.visual.visible,
                 is_shell: part.is_shell,
                 assembly_stage: pv_viewport::part_assembly_stage(&part.type_label, part.is_shell),
+                local_aabb: part.aabb,
                 base_rgba: part.visual.to_f32_rgba(),
                 mfg_stage: part.mfg_stage,
                 explode_offset_mm: part.explode_offset_mm,
@@ -579,7 +633,7 @@ impl GpuCadResources {
         }
 
         for (scene_batch_index, batch) in scene.instanced_batches.iter().enumerate() {
-            if batch.instances.is_empty() {
+            if batch.instances.is_empty() || batch.unit_mesh.indices.is_empty() {
                 continue;
             }
             let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -610,12 +664,15 @@ impl GpuCadResources {
                 contents: bytemuck::cast_slice(&batch.instances),
                 usage: wgpu::BufferUsages::VERTEX,
             });
+            let hatch_index = hatch::part_hatch_index("换热管束", batch.node_id, None);
             self.cached_instanced.push(GpuInstancedBatch {
                 scene_batch_index,
                 node_id: batch.node_id,
                 name: "换热管束".to_string(),
+                hatch_index,
                 is_fastener: false,
                 assembly_stage: 1,
+                local_aabb: batch.aabb,
                 visible: batch.visible,
                 mfg_stage: batch.mfg_stage,
                 explode_offset_mm: batch.explode_offset_mm,
@@ -662,12 +719,15 @@ impl GpuCadResources {
                 contents: bytemuck::cast_slice(&batch.instances),
                 usage: wgpu::BufferUsages::VERTEX,
             });
+            let hatch_index = hatch::part_hatch_index(&batch.name, batch.node_id, Some("紧固件"));
             self.cached_instanced.push(GpuInstancedBatch {
                 scene_batch_index,
                 node_id: batch.node_id,
                 name: batch.name.clone(),
+                hatch_index,
                 is_fastener: true,
                 assembly_stage: batch.assembly_stage,
+                local_aabb: batch.aabb,
                 visible: batch.visible,
                 mfg_stage: batch.mfg_stage,
                 explode_offset_mm: batch.explode_offset_mm,
@@ -706,22 +766,49 @@ impl GpuCadResources {
         };
 
         let aspect = target.size[0] as f32 / target.size[1].max(1) as f32;
-        let clip_planes = vp_state.active_clip_planes(&scene.total_aabb);
-        let mut clip_cuts = [0.0_f32; 4];
-        let mut clip_modes = [0.0_f32; 4];
-        for (axis, plane) in clip_planes.iter().enumerate() {
-            if let Some((cut_val, invert)) = *plane {
-                clip_cuts[axis] = cut_val;
-                clip_modes[axis] = if invert { -1.0 } else { 1.0 };
-            }
+        let view_proj = vp_state.camera.view_proj(aspect);
+        let clip_eqs = vp_state.active_clip_equations(&scene.total_aabb);
+        let clip_count = clip_eqs.len().min(6);
+        let mut clip_planes = [[0.0_f32; 4]; 6];
+        let mut plane_hatch = [[1.0_f32 / 9.0, 1.0_f32 / 9.0, 0.0, 0.0]; 6];
+        for (k, eq) in clip_eqs.iter().take(6).enumerate() {
+            clip_planes[k] = *eq;
+            let hv = hatch::section_hatch_screen_vector(
+                view_proj,
+                Vec3::new(eq[0], eq[1], eq[2]),
+                target.size[0] as f32,
+                target.size[1] as f32,
+            );
+            plane_hatch[k] = [hv[0], hv[1], 0.0, 0.0];
         }
 
         let eye = vp_state.camera.eye();
+        let look_dir = (vp_state.camera.target - eye).normalize_or_zero();
+        let persp_flag = if vp_state.camera.orthographic { 0.0 } else { 1.0 };
+
+        let draw_hidden_line = vp_state.display_mode == DisplayMode::HiddenLine;
+        let draw_wireframe_only = vp_state.display_mode == DisplayMode::Wireframe;
+        let sectioned = clip_count > 0;
+        let use_section_cap =
+            sectioned && vp_state.show_section_cap && !draw_hidden_line && !draw_wireframe_only;
+        let sil_flag = if vp_state.show_silhouettes && !draw_hidden_line && !draw_wireframe_only {
+            1.0
+        } else {
+            0.0
+        };
+
         let uniforms = FrameUniforms {
-            view_proj: vp_state.camera.view_proj(aspect).to_cols_array_2d(),
-            camera_pos: [eye.x, eye.y, eye.z, 1.0],
-            clip_cuts,
-            clip_modes,
+            view_proj: view_proj.to_cols_array_2d(),
+            camera_pos: [eye.x, eye.y, eye.z, persp_flag],
+            look_dir: [look_dir.x, look_dir.y, look_dir.z, 0.0],
+            clip_planes,
+            plane_hatch,
+            hatch_tints: [
+                hatch::HATCH_TINTS[0],
+                hatch::HATCH_TINTS[1],
+                hatch::HATCH_TINTS[2],
+                [0.26, 0.34, 0.44, 1.0],
+            ],
             bg_top: [
                 f32::from(vp_state.background.top_rgb[0]) / 255.0,
                 f32::from(vp_state.background.top_rgb[1]) / 255.0,
@@ -734,43 +821,64 @@ impl GpuCadResources {
                 f32::from(vp_state.background.bottom_rgb[2]) / 255.0,
                 1.0,
             ],
+            flags: [
+                clip_count as f32,
+                if use_section_cap { 1.0 } else { 0.0 },
+                if vp_state.show_section_hatch { 1.0 } else { 0.0 },
+                sil_flag,
+            ],
         };
         queue.write_buffer(&self.frame_ubuf, 0, bytemuck::bytes_of(&uniforms));
 
         let clashes = collect_clash_sets(scene);
-        // 每帧同步最新颜色/显隐/报工状态并仅原地刷新 48B 构件 Uniform（零 GPU 缓冲重建）
+        // 同步各构件 Uniform（并执行视锥快速剔除，屏幕外构件直接跳过 DrawCall）
         for part in &mut self.cached_parts {
             if let Some(sp) = scene.parts.get(part.scene_part_index) {
+                let offset = part.explode_offset_mm
+                    * vp_state.effective_explode_for_stage(part.assembly_stage)
+                    + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
+                let shifted_aabb = offset_aabb(&part.local_aabb, offset);
+                let in_view = frustum_intersects_aabb(&view_proj, &shifted_aabb);
                 part.visible = sp.visual.visible
+                    && in_view
                     && (vp_state.show_fasteners_gaskets || !is_gasket_render_part(sp));
                 part.base_rgba = sp.visual.to_f32_rgba();
                 part.mfg_stage = sp.mfg_stage;
+                if !part.visible {
+                    continue;
+                }
+                let base_rgba = resolve_part_rgba(
+                    part.base_rgba,
+                    part.is_shell,
+                    part.node_id,
+                    selected,
+                    work_mode,
+                    part.mfg_stage,
+                    vp_state.display_mode,
+                );
+                let rgba = apply_clash_highlight(
+                    base_rgba,
+                    &part.name,
+                    &clashes,
+                    vp_state.highlight_clashes,
+                );
+                let edge_color =
+                    part_clash_edge_rgba(&part.name, &clashes, vp_state.highlight_clashes);
+                let is_trans = rgba[3] < 0.96;
+                part.is_transparent = is_trans;
+                let p_uni = PartUniforms {
+                    explode_offset: [offset.x, offset.y, offset.z, 0.0],
+                    color: rgba,
+                    edge_color,
+                    meta: [
+                        f32::from(part.hatch_index),
+                        if is_trans { 0.0 } else { 1.0 },
+                        0.0,
+                        0.0,
+                    ],
+                };
+                queue.write_buffer(&part.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
             }
-            if !part.visible {
-                continue;
-            }
-            let base_rgba = resolve_part_rgba(
-                part.base_rgba,
-                part.is_shell,
-                part.node_id,
-                selected,
-                work_mode,
-                part.mfg_stage,
-                vp_state.display_mode,
-            );
-            let rgba =
-                apply_clash_highlight(base_rgba, &part.name, &clashes, vp_state.highlight_clashes);
-            let edge_color =
-                part_clash_edge_rgba(&part.name, &clashes, vp_state.highlight_clashes);
-            let offset = part.explode_offset_mm * vp_state.effective_explode_for_stage(part.assembly_stage)
-                + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
-            let p_uni = PartUniforms {
-                explode_offset: [offset.x, offset.y, offset.z, 0.0],
-                color: rgba,
-                edge_color,
-            };
-            queue.write_buffer(&part.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
-            part.is_transparent = rgba[3] < 0.96;
         }
 
         let bundle_pull = vp_state.effective_bundle_pull();
@@ -794,6 +902,11 @@ impl GpuCadResources {
                 } else {
                     batch.bundle_pull_offset_mm * bundle_pull
                 };
+            let shifted_aabb = offset_aabb(&batch.local_aabb, offset);
+            if !frustum_intersects_aabb(&view_proj, &shifted_aabb) {
+                batch.visible = false;
+                continue;
+            }
             let base_tint = match work_mode {
                 WorkMode::Design => {
                     if selected == Some(batch.node_id) {
@@ -818,6 +931,7 @@ impl GpuCadResources {
                 explode_offset: [offset.x, offset.y, offset.z, 0.0],
                 color: tint,
                 edge_color: [0.10, 0.13, 0.18, 0.85],
+                meta: [f32::from(batch.hatch_index), 1.0, 0.0, 0.0],
             };
             queue.write_buffer(&batch.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
         }
@@ -836,6 +950,7 @@ impl GpuCadResources {
                     explode_offset: [0.0; 4],
                     color: [0.10, 0.62, 0.94, 0.34],
                     edge_color: [0.18, 0.86, 1.0, 0.92],
+                    meta: [0.0, 0.0, 0.0, 0.0],
                 };
                 let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("liquid_ubuf"),
@@ -883,8 +998,6 @@ impl GpuCadResources {
             });
         }
 
-        let draw_hidden_line = vp_state.display_mode == DisplayMode::HiddenLine;
-        let draw_wireframe_only = vp_state.display_mode == DisplayMode::Wireframe;
         let draw_edges = matches!(
             vp_state.display_mode,
             DisplayMode::ShadedWithEdges
@@ -910,7 +1023,10 @@ impl GpuCadResources {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
                 }),
-                stencil_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(STENCIL_BASE),
+                    store: wgpu::StoreOp::Store,
+                }),
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -927,7 +1043,7 @@ impl GpuCadResources {
         draw_calls += 1;
 
         if draw_hidden_line {
-            // 消隐线框模式：先向深度缓冲写入全部不透明实体深度，再由 Pass 5 过滤被遮挡背面轮廓线
+            // 消隐线框模式：写入全部不透明实体深度以遮挡背面硬边
             pass.set_pipeline(&self.hidden_depth_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
             for part in self.cached_parts.iter().filter(|p| p.visible) {
@@ -938,31 +1054,101 @@ impl GpuCadResources {
                 draw_calls += 1;
             }
         } else if !draw_wireframe_only {
-            // Pass 2: GPU Instancing 万管阵列（每批次单次 DrawCall，支持 2 万+ 换热管 60fps 抽芯）
-            pass.set_pipeline(&self.instanced_pipeline);
-            pass.set_bind_group(0, &self.frame_bg, &[]);
-            for batch in self.cached_instanced.iter().filter(|b| b.visible) {
-                pass.set_bind_group(1, &batch.part_bg, &[]);
-                pass.set_vertex_buffer(0, batch.vbuf.slice(..));
-                pass.set_vertex_buffer(1, batch.inst_buf.slice(..));
-                pass.set_index_buffer(batch.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..batch.index_count, 0, 0..batch.instance_count);
-                draw_calls += 1;
-                instanced_tubes = instanced_tubes.saturating_add(batch.instance_count);
+            if use_section_cap {
+                pass.set_stencil_reference(STENCIL_BASE);
+                pass.set_bind_group(0, &self.frame_bg, &[]);
+
+                // 辅助闭包：在 Stencil 阶段分别渲染不透明普通体与实例化阵列的指定阶段管线
+                let draw_opaque_stage = |pass: &mut wgpu::RenderPass<'_>,
+                                         solid_pipe: &wgpu::RenderPipeline,
+                                         inst_pipe: &wgpu::RenderPipeline,
+                                         calls: &mut u32,
+                                         tubes: &mut u32,
+                                         count_tubes: bool| {
+                    pass.set_pipeline(inst_pipe);
+                    for batch in self.cached_instanced.iter().filter(|b| b.visible) {
+                        pass.set_bind_group(1, &batch.part_bg, &[]);
+                        pass.set_vertex_buffer(0, batch.vbuf.slice(..));
+                        pass.set_vertex_buffer(1, batch.inst_buf.slice(..));
+                        pass.set_index_buffer(batch.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..batch.index_count, 0, 0..batch.instance_count);
+                        *calls += 1;
+                        if count_tubes {
+                            *tubes = tubes.saturating_add(batch.instance_count);
+                        }
+                    }
+                    pass.set_pipeline(solid_pipe);
+                    for part in self.cached_parts.iter().filter(|p| p.visible && !p.is_transparent) {
+                        pass.set_bind_group(1, &part.part_bg, &[]);
+                        pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                        pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..part.index_count, 0, 0..1);
+                        *calls += 1;
+                    }
+                };
+
+                // Pass 2A: Count（统计进入剖切空间后背面 +1 / 正面 -1，标记闭合实体截口像素）
+                draw_opaque_stage(
+                    &mut pass,
+                    &self.cut_solid.count,
+                    &self.cut_instanced.count,
+                    &mut draw_calls,
+                    &mut instanced_tubes,
+                    false,
+                );
+                // Pass 2B: Fill（Stencil > 128 区域着截口着色 + 错角 Hatch 斜线）
+                draw_opaque_stage(
+                    &mut pass,
+                    &self.cut_solid.fill,
+                    &self.cut_instanced.fill,
+                    &mut draw_calls,
+                    &mut instanced_tubes,
+                    false,
+                );
+                // Pass 2C: Cap（把截口深度拉回到真实剖切平面，严密遮蔽内腔背面与内部硬边）
+                draw_opaque_stage(
+                    &mut pass,
+                    &self.cut_solid.cap,
+                    &self.cut_instanced.cap,
+                    &mut draw_calls,
+                    &mut instanced_tubes,
+                    false,
+                );
+                // Pass 2D: Rest（Stencil <= 128 区域以正常光照和轮廓边渲染实体外表面）
+                draw_opaque_stage(
+                    &mut pass,
+                    &self.cut_solid.rest,
+                    &self.cut_instanced.rest,
+                    &mut draw_calls,
+                    &mut instanced_tubes,
+                    true,
+                );
+            } else {
+                // 常规未剖切或关闭封口路径：GPU Instancing 万管 + 不透明实体
+                pass.set_pipeline(&self.instanced_pipeline);
+                pass.set_bind_group(0, &self.frame_bg, &[]);
+                for batch in self.cached_instanced.iter().filter(|b| b.visible) {
+                    pass.set_bind_group(1, &batch.part_bg, &[]);
+                    pass.set_vertex_buffer(0, batch.vbuf.slice(..));
+                    pass.set_vertex_buffer(1, batch.inst_buf.slice(..));
+                    pass.set_index_buffer(batch.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..batch.index_count, 0, 0..batch.instance_count);
+                    draw_calls += 1;
+                    instanced_tubes = instanced_tubes.saturating_add(batch.instance_count);
+                }
+
+                pass.set_pipeline(&self.solid_opaque_pipeline);
+                pass.set_bind_group(0, &self.frame_bg, &[]);
+                for part in self.cached_parts.iter().filter(|p| p.visible && !p.is_transparent) {
+                    pass.set_bind_group(1, &part.part_bg, &[]);
+                    pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                    pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..part.index_count, 0, 0..1);
+                    draw_calls += 1;
+                }
             }
 
-            // Pass 3: 不透明实体
-            pass.set_pipeline(&self.solid_opaque_pipeline);
-            pass.set_bind_group(0, &self.frame_bg, &[]);
-            for part in self.cached_parts.iter().filter(|p| p.visible && !p.is_transparent) {
-                pass.set_bind_group(1, &part.part_bg, &[]);
-                pass.set_vertex_buffer(0, part.vbuf.slice(..));
-                pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..part.index_count, 0, 0..1);
-                draw_calls += 1;
-            }
-
-            // Pass 4: 半透明壳体与三维液位水柱
+            // Pass 4: 半透明壳体（如 XrayShell）与三维液位水柱
             pass.set_pipeline(&self.solid_alpha_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
             for part in self.cached_parts.iter().filter(|p| p.visible && p.is_transparent) {
@@ -1070,6 +1256,65 @@ impl egui_wgpu::CallbackTrait for CadViewportCallback {
     }
 }
 
+fn offset_aabb(aabb: &Aabb, offset: Vec3) -> Aabb {
+    if !aabb.is_valid() {
+        return *aabb;
+    }
+    Aabb {
+        min: [
+            aabb.min[0] + offset.x,
+            aabb.min[1] + offset.y,
+            aabb.min[2] + offset.z,
+        ],
+        max: [
+            aabb.max[0] + offset.x,
+            aabb.max[1] + offset.y,
+            aabb.max[2] + offset.z,
+        ],
+    }
+}
+
+/// 视锥 AABB 快速裁剪（仅当 8 个角点都在某一个剪裁面外侧时剔除，保守且零误杀）
+#[must_use]
+fn frustum_intersects_aabb(vp: &Mat4, aabb: &Aabb) -> bool {
+    if !aabb.is_valid() {
+        return true;
+    }
+    let min = aabb.min;
+    let max = aabb.max;
+    let corners = [
+        Vec4::new(min[0], min[1], min[2], 1.0),
+        Vec4::new(max[0], min[1], min[2], 1.0),
+        Vec4::new(min[0], max[1], min[2], 1.0),
+        Vec4::new(max[0], max[1], min[2], 1.0),
+        Vec4::new(min[0], min[1], max[2], 1.0),
+        Vec4::new(max[0], min[1], max[2], 1.0),
+        Vec4::new(min[0], max[1], max[2], 1.0),
+        Vec4::new(max[0], max[1], max[2], 1.0),
+    ];
+    let mut all_left = true;
+    let mut all_right = true;
+    let mut all_bottom = true;
+    let mut all_top = true;
+    let mut all_near = true;
+    let mut all_far = true;
+
+    for corner in corners {
+        let c = *vp * corner;
+        if !c.is_finite() {
+            return true;
+        }
+        all_left &= c.x < -c.w;
+        all_right &= c.x > c.w;
+        all_bottom &= c.y < -c.w;
+        all_top &= c.y > c.w;
+        all_near &= c.z < 0.0;
+        all_far &= c.z > c.w;
+    }
+
+    !(all_left || all_right || all_bottom || all_top || all_near || all_far)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SolidPassKind {
     Opaque,
@@ -1090,7 +1335,11 @@ fn create_solid_pipeline(
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::ColorWrites::ALL,
             true,
-            wgpu::DepthBiasState::default(),
+            wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.0,
+                clamp: 0.0,
+            },
         ),
         SolidPassKind::Alpha => (
             "solid_alpha_pipeline",
@@ -1148,20 +1397,160 @@ fn create_solid_pipeline(
     })
 }
 
+fn create_cut_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    buffers: &[wgpu::VertexBufferLayout<'_>],
+    vs_entry: &str,
+    tag: &str,
+) -> CutPipelines {
+    use wgpu::CompareFunction::{Always, GreaterEqual, Less, LessEqual};
+    use wgpu::StencilOperation::{DecrementWrap, IncrementWrap, Keep};
+
+    let buf_refs: Vec<Option<wgpu::VertexBufferLayout<'_>>> =
+        buffers.iter().cloned().map(Some).collect();
+    let face = |compare, pass_op| wgpu::StencilFaceState {
+        compare,
+        fail_op: Keep,
+        depth_fail_op: Keep,
+        pass_op,
+    };
+    let stencil_state = |front, back, write_mask| wgpu::StencilState {
+        front,
+        back,
+        read_mask: 0xff,
+        write_mask,
+    };
+    // STENCIL_BASE = 128，参考值 < Stencil 时（即 Stencil > 128）命中实心切口区
+    let inside = stencil_state(face(Less, Keep), face(Less, Keep), 0);
+    let outside = stencil_state(face(GreaterEqual, Keep), face(GreaterEqual, Keep), 0);
+
+    let make = |stage: &str,
+                fs_entry: &str,
+                cull_mode: Option<wgpu::Face>,
+                write_color: bool,
+                depth_write: bool,
+                depth_compare: wgpu::CompareFunction,
+                stencil: wgpu::StencilState,
+                bias: wgpu::DepthBiasState| {
+        let label = format!("cut_{tag}_{stage}");
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(&label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(vs_entry),
+                compilation_options: Default::default(),
+                buffers: &buf_refs,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs_entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: OFFSCREEN_COLOR_FORMAT,
+                    blend: if write_color {
+                        Some(wgpu::BlendState::ALPHA_BLENDING)
+                    } else {
+                        None
+                    },
+                    write_mask: if write_color {
+                        wgpu::ColorWrites::ALL
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: OFFSCREEN_DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(depth_compare),
+                stencil,
+                bias,
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+
+    let count = make(
+        "count",
+        "fs_section_count",
+        None,
+        false,
+        false,
+        Always,
+        stencil_state(face(Always, DecrementWrap), face(Always, IncrementWrap), 0xff),
+        wgpu::DepthBiasState::default(),
+    );
+    let fill = make(
+        "fill",
+        "fs_section_fill",
+        Some(wgpu::Face::Front),
+        true,
+        true,
+        Less,
+        inside.clone(),
+        wgpu::DepthBiasState::default(),
+    );
+    let cap = make(
+        "cap",
+        "fs_solid_cut",
+        Some(wgpu::Face::Front),
+        false,
+        true,
+        Always,
+        inside,
+        wgpu::DepthBiasState::default(),
+    );
+    let rest = make(
+        "rest",
+        "fs_solid_open",
+        None,
+        true,
+        true,
+        LessEqual,
+        outside,
+        wgpu::DepthBiasState {
+            constant: 2,
+            slope_scale: 1.0,
+            clamp: 0.0,
+        },
+    );
+
+    CutPipelines {
+        count,
+        fill,
+        cap,
+        rest,
+    }
+}
+
 const CAD_WGSL: &str = r#"
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
-    clip_cuts: vec4<f32>,
-    clip_modes: vec4<f32>,
+    look_dir: vec4<f32>,
+    clip_planes: array<vec4<f32>, 6>,
+    plane_hatch: array<vec4<f32>, 6>,
+    hatch_tints: array<vec4<f32>, 4>,
     bg_top: vec4<f32>,
     bg_bottom: vec4<f32>,
+    flags: vec4<f32>,
 };
 
 struct PartUniforms {
     explode_offset: vec4<f32>,
     color: vec4<f32>,
     edge_color: vec4<f32>,
+    hatch_meta: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -1241,33 +1630,161 @@ fn vs_instanced(in: InstIn) -> SolidOut {
     return out;
 }
 
+fn sectioned() -> bool {
+    return frame.flags.x > 0.5;
+}
+
+fn clip_slack(p: vec3<f32>, c: vec4<f32>) -> f32 {
+    return 1e-4 * (1.0 + abs(c.w) + length(p));
+}
+
 fn check_clip(wp: vec3<f32>) -> bool {
-    if (frame.clip_modes.x > 0.5 && wp.x > frame.clip_cuts.x) { return true; }
-    if (frame.clip_modes.x < -0.5 && wp.x < frame.clip_cuts.x) { return true; }
-    if (frame.clip_modes.y > 0.5 && wp.y > frame.clip_cuts.y) { return true; }
-    if (frame.clip_modes.y < -0.5 && wp.y < frame.clip_cuts.y) { return true; }
-    if (frame.clip_modes.z > 0.5 && wp.z > frame.clip_cuts.z) { return true; }
-    if (frame.clip_modes.z < -0.5 && wp.z < frame.clip_cuts.z) { return true; }
+    if (!sectioned()) { return false; }
+    let count = min(u32(frame.flags.x + 0.5), 6u);
+    for (var k = 0u; k < count; k++) {
+        let c = frame.clip_planes[k];
+        if (length(c.xyz) > 0.25 && dot(c.xyz, wp) > c.w + clip_slack(wp, c)) {
+            return true;
+        }
+    }
     return false;
 }
 
-@fragment
-fn fs_solid(in: SolidOut) -> @location(0) vec4<f32> {
+fn view_ray(wp: vec3<f32>) -> vec3<f32> {
+    if (frame.camera_pos.w > 0.5) {
+        return wp - frame.camera_pos.xyz;
+    }
+    return frame.look_dir.xyz;
+}
+
+struct Span {
+    lo: f32,
+    hi: f32,
+    k: u32,
+};
+
+fn kept_span(wp: vec3<f32>) -> Span {
+    let dir = view_ray(wp);
+    var s = Span(-1e30, 1e30, 6u);
+    let count = min(u32(frame.flags.x + 0.5), 6u);
+    for (var k = 0u; k < count; k++) {
+        let c = frame.clip_planes[k];
+        if (length(c.xyz) < 0.25) { continue; }
+        let dn = dot(c.xyz, dir);
+        let r = c.w + clip_slack(wp, c) - dot(c.xyz, wp);
+        if (abs(dn) < 1e-9) {
+            if (r < 0.0) { return Span(1e30, -1e30, 6u); }
+        } else if (dn > 0.0) {
+            s.hi = min(s.hi, r / dn);
+        } else if (r / dn > s.lo) {
+            s.lo = r / dn;
+            s.k = k;
+        }
+    }
+    return s;
+}
+
+fn past_entry(s: Span) -> bool {
+    return s.k < 6u && s.lo < 0.0 && s.lo < s.hi && (frame.camera_pos.w < 0.5 || s.lo > -1.0);
+}
+
+fn cap_depth(wp: vec3<f32>, z: f32) -> f32 {
+    let s = kept_span(wp);
+    if (!past_entry(s)) { return z; }
+    let c = frame.view_proj * vec4<f32>(wp + view_ray(wp) * s.lo, 1.0);
+    if (c.w <= 0.0) { return z; }
+    return clamp(c.z / c.w, 0.0, z);
+}
+
+fn pushed_depth(z: f32) -> f32 {
+    let slope = max(abs(dpdx(z)), abs(dpdy(z)));
+    let push = slope * 1.0 + 1.5 / 16777216.0;
+    return clamp(z - push, 0.0, 1.0);
+}
+
+fn cap_color(in: SolidOut) -> vec4<f32> {
+    if (frame.flags.z < 0.5) {
+        return vec4<f32>(mix(in.color.rgb, vec3<f32>(0.78, 0.84, 0.90), 0.22), 1.0);
+    }
+    let span = kept_span(in.world_pos);
+    var s = frame.plane_hatch[min(span.k, 5u)].xy;
+    let h_idx = u32(max(part.hatch_meta.x, 0.0) + 0.5);
+    let tint = frame.hatch_tints[min(h_idx >> 1u, 3u)].rgb;
+    if ((h_idx & 1u) == 1u) {
+        s = vec2<f32>(-s.y, s.x);
+    }
+    let base = mix(in.color.rgb, tint, 0.32);
+    let phase = fract(dot(in.clip_pos.xy, s));
+    let shade = select(base, base * 0.58, phase < 0.22);
+    return vec4<f32>(shade, 1.0);
+}
+
+fn shade_solid(in: SolidOut, silhouette: bool) -> vec4<f32> {
+    let n = normalize(in.normal);
+    let v = select(-frame.look_dir.xyz, normalize(frame.camera_pos.xyz - in.world_pos), frame.camera_pos.w > 0.5);
+    let ndv = dot(n, v);
+    let fw = fwidth(ndv);
+
     if (check_clip(in.world_pos)) {
         discard;
     }
-    let n = normalize(in.normal);
-    let v = normalize(frame.camera_pos.xyz - in.world_pos);
+
     let key_dir = normalize(vec3<f32>(0.42, -0.58, 0.70));
     let fill_dir = normalize(vec3<f32>(-0.55, 0.45, 0.35));
-
     let diff_key = abs(dot(n, key_dir)) * 0.56;
     let diff_fill = abs(dot(n, fill_dir)) * 0.22;
     let h = normalize(key_dir + v);
     let spec = pow(abs(dot(n, h)), 32.0) * 0.18;
+    var lit = clamp(in.color.rgb * (0.36 + diff_key + diff_fill) + vec3<f32>(spec), vec3<f32>(0.0), vec3<f32>(1.0));
 
-    let lit = in.color.rgb * (0.36 + diff_key + diff_fill) + vec3<f32>(spec);
-    return vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), in.color.a);
+    // 基于视角导数的 1.5px 曲面轮廓线（圆筒/封头平滑轮廓自动勾边）
+    if (silhouette && frame.flags.w > 0.5 && in.color.a > 0.96 && fw > 1e-6) {
+        let edge_a = (1.0 - smoothstep(fw * 0.75, fw * 1.9, abs(ndv))) * 0.78;
+        lit = mix(lit, vec3<f32>(0.07, 0.08, 0.10), edge_a);
+    }
+    return vec4<f32>(lit, in.color.a);
+}
+
+@fragment
+fn fs_solid(in: SolidOut) -> @location(0) vec4<f32> {
+    return shade_solid(in, true);
+}
+
+@fragment
+fn fs_solid_open(in: SolidOut) -> @location(0) vec4<f32> {
+    return shade_solid(in, true);
+}
+
+@fragment
+fn fs_section_count(in: SolidOut) -> @location(0) vec4<f32> {
+    if (!past_entry(kept_span(in.world_pos))) {
+        discard;
+    }
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn fs_section_fill(in: SolidOut) -> @location(0) vec4<f32> {
+    if (!past_entry(kept_span(in.world_pos))) {
+        discard;
+    }
+    return cap_color(in);
+}
+
+struct CutOut {
+    @location(0) c: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_solid_cut(in: SolidOut) -> CutOut {
+    var out: CutOut;
+    out.depth = pushed_depth(cap_depth(in.world_pos, in.clip_pos.z));
+    if (!past_entry(kept_span(in.world_pos))) {
+        discard;
+    }
+    out.c = vec4<f32>(0.0);
+    return out;
 }
 
 struct EdgeOut {
@@ -1278,12 +1795,12 @@ struct EdgeOut {
 @vertex
 fn vs_edge(@location(0) position: vec3<f32>) -> EdgeOut {
     let wp = position + part.explode_offset.xyz;
-    // LineList 拓扑不允许 depth bias：把边顶点沿视线往相机拉近少量距离
-    // （随视距缩放，0.05mm 下限），避免与共用同一坐标的实体面 z-fighting
-    let to_cam = normalize(frame.camera_pos.xyz - wp);
-    let pulled = wp + to_cam * max(0.05, distance(frame.camera_pos.xyz, wp) * 0.0005);
+    var clip = frame.view_proj * vec4<f32>(wp, 1.0);
+    // 仅微推投影深度以防止 z-fighting，保持 world_pos 零物理偏移以免剖切交界线错位
+    let eps = max(2.0e-5 * abs(clip.w), 1.0e-6);
+    clip.z = max(0.0, clip.z - eps);
     var out: EdgeOut;
-    out.clip_pos = frame.view_proj * vec4<f32>(pulled, 1.0);
+    out.clip_pos = clip;
     out.world_pos = wp;
     return out;
 }
@@ -1323,3 +1840,101 @@ fn fs_blit(in: BlitOut) -> @location(0) vec4<f32> {
     return textureSample(blit_tex, blit_smp, in.uv);
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniforms_match_wgsl_16byte_alignment() {
+        assert_eq!(size_of::<FrameUniforms>() % 16, 0);
+        assert_eq!(size_of::<PartUniforms>() % 16, 0);
+    }
+
+    #[test]
+    fn frustum_culling_accepts_center_and_rejects_far_offscreen() {
+        let cam = pv_viewport::OrbitCamera::default();
+        let vp = cam.view_proj(16.0 / 9.0);
+
+        let visible = Aabb {
+            min: [-200.0, -200.0, -200.0],
+            max: [200.0, 200.0, 200.0],
+        };
+        let offscreen = Aabb {
+            min: [50_000.0, 50_000.0, 50_000.0],
+            max: [50_500.0, 50_500.0, 50_500.0],
+        };
+        assert!(frustum_intersects_aabb(&vp, &visible));
+        assert!(!frustum_intersects_aabb(&vp, &offscreen));
+    }
+
+    #[test]
+    fn headless_wgpu_shader_and_stencil_section_cap_render_cleanly() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster_block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster_block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        else {
+            return;
+        };
+
+        let mut res = GpuCadResources::new(&device, wgpu::TextureFormat::Bgra8Unorm);
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let scene = pv_kernel::evaluate_document(&doc);
+        let mut vp = ViewportState::default();
+        vp.camera.fit_aabb(&scene.total_aabb);
+        vp.tri_clip.x = pv_viewport::AxisClipPlane {
+            enabled: true,
+            ratio: 0.5,
+            invert: false,
+        };
+        vp.tri_clip.y = pv_viewport::AxisClipPlane {
+            enabled: true,
+            ratio: 0.5,
+            invert: false,
+        };
+        vp.show_section_cap = true;
+        vp.show_section_hatch = true;
+        vp.show_silhouettes = true;
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gpu_smoke_test"),
+        });
+        res.render_offscreen(
+            &device,
+            &queue,
+            &mut encoder,
+            &scene,
+            &vp,
+            WorkMode::Design,
+            None,
+            [64, 64],
+        );
+        queue.submit(Some(encoder.finish()));
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        assert!(res.last_frame_stats().draw_calls > 0);
+    }
+
+    fn pollster_block_on<F: Future>(fut: F) -> F::Output {
+        use std::task::{Context, Poll, Waker};
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        let mut fut = std::pin::pin!(fut);
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(v) => return v,
+                Poll::Pending => std::thread::yield_now(),
+            }
+        }
+    }
+}

@@ -55,6 +55,8 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::ExportDxf { path, .. }
         | EngineCommand::ExportFabricationDxf { path, .. }
         | EngineCommand::ExportVisibleProjectionDxf { path, .. }
+        | EngineCommand::ExportMesh { path, .. }
+        | EngineCommand::ExportHlrIsometricDxf { path, .. }
         | EngineCommand::ExportFeaInp { path, .. }
         | EngineCommand::ExportPdmsMacro { path, .. }
         | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
@@ -441,6 +443,34 @@ pub fn ai_tool_definitions() -> Value {
                     "path": { "type": "string" },
                     "plate_width_mm": { "type": "number" },
                     "min_long_seam_stagger_mm": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "export_mesh",
+            "description": "导出 STL/3MF/GLB 高精度三维网格（支持 standard 2e-4 / fine 5e-5 / finest 1e-5 精度）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "format": { "type": "string", "enum": ["stl", "stla", "3mf", "glb"] },
+                    "quality": { "type": "string", "enum": ["standard", "fine", "finest"] },
+                    "chord_mm": { "type": "number" },
+                    "include_fasteners": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_hlr_dxf",
+            "description": "导出基于 SolidCore 真三维 B-Rep 消隐算法的等轴测/标准正交视图 DXF",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "view": { "type": "string", "enum": ["iso_front_right", "iso_front_left", "front", "top", "right"] },
+                    "show_hidden_lines": { "type": "boolean" }
                 }
             }
         },

@@ -58,12 +58,12 @@ pv-ui-kit = { path = "crates/pv-ui-kit" }
 pv-viewport-gpu = { path = "crates/pv-viewport-gpu" }
 pv-viewport-egui = { path = "crates/pv-viewport-egui" }
 
-# 内部 B-Rep 纯 Rust 几何内核（锁定 Tangency Labs SolidCore 稳定提交，零 C++/GUI 依赖）
-solidcore = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
-solidcore-ops = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
-solidcore-tess = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
-solidcore-step = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+# 内部 B-Rep 纯 Rust 几何内核（升级至 Tangency Labs SolidCore 最新上游主线，零 C++/GUI 依赖）
+solidcore = { git = "https://github.com/tangency-labs/solidcore.git", rev = "d48d68e4ca37d259a5d6d150f95a53d6df56f4c7" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore.git", rev = "d48d68e4ca37d259a5d6d150f95a53d6df56f4c7" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore.git", rev = "d48d68e4ca37d259a5d6d150f95a53d6df56f4c7" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore.git", rev = "d48d68e4ca37d259a5d6d150f95a53d6df56f4c7" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore.git", rev = "d48d68e4ca37d259a5d6d150f95a53d6df56f4c7" }
 
 # 核心基础库（L0~L4 全平台无头可用）
 glam = { version = "0.34", features = ["serde", "bytemuck"] }

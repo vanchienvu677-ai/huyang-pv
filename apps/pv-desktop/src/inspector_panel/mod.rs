@@ -466,7 +466,10 @@ fn show_docked_tools_panel(
     let Some(tab) = app.engine.current_mut() else {
         return;
     };
-    let active_clip_cnt = tab.viewport.tri_clip.enabled_count();
+    let active_clip_cnt = tab
+        .viewport
+        .active_clip_equations(&tab.scene.total_aabb)
+        .len();
     let explode_pct = (tab.viewport.explode_factor * 100.0).round() as i32;
     let pull_pct = (tab.viewport.bundle_pull_factor * 100.0).round() as i32;
 
@@ -567,8 +570,7 @@ fn show_docked_tools_panel(
                             open_tri_dialog = true;
                         }
                         if active_clip_cnt > 0 && ui.small_button("重置").clicked() {
-                            tab.viewport.tri_clip.reset();
-                            tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                            tab.viewport.reset_all_clips();
                         }
                     } else if dock_tab == 2 && is_open && ui.small_button("复位").clicked() {
                         tab.viewport
@@ -719,10 +721,18 @@ fn show_docked_tools_panel(
                         ui.spacing_mut().slider_width = prev_sw;
                         ui.add_space(2.0);
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.checkbox(
                             &mut tab.viewport.show_clip_planes,
-                            RichText::new("显示剖切参考面").size(10.5),
+                            RichText::new("参考面").size(10.5),
+                        );
+                        ui.checkbox(
+                            &mut tab.viewport.show_section_cap,
+                            RichText::new("实心封口").size(10.5),
+                        );
+                        ui.checkbox(
+                            &mut tab.viewport.show_section_hatch,
+                            RichText::new("错角剖面线").size(10.5),
                         );
                     });
                 } else {

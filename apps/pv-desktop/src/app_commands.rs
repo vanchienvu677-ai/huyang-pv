@@ -121,6 +121,30 @@ impl PvStudioApp {
                     options: pv_engine::DxfExportOptions::default(),
                 });
             }
+            "export.mesh" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.glb"));
+                self.engine.dispatch(EngineCommand::ExportMesh {
+                    path,
+                    options: pv_engine::MeshExportOptions::default(),
+                });
+            }
+            "export.hlr_dxf" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}_HLR消隐轴测图.dxf"));
+                self.engine.dispatch(EngineCommand::ExportHlrIsometricDxf {
+                    path,
+                    options: pv_engine::HlrDxfOptions::default(),
+                });
+            }
             "fea.export_inp" => {
                 let tag = self
                     .engine

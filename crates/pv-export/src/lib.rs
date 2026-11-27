@@ -10,6 +10,7 @@ pub mod dxf;
 pub mod error;
 pub mod fea;
 pub mod html_viewer;
+pub mod mesh_export;
 pub mod pdms;
 pub mod sei_gate;
 pub mod sha256;
@@ -18,13 +19,18 @@ pub mod step;
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 pub use dxf::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
-    FoundationLoadSummary, FoundationSupportKind, PaperSize, SaddleFoundationPoint,
-    ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams,
-    build_foundation_layout_sheet, export_dxf_to_file, export_dxf_to_string,
-    export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    FoundationLoadSummary, FoundationSupportKind, HlrDxfOptions, HlrViewPreset, PaperSize,
+    SaddleFoundationPoint, ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams,
+    build_foundation_layout_sheet, build_hlr_projection_sheet, export_dxf_to_file,
+    export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
     export_foundation_dxf_to_file, export_foundation_dxf_to_string, export_foundation_load_csv,
+    export_hlr_projection_dxf_to_file, export_hlr_projection_dxf_to_string,
     export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
     extract_foundation_load_summary,
+};
+pub use mesh_export::{
+    MeshExportFormat, MeshExportOptions, MeshExportQuality, MeshExportReport,
+    export_mesh_to_bytes, export_mesh_to_file,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};

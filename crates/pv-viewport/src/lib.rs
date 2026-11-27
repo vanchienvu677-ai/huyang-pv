@@ -5,6 +5,7 @@
 //! - 管理显示模式、剖切面、爆炸图、背景渐变色（原版 `#FFFFFF → #38C8CD`）、测量点对
 //! - 提供纯 Rust 无头 CPU 软光栅化器，支持服务端零显卡渲染 PNG 预览与 CI 视觉回归测试
 
+pub mod hatch;
 mod overlays;
 
 pub use overlays::{
@@ -158,6 +159,65 @@ impl TriClipConfig {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+}
+
+/// 任意角度斜剖平面配置（世界坐标系 mm，约定剔除 `dot(normal, p - origin) > 0` 一侧）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArbitraryClipPlane {
+    /// 是否启用该斜剖平面
+    pub enabled: bool,
+    /// 显示名称（如 `45°斜剖面`）
+    pub name: String,
+    /// 平面过点坐标（mm）
+    pub origin: [f32; 3],
+    /// 平面外法线向量（指向被切除一侧）
+    pub normal: [f32; 3],
+}
+
+impl Default for ArbitraryClipPlane {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            name: "斜剖面".to_string(),
+            origin: [0.0, 0.0, 0.0],
+            normal: [1.0, 1.0, 0.0],
+        }
+    }
+}
+
+impl ArbitraryClipPlane {
+    /// 计算单位法向平面方程 `[nx, ny, nz, d]`（满足 `dot(n, p) > d` 处剔除）
+    #[must_use]
+    pub fn plane_equation(&self) -> Option<[f32; 4]> {
+        if !self.enabled {
+            return None;
+        }
+        let n = Vec3::from(self.normal).normalize_or_zero();
+        if n.length_squared() < 0.25 {
+            return None;
+        }
+        let o = Vec3::from(self.origin);
+        Some([n.x, n.y, n.z, n.dot(o)])
+    }
+}
+
+/// 已保存的三维剖切分析方案（对齐 SolidCraft `inspect.section.save/show`）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedSectionPreset {
+    /// 方案名称
+    pub name: String,
+    /// 正交三向剖切状态
+    pub tri_clip: TriClipConfig,
+    /// 自定义斜剖面列表
+    #[serde(default)]
+    pub custom_planes: Vec<ArbitraryClipPlane>,
+    /// 是否显示剖面斜线填充
+    #[serde(default = "default_true")]
+    pub show_section_hatch: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// 视口背景配置（对齐 GHPV V2.1 实机默认柔和浅青白渐变 `#F8FCFE` -> `#C2EEF2`）
@@ -550,6 +610,16 @@ pub struct ViewportState {
     pub nav_preset: NavigationPreset,
     /// 右上角 3D ViewCube 导航组件视觉风格（支持一键切换）
     pub view_cube_style: ViewCubeStyle,
+    /// 自定义任意角度斜剖面列表（与三向剖切合计最多生效 6 个平面）
+    pub custom_clip_planes: Vec<ArbitraryClipPlane>,
+    /// 剖切时是否启用 GPU Stencil 实心截面封口（默认开启）
+    pub show_section_cap: bool,
+    /// 剖切实心封口时是否绘制按零件错角斜线阴影（Hatch，默认开启）
+    pub show_section_hatch: bool,
+    /// 是否启用片元导数级曲面轮廓线（Silhouette，默认开启）
+    pub show_silhouettes: bool,
+    /// 已保存的剖切视图方案列表
+    pub saved_sections: Vec<SavedSectionPreset>,
 }
 
 /// 右上角 3D ViewCube 导航组件视觉风格（6 款可切换）
@@ -821,6 +891,11 @@ impl Default for ViewportState {
             trackpad_two_finger_orbit: cfg!(target_os = "macos"),
             nav_preset: NavigationPreset::default(),
             view_cube_style: ViewCubeStyle::default(),
+            custom_clip_planes: Vec::new(),
+            show_section_cap: true,
+            show_section_hatch: true,
+            show_silhouettes: true,
+            saved_sections: Vec::new(),
         }
     }
 }
@@ -865,6 +940,86 @@ impl ViewportState {
             out[axis] = Some((cut_val, false));
         }
         out
+    }
+
+    /// 导出全部生效中的剖切平面方程 `[nx, ny, nz, d]`（最多 6 个平面，`dot(n, p) > d` 处剔除）
+    #[must_use]
+    pub fn active_clip_equations(&self, aabb: &Aabb) -> Vec<[f32; 4]> {
+        let mut out = Vec::with_capacity(6);
+        for (axis, plane) in self.active_clip_planes(aabb).iter().enumerate() {
+            if let Some((cut_val, invert)) = *plane {
+                let mut eq = [0.0_f32; 4];
+                if invert {
+                    eq[axis] = -1.0;
+                    eq[3] = -cut_val;
+                } else {
+                    eq[axis] = 1.0;
+                    eq[3] = cut_val;
+                }
+                out.push(eq);
+            }
+        }
+        for cp in &self.custom_clip_planes {
+            if out.len() >= 6 {
+                break;
+            }
+            if let Some(eq) = cp.plane_equation() {
+                out.push(eq);
+            }
+        }
+        out
+    }
+
+    /// 是否存在任一生效剖切面（含传统三轴与自定义斜剖面）
+    #[must_use]
+    pub fn has_any_clip(&self) -> bool {
+        self.tri_clip.any_enabled()
+            || self.clip_axis != ClipAxis::Off
+            || self
+                .custom_clip_planes
+                .iter()
+                .any(|p| p.plane_equation().is_some())
+    }
+
+    /// 复位全部剖切（正交三向、单轴兼容及自定义斜剖面）
+    pub fn reset_all_clips(&mut self) {
+        self.tri_clip.reset();
+        self.clip_axis = ClipAxis::Off;
+        for cp in &mut self.custom_clip_planes {
+            cp.enabled = false;
+        }
+    }
+
+    /// 保存当前剖切状态为命名方案（同名自动覆盖）
+    pub fn save_section_preset(&mut self, name: impl Into<String>) {
+        let name = name.into().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let preset = SavedSectionPreset {
+            name: name.clone(),
+            tri_clip: self.tri_clip,
+            custom_planes: self.custom_clip_planes.clone(),
+            show_section_hatch: self.show_section_hatch,
+        };
+        if let Some(existing) = self.saved_sections.iter_mut().find(|s| s.name == name) {
+            *existing = preset;
+        } else {
+            self.saved_sections.push(preset);
+        }
+    }
+
+    /// 按名称恢复已保存的剖切方案
+    pub fn apply_section_preset(&mut self, name: &str) -> bool {
+        let Some(preset) = self.saved_sections.iter().find(|s| s.name == name).cloned() else {
+            return false;
+        };
+        self.tri_clip = preset.tri_clip;
+        self.clip_axis = ClipAxis::Off;
+        self.custom_clip_planes = preset.custom_planes;
+        self.show_section_hatch = preset.show_section_hatch;
+        self.show_section_cap = true;
+        true
     }
 
     /// 导出当前视口背景、字高、显示精度与配色板为可持久化配色方案
@@ -964,7 +1119,7 @@ pub fn render_headless_image(
     let aspect = w as f32 / h as f32;
     let vp = state.camera.view_proj(aspect);
     let light_dir = Vec3::new(0.45, -0.55, 0.72).normalize();
-    let clip_planes = state.active_clip_planes(&scene.total_aabb);
+    let clip_equations = state.active_clip_equations(&scene.total_aabb);
     let clashes = collect_clash_sets(scene);
 
     // 2. 光栅化所有可见普通零件（含碰撞高亮与全局垫片显隐开关）
@@ -992,7 +1147,7 @@ pub fn render_headless_image(
             h,
             vp,
             light_dir,
-            &clip_planes,
+            &clip_equations,
             &part.mesh,
             Mat4::from_translation(offset),
             rgba,
@@ -1031,7 +1186,7 @@ pub fn render_headless_image(
                 h,
                 vp,
                 light_dir,
-                &clip_planes,
+                &clip_equations,
                 &batch.unit_mesh,
                 inst_xf,
                 rgba,
@@ -1071,7 +1226,7 @@ pub fn render_headless_image(
                 h,
                 vp,
                 light_dir,
-                &clip_planes,
+                &clip_equations,
                 &batch.unit_mesh,
                 inst_xf,
                 rgba,
@@ -1088,7 +1243,7 @@ pub fn render_headless_image(
             h,
             vp,
             light_dir,
-            &clip_planes,
+            &clip_equations,
             &liq_mesh,
             Mat4::IDENTITY,
             [0.12, 0.64, 0.94, 0.36],
@@ -1106,7 +1261,7 @@ fn rasterize_mesh_transformed(
     h: usize,
     vp: Mat4,
     light_dir: Vec3,
-    clip_planes: &[Option<(f32, bool)>; 3],
+    clip_equations: &[[f32; 4]],
     mesh: &CadMesh,
     xform: Mat4,
     rgba: [f32; 4],
@@ -1124,11 +1279,10 @@ fn rasterize_mesh_transformed(
         let p1 = xform.transform_point3(Vec3::from(v1.position));
         let p2 = xform.transform_point3(Vec3::from(v2.position));
 
-        let clipped = clip_planes.iter().enumerate().any(|(axis, plane)| {
-            plane.is_some_and(|(cut_val, invert)| {
-                let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
-                if invert { c < cut_val } else { c > cut_val }
-            })
+        let c = (p0 + p1 + p2) / 3.0;
+        let clipped = clip_equations.iter().any(|eq| {
+            let n = Vec3::new(eq[0], eq[1], eq[2]);
+            n.length_squared() > 0.25 && n.dot(c) > eq[3]
         });
         if clipped {
             continue;

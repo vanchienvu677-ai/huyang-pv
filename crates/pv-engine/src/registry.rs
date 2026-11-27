@@ -215,6 +215,22 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: true,
         },
         RegisteredCommand {
+            id: "export.mesh",
+            title: "导出：高精度三维网格交付模型 (STL / 3MF / GLB)",
+            category: "输出",
+            shortcut: "",
+            description: "支持 Standard(2e-4) / Fine(5e-5) / Finest(1e-5) 三档弦高精度的 STL / 3MF / GLB 导出",
+            palette_visible: true,
+        },
+        RegisteredCommand {
+            id: "export.hlr_dxf",
+            title: "导出：SolidCore 真三维精确消隐等轴测图 (DXF R12)",
+            category: "输出",
+            shortcut: "",
+            description: "基于 B-Rep 多线程 HLR 求解可见实线与遮挡虚线并按国标图框导出 DXF",
+            palette_visible: true,
+        },
+        RegisteredCommand {
             id: "file.save",
             title: "保存当前压力容器文档 (.pvdoc)",
             category: "文件",

@@ -20,7 +20,7 @@ mod raycast;
 mod skirt_chair;
 
 pub use cache::{CacheEvalStats, GeometryCache};
-pub use raycast::{RayHit, pick_ray, pick_ray_multi_clip};
+pub use raycast::{RayHit, pick_ray, pick_ray_multi_clip, pick_ray_with_clip_equations};
 
 use attachments::build_attachment;
 use cache::{
@@ -866,9 +866,20 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 );
             }
 
-            // 构建或复用寄生在此主构件上的全部附属件
+            // 构建或复用寄生在此主构件上的全部附属件（≥2 个未命中缓存时多核并行预求值，按原序提交）
             let parent_radius_mm = mc.kind.end_diameter_mm() * 0.5;
-            for att in &mc.attachments {
+            enum AttSlot {
+                Hit(u64),
+                Miss {
+                    att_id: NodeId,
+                    fp: (u64, u64),
+                    node: Box<CachedAttachmentNode>,
+                },
+            }
+
+            let mut prepared_atts = Vec::with_capacity(mc.attachments.len());
+            let mut miss_tasks = Vec::new();
+            for (slot_idx, att) in mc.attachments.iter().enumerate() {
                 live_att.insert(att.id);
                 #[cfg(feature = "solidcore-brep")]
                 let use_att_brep = doc_brep
@@ -889,98 +900,143 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     precision,
                     use_att_brep,
                 );
-                if let Some(cached) = cache
+                if cache
                     .attachment_nodes
                     .get(&att.id)
-                    .filter(|e| e.fingerprint == att_fp)
+                    .is_some_and(|e| e.fingerprint == att_fp)
                 {
                     stats.attachment_hits += 1;
-                    scene.total_aabb.union(&cached.aabb);
-                    dry_weight += cached.dry_weight_delta;
-                    total_outer += cached.total_outer_delta;
-                    for i in 0..3 {
-                        weighted_cg[i] += cached.weighted_cg_delta[i];
-                    }
-                    if let Some(p) = cached.props {
-                        scene.props_by_id.insert(att.id, p);
-                    }
-                    scene.summary.triangle_count += cached.triangle_count;
-                    scene.summary.instance_count += cached.instance_count;
-                    scene.parts.extend(cached.parts.iter().cloned());
-                    scene
-                        .instanced_batches
-                        .extend(cached.instanced_batches.iter().cloned());
-                    scene
-                        .instanced_fasteners
-                        .extend(cached.instanced_fasteners.iter().cloned());
+                    prepared_atts.push(Some(AttSlot::Hit(att.id)));
                 } else {
                     stats.attachment_misses += 1;
-                    let mut scratch = EvaluatedScene {
-                        total_aabb: Aabb::empty(),
-                        ..Default::default()
-                    };
-                    let mut att_dry = 0.0_f64;
-                    let mut att_outer = 0.0_f64;
-                    let mut att_wcg = [0.0_f64; 3];
-                    build_attachment(
-                        doc,
-                        att,
-                        ap,
-                        mc,
-                        local_to_world,
-                        parent_radius_mm,
-                        explode_offset_mm,
-                        use_att_brep,
-                        &mut scratch,
-                        &mut att_dry,
-                        &mut att_outer,
-                        &mut att_wcg,
-                    );
-                    for p in &scratch.parts {
-                        scratch.total_aabb.union(&p.aabb);
-                    }
-                    for b in &scratch.instanced_batches {
-                        scratch.total_aabb.union(&b.aabb);
-                    }
-                    for f in &scratch.instanced_fasteners {
-                        scratch.total_aabb.union(&f.aabb);
-                    }
-                    let att_props = scratch.props_by_id.get(&att.id).copied();
-                    scene.total_aabb.union(&scratch.total_aabb);
-                    dry_weight += att_dry;
-                    total_outer += att_outer;
-                    for i in 0..3 {
-                        weighted_cg[i] += att_wcg[i];
-                    }
-                    if let Some(p) = att_props {
-                        scene.props_by_id.insert(att.id, p);
-                    }
-                    scene.summary.triangle_count += scratch.summary.triangle_count;
-                    scene.summary.instance_count += scratch.summary.instance_count;
-                    scene.parts.extend(scratch.parts.iter().cloned());
-                    scene
-                        .instanced_batches
-                        .extend(scratch.instanced_batches.iter().cloned());
-                    scene
-                        .instanced_fasteners
-                        .extend(scratch.instanced_fasteners.iter().cloned());
+                    prepared_atts.push(None);
+                    miss_tasks.push((slot_idx, att, att_fp, use_att_brep));
+                }
+            }
 
-                    cache.attachment_nodes.insert(
-                        att.id,
-                        CachedAttachmentNode {
-                            fingerprint: att_fp,
-                            parts: scratch.parts,
-                            instanced_batches: scratch.instanced_batches,
-                            instanced_fasteners: scratch.instanced_fasteners,
-                            props: att_props,
-                            aabb: scratch.total_aabb,
-                            dry_weight_delta: att_dry,
-                            total_outer_delta: att_outer,
-                            weighted_cg_delta: att_wcg,
-                            triangle_count: scratch.summary.triangle_count,
-                            instance_count: scratch.summary.instance_count,
-                        },
-                    );
+            let eval_one_att = |att: &pv_model::Attachment, att_fp: (u64, u64), use_att_brep: bool| -> AttSlot {
+                let mut scratch = EvaluatedScene {
+                    total_aabb: Aabb::empty(),
+                    ..Default::default()
+                };
+                let mut att_dry = 0.0_f64;
+                let mut att_outer = 0.0_f64;
+                let mut att_wcg = [0.0_f64; 3];
+                build_attachment(
+                    doc,
+                    att,
+                    ap,
+                    mc,
+                    local_to_world,
+                    parent_radius_mm,
+                    explode_offset_mm,
+                    use_att_brep,
+                    &mut scratch,
+                    &mut att_dry,
+                    &mut att_outer,
+                    &mut att_wcg,
+                );
+                for p in &scratch.parts {
+                    scratch.total_aabb.union(&p.aabb);
+                }
+                for b in &scratch.instanced_batches {
+                    scratch.total_aabb.union(&b.aabb);
+                }
+                for f in &scratch.instanced_fasteners {
+                    scratch.total_aabb.union(&f.aabb);
+                }
+                let att_props = scratch.props_by_id.get(&att.id).copied();
+                AttSlot::Miss {
+                    att_id: att.id,
+                    fp: att_fp,
+                    node: Box::new(CachedAttachmentNode {
+                        fingerprint: att_fp,
+                        parts: scratch.parts,
+                        instanced_batches: scratch.instanced_batches,
+                        instanced_fasteners: scratch.instanced_fasteners,
+                        props: att_props,
+                        aabb: scratch.total_aabb,
+                        dry_weight_delta: att_dry,
+                        total_outer_delta: att_outer,
+                        weighted_cg_delta: att_wcg,
+                        triangle_count: scratch.summary.triangle_count,
+                        instance_count: scratch.summary.instance_count,
+                    }),
+                }
+            };
+
+            if miss_tasks.len() >= 2 {
+                let built: Vec<(usize, AttSlot)> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = miss_tasks
+                        .iter()
+                        .map(|&(slot_idx, att, att_fp, use_att_brep)| {
+                            scope.spawn(move || (slot_idx, eval_one_att(att, att_fp, use_att_brep)))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .filter_map(|h| h.join().ok())
+                        .collect()
+                });
+                for (slot_idx, built_slot) in built {
+                    if let Some(target) = prepared_atts.get_mut(slot_idx) {
+                        *target = Some(built_slot);
+                    }
+                }
+            } else {
+                for (slot_idx, att, att_fp, use_att_brep) in miss_tasks {
+                    if let Some(target) = prepared_atts.get_mut(slot_idx) {
+                        *target = Some(eval_one_att(att, att_fp, use_att_brep));
+                    }
+                }
+            }
+
+            for slot in prepared_atts.into_iter().flatten() {
+                match slot {
+                    AttSlot::Hit(att_id) => {
+                        if let Some(cached) = cache.attachment_nodes.get(&att_id) {
+                            scene.total_aabb.union(&cached.aabb);
+                            dry_weight += cached.dry_weight_delta;
+                            total_outer += cached.total_outer_delta;
+                            for i in 0..3 {
+                                weighted_cg[i] += cached.weighted_cg_delta[i];
+                            }
+                            if let Some(p) = cached.props {
+                                scene.props_by_id.insert(att_id, p);
+                            }
+                            scene.summary.triangle_count += cached.triangle_count;
+                            scene.summary.instance_count += cached.instance_count;
+                            scene.parts.extend(cached.parts.iter().cloned());
+                            scene
+                                .instanced_batches
+                                .extend(cached.instanced_batches.iter().cloned());
+                            scene
+                                .instanced_fasteners
+                                .extend(cached.instanced_fasteners.iter().cloned());
+                        }
+                    }
+                    AttSlot::Miss { att_id, fp, node } => {
+                        let _ = fp;
+                        scene.total_aabb.union(&node.aabb);
+                        dry_weight += node.dry_weight_delta;
+                        total_outer += node.total_outer_delta;
+                        for i in 0..3 {
+                            weighted_cg[i] += node.weighted_cg_delta[i];
+                        }
+                        if let Some(p) = node.props {
+                            scene.props_by_id.insert(att_id, p);
+                        }
+                        scene.summary.triangle_count += node.triangle_count;
+                        scene.summary.instance_count += node.instance_count;
+                        scene.parts.extend(node.parts.iter().cloned());
+                        scene
+                            .instanced_batches
+                            .extend(node.instanced_batches.iter().cloned());
+                        scene
+                            .instanced_fasteners
+                            .extend(node.instanced_fasteners.iter().cloned());
+                        cache.attachment_nodes.insert(att_id, *node);
+                    }
                 }
             }
 

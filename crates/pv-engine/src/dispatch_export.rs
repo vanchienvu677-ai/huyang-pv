@@ -24,10 +24,12 @@ use pv_calc::{
 };
 use pv_export::{
     DxfExportOptions, DxfTextEncoding, ExportBomTable, ExportTechSummary,
-    FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions, PdmsExportOptions,
-    StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
-    export_foundation_dxf_to_file, export_foundation_load_csv, export_html_delivery_to_file,
-    export_pdms_macro_to_file, export_step_ap214, export_visible_projection_dxf_r12,
+    FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions,
+    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_dxf_r12,
+    export_fabrication_dxf_r12, export_fea_inp_to_file, export_foundation_dxf_to_file,
+    export_foundation_load_csv, export_hlr_projection_dxf_to_file,
+    export_html_delivery_to_file, export_mesh_to_file, export_pdms_macro_to_file,
+    export_step_ap214, export_visible_projection_dxf_r12,
 };
 use pv_fab_quote::{
     CappEngine, PricingProfile, WeldClass, WeldConsumableEngine,
@@ -183,6 +185,42 @@ impl PvEngine {
                 }
                 Err(err) => {
                     self.status_message = format!("可见模型投影 DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_mesh(&mut self, path: String, options: MeshExportOptions) {
+        if let Some(tab) = self.current() {
+            match export_mesh_to_file(&path, &tab.doc, &tab.scene, &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "三维网格已导出至 {}（{} 个对象，{} 三角面，{} 字节）",
+                        path, report.object_count, report.triangle_count, report.byte_len
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("三维网格导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_hlr_isometric_dxf(
+        &mut self,
+        path: String,
+        options: HlrDxfOptions,
+    ) {
+        if let Some(tab) = self.current() {
+            match export_hlr_projection_dxf_to_file(&path, &tab.doc, &options) {
+                Ok(report) => {
+                    self.status_message = format!(
+                        "SolidCore 真三维消隐轴测 DXF 已导出至 {}（{} 图元，{} 字节）",
+                        path, report.stats.entity_count, report.stats.byte_len
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("HLR 消隐投影 DXF 导出失败：{err}");
                 }
             }
         }

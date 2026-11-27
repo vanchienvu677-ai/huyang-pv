@@ -18,6 +18,7 @@ solidcore-brep = [
     "dep:solidcore-ops",
     "dep:solidcore-record",
     "dep:solidcore-step",
+    "dep:solidcore-tess",
 ]
 
 [dependencies]
@@ -39,3 +40,5 @@ solidcore = { workspace = true, optional = true }
 solidcore-ops = { workspace = true, optional = true }
 solidcore-record = { workspace = true, optional = true }
 solidcore-step = { workspace = true, optional = true }
+solidcore-tess = { workspace = true, optional = true }
+zip = { workspace = true }
