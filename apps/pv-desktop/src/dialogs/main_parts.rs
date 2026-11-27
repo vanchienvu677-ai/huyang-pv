@@ -681,8 +681,13 @@ pub(super) fn try_show_main_part_dialog(
                     }
                 });
             ctx.data_mut(|d| {
-                d.insert_temp(eh_tab_id, eh_tab);
-                d.insert_temp(eh_form_id, form_method);
+                if !state.keep_open || state.close_clicked {
+                    d.remove_temp::<usize>(eh_tab_id);
+                    d.remove_temp::<u8>(eh_form_id);
+                } else {
+                    d.insert_temp(eh_tab_id, eh_tab);
+                    d.insert_temp(eh_form_id, form_method);
+                }
             });
         }
         ActiveDialog::Cylinder {
@@ -995,8 +1000,13 @@ pub(super) fn try_show_main_part_dialog(
                     }
                 });
             ctx.data_mut(|d| {
-                d.insert_temp(cyl_tab_id, cyl_tab);
-                d.insert_temp(cyl_type_id, cyl_type);
+                if !state.keep_open || state.close_clicked {
+                    d.remove_temp::<usize>(cyl_tab_id);
+                    d.remove_temp::<u8>(cyl_type_id);
+                } else {
+                    d.insert_temp(cyl_tab_id, cyl_tab);
+                    d.insert_temp(cyl_type_id, cyl_type);
+                }
             });
         }
         _ => {

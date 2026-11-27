@@ -6,7 +6,9 @@ use super::{
     render_parent_el_banner, render_standard_driven_header,
 };
 use egui::{Color32, Grid, RichText, Vec2};
-use pv_engine::EngineCommand;
+use pv_engine::{
+    EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard,
+};
 use pv_model::{AttachmentKind, NodeId, PartVisual};
 use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, StandardsCatalog};
 use pv_ui_kit::{diagrams, theme};
@@ -586,14 +588,10 @@ pub fn show_platform_dialog(
             ui.add_space(4.0);
             let hdr_out = render_standard_driven_header(ui, "plat_std_hdr_cb", "平台", &mut std_hdr);
             ui.add_space(3.0);
-            let std_guardrail_h = if std_hdr.standard_code.contains("D-CV510901C")
-                || *elevation_mm >= 20_000.0
-            {
-                1200.0
-            } else {
-                1050.0
-            };
-            if hdr_out.standard_applied {
+            // 与批量规划共用 pv-calc 唯一口径；仅锁定标准时才回填，允许非标覆写
+            let std_guardrail_h =
+                guardrail_height_for_standard(&std_hdr.standard_code, *elevation_mm);
+            if hdr_out.standard_applied && std_hdr.lock_to_standard {
                 *guardrail_height_mm = std_guardrail_h;
             }
             let (_, _, max_chord_mm) =
@@ -877,12 +875,8 @@ pub fn show_ladder_dialog(
             let bracket_count = ((span_mm / 1500.0).ceil() as u32 + 1).max(2);
             // SEI D-CV510901C-2024 平台直爬梯 LD5n：梯梁 / 踏步 / 栏杆 / 护笼标准参数
             let sei = StandardsCatalog::get_sei_platform_standards();
-            let std_straight_width = if std_hdr.standard_code.contains("D-CV510901C") {
-                sei.ladder.width
-            } else {
-                450.0
-            };
-            if hdr_out.standard_applied && !*is_spiral {
+            let std_straight_width = default_ladder_width_for_standard(&std_hdr.standard_code);
+            if hdr_out.standard_applied && std_hdr.lock_to_standard && !*is_spiral {
                 *width_mm = std_straight_width;
             }
             let rung_count = (span_mm / sei.ladder.rung_spacing.max(1.0)).round() as u32;
@@ -893,7 +887,7 @@ pub fn show_ladder_dialog(
                         sei.standard,
                         sei.ladder.rail_depth,
                         sei.ladder.rail_thick,
-                        sei.ladder.width,
+                        std_straight_width,
                         sei.ladder.rung_diameter,
                         sei.ladder.rung_spacing,
                         sei.ladder.handrail_diameter,

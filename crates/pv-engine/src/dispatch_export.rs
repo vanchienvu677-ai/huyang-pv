@@ -4,20 +4,33 @@
 //! 保持 `EngineCommand` 在 `dispatch` 中的编译期穷举匹配与零行为变更。
 
 use super::{DocumentTab, PvEngine, normalize_doc_path_key};
+
+/// 临时文件 + rename 原子写，避免 DXF 成功而 CSV 残缺的半交付包
+fn atomic_write_bytes(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
+}
 use pv_calc::{
     MediumHazardGroup, MediumPhase, SiloDesignInput, SiloEngine, SphericalTankEngine,
     SphericalTankInput, StorageTankDesignInput, StorageTankEngine, WoundTubeEngine,
     WoundTubeInput,
 };
 use pv_export::{
-    DxfExportOptions, DxfTextEncoding, ExportBomRow, ExportBomTable, ExportTechSummary,
+    DxfExportOptions, DxfTextEncoding, ExportBomTable, ExportTechSummary,
     FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions, PdmsExportOptions,
     StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
     export_foundation_dxf_to_file, export_foundation_load_csv, export_html_delivery_to_file,
     export_pdms_macro_to_file, export_step_ap214, export_visible_projection_dxf_r12,
 };
 use pv_fab_quote::{
-    BomCategory, CappEngine, PricingProfile, WeldClass, WeldConsumableEngine, WeightSource,
+    CappEngine, PricingProfile, WeldClass, WeldConsumableEngine,
 };
 use pv_model::AttachmentKind;
 use pv_storage::{is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv, save_pvdoc};
@@ -110,37 +123,8 @@ impl PvEngine {
     pub(crate) fn handle_export_dxf(&mut self, path: String, options: DxfExportOptions) {
         if let Some(tab) = self.current() {
             let tech = build_export_tech_summary(tab);
-            let bom = if let Some(q) = &tab.quote_cache {
-                ExportBomTable {
-                    rows: q
-                        .bom
-                        .items
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, item)| ExportBomRow {
-                            item_no: (idx + 1) as u32,
-                            standard_or_drawing: match &item.weight_source {
-                                WeightSource::StandardTable { standard } => standard.clone(),
-                                WeightSource::GeometricFallback => item.spec.clone(),
-                                WeightSource::Estimated { basis } => basis.clone(),
-                            },
-                            name: item.name.clone(),
-                            quantity: item.quantity,
-                            material: item.material.clone(),
-                            unit_weight_kg: item.unit_weight_kg,
-                            total_weight_kg: item.total_weight_kg,
-                            remark: item.spec.clone(),
-                            is_nozzle_part: matches!(
-                                item.category,
-                                BomCategory::NozzlePipe | BomCategory::StandardFlange
-                            ),
-                        })
-                        .collect(),
-                    total_weight_kg: q.bom.total_net_weight_kg,
-                }
-            } else {
-                ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene)
-            };
+            // 导出与预览必须共用同一 BOM 来源，否则「是否点过计算报价」会改变图纸明细表
+            let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
             match export_dxf_r12(
                 &path,
                 &tab.doc,
@@ -212,12 +196,16 @@ impl PvEngine {
             let dxf_res = export_foundation_dxf_to_file(&dxf_path, &tab.doc, &tab.scene, encoding);
             let csv_content = export_foundation_load_csv(&tab.doc, &tab.scene);
             let csv_p = std::path::Path::new(&csv_path);
-            if let Some(parent) = csv_p.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let csv_res = std::fs::write(csv_p, csv_content.as_bytes());
+            let csv_res = (|| -> Result<(), String> {
+                if let Some(parent) = csv_p.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("创建 CSV 目录失败: {e}"))?;
+                }
+                atomic_write_bytes(csv_p, csv_content.as_bytes())
+                    .map_err(|e| format!("写入载荷表 CSV 失败: {e}"))
+            })();
             match (dxf_res, csv_res) {
                 (Ok(report), Ok(())) => {
                     self.status_message = format!(

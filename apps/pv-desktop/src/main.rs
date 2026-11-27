@@ -747,6 +747,9 @@ impl PvStudioApp {
         if self.engine.tabs.get(idx).is_some_and(|t| t.doc.dirty) {
             self.pending_close_action = Some(PendingCloseAction::CloseTab(idx));
         } else {
+            if matches!(self.active_dialog, Some(ActiveDialog::ViewportConfig { .. })) {
+                dialogs::rollback_mesh_precision(self);
+            }
             self.engine.close_tab(idx);
             self.active_dialog = None;
             self.project_dialog = None;
@@ -953,7 +956,7 @@ impl eframe::App for PvStudioApp {
                                 )
                             }
                         } else {
-                            format!("参考含税估价: ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
+                            format!("参考估价(仅估算): ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
                         };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if drc_cnt == 0 {
@@ -1442,9 +1445,12 @@ impl eframe::App for PvStudioApp {
 
         // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S)、确认框 & 分级提示
         self.show_viewport_context_menu(&ctx);
-        show_active_dialog(self, &ctx);
+        // Esc 单一消费点：业务弹窗（后绘制，位于上层）优先，参数弹窗不会被同帧连带关闭
+        let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let active_esc = esc_pressed && self.project_dialog.is_none();
+        show_active_dialog(self, &ctx, active_esc);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
-        show_project_dialog(self, &ctx);
+        show_project_dialog(self, &ctx, esc_pressed);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
         self.show_pending_close_modal(&ctx);

@@ -306,6 +306,38 @@ impl LiningKind {
         Self::GlassFlake,
     ];
 
+    /// 全系统统一内衬代号（PricingProfile 单价表键、报价明细、报表显示共用）
+    ///
+    /// 注意：标准件查表（如通气孔规格）使用 `standards_code()`，二者用途不同不可混用。
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Ptfe => "PTFE",
+            Self::Pfa => "PFA",
+            Self::Fep => "FEP",
+            Self::Po => "PO",
+            Self::PpPe => "PP/PE",
+            Self::Rubber => "Rubber",
+            Self::ButylRubber => "ButylRubber",
+            Self::GlassFlake => "GlassFlake",
+        }
+    }
+
+    /// 标准件查表用代号（`pv-standards` 通气检漏孔规格表键）
+    #[must_use]
+    pub const fn standards_code(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Ptfe => Some("PTFE"),
+            Self::Pfa => Some("PFA"),
+            Self::Fep => Some("FEP"),
+            Self::Po | Self::PpPe => Some("PO"),
+            Self::Rubber | Self::ButylRubber => Some("RUBBER"),
+            Self::GlassFlake => Some("GLASS_FLAKE"),
+        }
+    }
+
     /// 衬里密度（kg/m³）——委托 `pv-standards` 唯一真值表，禁止在本层另立数值
     ///
     /// `PpPe` 与 `pv_calc::lining_spec_to_system` 一致映射为 PP 档（910 kg/m³）。

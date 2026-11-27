@@ -43,6 +43,8 @@ pub enum BomCategory {
     Head,
     /// 外购管法兰（HG/T 20592 等）
     StandardFlange,
+    /// 外购视镜标准件（HG/T 21619 等），与管法兰分列避免采购分类混淆
+    SightGlassStandard,
     /// 容器设备法兰（NB/T 47021~47023）
     VesselFlange,
     /// 密封垫片
@@ -70,7 +72,9 @@ impl BomCategory {
             | Self::Gasket
             | Self::Tubesheet
             | Self::TubeBundle => "一、主体承压构件",
-            Self::NozzlePipe | Self::StandardFlange => "二、工艺管口及人孔组件",
+            Self::NozzlePipe | Self::StandardFlange | Self::SightGlassStandard => {
+                "二、工艺管口及人孔组件"
+            }
             Self::Saddle | Self::SupportAndRing => "三、支座、吊耳及结构附件",
         }
     }
@@ -81,7 +85,8 @@ impl BomCategory {
         match self {
             Self::MainPlate => "主承压钢板",
             Self::Head => "封头",
-            Self::StandardFlange => "管法兰/视镜标准件",
+            Self::StandardFlange => "管法兰标准件",
+            Self::SightGlassStandard => "视镜标准件",
             Self::VesselFlange => "容器设备法兰",
             Self::Gasket => "垫片",
             Self::Tubesheet => "换热器管板",

@@ -17,6 +17,7 @@ pub use pv_calc::{
     LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
     MAX_SLING_ANGLE_DEG,
     MaterialPropertyQueryResult,
+    default_ladder_width_for_standard, guardrail_height_for_standard,
     MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
     PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
     StrengthCalcReport, StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine,

@@ -19,6 +19,13 @@ pub fn write_r12_dxf(
     let mut ascii_fallback_count = 0_usize;
     let mut utf8_nonascii_count = 0_usize;
 
+    let nonfinite_count = count_nonfinite_entities(sheet);
+    if nonfinite_count > 0 {
+        warnings.push(format!(
+            "发现 {nonfinite_count} 处非有限坐标（NaN/Inf），已按 0.0 写出，相关图元可能错位"
+        ));
+    }
+
     // 1. HEADER SECTION
     pair(&mut out, 0, "SECTION");
     pair(&mut out, 2, "HEADER");
@@ -249,6 +256,47 @@ pub fn write_r12_dxf(
     }
 
     (out, warnings)
+}
+
+/// 统计实体中的非有限坐标（NaN/Inf）；`pair_f64` 会把它们静默写成 0.0，必须显式告警。
+fn count_nonfinite_entities(sheet: &DrawingSheet) -> usize {
+    let mut count = 0_usize;
+    let mut check = |values: &[f64]| {
+        if values.iter().any(|v| !v.is_finite()) {
+            count += 1;
+        }
+    };
+    for entity in &sheet.entities {
+        match entity {
+            Entity2D::Line {
+                x1, y1, x2, y2, ..
+            } => check(&[*x1, *y1, *x2, *y2]),
+            Entity2D::Circle {
+                cx, cy, radius, ..
+            } => check(&[*cx, *cy, *radius]),
+            Entity2D::Arc {
+                cx,
+                cy,
+                radius,
+                start_angle_deg,
+                end_angle_deg,
+                ..
+            } => check(&[*cx, *cy, *radius, *start_angle_deg, *end_angle_deg]),
+            Entity2D::Polyline { points, .. } => {
+                for &(x, y) in points {
+                    check(&[x, y]);
+                }
+            }
+            Entity2D::Text {
+                x,
+                y,
+                height,
+                rotation_deg,
+                ..
+            } => check(&[*x, *y, *height, *rotation_deg]),
+        }
+    }
+    count
 }
 
 fn sanitize_dxf_text(

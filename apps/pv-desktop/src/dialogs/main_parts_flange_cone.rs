@@ -257,10 +257,17 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     }
                 });
             ctx.data_mut(|d| {
-                d.insert_temp(cone_ui_id, cone_tab);
-                d.insert_temp(cone_kind_id, cone_kind);
-                d.insert_temp(cone_mode_id, cone_calc_mode);
-                d.insert_temp(cone_alpha_id, locked_alpha_deg);
+                if !state.keep_open || state.close_clicked {
+                    d.remove_temp::<usize>(cone_ui_id);
+                    d.remove_temp::<u8>(cone_kind_id);
+                    d.remove_temp::<u8>(cone_mode_id);
+                    d.remove_temp::<f64>(cone_alpha_id);
+                } else {
+                    d.insert_temp(cone_ui_id, cone_tab);
+                    d.insert_temp(cone_kind_id, cone_kind);
+                    d.insert_temp(cone_mode_id, cone_calc_mode);
+                    d.insert_temp(cone_alpha_id, locked_alpha_deg);
+                }
             });
         }
         ActiveDialog::EquipmentFlange {

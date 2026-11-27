@@ -149,13 +149,13 @@ pub(super) fn clamp_dialog_size(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 }
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
-pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context) {
+pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
     let Some(mut dlg) = app.project_dialog.take() else {
         return;
     };
     let mut frame = ProjectDialogFrameState {
         keep_open: true,
-        close_clicked: ctx.input(|i| i.key_pressed(egui::Key::Escape)),
+        close_clicked: esc_pressed,
         cmds: Vec::new(),
         toast_msg: None,
         open_formula_report: None,
