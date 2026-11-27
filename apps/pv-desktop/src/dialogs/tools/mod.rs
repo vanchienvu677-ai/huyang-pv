@@ -669,12 +669,15 @@ pub(super) fn try_show_tool_dialog(
                                 tab.rebuild_scene();
                             }
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(RichText::new("确定并应用").color(Color32::WHITE)).fill(theme::ACCENT_BLUE)).clicked() {
+                        // 复用三段式标准底栏：右起「取消 / 确定并应用」，⌘/Ctrl+Enter 提交
+                        match dialog_footer_ui(ui, false, false, "确定并应用") {
+                            DialogAction::ConfirmClose => {
                                 apply_scheme = Some(scheme.clone());
                                 close_clicked = true;
                             }
-                        });
+                            DialogAction::Cancel => close_clicked = true,
+                            _ => {}
+                        }
                     });
                 });
         }

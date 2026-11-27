@@ -642,7 +642,16 @@ pub(super) struct DialogFrameState {
 }
 
 /// 渲染当前打开的三段式参数对话框
-pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
+/// 视口配置弹窗关闭时，把全局网格精度回滚到当前文档自身的精度
+pub fn rollback_mesh_precision(app: &mut PvStudioApp) {
+    if let Some(tab) = app.engine.current_mut()
+        && pv_engine::set_mesh_precision(tab.viewport.display_precision)
+    {
+        tab.rebuild_scene();
+    }
+}
+
+pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
     let Some(mut dlg) = app.active_dialog.take() else {
         return;
     };
@@ -667,7 +676,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
         corr_a,
         weld_phi,
         keep_open: true,
-        close_clicked: ctx.input(|i| i.key_pressed(egui::Key::Escape)),
+        close_clicked: esc_pressed,
         submit_cmd: None,
         extra_cmds: Vec::new(),
         apply_bg: None,
@@ -694,11 +703,8 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context) {
         }
     } else if matches!(dlg, ActiveDialog::ViewportConfig { .. })
         && (!state.keep_open || state.close_clicked)
-        && let Some(tab) = app.engine.current_mut()
     {
-        if pv_engine::set_mesh_precision(tab.viewport.display_precision) {
-            tab.rebuild_scene();
-        }
+        rollback_mesh_precision(app);
     } else if let Some(bg) = state.apply_bg
         && let Some(tab) = app.engine.current_mut()
     {

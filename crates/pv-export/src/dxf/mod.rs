@@ -417,6 +417,18 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn r12_writer_warns_on_nonfinite_coordinates() {
+        let mut sheet = sheet::DrawingSheet::new(420.0, 297.0, 20.0);
+        sheet.add_line("PV_GB", 0.0, 0.0, f64::NAN, 10.0);
+        let (dxf, warnings) = write_r12_dxf(&sheet, DxfTextEncoding::default());
+        assert!(dxf.contains("AC1009"));
+        assert!(
+            warnings.iter().any(|w| w.contains("非有限坐标")),
+            "NaN 坐标必须显式告警，不得静默写 0"
+        );
+    }
+
     /// 校验 DXF 组码严格成对且全部组码均为合法整数
     fn assert_valid_ac1009_pairs(dxf: &str) {
         let lines: Vec<&str> = dxf.lines().collect();

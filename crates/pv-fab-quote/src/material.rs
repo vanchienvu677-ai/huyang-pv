@@ -137,11 +137,17 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
         || upper.starts_with("06CR19")
         || upper.starts_with("022CR17")
     {
+        // 密度统一走 GB/T 150.2 牌号库唯一真源；未精确命中时才回退通用值
+        let gb150 = pv_calc::lookup_gb150_material(upper, 20.0, 20.0);
+        let density = if gb150.exact_match {
+            gb150.density_kg_m3
+        } else {
+            7930.0
+        };
         return Ok(MaterialClassification {
             normalized_grade: upper.to_string(),
             group: MaterialGroup::StainlessSteel,
-            // GB/T 150.2 奥氏体不锈钢通用密度 7930 kg/m³
-            weld_metal_density_kg_m3: 7930.0,
+            weld_metal_density_kg_m3: density,
         });
     }
 
