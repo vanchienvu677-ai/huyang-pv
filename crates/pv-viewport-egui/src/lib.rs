@@ -12,7 +12,7 @@ use glam::Vec3;
 use pv_kernel::{EvaluatedScene, pick_ray_multi_clip};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
-use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewportState};
+use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState};
 use pv_viewport_gpu::CadViewportCallback;
 use std::sync::Arc;
 
@@ -73,10 +73,17 @@ pub fn show_cad_viewport(
     } else {
         None
     };
+    // 设计模式左上角轻量化状态 HUD 胶囊预排布（精确命中框，不遮挡其余 3D 画布交互）
+    let hud_chips = if work_mode == WorkMode::Design {
+        layout_design_hud_chips(ui.painter(), rect, &scene, vp_state)
+    } else {
+        Vec::new()
+    };
     let pointer_in_cube = response.hover_pos().is_some_and(|p| {
         cube_rect.expand(4.0).contains(p)
             || home_rect.contains(p)
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
+            || hud_chips.iter().any(|c| c.rect.contains(p))
     });
 
     // 2. 鼠标导航（支持 Classic / SolidWorks / AutoCAD 预设）+ 触摸板手势控制
@@ -595,7 +602,7 @@ pub fn show_cad_viewport(
         }
     }
 
-    // 7. 制造看板模式顶部绿色进度悬浮条（1:1 复刻 GHPV View 车间进度看板）
+    // 7. 制造看板模式顶部绿色进度悬浮条 / 设计模式左上角轻量化状态 HUD 胶囊
     if work_mode == WorkMode::Workshop {
         let (done, total) = workshop_progress;
         let pct = if total > 0 {
@@ -613,6 +620,8 @@ pub fn show_cad_viewport(
             FontId::proportional(11.5),
             Color32::from_rgb(18, 122, 56),
         );
+    } else {
+        draw_and_handle_design_hud(ui, &painter, &hud_chips, vp_state, &mut events);
     }
 
     // 8. 右上角可点击 3D 中文 ViewCube（顶/底/前/后/左/右 + 紧贴三轴 + 主页复位按钮）
@@ -989,16 +998,151 @@ fn project_clipped_segment_3d(
     Some((to_screen(n0), to_screen(n1)))
 }
 
-/// 绘制右上角 3D 中文 ViewCube（严格与主相机旋转同步，支持点击 6 个面切视角）
+/// 绘制右上角 3D ViewCube（支持 6 种可切换风格；左键切视角、双击等轴测、右键循环切换风格）
 fn draw_interactive_view_cube(
     ui: &mut Ui,
     painter: &egui::Painter,
     cube_rect: Rect,
-    vp_state: &ViewportState,
+    vp_state: &mut ViewportState,
 ) -> Option<StandardView> {
     let center = cube_rect.center();
     let view = vp_state.camera.view_matrix();
-    let scale = 25.0_f32;
+    let style = vp_state.view_cube_style;
+    let resp = ui
+        .interact(cube_rect, ui.scope_id().with("view_cube"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "ViewCube ({}) · 左键切视角 · 双击等轴测 · 右键切换样式",
+            style.label()
+        ));
+    if resp.secondary_clicked() {
+        vp_state.view_cube_style = style.next();
+        return None;
+    }
+    let hover_pos = resp.hover_pos();
+    let mut clicked_view = None;
+
+    // 4. 极简三轴彩球（Blender 风格，无立方体遮挡）
+    if style == ViewCubeStyle::AxisGizmo {
+        let radius = 36.0_f32;
+        painter.circle(
+            center,
+            radius,
+            Color32::from_rgba_unmultiplied(248, 251, 255, 205),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(166, 184, 204, 210)),
+        );
+        let rot_dir = |v: Vec3| view.transform_vector3(v);
+        let mut handles: Vec<(f32, Pos2, f32, Color32, bool, &str, StandardView)> = [
+            (Vec3::X, Color32::from_rgb(225, 62, 62), true, "X", StandardView::Right),
+            (-Vec3::X, Color32::from_rgb(225, 62, 62), false, "-X", StandardView::Left),
+            (Vec3::Y, Color32::from_rgb(46, 174, 82), true, "Y", StandardView::Back),
+            (-Vec3::Y, Color32::from_rgb(46, 174, 82), false, "-Y", StandardView::Front),
+            (Vec3::Z, Color32::from_rgb(42, 122, 232), true, "Z", StandardView::Top),
+            (-Vec3::Z, Color32::from_rgb(42, 122, 232), false, "-Z", StandardView::Bottom),
+        ]
+        .into_iter()
+        .map(|(dir, col, is_pos, lbl, sv)| {
+            let d = rot_dir(dir);
+            let tip = pos2(center.x + d.x * 26.0, center.y - d.y * 26.0);
+            let r = if is_pos { 7.5 } else { 5.5 };
+            (d.z, tip, r, col, is_pos, lbl, sv)
+        })
+        .collect();
+        handles.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        for (_, tip, r, col, is_pos, lbl, sv) in &handles {
+            let is_hover = hover_pos.is_some_and(|hp| hp.distance(*tip) <= *r + 2.5);
+            if *is_pos {
+                painter.line_segment([center, *tip], Stroke::new(2.0, *col));
+            }
+            let fill = if is_hover {
+                Color32::WHITE
+            } else if *is_pos {
+                *col
+            } else {
+                Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 95)
+            };
+            painter.circle(*tip, *r, fill, Stroke::new(1.2, *col));
+            if *is_pos || is_hover {
+                painter.text(
+                    *tip,
+                    Align2::CENTER_CENTER,
+                    *lbl,
+                    FontId::proportional(if *is_pos { 9.5 } else { 8.5 }),
+                    if is_hover { *col } else { Color32::WHITE },
+                );
+            }
+            if is_hover && resp.clicked() {
+                clicked_view = Some(*sv);
+            }
+        }
+        if resp.double_clicked() {
+            return Some(StandardView::Isometric);
+        }
+        return clicked_view;
+    }
+
+    // 2. 毛玻璃底部椭圆光环 / 6. 管口方位罗盘刻度环（压力容器 0°/90°/180°/270°）
+    if style == ViewCubeStyle::FrostedGlass {
+        painter.circle_stroke(
+            pos2(center.x, center.y + 18.0),
+            27.0,
+            Stroke::new(1.2, Color32::from_rgba_unmultiplied(148, 172, 198, 150)),
+        );
+    } else if style == ViewCubeStyle::VesselCompass {
+        let ring_r = 41.0_f32;
+        painter.circle(
+            center,
+            ring_r,
+            Color32::from_rgba_unmultiplied(245, 249, 253, 210),
+            Stroke::new(1.1, Color32::from_rgb(138, 162, 188)),
+        );
+        painter.circle_stroke(
+            center,
+            ring_r - 9.0,
+            Stroke::new(0.7, Color32::from_rgba_unmultiplied(166, 184, 204, 160)),
+        );
+        let yaw = vp_state.camera.yaw;
+        for i in 0..12 {
+            let a = (i as f32) * (std::f32::consts::TAU / 12.0) - yaw;
+            let dir = Vec2::new(a.cos(), -a.sin());
+            let inner = if i % 3 == 0 { ring_r - 7.0 } else { ring_r - 4.0 };
+            painter.line_segment(
+                [center + dir * inner, center + dir * (ring_r - 1.0)],
+                Stroke::new(if i % 3 == 0 { 1.2 } else { 0.7 }, Color32::from_rgb(110, 134, 160)),
+            );
+        }
+        for (deg, lbl, sv) in [
+            (0.0_f32, "0°", StandardView::Right),
+            (90.0_f32, "90°", StandardView::Back),
+            (180.0_f32, "180°", StandardView::Left),
+            (270.0_f32, "270°", StandardView::Front),
+        ] {
+            let a = deg.to_radians() - yaw;
+            let lp = center + Vec2::new(a.cos(), -a.sin()) * (ring_r - 4.5);
+            let hit = hover_pos.is_some_and(|hp| hp.distance(lp) <= 8.5);
+            painter.text(
+                lp,
+                Align2::CENTER_CENTER,
+                lbl,
+                FontId::proportional(8.2),
+                if hit {
+                    theme::ACCENT_BLUE
+                } else {
+                    Color32::from_rgb(56, 76, 98)
+                },
+            );
+            if hit && resp.clicked() {
+                clicked_view = Some(sv);
+            }
+        }
+    }
+
+    let scale = match style {
+        ViewCubeStyle::VesselCompass => 19.5_f32,
+        ViewCubeStyle::Chamfered26 => 24.0_f32,
+        _ => 25.0_f32,
+    };
 
     // ViewCube 6 个面（世界坐标法线 + 4 角点 + 中文面名 + 对应标准视角）
     let faces: [([Vec3; 4], Vec3, &str, StandardView); 6] = [
@@ -1075,63 +1219,177 @@ fn draw_interactive_view_cube(
     for (corners, normal, label, sv) in faces {
         let vn = rot_dir(normal);
         if vn.z > 0.05 {
-            let mut pts = Vec::with_capacity(4);
-            let mut sum = Vec2::ZERO;
-            for c in corners {
-                let p = rot_dir(c);
-                let sp = pos2(center.x + p.x * scale, center.y - p.y * scale);
-                sum += sp.to_vec2();
-                pts.push(sp);
-            }
+            let raw_pts: Vec<Pos2> = corners
+                .iter()
+                .map(|c| {
+                    let p = rot_dir(*c);
+                    pos2(center.x + p.x * scale, center.y - p.y * scale)
+                })
+                .collect();
+            let sum = raw_pts.iter().fold(Vec2::ZERO, |acc, p| acc + p.to_vec2());
             let fc = (sum / 4.0).to_pos2();
-            visible_faces.push((vn.z, pts, fc, label, sv));
+            let poly_pts = if style == ViewCubeStyle::Chamfered26 {
+                // 八边形切角面（每条边两端各内缩 20%）
+                let mut oct = Vec::with_capacity(8);
+                for i in 0..4 {
+                    let a = raw_pts[i];
+                    let b = raw_pts[(i + 1) % 4];
+                    oct.push(pos2(a.x + (b.x - a.x) * 0.20, a.y + (b.y - a.y) * 0.20));
+                    oct.push(pos2(a.x + (b.x - a.x) * 0.80, a.y + (b.y - a.y) * 0.80));
+                }
+                oct
+            } else {
+                raw_pts
+            };
+            visible_faces.push((vn.z, poly_pts, fc, label, sv));
         }
     }
     visible_faces.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    let resp = ui.interact(cube_rect, ui.scope_id().with("view_cube"), Sense::click());
-    let hover_pos = resp.hover_pos();
-    let mut clicked_view = None;
+    // 5. 26 向切角精密体：先检测 8 个可点角点（点击直接切到对应方向等轴测）
+    let mut corner_hit = false;
+    if style == ViewCubeStyle::Chamfered26 {
+        let mut corners_3d: Vec<(f32, Pos2, Vec3)> = Vec::with_capacity(8);
+        for sx in [-1.0_f32, 1.0] {
+            for sy in [-1.0_f32, 1.0] {
+                for sz in [-1.0_f32, 1.0] {
+                    let v = Vec3::new(sx, sy, sz);
+                    let rv = rot_dir(v);
+                    if rv.z > 0.15 {
+                        let sp = pos2(center.x + rv.x * scale, center.y - rv.y * scale);
+                        corners_3d.push((rv.z, sp, v));
+                    }
+                }
+            }
+        }
+        corners_3d.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, sp, dir_v) in &corners_3d {
+            if hover_pos.is_some_and(|hp| hp.distance(*sp) <= 5.5) {
+                corner_hit = true;
+                if resp.clicked() {
+                    vp_state.camera.yaw = dir_v.y.atan2(dir_v.x);
+                    vp_state.camera.pitch = (dir_v.z / 3.0_f32.sqrt()).asin();
+                }
+            }
+        }
+    }
+
+    let (border_col, text_col, hover_fill) = match style {
+        ViewCubeStyle::IceBlueClassic => (
+            Color32::from_rgb(116, 146, 178),
+            Color32::from_rgb(42, 68, 98),
+            Color32::from_rgba_unmultiplied(184, 220, 252, 248),
+        ),
+        ViewCubeStyle::FrostedGlass => (
+            Color32::from_rgb(164, 178, 194),
+            Color32::from_rgb(51, 65, 85),
+            Color32::from_rgba_unmultiplied(147, 197, 253, 230),
+        ),
+        ViewCubeStyle::DarkIndustrial => (
+            Color32::from_rgb(71, 85, 105),
+            Color32::from_rgb(241, 245, 249),
+            Color32::from_rgba_unmultiplied(37, 99, 235, 242),
+        ),
+        ViewCubeStyle::Chamfered26 => (
+            Color32::from_rgb(94, 114, 138),
+            Color32::from_rgb(38, 52, 72),
+            Color32::from_rgba_unmultiplied(191, 219, 254, 246),
+        ),
+        ViewCubeStyle::VesselCompass | ViewCubeStyle::AxisGizmo => (
+            Color32::from_rgb(130, 152, 176),
+            Color32::from_rgb(38, 58, 82),
+            Color32::from_rgba_unmultiplied(191, 219, 254, 245),
+        ),
+    };
 
     for (depth_z, pts, fc, label, sv) in &visible_faces {
-        let is_hover = hover_pos.is_some_and(|hp| point_in_convex_quad(hp, pts));
+        let is_hover = !corner_hit && hover_pos.is_some_and(|hp| point_in_convex_poly(hp, pts));
         let fill = if is_hover {
-            Color32::from_rgba_unmultiplied(184, 220, 252, 248)
+            hover_fill
         } else {
-            // 按世界法线方向赋予立体明暗阶梯（顶亮/前中/侧柔和蓝灰，复刻高惠冰蓝立方体）
-            match *sv {
-                StandardView::Top => Color32::from_rgba_unmultiplied(247, 251, 255, 236),
-                StandardView::Front | StandardView::Back => {
-                    Color32::from_rgba_unmultiplied(233, 243, 253, 230)
-                }
-                _ if *depth_z > 0.55 => Color32::from_rgba_unmultiplied(236, 245, 254, 232),
-                _ => Color32::from_rgba_unmultiplied(217, 232, 248, 224),
+            match style {
+                ViewCubeStyle::DarkIndustrial => match *sv {
+                    StandardView::Top => Color32::from_rgba_unmultiplied(54, 65, 82, 244),
+                    StandardView::Front | StandardView::Back => {
+                        Color32::from_rgba_unmultiplied(40, 49, 64, 242)
+                    }
+                    _ => Color32::from_rgba_unmultiplied(30, 38, 50, 240),
+                },
+                ViewCubeStyle::FrostedGlass => match *sv {
+                    StandardView::Top => Color32::from_rgba_unmultiplied(255, 255, 255, 224),
+                    StandardView::Front | StandardView::Back => {
+                        Color32::from_rgba_unmultiplied(244, 248, 252, 208)
+                    }
+                    _ => Color32::from_rgba_unmultiplied(232, 240, 248, 198),
+                },
+                ViewCubeStyle::Chamfered26 => match *sv {
+                    StandardView::Top => Color32::from_rgba_unmultiplied(236, 241, 247, 240),
+                    StandardView::Front | StandardView::Back => {
+                        Color32::from_rgba_unmultiplied(218, 226, 236, 236)
+                    }
+                    _ => Color32::from_rgba_unmultiplied(198, 210, 224, 232),
+                },
+                _ => match *sv {
+                    StandardView::Top => Color32::from_rgba_unmultiplied(247, 251, 255, 236),
+                    StandardView::Front | StandardView::Back => {
+                        Color32::from_rgba_unmultiplied(233, 243, 253, 230)
+                    }
+                    _ if *depth_z > 0.55 => Color32::from_rgba_unmultiplied(236, 245, 254, 232),
+                    _ => Color32::from_rgba_unmultiplied(217, 232, 248, 224),
+                },
             }
         };
         painter.add(egui::Shape::convex_polygon(
             pts.clone(),
             fill,
-            Stroke::new(1.05, Color32::from_rgb(116, 146, 178)),
+            Stroke::new(1.05, border_col),
         ));
         painter.text(
             *fc,
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(12.5),
-            Color32::from_rgb(42, 68, 98),
+            FontId::proportional(if style == ViewCubeStyle::VesselCompass { 10.8 } else { 12.2 }),
+            text_col,
         );
         if is_hover && resp.clicked() {
             clicked_view = Some(*sv);
         }
     }
 
-    // ViewCube 左下角紧贴迷你三轴指示器（红 X / 绿 Y / 蓝 Z）
-    draw_origin_triad(
-        painter,
-        pos2(cube_rect.left() + 8.0, cube_rect.bottom() - 8.0),
-        vp_state,
-        18.0,
-    );
+    // 5. 26 向切角精密体：绘制前景 8 角点蓝色切角圆片
+    if style == ViewCubeStyle::Chamfered26 {
+        for sx in [-1.0_f32, 1.0] {
+            for sy in [-1.0_f32, 1.0] {
+                for sz in [-1.0_f32, 1.0] {
+                    let rv = rot_dir(Vec3::new(sx, sy, sz));
+                    if rv.z > 0.15 {
+                        let sp = pos2(center.x + rv.x * scale, center.y - rv.y * scale);
+                        let is_h = hover_pos.is_some_and(|hp| hp.distance(sp) <= 5.5);
+                        painter.circle(
+                            sp,
+                            if is_h { 4.8 } else { 3.5 },
+                            if is_h {
+                                Color32::from_rgb(37, 99, 235)
+                            } else {
+                                Color32::from_rgb(96, 165, 250)
+                            },
+                            Stroke::new(0.9, Color32::WHITE),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 非罗盘模式下在 ViewCube 左下角紧贴迷你三轴指示器（红 X / 绿 Y / 蓝 Z）
+    if style != ViewCubeStyle::VesselCompass {
+        draw_origin_triad(
+            painter,
+            pos2(cube_rect.left() + 8.0, cube_rect.bottom() - 8.0),
+            vp_state,
+            18.0,
+        );
+    }
 
     // ViewCube 顶部药丸按钮：一键切换至经典等轴测视角 (ISO)
     let iso_pill_rect = Rect::from_center_size(
@@ -1143,6 +1401,8 @@ fn draw_interactive_view_cube(
         .on_hover_text("快速切换到标准西南等轴测视角（双击立方体亦可）");
     let iso_fill = if iso_resp.hovered() {
         Color32::from_rgb(180, 220, 254)
+    } else if style == ViewCubeStyle::DarkIndustrial {
+        Color32::from_rgba_unmultiplied(40, 49, 64, 235)
     } else {
         Color32::from_rgba_unmultiplied(240, 246, 252, 235)
     };
@@ -1150,7 +1410,7 @@ fn draw_interactive_view_cube(
         iso_pill_rect,
         CornerRadius::same(3),
         iso_fill,
-        Stroke::new(1.0, Color32::from_rgb(116, 146, 178)),
+        Stroke::new(1.0, border_col),
         egui::StrokeKind::Inside,
     );
     painter.text(
@@ -1158,7 +1418,11 @@ fn draw_interactive_view_cube(
         Align2::CENTER_CENTER,
         "ISO 轴测",
         FontId::proportional(10.0),
-        Color32::from_rgb(32, 60, 92),
+        if style == ViewCubeStyle::DarkIndustrial && !iso_resp.hovered() {
+            Color32::from_rgb(241, 245, 249)
+        } else {
+            Color32::from_rgb(32, 60, 92)
+        },
     );
     if iso_resp.clicked() {
         clicked_view = Some(StandardView::Isometric);
@@ -1171,15 +1435,16 @@ fn draw_interactive_view_cube(
     clicked_view
 }
 
-fn point_in_convex_quad(p: Pos2, pts: &[Pos2]) -> bool {
-    if pts.len() != 4 {
+fn point_in_convex_poly(p: Pos2, pts: &[Pos2]) -> bool {
+    if pts.len() < 3 {
         return false;
     }
     let mut pos = 0;
     let mut neg = 0;
-    for i in 0..4 {
+    let n = pts.len();
+    for i in 0..n {
         let a = pts[i];
-        let b = pts[(i + 1) % 4];
+        let b = pts[(i + 1) % n];
         let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
         if cross > 0.0 {
             pos += 1;
@@ -1209,5 +1474,231 @@ fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportS
             FontId::proportional(if len < 22.0 { 10.0 } else { 11.0 }),
             col,
         );
+    }
+}
+
+/// 设计模式左上角轻量化状态 HUD 胶囊操作
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ViewportHudAction {
+    ToggleOrtho,
+    ClearClip,
+    ResetExplode,
+    ResetBundlePull,
+    ExitXray,
+    ExitMeasure,
+    ShowAllParts,
+}
+
+struct DesignHudChip {
+    action: ViewportHudAction,
+    rect: Rect,
+    label: String,
+    tooltip: &'static str,
+    fill: Color32,
+    border: Color32,
+    text_col: Color32,
+}
+
+/// 计算设计模式左上角状态胶囊（仅在视图修正激活时出现对应可点击复位标签）
+fn layout_design_hud_chips(
+    painter: &egui::Painter,
+    vp_rect: Rect,
+    scene: &EvaluatedScene,
+    vp_state: &ViewportState,
+) -> Vec<DesignHudChip> {
+    let mut specs: Vec<(ViewportHudAction, String, &'static str, Color32, Color32, Color32)> = Vec::new();
+
+    // 1. 投影模式（常驻轻量胶囊，单击切换正交/透视）
+    if vp_state.camera.orthographic {
+        specs.push((
+            ViewportHudAction::ToggleOrtho,
+            "正交投影".to_string(),
+            "当前为无透视正交投影，点击切回透视投影",
+            Color32::from_rgba_unmultiplied(239, 246, 255, 232),
+            Color32::from_rgb(96, 165, 250),
+            Color32::from_rgb(29, 78, 216),
+        ));
+    } else {
+        specs.push((
+            ViewportHudAction::ToggleOrtho,
+            "透视投影".to_string(),
+            "当前为透视投影，点击切换正交投影",
+            Color32::from_rgba_unmultiplied(255, 255, 255, 218),
+            Color32::from_rgba_unmultiplied(186, 198, 212, 220),
+            theme::TEXT_SECONDARY,
+        ));
+    }
+
+    // 2. 剖切激活提示（一键关闭全部剖切面）
+    let clip_cnt = vp_state.tri_clip.enabled_count();
+    if clip_cnt > 0 || vp_state.clip_axis != pv_viewport::ClipAxis::Off {
+        let lbl = if clip_cnt > 0 {
+            format!("剖切({clip_cnt}) ×")
+        } else {
+            "剖切中 ×".to_string()
+        };
+        specs.push((
+            ViewportHudAction::ClearClip,
+            lbl,
+            "点击一键关闭当前全部剖切面",
+            Color32::from_rgba_unmultiplied(255, 251, 235, 238),
+            Color32::from_rgb(245, 158, 11),
+            Color32::from_rgb(180, 83, 9),
+        ));
+    }
+
+    // 3. 爆炸视图提示
+    if vp_state.explode_factor > 0.01 {
+        specs.push((
+            ViewportHudAction::ResetExplode,
+            format!("爆炸 {:.0}% ×", vp_state.explode_factor * 100.0),
+            "点击一键复位爆炸视图",
+            Color32::from_rgba_unmultiplied(239, 246, 255, 238),
+            Color32::from_rgb(96, 165, 250),
+            Color32::from_rgb(29, 78, 216),
+        ));
+    }
+
+    // 4. 换热器抽芯提示
+    if vp_state.bundle_pull_factor > 0.01 {
+        specs.push((
+            ViewportHudAction::ResetBundlePull,
+            format!("抽芯 {:.0}% ×", vp_state.bundle_pull_factor * 100.0),
+            "点击一键复位管束抽芯",
+            Color32::from_rgba_unmultiplied(239, 246, 255, 238),
+            Color32::from_rgb(96, 165, 250),
+            Color32::from_rgb(29, 78, 216),
+        ));
+    }
+
+    // 5. 壳体半透明透视提示
+    if vp_state.display_mode == pv_viewport::DisplayMode::XrayShell {
+        specs.push((
+            ViewportHudAction::ExitXray,
+            "壳体透视 ×".to_string(),
+            "点击恢复实体边线着色模式",
+            Color32::from_rgba_unmultiplied(238, 242, 255, 238),
+            Color32::from_rgb(129, 140, 248),
+            Color32::from_rgb(67, 56, 202),
+        ));
+    }
+
+    // 6. 测距模式提示
+    if vp_state.measure_mode {
+        specs.push((
+            ViewportHudAction::ExitMeasure,
+            "测距模式 ×".to_string(),
+            "点击退出两点表面测距模式",
+            Color32::from_rgba_unmultiplied(254, 242, 242, 240),
+            Color32::from_rgb(248, 113, 113),
+            Color32::from_rgb(185, 28, 28),
+        ));
+    }
+
+    // 7. 存在隐藏构件时提示一键全显
+    if scene.parts.iter().any(|p| !p.visual.visible) {
+        specs.push((
+            ViewportHudAction::ShowAllParts,
+            "有隐藏件 · 全显".to_string(),
+            "当前存在已隐藏或独显过滤的构件，点击一键恢复全部显示",
+            Color32::from_rgba_unmultiplied(240, 253, 244, 238),
+            Color32::from_rgb(74, 222, 128),
+            Color32::from_rgb(21, 128, 61),
+        ));
+    }
+
+    let mut chips = Vec::with_capacity(specs.len());
+    let max_x = (vp_rect.right() - 136.0).max(vp_rect.left() + 120.0);
+    let mut x = vp_rect.left() + 12.0;
+    let mut y = vp_rect.top() + 10.0;
+    let chip_h = 22.0_f32;
+    let font = FontId::proportional(10.8);
+
+    for (action, label, tooltip, fill, border, text_col) in specs {
+        let galley = painter.layout_no_wrap(label.clone(), font.clone(), text_col);
+        let w = galley.size().x + 14.0;
+        if x + w > max_x && x > vp_rect.left() + 14.0 {
+            x = vp_rect.left() + 12.0;
+            y += chip_h + 5.0;
+        }
+        let r = Rect::from_min_size(pos2(x, y), Vec2::new(w, chip_h));
+        chips.push(DesignHudChip {
+            action,
+            rect: r,
+            label,
+            tooltip,
+            fill,
+            border,
+            text_col,
+        });
+        x += w + 6.0;
+    }
+    chips
+}
+
+/// 绘制并响应设计模式左上角状态 HUD 胶囊点击
+fn draw_and_handle_design_hud(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    chips: &[DesignHudChip],
+    vp_state: &mut ViewportState,
+    events: &mut ViewportEvents,
+) {
+    let font = FontId::proportional(10.8);
+    for chip in chips {
+        let resp = ui
+            .interact(
+                chip.rect,
+                ui.scope_id().with(("vp_hud_chip", chip.action)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(chip.tooltip);
+        let fill = if resp.hovered() {
+            theme::HOVER_FILL
+        } else {
+            chip.fill
+        };
+        painter.rect(
+            chip.rect,
+            CornerRadius::same(11),
+            fill,
+            Stroke::new(0.9, chip.border),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            chip.rect.center(),
+            Align2::CENTER_CENTER,
+            &chip.label,
+            font.clone(),
+            chip.text_col,
+        );
+        if resp.clicked() {
+            match chip.action {
+                ViewportHudAction::ToggleOrtho => {
+                    vp_state.camera.orthographic = !vp_state.camera.orthographic;
+                }
+                ViewportHudAction::ClearClip => {
+                    vp_state.tri_clip.reset();
+                    vp_state.clip_axis = pv_viewport::ClipAxis::Off;
+                }
+                ViewportHudAction::ResetExplode => {
+                    vp_state.explode_factor = 0.0;
+                }
+                ViewportHudAction::ResetBundlePull => {
+                    vp_state.bundle_pull_factor = 0.0;
+                }
+                ViewportHudAction::ExitXray => {
+                    vp_state.display_mode = pv_viewport::DisplayMode::ShadedWithEdges;
+                }
+                ViewportHudAction::ExitMeasure => {
+                    vp_state.measure_mode = false;
+                    vp_state.pending_measure_start = None;
+                }
+                ViewportHudAction::ShowAllParts => {
+                    events.show_all_clicked = true;
+                }
+            }
+        }
     }
 }

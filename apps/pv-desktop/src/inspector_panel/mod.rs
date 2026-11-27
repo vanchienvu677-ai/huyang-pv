@@ -802,11 +802,40 @@ fn show_docked_tools_panel(
                     });
 
                     ui.spacing_mut().slider_width = prev_sw;
-                    ui.label(
-                        RichText::new("标准六向视图/正交切换请直接使用顶部视口工具栏")
-                            .size(10.0)
-                            .color(theme::TEXT_MUTED),
-                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("导航器").size(10.5).color(theme::TEXT_SECONDARY));
+                        egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
+                            .width((ui.available_width() - 44.0).max(110.0))
+                            .selected_text(tab.viewport.view_cube_style.label())
+                            .show_ui(ui, |ui| {
+                                for style in pv_viewport::ViewCubeStyle::ALL {
+                                    ui.selectable_value(
+                                        &mut tab.viewport.view_cube_style,
+                                        style,
+                                        style.label(),
+                                    );
+                                }
+                            });
+                    });
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut tab.viewport.camera.orthographic,
+                            RichText::new("正交投影").size(10.5),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("等轴测").clicked() {
+                                tab.viewport
+                                    .camera
+                                    .set_standard_view(pv_viewport::StandardView::Isometric);
+                            }
+                            if ui.small_button("适配全机").clicked() {
+                                tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+                            }
+                        });
+                    });
                 }
             });
     }
