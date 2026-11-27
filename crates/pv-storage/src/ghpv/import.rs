@@ -324,11 +324,8 @@ fn bridge_ghpv_root_engineering_params(
     if let Some(raw_wind) = get("BASEWINDPRESSURE")
         && let Some(val) = parse_first_f64_str(raw_wind)
     {
-        let pa = if val > 0.0 && val < 10.0 {
-            val * 1000.0
-        } else {
-            val
-        };
+        // GHPv 原生键 BASEWINDPRESSURE 约定 kN/m²，按 1000 换算为 Pa；不再按数值大小猜单位
+        let pa = val * 1000.0;
         let formatted = if (pa.fract()).abs() < 1e-6 {
             format!("{pa:.0}")
         } else {

@@ -656,7 +656,7 @@ impl QuoteReport {
         if !self.missing_tbd_fields.is_empty() {
             let _ = writeln!(
                 h,
-                "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}</div>",
+                "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}；缺失项按 0 计入，本报价金额不完整，不得作为最终报价</div>",
                 self.missing_tbd_fields.len(),
                 escape_html(&self.missing_tbd_fields.join("、"))
             );

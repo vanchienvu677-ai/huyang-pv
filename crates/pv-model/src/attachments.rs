@@ -1000,11 +1000,7 @@ impl AttachmentKind {
             } => "接管法兰",
             Self::Saddle { .. } => "鞍座",
             Self::SupportLug { .. } => "耳座",
-            Self::TubeBundle {
-                bundle_kind: TubeBundleKind::UTube,
-                ..
-            } => "U形管管束",
-            Self::TubeBundle { .. } => "换热管束",
+            Self::TubeBundle { bundle_kind, .. } => bundle_kind.label(),
             Self::SphereColumns { .. } => "球罐支柱",
             Self::StiffeningRing { .. } => "加强圈",
             Self::Platform { is_horizontal_vessel: true, .. } => "卧式平台",

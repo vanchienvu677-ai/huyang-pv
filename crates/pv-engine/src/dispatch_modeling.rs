@@ -10,7 +10,7 @@ use pv_model::{
 };
 
 impl PvEngine {
-    pub(crate) fn handle_batch_add_tower_platforms(&mut self, parent_main_id: pv_model::NodeId, levels: u32, start_elevation_mm: f64, spacing_mm: f64, width_mm: f64) {
+    pub(crate) fn handle_batch_add_tower_platforms(&mut self, parent_main_id: pv_model::NodeId, levels: u32, start_elevation_mm: f64, spacing_mm: f64, width_mm: f64, standard_code: &str) {
         if let Some(tab) = self.current_mut() {
             tab.push_undo();
             let plan = LadderPlatformPlanner::batch_generate_tower_platforms(
@@ -19,6 +19,7 @@ impl PvEngine {
                     start_elevation_mm,
                     level_spacing_mm: spacing_mm,
                     platform_width_mm: width_mm,
+                    standard_code: standard_code.to_string(),
                     ..Default::default()
                 },
             );
@@ -67,7 +68,7 @@ impl PvEngine {
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 self.status_message = format!(
-                    "已按 HG/T 21543 批量挂载 {levels} 层塔器平台与交错直梯（共 {added} 件）"
+                    "已按 {standard_code} 批量挂载 {levels} 层塔器平台与交错直梯（共 {added} 件）"
                 );
             } else {
                 self.status_message = "请先选中一个主筒体再批量生成梯子平台".to_string();

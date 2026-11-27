@@ -252,6 +252,8 @@ pub enum EngineCommand {
         spacing_mm: f64,
         /// 平台走道宽度（mm）
         width_mm: f64,
+        /// 执行标准代号（HG/T 21543 / GB 4053.1 / SEI D-CV510901C）
+        standard_code: String,
     },
     /// 执行 GB 50341 常压储罐变壁厚与罐底排版快速校核
     RunStorageTankCalc {

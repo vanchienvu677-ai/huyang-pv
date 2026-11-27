@@ -380,7 +380,7 @@ pub(super) fn main_component_sub_parts(mc: &MainComponent) -> Vec<(&'static str,
             pn_mpa,
             flipped,
         } => vec![
-            ("法兰本体", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})", if *flipped { "反向" } else { "正向" })),
+            ("设备法兰", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})", if *flipped { "反向" } else { "正向" })),
             ("螺柱/螺母组", format!("×{bolt_count} 套配对紧固件")),
         ],
         MainComponentKind::Tubesheet {

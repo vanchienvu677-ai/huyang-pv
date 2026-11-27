@@ -336,7 +336,8 @@ pub fn build_foundation_layout_sheet(
     }
     let summary = extract_foundation_load_summary(doc, scene);
     let mut sheet = DrawingSheet::new(420.0, 297.0, 20.0);
-    let text_h = 45.0_f64;
+    // GB 工程图打印字高 ≥3.5mm；1:20 出图时模型空间字高须 ≥70mm（原 45mm → 2.25mm 不合格）
+    let text_h = 3.5_f64 * sheet.scale;
 
     match summary.support_kind {
         FoundationSupportKind::Skirt | FoundationSupportKind::LegsOrLugs => {

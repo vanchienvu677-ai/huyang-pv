@@ -2,7 +2,7 @@
 //!
 //! 支撑 Phase 2「10 秒批量生成 20 层塔器平台与交错直梯」能力：
 //! - 严格遵循 GB 4053.1 规定：梯段高度 > 3000 mm 自动开启安全护笼；
-//! - 相邻楼层直梯方位角自动交错避让（错开 45°），防止检修通行干涉。
+//! - 相邻楼层直梯方位角自动交错避让（错开 35°，见 `batch_generate_tower_platforms`），防止检修通行干涉。
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
