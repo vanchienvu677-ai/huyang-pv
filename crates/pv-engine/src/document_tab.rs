@@ -21,8 +21,25 @@ use pv_kernel::{EvaluatedScene, GeometryCache, evaluate_document_cached};
 use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{MainComponentKind, NodeId, PvDocument};
 use pv_viewport::ViewportState;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+
+/// 外部导入（如 SolidCraft `.sc`）解码后的高保真 B-Rep 零件渲染与物性记录
+#[derive(Debug, Clone)]
+pub struct ImportedBrepPart {
+    /// 离散后的精确三维网格与特征硬边
+    pub mesh: pv_geom::CadMesh,
+    /// 精确 B-Rep 积分得到的物理属性
+    pub props: pv_geom::PhysicalProps,
+    /// 节点类型显示标签
+    pub type_label: String,
+    /// 规格简述
+    pub spec: String,
+    /// 是否为主壳体/主封头（支持 X-Ray 透视）
+    pub is_shell: bool,
+    /// 爆炸视图单位飞散方向 `[dx, dy, dz]`
+    pub explode_dir: [f32; 3],
+}
 
 /// 外部只读参考底模图层（如厂房钢结构、管道走廊 `.stl` / `.obj`）
 #[derive(Debug, Clone)]
@@ -62,6 +79,8 @@ pub struct DocumentTab {
     pub quote_cache: Option<Arc<QuoteReport>>,
     /// 外部只读参考底模叠加层（不进入 PvDocument/BOM/强度计算）
     pub reference_meshes: Vec<ReferenceMeshLayer>,
+    /// 外部高保真 B-Rep 工程包（如 `.sc`）解码缓存，非空时优先直出精确网格并保留完整树/视口交互
+    pub imported_brep_parts: HashMap<NodeId, ImportedBrepPart>,
     /// 构件节点级增量几何缓存（局部编辑时跳过未变更壳体与万管管束重建）
     geom_cache: GeometryCache,
     /// 撤销栈（Arc 共享快照 + VecDeque O(1) 淘汰，Undo/Redo 零深拷贝交换）
@@ -105,39 +124,327 @@ impl DocumentTab {
             pricing_profile: PricingProfile::default(),
             quote_cache: None,
             reference_meshes: Vec::new(),
+            imported_brep_parts: HashMap::new(),
             geom_cache,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
         }
     }
 
+    /// 从 SolidCraft `.sc` 解析结果构造可交互三维设备文档标签页
+    #[cfg(feature = "solidcore-brep")]
+    #[must_use]
+    pub fn from_solidcraft_import(
+        import: pv_kernel::brep::solidcraft::SolidcraftImport,
+        source_path: String,
+    ) -> Self {
+        use pv_geom::Aabb;
+        use pv_model::{
+            AssemblyPoint, Attachment, AttachmentKind, CustomPartShape, LiningSpec, MainComponent,
+            MfgStatus, Orientation, PartVisual, ProjectMeta, WorkMode,
+        };
+
+        let meta = ProjectMeta {
+            equipment_tag: import.title.clone(),
+            equipment_name: import.title.clone(),
+            ..Default::default()
+        };
+        let mut doc = PvDocument {
+            schema_version: 1,
+            title: import.title.clone(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta,
+            lining: LiningSpec::default(),
+            assemblies: Vec::new(),
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 1,
+        };
+
+        let mut overall_aabb = Aabb::empty();
+        for pt in &import.parts {
+            overall_aabb.union(&pt.mesh.compute_aabb());
+        }
+        let global_center = overall_aabb.center();
+        let calc_explode_dir = |mesh: &pv_geom::CadMesh| -> [f32; 3] {
+            let d = mesh.compute_aabb().center() - global_center;
+            let len = d.length();
+            if len > 1.0 && len.is_finite() {
+                [d.x / len, d.y / len, d.z / len]
+            } else {
+                [0.0, 0.0, 1.0]
+            }
+        };
+
+        let mut imported_brep_parts = HashMap::with_capacity(import.parts.len());
+        let ap_id = doc.alloc_id();
+
+        if import.parts.is_empty() {
+            let main_id = doc.alloc_id();
+            doc.assemblies.push(AssemblyPoint {
+                id: ap_id,
+                name: "SolidCraft 装配体".to_string(),
+                origin_mm: [0.0; 3],
+                orientation: Orientation::Vertical,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: main_id,
+                    name: import.title,
+                    material: "Steel".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: 1000.0,
+                        thickness_mm: 12.0,
+                        length_mm: 1000.0,
+                    },
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                    attachments: Vec::new(),
+                }],
+            });
+        } else {
+            let main_idx = import.parts.iter().position(|p| p.is_shell).unwrap_or(0);
+            let main_pt = &import.parts[main_idx];
+            let main_ab = main_pt.mesh.compute_aabb();
+            let main_dx = f64::from((main_ab.max[0] - main_ab.min[0]).abs().max(100.0));
+            let main_dy = f64::from((main_ab.max[1] - main_ab.min[1]).abs().max(100.0));
+            let main_dz = f64::from((main_ab.max[2] - main_ab.min[2]).abs().max(100.0));
+            let main_id = doc.alloc_id();
+            let main_vis = PartVisual {
+                r: main_pt.color_rgb[0],
+                g: main_pt.color_rgb[1],
+                b: main_pt.color_rgb[2],
+                alpha: main_pt.alpha,
+                visible: true,
+            };
+            imported_brep_parts.insert(
+                main_id,
+                ImportedBrepPart {
+                    mesh: main_pt.mesh.clone(),
+                    props: main_pt.props,
+                    type_label: "SolidCraft 主实体".to_string(),
+                    spec: format!(
+                        "{} | {:.1} kg ({} 面)",
+                        main_pt.material,
+                        main_pt.props.weight_kg,
+                        main_pt.mesh.indices.len() / 3
+                    ),
+                    is_shell: main_pt.is_shell,
+                    explode_dir: calc_explode_dir(&main_pt.mesh),
+                },
+            );
+
+            let mut attachments = Vec::with_capacity(import.parts.len().saturating_sub(1));
+            for (idx, pt) in import.parts.iter().enumerate() {
+                if idx == main_idx {
+                    continue;
+                }
+                let att_id = doc.alloc_id();
+                let ab = pt.mesh.compute_aabb();
+                let lx = f64::from((ab.max[0] - ab.min[0]).abs().max(10.0));
+                let ly = f64::from((ab.max[1] - ab.min[1]).abs().max(10.0));
+                let lz = f64::from((ab.max[2] - ab.min[2]).abs().max(10.0));
+                imported_brep_parts.insert(
+                    att_id,
+                    ImportedBrepPart {
+                        mesh: pt.mesh.clone(),
+                        props: pt.props,
+                        type_label: "SolidCraft 零件".to_string(),
+                        spec: format!(
+                            "{} | {:.1} kg ({} 面)",
+                            pt.material,
+                            pt.props.weight_kg,
+                            pt.mesh.indices.len() / 3
+                        ),
+                        is_shell: pt.is_shell,
+                        explode_dir: calc_explode_dir(&pt.mesh),
+                    },
+                );
+                attachments.push(Attachment {
+                    id: att_id,
+                    name: pt.name.clone(),
+                    kind: AttachmentKind::CustomPart {
+                        part_no: pt.name.clone(),
+                        shape: CustomPartShape::Box {
+                            length_mm: lx,
+                            width_mm: ly,
+                            height_mm: lz,
+                        },
+                        axial_offset_mm: 0.0,
+                        angle_deg: 0.0,
+                        radial_offset_mm: 0.0,
+                        rot_deg: [0.0; 3],
+                        override_weight_kg: Some(pt.props.weight_kg),
+                        is_purchased: false,
+                        remark: format!("SolidCraft B-Rep 导入（原单位 {}）", import.units),
+                    },
+                    material: pt.material.clone(),
+                    density_kg_m3: pt.density_kg_m3,
+                    visual: PartVisual {
+                        r: pt.color_rgb[0],
+                        g: pt.color_rgb[1],
+                        b: pt.color_rgb[2],
+                        alpha: pt.alpha,
+                        visible: true,
+                    },
+                    mfg: MfgStatus::default(),
+                });
+            }
+
+            doc.assemblies.push(AssemblyPoint {
+                id: ap_id,
+                name: "SolidCraft 装配体".to_string(),
+                origin_mm: [0.0; 3],
+                orientation: Orientation::Vertical,
+                custom_frame: None,
+                main_chain: vec![MainComponent {
+                    id: main_id,
+                    name: main_pt.name.clone(),
+                    material: main_pt.material.clone(),
+                    density_kg_m3: main_pt.density_kg_m3,
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: main_dx.max(main_dy),
+                        thickness_mm: 12.0,
+                        length_mm: main_dz,
+                    },
+                    visual: main_vis,
+                    mfg: MfgStatus::default(),
+                    attachments,
+                }],
+            });
+        }
+
+        let first_node = doc
+            .assemblies
+            .first()
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id);
+        let mut tab = Self {
+            doc,
+            source_path: Some(source_path),
+            scene: Arc::new(EvaluatedScene::default()),
+            viewport: ViewportState::default(),
+            selected_node: first_node,
+            pricing_profile: PricingProfile::default(),
+            quote_cache: None,
+            reference_meshes: Vec::new(),
+            imported_brep_parts,
+            geom_cache: GeometryCache::default(),
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+        };
+        tab.rebuild_scene();
+        tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+        tab
+    }
+
+    fn evaluate_imported_brep_scene(&self) -> EvaluatedScene {
+        let mut scene = EvaluatedScene {
+            revision: pv_kernel::next_scene_revision(),
+            ..Default::default()
+        };
+        let mut dry_weight = 0.0_f64;
+        let mut total_outer = 0.0_f64;
+        let mut total_inner = 0.0_f64;
+        let mut total_vol = 0.0_f64;
+        let mut weighted_cg = [0.0_f64; 3];
+
+        let mut push_node = |id: NodeId,
+                             name: &str,
+                             visual: pv_model::PartVisual,
+                             mfg_stage: pv_model::MfgStage| {
+            let Some(data) = self.imported_brep_parts.get(&id) else {
+                return;
+            };
+            let explode_offset = [
+                data.explode_dir[0] * 350.0,
+                data.explode_dir[1] * 350.0,
+                data.explode_dir[2] * 350.0,
+            ];
+            let rp = pv_kernel::build_imported_brep_render_part(
+                id,
+                name.to_string(),
+                data.type_label.clone(),
+                data.spec.clone(),
+                data.is_shell,
+                visual,
+                mfg_stage,
+                explode_offset,
+                data.mesh.clone(),
+                data.props,
+            );
+            scene.total_aabb.union(&rp.aabb);
+            scene.summary.triangle_count += rp.mesh.indices.len() / 3;
+            dry_weight += data.props.weight_kg;
+            total_outer += data.props.outer_area_m2;
+            total_inner += data.props.inner_area_m2;
+            total_vol += data.props.internal_volume_m3;
+            for i in 0..3 {
+                weighted_cg[i] += data.props.cg_world_mm[i] * data.props.weight_kg;
+            }
+            scene.props_by_id.insert(id, data.props);
+            scene.parts.push(rp);
+        };
+
+        for ap in &self.doc.assemblies {
+            for mc in &ap.main_chain {
+                push_node(mc.id, &mc.name, mc.visual, mc.mfg.stage);
+                for att in &mc.attachments {
+                    push_node(att.id, &att.name, att.visual, att.mfg.stage);
+                }
+            }
+        }
+
+        scene.summary.dry_weight_kg = dry_weight;
+        scene.summary.operating_weight_kg = dry_weight;
+        scene.summary.hydro_test_weight_kg = dry_weight;
+        scene.summary.total_outer_area_m2 = total_outer;
+        scene.summary.total_inner_area_m2 = total_inner;
+        scene.summary.total_internal_vol_m3 = total_vol;
+        if dry_weight > 1e-6 {
+            scene.summary.cg_world_mm = [
+                weighted_cg[0] / dry_weight,
+                weighted_cg[1] / dry_weight,
+                weighted_cg[2] / dry_weight,
+            ];
+        }
+        scene.summary.tsg21_category = "SolidCraft B-Rep 导入工程".to_string();
+        scene
+    }
+
     /// 重新求值几何与重量统计（使用节点级增量缓存，同时令旧报价缓存失效并重新叠加只读参考底模）
     pub fn rebuild_scene(&mut self) {
-        let mut evaluated = evaluate_document_cached(&self.doc, &mut self.geom_cache);
-        let snap_pairs: Vec<(NodeId, pv_model::ComponentComputedSnapshot)> = self
-            .doc
-            .assemblies
-            .iter()
-            .flat_map(|ap| ap.main_chain.iter())
-            .filter_map(|mc| {
-                evaluated.props_by_id.get(&mc.id).map(|p| {
-                    (
-                        mc.id,
-                        pv_model::ComponentComputedSnapshot {
-                            weight_kg: p.weight_kg,
-                            internal_volume_m3: p.internal_volume_m3,
-                            outer_area_m2: p.outer_area_m2,
-                            inner_area_m2: p.inner_area_m2,
-                            cg_offset_mm: p.cg_offset_mm,
-                            unfold_length_mm: p.unfold_length_mm,
-                        },
-                    )
+        let mut evaluated = if !self.imported_brep_parts.is_empty() {
+            self.evaluate_imported_brep_scene()
+        } else {
+            let e = evaluate_document_cached(&self.doc, &mut self.geom_cache);
+            let snap_pairs: Vec<(NodeId, pv_model::ComponentComputedSnapshot)> = self
+                .doc
+                .assemblies
+                .iter()
+                .flat_map(|ap| ap.main_chain.iter())
+                .filter_map(|mc| {
+                    e.props_by_id.get(&mc.id).map(|p| {
+                        (
+                            mc.id,
+                            pv_model::ComponentComputedSnapshot {
+                                weight_kg: p.weight_kg,
+                                internal_volume_m3: p.internal_volume_m3,
+                                outer_area_m2: p.outer_area_m2,
+                                inner_area_m2: p.inner_area_m2,
+                                cg_offset_mm: p.cg_offset_mm,
+                                unfold_length_mm: p.unfold_length_mm,
+                            },
+                        )
+                    })
                 })
-            })
-            .collect();
-        for (id, snap) in snap_pairs {
-            self.doc.set_computed_snapshot(id, &snap);
-        }
+                .collect();
+            for (id, snap) in snap_pairs {
+                self.doc.set_computed_snapshot(id, &snap);
+            }
+            e
+        };
         for (idx, layer) in self.reference_meshes.iter().enumerate() {
             let mesh = layer.raw_mesh.scaled_translated(layer.scale, layer.offset_mm);
             let part = pv_kernel::build_reference_render_part(
@@ -202,6 +509,19 @@ impl DocumentTab {
                 batch.mfg_stage = att.mfg.stage;
             } else if let Some(mc) = self.doc.find_main(batch.node_id) {
                 batch.visible = mc.visual.visible;
+                batch.mfg_stage = mc.mfg.stage;
+            }
+        }
+        for batch in &mut scene.instanced_fasteners {
+            let sub_vis = batch
+                .sub_part_key
+                .as_deref()
+                .is_none_or(|sk| self.doc.is_subpart_visible(batch.node_id, sk));
+            if let Some(att) = self.doc.find_attachment(batch.node_id) {
+                batch.visible = att.visual.visible && sub_vis;
+                batch.mfg_stage = att.mfg.stage;
+            } else if let Some(mc) = self.doc.find_main(batch.node_id) {
+                batch.visible = mc.visual.visible && sub_vis;
                 batch.mfg_stage = mc.mfg.stage;
             }
         }

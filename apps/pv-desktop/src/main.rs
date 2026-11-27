@@ -2,10 +2,13 @@
 
 #![allow(clippy::collapsible_if)]
 
+mod acp_client;
+mod ai_agent;
 mod ai_file_ingest;
 mod ai_modeling_panel;
 mod app_commands;
 mod app_overlays;
+mod control_bridge;
 mod dialog_helpers;
 mod dialogs;
 mod drawing_2d_preview;
@@ -61,6 +64,8 @@ pub struct PvStudioApp {
     pub active_ribbon: RibbonTab,
     /// 左侧树搜索关键字
     pub tree_search: String,
+    /// 左侧结构树按需搜索框显隐开关（默认折叠以释放树高度）
+    pub tree_search_open: bool,
     /// 右侧属性栏当前页签
     pub inspector_tab: InspectorTab,
     /// 当前打开的三段式参数弹窗
@@ -97,6 +102,12 @@ pub struct PvStudioApp {
     drc_bar_cache: Option<(usize, u64, usize, usize)>,
     /// 右侧停靠「AI 工艺建模」会话与本地指令状态
     pub ai_modeling: ai_modeling_panel::AiModelingState,
+    /// 桌面端本地回环 MCP / JSON-RPC 控制桥接器（默认 127.0.0.1:27888）
+    pub control_bridge: Option<control_bridge::ControlBridge>,
+    /// 视口 AI 协同活动徽标与最近操作状态（内置 Agent 与外部 MCP 共享更新）
+    pub agent_activity: control_bridge::AgentActivityState,
+    /// 工作区根目录（用于外部 MCP / 内置智能体路径白名单校验）
+    pub workspace_root: std::path::PathBuf,
     /// 未保存关闭拦截确认弹窗动作
     pub pending_close_action: Option<PendingCloseAction>,
     /// 另存为成功后需续执行的关闭/退出动作
@@ -123,7 +134,7 @@ pub struct PvStudioApp {
     pub selected_assembly_idx: Option<usize>,
     /// 右侧属性栏底部工程释义条当前检视字段 `(字段名, 工程释义)`
     pub active_field_hint: Option<(String, String)>,
-    /// 右侧「属性」页签三联子页签索引：`0 = 构件属性`、`1 = 整机参数`、`2 = DRC 门禁`
+    /// 右侧「属性」页签四联子页签索引：`0 = 构件属性`、`1 = 整机参数`、`2 = 附加/用户`、`3 = DRC 门禁`
     pub prop_subtab: u8,
     /// 右下角短暂非阻塞分级提示 Toast（文案、是否错误、触发时刻）
     pub status_toast: Option<(String, bool, std::time::Instant)>,
@@ -137,6 +148,10 @@ pub struct PvStudioApp {
     pub ai_trial_preview: Option<review_mode::AiTrialPreviewState>,
     /// 双击 Ribbon 页签折叠/展开大图标区（保留 9 大页签条，释放约 72px 3D 视口高度）
     pub ribbon_collapsed: bool,
+    /// 全局后台非阻塞原生文件/目录选择句柄
+    pub native_picker: project_dialogs::AsyncNativePicker,
+    /// 全局持久化导出目录与交付预设
+    pub export_prefs: project_dialogs::ExportPreferences,
     /// 上一帧 UI 状态同步快照 `(active_tab, scene_revision, selected_node)`，用于自动清理失效选中与草稿
     last_ui_sync_state: (usize, u64, Option<pv_model::NodeId>),
 }
@@ -155,10 +170,66 @@ impl PvStudioApp {
                 .insert(gpu_res);
         }
 
+        let mut control_port: Option<u16> = Some(control_bridge::DEFAULT_CONTROL_PORT);
+        if let Ok(raw_env) = std::env::var("PVSTUDIO_CONTROL_PORT") {
+            let s = raw_env.trim();
+            if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("none") {
+                control_port = None;
+            } else if let Ok(p) = s.parse::<u16>() {
+                control_port = Some(p);
+            }
+        }
+        let raw_args: Vec<String> = std::env::args().skip(1).collect();
+        let mut arg_idx = 0_usize;
+        while arg_idx < raw_args.len() {
+            let a = &raw_args[arg_idx];
+            if a == "--no-control" {
+                control_port = None;
+            } else if let Some(val) = a.strip_prefix("--control=") {
+                if val == "0" || val.eq_ignore_ascii_case("off") {
+                    control_port = None;
+                } else if let Ok(p) = val.parse::<u16>() {
+                    control_port = Some(p);
+                }
+            } else if a == "--control" {
+                if let Some(next) = raw_args.get(arg_idx + 1) {
+                    if next == "0" || next.eq_ignore_ascii_case("off") {
+                        control_port = None;
+                    } else if let Ok(p) = next.parse::<u16>() {
+                        control_port = Some(p);
+                    }
+                    arg_idx += 1;
+                }
+            }
+            arg_idx += 1;
+        }
+
+        let mut agent_activity = control_bridge::AgentActivityState::default();
+        let control_bridge = match control_port {
+            None => {
+                agent_activity.bridge_status = "已通过参数禁用".to_string();
+                None
+            }
+            Some(port) => match control_bridge::ControlBridge::start(port, cc.egui_ctx.clone()) {
+                Ok(bridge) => {
+                    agent_activity.bridge_port = Some(bridge.bound_port);
+                    agent_activity.bridge_status =
+                        format!("已监听 127.0.0.1:{}", bridge.bound_port);
+                    Some(bridge)
+                }
+                Err(err) => {
+                    agent_activity.bridge_status = err;
+                    None
+                }
+            },
+        };
+        let workspace_root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+
         let mut app = Self {
             engine: PvEngine::new(),
             active_ribbon: RibbonTab::MainParts,
             tree_search: String::new(),
+            tree_search_open: false,
             inspector_tab: InspectorTab::Properties,
             active_dialog: None,
             project_dialog: None,
@@ -177,12 +248,15 @@ impl PvStudioApp {
             last_auto_backup: std::time::Instant::now(),
             drc_bar_cache: None,
             ai_modeling: ai_modeling_panel::AiModelingState::default(),
+            control_bridge,
+            agent_activity,
+            workspace_root,
             pending_close_action: None,
             pending_after_save_close: None,
             pending_delete_action: None,
             allow_force_exit: false,
-            tree_panel_width: 228.0,
-            inspector_panel_width: 300.0,
+            tree_panel_width: 224.0,
+            inspector_panel_width: 276.0,
             last_export_dir: None,
             inspector_meta_draft: None,
             inspector_assembly_draft: None,
@@ -197,6 +271,8 @@ impl PvStudioApp {
             review_mode_active: false,
             ai_trial_preview: None,
             ribbon_collapsed: false,
+            native_picker: project_dialogs::AsyncNativePicker::default(),
+            export_prefs: project_dialogs::load_export_preferences(),
             last_ui_sync_state: (0, 0, None),
         };
 
@@ -217,7 +293,16 @@ impl PvStudioApp {
         let mut cli_models: Vec<String> = Vec::new();
         let mut cli_refs: Vec<String> = Vec::new();
         let mut cli_missing: Vec<String> = Vec::new();
+        let mut skip_next_arg = false;
         for arg in std::env::args().skip(1) {
+            if skip_next_arg {
+                skip_next_arg = false;
+                continue;
+            }
+            if arg == "--control" {
+                skip_next_arg = true;
+                continue;
+            }
             if arg.starts_with('-') {
                 continue;
             }
@@ -415,7 +500,7 @@ impl PvStudioApp {
     }
 
     pub fn open_export_config_dialog(&mut self) {
-        let (tag, high_hazard_medium) = self
+        let (tag, inferred_hazard) = self
             .engine
             .current()
             .map(|t| {
@@ -430,50 +515,362 @@ impl PvStudioApp {
         let step_path = self.export_file_path(&format!("{tag}.stp"));
         self.project_dialog = Some(ProjectDialog::ExportConfig {
             bundle_dir,
-            high_hazard_medium,
+            output_dir: self.export_prefs.output_dir.clone(),
+            high_hazard_medium: inferred_hazard || self.export_prefs.high_hazard_medium,
+            check_full_vacuum: self.export_prefs.check_full_vacuum,
             dxf_path,
-            dxf_opts: pv_engine::DxfExportOptions::default(),
+            dxf_opts: self.export_prefs.dxf_opts.clone(),
             step_path,
-            step_opts: pv_engine::StepExportOptions::default(),
+            step_opts: self.export_prefs.step_opts.clone(),
         });
     }
 
-    /// 快捷保存当前文档：已有 `.pvdoc` 原路径时直接写盘，未落盘或导入自 `.ghpv` 时弹窗另存（防覆写原模型）
-    pub fn quick_save_current_document(&mut self) -> bool {
+    fn current_doc_default_stem(&self) -> String {
+        self.engine
+            .current()
+            .and_then(|t| {
+                t.source_path.as_deref().and_then(|p| {
+                    std::path::Path::new(p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
+            })
+            .or_else(|| {
+                self.engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "vessel".to_string())
+    }
+
+    fn resolve_default_save_dir(&self) -> Option<String> {
+        if let Some(dir) = self.engine.current().and_then(|t| {
+            t.source_path
+                .as_deref()
+                .and_then(|p| std::path::Path::new(p).parent())
+                .filter(|d| !d.as_os_str().is_empty() && d.is_dir())
+                .map(|d| d.to_string_lossy().into_owned())
+        }) {
+            return Some(dir);
+        }
+        if std::path::Path::new("projects").is_dir() {
+            return Some("projects".to_string());
+        }
+        let exp = std::path::Path::new(self.export_prefs.output_dir.trim());
+        exp.is_dir().then(|| exp.to_string_lossy().into_owned())
+    }
+
+    /// 规范 `.pvdoc` 后缀、确保父目录存在并保存当前激活文档，同时更新最近打开记录
+    pub fn save_current_document_to_path(&mut self, raw_path: &str) -> bool {
         if self.ai_trial_preview.is_some() {
             self.engine.status_message =
-                "AI 试改预览尚未确认：请先在顶部提示条点击「采纳并写入模型」或「一键还原改前」再保存".to_string();
+                "AI 试改预览尚未确认：请先在顶部提示条点击「采纳并写入模型」或「一键还原改前」再保存"
+                    .to_string();
+            return false;
+        }
+        let target_path = project_dialogs::ensure_pvdoc_extension(raw_path);
+        let p = std::path::Path::new(&target_path);
+        if let Some(parent) = p.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let outcome = self.engine.dispatch_with_outcome(EngineCommand::SaveDocument {
+            path: target_path.clone(),
+        });
+        if outcome.ok {
+            project_dialogs::record_recent_file(&mut self.recent_files, &target_path);
+        }
+        outcome.ok && self.engine.current().is_some_and(|t| !t.doc.dirty)
+    }
+
+    /// 快捷保存当前文档：已有 `.pvdoc` 原路径时直接写盘；无路径或源自 `.ghpv` 时唤起系统原生保存框
+    pub fn quick_save_current_document(&mut self, ctx: &egui::Context) -> bool {
+        if self.ai_trial_preview.is_some() {
+            self.engine.status_message =
+                "AI 试改预览尚未确认：请先在顶部提示条点击「采纳并写入模型」或「一键还原改前」再保存"
+                    .to_string();
             return false;
         }
         let direct_path = self.engine.current().and_then(|t| {
-            t.source_path.as_ref().filter(|p| !p.to_ascii_lowercase().ends_with(".ghpv")).cloned()
+            t.source_path
+                .as_ref()
+                .filter(|p| !p.to_ascii_lowercase().ends_with(".ghpv"))
+                .cloned()
         });
         if let Some(path) = direct_path {
-            self.engine.dispatch(EngineCommand::SaveDocument { path });
-            self.engine.current().is_some_and(|t| !t.doc.dirty)
+            self.save_current_document_to_path(&path)
         } else {
-            self.open_project_file_io_dialog();
+            self.trigger_native_save_pvdoc(ctx);
             false
         }
     }
 
+    /// 直接呼出系统原生打开文件对话选取 `.pvdoc` / `.ghpv`
+    pub fn trigger_native_open_project(&mut self, ctx: &egui::Context) {
+        if self.native_picker.is_busy() {
+            self.engine.status_message = "系统文件选择框已打开，请先完成或取消当前选择".to_string();
+            return;
+        }
+        self.native_picker
+            .start(project_dialogs::NativePickTarget::ModelFile, ctx.clone());
+    }
+
+    /// 打开工作区管理器并立即拉起系统原生文件夹选择器
+    pub fn trigger_native_open_folder_dialog(&mut self, ctx: &egui::Context) {
+        self.open_project_file_io_dialog();
+        if !self.native_picker.is_busy() {
+            self.native_picker
+                .start(project_dialogs::NativePickTarget::Folder, ctx.clone());
+        }
+    }
+
+    /// 直接呼出系统原生文件框导入 `.stl` / `.obj` 参考底模
+    pub fn trigger_native_import_reference_mesh(&mut self, ctx: &egui::Context) {
+        if self.native_picker.is_busy() {
+            self.engine.status_message = "系统文件选择框已打开，请先完成或取消当前选择".to_string();
+            return;
+        }
+        self.native_picker
+            .start(project_dialogs::NativePickTarget::ReferenceMesh, ctx.clone());
+    }
+
+    /// 直接呼出系统原生保存框另存为 `.pvdoc`
+    pub fn trigger_native_save_pvdoc(&mut self, ctx: &egui::Context) {
+        if self.ai_trial_preview.is_some() {
+            self.engine.status_message =
+                "AI 试改预览尚未确认：请先在顶部提示条点击「采纳并写入模型」或「一键还原改前」再保存"
+                    .to_string();
+            return;
+        }
+        if self.native_picker.is_busy() {
+            self.engine.status_message = "系统文件保存框已打开，请先完成或取消当前选择".to_string();
+            return;
+        }
+        let dir = self.resolve_default_save_dir();
+        let stem = self.current_doc_default_stem();
+        self.native_picker.start_with_default(
+            project_dialogs::NativePickTarget::SavePvdoc,
+            dir,
+            &stem,
+            ctx.clone(),
+        );
+    }
+
+    /// 直接呼出系统原生保存框导出 `.ghpv` 兼容归档包
+    pub fn trigger_native_export_ghpv(&mut self, ctx: &egui::Context) {
+        if self.native_picker.is_busy() {
+            self.engine.status_message = "系统文件保存框已打开，请先完成或取消当前选择".to_string();
+            return;
+        }
+        let dir = Some(self.export_prefs.output_dir.clone());
+        let stem = self.current_doc_default_stem();
+        self.native_picker.start_with_default(
+            project_dialogs::NativePickTarget::SaveGhpv,
+            dir,
+            &stem,
+            ctx.clone(),
+        );
+    }
+
+    /// 在导出设置窗中拉起系统原生文件夹框选择默认导出目录
+    pub fn trigger_native_pick_export_dir(&mut self, ctx: &egui::Context) {
+        if !self.native_picker.is_busy() {
+            self.native_picker
+                .start(project_dialogs::NativePickTarget::ExportDir, ctx.clone());
+        }
+    }
+
+    /// 另存成功后继续推进等待中的标签页关闭或整体退出流程
+    pub fn advance_pending_close_after_save(&mut self, ctx: &egui::Context) {
+        let Some(after_close) = self.pending_after_save_close.take() else {
+            return;
+        };
+        match after_close {
+            PendingCloseAction::CloseTab(idx) => {
+                self.engine.close_tab(idx);
+                self.active_dialog = None;
+                self.project_dialog = None;
+                self.viewport_context_menu = None;
+            }
+            PendingCloseAction::ExitApp => {
+                self.begin_save_all_dirty_and_exit(ctx);
+            }
+        }
+    }
+
+    /// 多脏标签页顺序保存与退出闭环：已有路径的直写，未命名或来自 `.ghpv` 的依次唤起原生保存框
+    pub fn begin_save_all_dirty_and_exit(&mut self, ctx: &egui::Context) {
+        loop {
+            let Some(first_dirty) = self.engine.tabs.iter().position(|t| t.doc.dirty) else {
+                self.pending_close_action = None;
+                self.pending_after_save_close = None;
+                self.allow_force_exit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            };
+            self.engine.active_tab = first_dirty;
+            let has_pvdoc_path = self.engine.tabs[first_dirty]
+                .source_path
+                .as_ref()
+                .is_some_and(|p| !p.to_ascii_lowercase().ends_with(".ghpv"));
+            if has_pvdoc_path {
+                if !self.quick_save_current_document(ctx) {
+                    self.pending_after_save_close = None;
+                    return;
+                }
+            } else {
+                self.pending_after_save_close = Some(PendingCloseAction::ExitApp);
+                self.trigger_native_save_pvdoc(ctx);
+                return;
+            }
+        }
+    }
+
+    /// 每帧非阻塞轮询全局原生文件/目录选择任务并自动续接保存与退出状态机
+    pub fn poll_native_picker(&mut self, ctx: &egui::Context) {
+        if self.native_picker.is_busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+        let Some((target, picked)) = self.native_picker.poll() else {
+            return;
+        };
+        use project_dialogs::NativePickTarget;
+        match (target, picked) {
+            (NativePickTarget::ModelFile, Some(chosen)) => {
+                let _ = project_dialogs::open_or_route_local_file(self, &chosen);
+            }
+            (NativePickTarget::ReferenceMesh, Some(chosen)) => {
+                let path = std::path::Path::new(chosen.trim());
+                if !project_dialogs::is_reference_mesh_file(path) {
+                    self.engine.status_message =
+                        format!("导入底模失败：仅支持 .stl / .obj 格式（{chosen}）");
+                } else {
+                    let scale = if let Some(ProjectDialog::ProjectFileIo {
+                        ref_mesh_scale, ..
+                    }) = &self.project_dialog
+                    {
+                        *ref_mesh_scale
+                    } else {
+                        1.0
+                    };
+                    let outcome =
+                        self.engine
+                            .dispatch_with_outcome(EngineCommand::LoadReferenceMesh {
+                                path: chosen.clone(),
+                                scale,
+                            });
+                    if outcome.ok {
+                        project_dialogs::record_recent_file(&mut self.recent_files, &chosen);
+                    }
+                }
+            }
+            (NativePickTarget::Folder, Some(chosen)) => {
+                let p = std::path::Path::new(chosen.trim());
+                if p.is_dir() {
+                    let models = project_dialogs::scan_model_files_in_dir(p, 6);
+                    let ref_meshes = project_dialogs::scan_reference_mesh_files_in_dir(p, 6);
+                    let m_cnt = models.len();
+                    let r_cnt = ref_meshes.len();
+                    if let Some(ProjectDialog::ProjectFileIo {
+                        folder_path,
+                        folder_scanned_files,
+                        folder_ref_meshes,
+                        ..
+                    }) = &mut self.project_dialog
+                    {
+                        *folder_path = chosen;
+                        *folder_scanned_files = models;
+                        *folder_ref_meshes = ref_meshes;
+                    } else {
+                        self.project_dialog = Some(ProjectDialog::ProjectFileIo {
+                            scanned_files: project_dialogs::scan_local_pvdoc_files(),
+                            folder_path: chosen,
+                            folder_scanned_files: models,
+                            folder_ref_meshes: ref_meshes,
+                            ref_mesh_scale: 1.0,
+                        });
+                    }
+                    self.engine.status_message =
+                        format!("目录扫描完成：{m_cnt} 个项目模型，{r_cnt} 个参考底模 (.stl/.obj)");
+                }
+            }
+            (NativePickTarget::SavePvdoc, Some(chosen)) => {
+                if self.save_current_document_to_path(&chosen) {
+                    self.advance_pending_close_after_save(ctx);
+                } else {
+                    self.pending_after_save_close = None;
+                }
+            }
+            (NativePickTarget::SavePvdoc, None) => {
+                if self.pending_after_save_close.take().is_some() {
+                    self.engine.status_message = "已取消文件另存，终止后续关闭/退出".to_string();
+                } else {
+                    self.engine.status_message = "已取消保存文件选择".to_string();
+                }
+            }
+            (NativePickTarget::SaveGhpv, Some(chosen)) => {
+                let path = project_dialogs::ensure_ghpv_extension(&chosen);
+                let p = std::path::Path::new(&path);
+                if let Some(parent) = p.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                self.engine.dispatch(EngineCommand::ExportGhpv { path });
+            }
+            (NativePickTarget::ExportDir, Some(chosen)) => {
+                let dir = chosen.trim().to_string();
+                if !dir.is_empty() {
+                    self.export_prefs.output_dir = dir.clone();
+                    let _ = project_dialogs::save_export_preferences(&self.export_prefs);
+                    let tag = self.current_doc_default_stem();
+                    if let Some(ProjectDialog::ExportConfig {
+                        output_dir,
+                        bundle_dir,
+                        dxf_path,
+                        step_path,
+                        ..
+                    }) = &mut self.project_dialog
+                    {
+                        *output_dir = dir.clone();
+                        let base = std::path::PathBuf::from(&dir);
+                        *bundle_dir = base
+                            .join(format!("{tag}_工程交付包"))
+                            .to_string_lossy()
+                            .into_owned();
+                        *dxf_path = base.join(format!("{tag}.dxf")).to_string_lossy().into_owned();
+                        *step_path = base.join(format!("{tag}.stp")).to_string_lossy().into_owned();
+                    }
+                    self.engine.status_message = format!("已更新默认导出目录：{dir}");
+                }
+            }
+            (
+                NativePickTarget::ModelFile
+                | NativePickTarget::ReferenceMesh
+                | NativePickTarget::Folder
+                | NativePickTarget::SaveGhpv
+                | NativePickTarget::ExportDir,
+                None,
+            ) => {
+                self.engine.status_message = "已取消文件或目录选择".to_string();
+            }
+            (NativePickTarget::AiConditionFile, _) => {}
+        }
+    }
+
     pub fn open_project_file_io_dialog(&mut self) {
-        let (tag, existing_path) = self
-            .engine
-            .current()
-            .map(|t| (t.doc.meta.equipment_tag.clone(), t.source_path.clone()))
-            .unwrap_or_else(|| ("vessel".to_string(), None));
-        let default_path = existing_path.unwrap_or_else(|| format!("projects/{tag}.pvdoc"));
         let scanned = project_dialogs::scan_local_pvdoc_files();
         self.project_dialog = Some(ProjectDialog::ProjectFileIo {
-            save_path: default_path.clone(),
-            load_path: default_path,
             scanned_files: scanned,
             folder_path: "projects".to_string(),
             folder_scanned_files: Vec::new(),
             folder_ref_meshes: Vec::new(),
             ref_mesh_scale: 1.0,
-            picker: project_dialogs::AsyncNativePicker::default(),
         });
     }
 
@@ -507,7 +904,7 @@ impl PvStudioApp {
             painter.text(
                 banner.center(),
                 egui::Align2::CENTER_CENTER,
-                "松开鼠标即可导入 .pvdoc/.ghpv 模型、.stl/.obj 底模，或 .xlsx/.docx/.csv/.json/.dxf/.txt AI 工艺条件\n（拖入文件夹将自动递归扫描，单次最多打开 12 个模型 / 6 个底模）",
+                "松开鼠标即可导入 .pvdoc/.ghpv/.sc 模型、.stl/.obj 底模，或 .xlsx/.docx/.csv/.json/.dxf/.txt AI 工艺条件\n（拖入文件夹将自动递归扫描，单次最多打开 12 个模型 / 6 个底模）",
                 egui::FontId::proportional(12.4),
                 theme::ACCENT_DARK,
             );
@@ -561,7 +958,7 @@ impl PvStudioApp {
                 return;
             }
             self.engine.status_message = if skipped_other > 0 {
-                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc/.ghpv 模型、.stl/.obj 底模与 .xlsx/.docx/.csv/.json/.dxf/.txt 条件文件）")
+                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc/.ghpv/.sc 模型、.stl/.obj 底模与 .xlsx/.docx/.csv/.json/.dxf/.txt 条件文件）")
             } else {
                 "拖入的文件夹中未找到支持的模型、底模或工艺条件文件".to_string()
             };
@@ -693,14 +1090,21 @@ impl PvStudioApp {
         }
     }
 
-    /// 解析统一导出文件路径（优先读取 `PVSTUDIO_EXPORT_DIR`，默认 `output/`）并记录最近导出目录
+    /// 解析统一导出文件路径（优先读取 `PVSTUDIO_EXPORT_DIR`，其次读取全局导出预设目录，默认 `output/`）
     pub fn export_file_path(&mut self, filename: &str) -> String {
-        let base = std::env::var("PVSTUDIO_EXPORT_DIR")
+        let env_dir = std::env::var("PVSTUDIO_EXPORT_DIR")
             .ok()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("output"));
+            .filter(|s| !s.is_empty());
+        let base_str = env_dir.unwrap_or_else(|| {
+            let trimmed = self.export_prefs.output_dir.trim();
+            if trimmed.is_empty() {
+                "output".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        });
+        let base = std::path::PathBuf::from(base_str);
         let _ = std::fs::create_dir_all(&base);
         self.last_export_dir = Some(base.clone());
         base.join(filename).to_string_lossy().into_owned()
@@ -821,7 +1225,8 @@ impl PvStudioApp {
                 ));
             }
             if self.engine.status_message.contains("已导出") && self.last_export_dir.is_none() {
-                self.last_export_dir = Some(std::path::PathBuf::from("output"));
+                self.last_export_dir =
+                    Some(std::path::PathBuf::from(self.export_prefs.output_dir.trim()));
             }
         }
     }
@@ -944,6 +1349,7 @@ impl PvStudioApp {
             engine,
             active_ribbon: RibbonTab::MainParts,
             tree_search: String::new(),
+            tree_search_open: false,
             inspector_tab: InspectorTab::Properties,
             active_dialog: None,
             project_dialog: None,
@@ -962,12 +1368,15 @@ impl PvStudioApp {
             last_auto_backup: std::time::Instant::now(),
             drc_bar_cache: None,
             ai_modeling: ai_modeling_panel::AiModelingState::default(),
+            control_bridge: None,
+            agent_activity: control_bridge::AgentActivityState::default(),
+            workspace_root: std::path::PathBuf::from("."),
             pending_close_action: None,
             pending_after_save_close: None,
             pending_delete_action: None,
             allow_force_exit: false,
-            tree_panel_width: 228.0,
-            inspector_panel_width: 300.0,
+            tree_panel_width: 224.0,
+            inspector_panel_width: 276.0,
             last_export_dir: None,
             inspector_meta_draft: None,
             inspector_assembly_draft: None,
@@ -982,6 +1391,8 @@ impl PvStudioApp {
             review_mode_active: false,
             ai_trial_preview: None,
             ribbon_collapsed: false,
+            native_picker: project_dialogs::AsyncNativePicker::default(),
+            export_prefs: project_dialogs::ExportPreferences::default(),
             last_ui_sync_state: (0, init_rev, None),
         }
     }
@@ -998,6 +1409,17 @@ impl eframe::App for PvStudioApp {
             }
         }
         self.poll_pending_plugin(&ctx);
+        self.poll_native_picker(&ctx);
+        if let Some(bridge) = &self.control_bridge
+            && bridge.drain_and_execute(
+                &mut self.engine,
+                &mut self.agent_activity,
+                Some(&self.workspace_root),
+            )
+        {
+            ctx.request_repaint();
+        }
+        ai_modeling_panel::poll_ai_agent_events(self, &ctx);
         self.handle_shortcuts(&ctx);
         self.handle_dropped_files(&ctx);
         self.reconcile_ui_selection_state();
@@ -1170,7 +1592,7 @@ impl eframe::App for PvStudioApp {
                     if open_drc_inspector {
                         self.show_inspector_panel = true;
                         self.inspector_tab = InspectorTab::Properties;
-                        self.prop_subtab = 2;
+                        self.prop_subtab = 3;
                     }
                 });
             });
@@ -1295,12 +1717,12 @@ impl eframe::App for PvStudioApp {
                     .inner_margin(egui::Margin {
                         left: 6,
                         right: 6,
-                        top: 3,
+                        top: 2,
                         bottom: 0,
                     })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.set_min_height(25.0);
+                        ui.set_min_height(20.0);
                         ui.horizontal(|ui| {
                             if !self.show_tree_panel
                                 && ui
@@ -1570,6 +1992,107 @@ impl eframe::App for PvStudioApp {
                     self.engine.dispatch(EngineCommand::ShowAllParts);
                 }
 
+                // AI 协同实时活动轻量浮标（内置 LLM Agent 与外部 MCP 共用，位于 ViewCube 下方不遮挡视口操作）
+                if self.agent_activity.should_show_badge() {
+                    let badge_pos = central_rect.right_top() + egui::vec2(-248.0, 118.0);
+                    let mut undo_clicked = false;
+                    let mut hide_clicked = false;
+                    #[allow(deprecated)]
+                    egui::Area::new(egui::Id::new("pvstudio_ai_activity_badge"))
+                        .fixed_pos(badge_pos)
+                        .order(egui::Order::Foreground)
+                        .show(&ctx, |ui| {
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 236))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    if self.agent_activity.is_busy {
+                                        theme::ACCENT_BLUE
+                                    } else {
+                                        theme::WORKSHOP_GREEN
+                                    },
+                                ))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                .show(ui, |ui| {
+                                    ui.set_max_width(236.0);
+                                    ui.horizontal(|ui| {
+                                        if self.agent_activity.is_busy {
+                                            ui.spinner();
+                                        } else {
+                                            ui.label(
+                                                egui::RichText::new("●")
+                                                    .size(10.0)
+                                                    .color(theme::WORKSHOP_GREEN),
+                                            );
+                                        }
+                                        let title = if self.agent_activity.last_tool.is_empty() {
+                                            "AI 协同已就绪".to_string()
+                                        } else {
+                                            format!("AI 协同 · {}", self.agent_activity.last_tool)
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(title)
+                                                .size(10.5)
+                                                .strong()
+                                                .color(theme::ACCENT_DARK),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            egui::RichText::new("×")
+                                                                .size(10.0)
+                                                                .color(theme::TEXT_MUTED),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .on_hover_text("隐藏 AI 协同徽标（可在 AI 面板设置中重新开启）")
+                                                    .clicked()
+                                                {
+                                                    hide_clicked = true;
+                                                }
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            egui::RichText::new("撤销")
+                                                                .size(9.8)
+                                                                .color(theme::ACCENT_BLUE),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .on_hover_text("一键撤销最近一次 AI 模型改动")
+                                                    .clicked()
+                                                {
+                                                    undo_clicked = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if !self.agent_activity.last_summary.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&self.agent_activity.last_summary)
+                                                    .size(9.8)
+                                                    .color(theme::TEXT_SECONDARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                });
+                        });
+                    if undo_clicked {
+                        self.engine.dispatch(EngineCommand::Undo);
+                        self.agent_activity
+                            .record_activity("undo", "已通过视口徽标撤销最近改动", None);
+                    }
+                    if hide_clicked {
+                        self.agent_activity.cursor_visible = false;
+                    }
+                }
+
                 // 空白文档友好引导卡片（仅在无主构件且无弹窗遮挡时显示）
                 let is_empty_doc = self
                     .engine
@@ -1605,7 +2128,7 @@ impl eframe::App for PvStudioApp {
                                     ui.add_space(4.0);
                                     ui.label(
                                         egui::RichText::new(
-                                            "可通过整机向导快速建机、添加首节筒体，或直接拖入 .pvdoc / .ghpv 模型文件。",
+                                            "可通过整机向导快速建机、添加首节筒体，或直接拖入 .pvdoc / .ghpv / .sc 模型文件。",
                                         )
                                         .size(11.5)
                                         .color(theme::TEXT_SECONDARY),
@@ -1625,11 +2148,11 @@ impl eframe::App for PvStudioApp {
                                 });
                         });
                     if start_wizard {
-                        self.trigger_registered_command("model.wizard");
+                        self.trigger_registered_command(&ctx, "model.wizard");
                     } else if start_cyl {
-                        self.trigger_registered_command("model.add_cylinder");
+                        self.trigger_registered_command(&ctx, "model.add_cylinder");
                     } else if start_open {
-                        self.open_project_file_io_dialog();
+                        self.trigger_native_open_project(&ctx);
                     }
                 }
             });

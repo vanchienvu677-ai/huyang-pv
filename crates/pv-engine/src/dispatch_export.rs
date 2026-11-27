@@ -20,7 +20,9 @@ use pv_fab_quote::{
     BomCategory, CappEngine, PricingProfile, WeldClass, WeldConsumableEngine, WeightSource,
 };
 use pv_model::AttachmentKind;
-use pv_storage::{is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv, save_pvdoc};
+use pv_storage::{
+    is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv_with_preview, save_pvdoc,
+};
 
 impl PvEngine {
     pub(crate) fn handle_compute_quote(&mut self, profile_override: Option<PricingProfile>) {
@@ -237,7 +239,17 @@ impl PvEngine {
 
     pub(crate) fn handle_save_document(&mut self, path: String) {
         if let Some(tab) = self.current_mut() {
-            match save_pvdoc(&path, &tab.doc) {
+            let result = if is_ghpv_file(&path) {
+                let preview_png = Self::render_ghpv_preview_png(
+                    &tab.scene,
+                    tab.doc.work_mode,
+                    tab.selected_node,
+                );
+                save_ghpv_with_preview(&path, &tab.doc, preview_png.as_deref())
+            } else {
+                save_pvdoc(&path, &tab.doc)
+            };
+            match result {
                 Ok(bytes) => {
                     tab.doc.dirty = false;
                     tab.source_path = Some(path.clone());
@@ -252,10 +264,15 @@ impl PvEngine {
 
     pub(crate) fn handle_export_ghpv(&mut self, path: String) {
         if let Some(tab) = self.current() {
-            match save_ghpv(&path, &tab.doc) {
+            let preview_png = Self::render_ghpv_preview_png(
+                &tab.scene,
+                tab.doc.work_mode,
+                tab.selected_node,
+            );
+            match save_ghpv_with_preview(&path, &tab.doc, preview_png.as_deref()) {
                 Ok(bytes) => {
                     self.status_message = format!(
-                        "兼容工程模型 (.ghpv) 已导出至 {path}（{bytes} 字节，支持双向重新导入）"
+                        "兼容工程模型 (.ghpv) 已导出至 {path}（{bytes} 字节，含原生模型树与三维缩略图）"
                     );
                 }
                 Err(err) => {
@@ -263,6 +280,25 @@ impl PvEngine {
                 }
             }
         }
+    }
+
+    fn render_ghpv_preview_png(
+        scene: &pv_kernel::EvaluatedScene,
+        work_mode: pv_model::WorkMode,
+        selected_node: Option<pv_model::NodeId>,
+    ) -> Option<Vec<u8>> {
+        let mut vp_state = pv_viewport::ViewportState::default();
+        vp_state.camera.set_standard_view(pv_viewport::StandardView::Isometric);
+        vp_state.camera.fit_aabb(&scene.total_aabb);
+        pv_viewport::render_headless_png_bytes(
+            scene,
+            &vp_state,
+            work_mode,
+            selected_node,
+            1024,
+            597,
+        )
+        .ok()
     }
 
     pub(crate) fn handle_load_document(&mut self, path: String) {
@@ -275,6 +311,44 @@ impl PvEngine {
             self.active_tab = existing_idx;
             let title = self.tabs[existing_idx].doc.title.clone();
             self.status_message = format!("文档「{title}」已打开，已切换至对应标签页");
+        } else if pv_kernel::is_solidcraft_sc_file(std::path::Path::new(&path)) {
+            #[cfg(feature = "solidcore-brep")]
+            {
+                match pv_kernel::brep::solidcraft::load_solidcraft_sc(
+                    std::path::Path::new(&path),
+                    pv_kernel::mesh_precision(),
+                ) {
+                    Ok(imported) => {
+                        let title = imported.title.clone();
+                        let part_cnt = imported.parts.len();
+                        let warn_cnt = imported.warnings.len();
+                        let first_warn = imported.warnings.first().cloned();
+                        let tab = DocumentTab::from_solidcraft_import(imported, path.clone());
+                        let total_wt = tab.scene.summary.dry_weight_kg;
+                        let tri_cnt = tab.scene.summary.triangle_count;
+                        self.tabs.push(tab);
+                        self.active_tab = self.tabs.len().saturating_sub(1);
+                        self.status_message = if warn_cnt == 0 {
+                            format!(
+                                "已加载 SolidCraft 模型「{title}」：{part_cnt} 个 B-Rep 零件，总重 {total_wt:.1} kg，{tri_cnt} 三角面（来自 {path}）"
+                            )
+                        } else {
+                            let hint = first_warn.as_deref().unwrap_or("存在回退提示");
+                            format!(
+                                "已加载 SolidCraft 模型「{title}」：{part_cnt} 个零件（⚠ 含 {warn_cnt} 项提示，首项：{hint}）"
+                            )
+                        };
+                    }
+                    Err(err) => {
+                        self.status_message = format!("加载文档失败：{err}");
+                    }
+                }
+            }
+            #[cfg(not(feature = "solidcore-brep"))]
+            {
+                self.status_message =
+                    "加载文档失败：当前构建未启用 solidcore-brep 特性，无法解码 .sc 文件".to_string();
+            }
         } else if is_ghpv_file(&path) {
             match load_ghpv_with_report(&path) {
                 Ok((doc, report)) => {

@@ -123,7 +123,7 @@ impl PvStudioApp {
                             }
                             close_menu = true;
                         }
-                        if ui.button("隔离仅显示此构件").clicked() {
+                        if ui.button("隔离显示此构件").clicked() {
                             pending_cmd = Some(EngineCommand::IsolatePart { node_id: id });
                             close_menu = true;
                         }
@@ -206,111 +206,142 @@ impl PvStudioApp {
         let Some(action) = self.pending_close_action else {
             return;
         };
+        #[derive(Clone, Copy)]
+        enum CloseModalBtn {
+            None,
+            SaveAndProceed,
+            DiscardAndProceed,
+            Cancel,
+        }
         let mut keep_dialog = true;
         let mut clear_action = false;
         let title_str = match action {
             PendingCloseAction::CloseTab(_) => "关闭未保存文档确认",
             PendingCloseAction::ExitApp => "退出软件 — 未保存文档确认",
         };
-        egui::Window::new(title_str)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([430.0, 185.0])
-            .open(&mut keep_dialog)
-            .show(ctx, |ui| {
+        let doc_title = match action {
+            PendingCloseAction::CloseTab(idx) => self
+                .engine
+                .tabs
+                .get(idx)
+                .map(|t| t.doc.title.clone())
+                .unwrap_or_else(|| "当前文档".to_string()),
+            PendingCloseAction::ExitApp => String::new(),
+        };
+        let dirty_titles: Vec<String> = match action {
+            PendingCloseAction::CloseTab(_) => Vec::new(),
+            PendingCloseAction::ExitApp => self
+                .engine
+                .tabs
+                .iter()
+                .filter(|t| t.doc.dirty)
+                .map(|t| format!("• {}", t.doc.title))
+                .collect(),
+        };
+        let footer_btn = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_pending_close",
+            title_str,
+            [450.0, 210.0],
+            &mut keep_dialog,
+            |ui| match action {
+                PendingCloseAction::CloseTab(_) => {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "文档「{doc_title}」存在尚未保存的修改，直接关闭将丢失本次编辑内容。"
+                        ))
+                        .size(12.5),
+                    );
+                }
+                PendingCloseAction::ExitApp => {
+                    ui.label(
+                        egui::RichText::new("以下文档存在尚未保存的修改，是否确定退出软件？")
+                            .size(12.5),
+                    );
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(78.0).show(ui, |ui| {
+                        for line in &dirty_titles {
+                            ui.label(
+                                egui::RichText::new(line)
+                                    .size(11.5)
+                                    .color(theme::ACCENT_DARK),
+                            );
+                        }
+                    });
+                }
+            },
+            |ui| {
+                let mut picked = CloseModalBtn::None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("取消").clicked() {
+                        picked = CloseModalBtn::Cancel;
+                    }
+                    let discard_lbl = match action {
+                        PendingCloseAction::CloseTab(_) => "放弃更改并关闭",
+                        PendingCloseAction::ExitApp => "放弃更改并退出",
+                    };
+                    if ui.button(discard_lbl).clicked() {
+                        picked = CloseModalBtn::DiscardAndProceed;
+                    }
+                    let save_lbl = match action {
+                        PendingCloseAction::CloseTab(_) => "保存并关闭",
+                        PendingCloseAction::ExitApp => "逐个保存并退出",
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new(save_lbl).color(egui::Color32::WHITE))
+                                .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        picked = CloseModalBtn::SaveAndProceed;
+                    }
+                });
+                picked
+            },
+        );
+        match footer_btn.unwrap_or(CloseModalBtn::None) {
+            CloseModalBtn::SaveAndProceed => {
                 match action {
                     PendingCloseAction::CloseTab(idx) => {
-                        let doc_title = self
-                            .engine
-                            .tabs
-                            .get(idx)
-                            .map(|t| t.doc.title.as_str())
-                            .unwrap_or("当前文档");
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "文档「{doc_title}」存在尚未保存的修改，直接关闭将丢失本次编辑内容。"
-                            ))
-                            .size(12.5),
-                        );
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("保存并关闭").clicked() {
-                                self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
-                                if self.quick_save_current_document() {
-                                    self.engine.close_tab(idx);
-                                    self.active_dialog = None;
-                                    self.project_dialog = None;
-                                    self.viewport_context_menu = None;
-                                } else {
-                                    self.pending_after_save_close = Some(PendingCloseAction::CloseTab(idx));
-                                }
-                                clear_action = true;
-                            }
-                            if ui.button("放弃更改并关闭").clicked() {
-                                self.engine.close_tab(idx);
-                                self.active_dialog = None;
-                                self.project_dialog = None;
-                                self.viewport_context_menu = None;
-                                clear_action = true;
-                            }
-                            if ui.button("取消").clicked() {
-                                clear_action = true;
-                            }
-                        });
+                        self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
+                        if self.quick_save_current_document(ctx) {
+                            self.engine.close_tab(idx);
+                            self.active_dialog = None;
+                            self.project_dialog = None;
+                            self.viewport_context_menu = None;
+                        } else {
+                            self.pending_after_save_close = Some(PendingCloseAction::CloseTab(idx));
+                        }
                     }
                     PendingCloseAction::ExitApp => {
-                        let dirty_titles: Vec<String> = self
-                            .engine
-                            .tabs
-                            .iter()
-                            .filter(|t| t.doc.dirty)
-                            .map(|t| format!("• {}", t.doc.title))
-                            .collect();
-                        ui.label(
-                            egui::RichText::new("以下文档存在尚未保存的修改，是否确定退出软件？")
-                                .size(12.5),
-                        );
-                        ui.add_space(4.0);
-                        egui::ScrollArea::vertical().max_height(70.0).show(ui, |ui| {
-                            for line in &dirty_titles {
-                                ui.label(
-                                    egui::RichText::new(line)
-                                        .size(11.5)
-                                        .color(theme::ACCENT_DARK),
-                                );
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("前往保存").clicked() {
-                                if let Some(first_dirty) =
-                                    self.engine.tabs.iter().position(|t| t.doc.dirty)
-                                {
-                                    self.engine.active_tab = first_dirty;
-                                }
-                                if !self.quick_save_current_document() {
-                                    self.pending_after_save_close = Some(PendingCloseAction::ExitApp);
-                                    clear_action = true;
-                                } else if !self.engine.tabs.iter().any(|t| t.doc.dirty) {
-                                    self.allow_force_exit = true;
-                                    clear_action = true;
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                }
-                            }
-                            if ui.button("放弃更改并退出").clicked() {
-                                self.allow_force_exit = true;
-                                clear_action = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            if ui.button("取消").clicked() {
-                                clear_action = true;
-                            }
-                        });
+                        self.begin_save_all_dirty_and_exit(ctx);
                     }
                 }
-            });
-        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                clear_action = true;
+            }
+            CloseModalBtn::DiscardAndProceed => {
+                match action {
+                    PendingCloseAction::CloseTab(idx) => {
+                        self.engine.close_tab(idx);
+                        self.active_dialog = None;
+                        self.project_dialog = None;
+                        self.viewport_context_menu = None;
+                    }
+                    PendingCloseAction::ExitApp => {
+                        self.allow_force_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                clear_action = true;
+            }
+            CloseModalBtn::Cancel => clear_action = true,
+            CloseModalBtn::None => {}
+        }
+        if !keep_dialog
+            || clear_action
+            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.pending_close_action = None;
         }
     }
@@ -322,12 +353,13 @@ impl PvStudioApp {
         }
         let mut open = self.show_about_dialog;
         let version = env!("CARGO_PKG_VERSION");
-        egui::Window::new(format!("关于 PVStudio v{version} — 软件说明"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size([540.0, 410.0])
-            .show(ctx, |ui| {
+        let close_btn = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_about",
+            &format!("关于 PVStudio v{version} — 软件说明"),
+            [560.0, 440.0],
+            &mut open,
+            |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(format!("PVStudio v{version}"))
@@ -362,7 +394,7 @@ impl PvStudioApp {
                 ui.label(egui::RichText::new("二、常用操作与快捷键").size(12.5).strong().color(theme::ACCENT_DARK));
                 ui.label(
                     egui::RichText::new(
-                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/O 打开/文件夹导入（亦支持直接拖入）",
+                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/Shift+S/O 原生保存打开",
                     )
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
@@ -372,7 +404,7 @@ impl PvStudioApp {
                 egui::Frame::new()
                     .fill(theme::SURFACE_TOP)
                     .stroke(egui::Stroke::new(0.8, theme::BORDER_LIGHT))
-                    .corner_radius(egui::CornerRadius::same(4))
+                    .corner_radius(egui::CornerRadius::same(2))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.label(
@@ -383,8 +415,33 @@ impl PvStudioApp {
                             .color(theme::TEXT_MUTED),
                         );
                     });
-            });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            },
+            |ui| {
+                let mut closed = false;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("构建版本 v{version} · 纯 Rust 原生 CAD 渲染引擎"))
+                            .size(10.8)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("关闭").color(egui::Color32::WHITE))
+                                    .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            closed = true;
+                        }
+                    });
+                });
+                closed
+            },
+        );
+        if close_btn == Some(true)
+            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             open = false;
         }
         self.show_about_dialog = open;
@@ -395,17 +452,23 @@ impl PvStudioApp {
         let Some(action) = self.pending_delete_action.clone() else {
             return;
         };
+        #[derive(Clone, Copy)]
+        enum DeleteBtn {
+            None,
+            Confirm,
+            Cancel,
+        }
         let mut keep_dialog = true;
         let mut clear_action = false;
         let mut confirm_cmd: Option<EngineCommand> = None;
 
-        egui::Window::new("确认删除构件")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([400.0, 148.0])
-            .open(&mut keep_dialog)
-            .show(ctx, |ui| {
+        let footer_btn = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_pending_delete",
+            "确认删除构件",
+            [420.0, 175.0],
+            &mut keep_dialog,
+            |ui| {
                 let msg = match &action {
                     PendingDeleteAction::Node {
                         name, child_count, ..
@@ -415,39 +478,57 @@ impl PvStudioApp {
                     PendingDeleteAction::AssemblyPoint {
                         name, part_count, ..
                     } => format!(
-                        "装配点「{name}」包含 {part_count} 个主构件及其附属件，删除后将整体移除（可按 Ctrl+Z 撤销）。是否继续？"
+                        "装配点「{name}」包含 {part_count} 个个主构件及其附属件，删除后将整体移除（可按 Ctrl+Z 撤销）。是否继续？"
                     ),
                 };
                 ui.label(egui::RichText::new(msg).size(12.2));
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
+            },
+            |ui| {
+                let mut picked = DeleteBtn::None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("取消").clicked() {
+                        picked = DeleteBtn::Cancel;
+                    }
                     if ui
-                        .button(
-                            egui::RichText::new("确认删除")
-                                .color(egui::Color32::from_rgb(198, 38, 38))
-                                .strong(),
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("确认删除")
+                                    .color(egui::Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(egui::Color32::from_rgb(198, 38, 38)),
                         )
                         .clicked()
                     {
-                        confirm_cmd = Some(match &action {
-                            PendingDeleteAction::Node { node_id, .. } => {
-                                EngineCommand::DeleteNode { node_id: *node_id }
-                            }
-                            PendingDeleteAction::AssemblyPoint { index, .. } => {
-                                EngineCommand::DeleteAssemblyPoint {
-                                    assembly_index: *index,
-                                }
-                            }
-                        });
-                        clear_action = true;
-                    }
-                    if ui.button("取消").clicked() {
-                        clear_action = true;
+                        picked = DeleteBtn::Confirm;
                     }
                 });
-            });
+                picked
+            },
+        );
 
-        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        match footer_btn.unwrap_or(DeleteBtn::None) {
+            DeleteBtn::Confirm => {
+                confirm_cmd = Some(match &action {
+                    PendingDeleteAction::Node { node_id, .. } => {
+                        EngineCommand::DeleteNode { node_id: *node_id }
+                    }
+                    PendingDeleteAction::AssemblyPoint { index, .. } => {
+                        EngineCommand::DeleteAssemblyPoint {
+                            assembly_index: *index,
+                        }
+                    }
+                });
+                clear_action = true;
+            }
+            DeleteBtn::Cancel => clear_action = true,
+            DeleteBtn::None => {}
+        }
+
+        if !keep_dialog
+            || clear_action
+            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.pending_delete_action = None;
         }
         if let Some(cmd) = confirm_cmd {

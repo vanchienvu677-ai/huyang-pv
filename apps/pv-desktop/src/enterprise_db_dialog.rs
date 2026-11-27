@@ -103,18 +103,18 @@ pub fn show_enterprise_db_window(
     toast_msg: &mut Option<String>,
 ) -> bool {
     let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Window::new("企业数据库管理中心 (.pvedb) — 企业档案 · 焊评库 · 持证库 · 自定义元件复用")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(true)
-        .default_size(default_size)
-        .show(ctx, |ui| {
+    crate::dialog_helpers::cad_modal_window_canvas(
+        ctx,
+        "pv_dlg_enterprise_db",
+        "企业数据库管理中心 (.pvedb) — 企业档案 · 焊评库 · 持证库 · 自定义元件复用",
+        default_size,
+        keep_open,
+        |ui| {
             // 顶部摘要条
             Frame::new()
                 .fill(theme::SURFACE_TOP)
                 .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                .corner_radius(CornerRadius::same(4))
+                .corner_radius(CornerRadius::same(2))
                 .inner_margin(Margin::symmetric(8, 5))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -249,8 +249,9 @@ pub fn show_enterprise_db_window(
                     }
                 });
             });
-        });
-    close_clicked
+        },
+    );
+    close_clicked || !*keep_open
 }
 
 fn render_profile_tab(ui: &mut egui::Ui, db: &mut EnterpriseDatabase) {

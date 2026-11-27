@@ -1,17 +1,37 @@
-//! 三段式参数对话框右侧高惠标志性蓝色工程示意图绘制器（1:1 复刻手册第 9 页）
+//! 三段式参数对话框右侧工程示意图绘制器（统一对标 VCAD 剖面斜线 + 焊缝坡口 + 工程代号引线）
 
 mod attachments;
+mod auxiliary_parts;
+mod flange_diagrams;
 mod main_parts;
+mod nozzle_manhole;
+mod primitives;
 mod special_parts;
 
 pub use attachments::{
-    draw_generic_part_diagram, draw_lifting_lug_diagram, draw_nozzle_diagram, draw_saddle_diagram,
+    draw_lifting_lug_diagram, draw_nozzle_diagram, draw_saddle_diagram,
     draw_sight_glass_diagram, draw_support_leg_diagram, draw_tower_internal_diagram,
+};
+pub use auxiliary_parts::{
+    draw_agitator_diagram, draw_bracket_support_diagram, draw_breather_arrestor_diagram,
+    draw_cathodic_anode_diagram, draw_drain_vent_diagram, draw_equatorial_columns_diagram,
+    draw_helical_strake_diagram, draw_insulation_ring_diagram, draw_internal_baffle_diagram,
+    draw_jacket_coil_diagram, draw_ladder_diagram, draw_level_gauge_diagram,
+    draw_nameplate_ground_diagram, draw_preweld_clip_diagram, draw_safety_relief_diagram,
+};
+pub use flange_diagrams::{
+    PipeFlangeDiagramInput, draw_pipe_flange_detail_diagram, draw_vessel_flange_detail_diagram,
 };
 pub use main_parts::{
     draw_cone_diagram, draw_cylinder_diagram, draw_elliptical_head_diagram,
     draw_elliptical_head_diagram_clad, draw_expansion_joint_diagram, draw_flange_diagram,
     draw_platform_plan_preview, draw_spherical_dished_head_diagram,
+};
+pub use nozzle_manhole::{
+    NozzleDetailInput, draw_manhole_handhole_diagram, draw_nozzle_detail_diagram,
+};
+pub use primitives::{
+    DiagramPalette, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode,
 };
 pub use special_parts::{
     draw_flat_cover_diagram, draw_gasket_diagram, draw_lug_support_diagram, draw_skirt_diagram,
@@ -19,47 +39,20 @@ pub use special_parts::{
     draw_tank_roof_diagram, draw_tubesheet_diagram,
 };
 
-use crate::theme;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, pos2};
 
 const CENTER_RED: Color32 = Color32::from_rgb(184, 72, 72);
 const DIM_DARK: Color32 = Color32::from_rgb(55, 65, 81);
-const WALL_FILL: Color32 = Color32::from_rgba_premultiplied(16, 146, 168, 28);
-const STEEL_BLUE: Color32 = Color32::from_rgb(58, 110, 165);
+const WALL_FILL: Color32 = Color32::from_rgba_premultiplied(147, 197, 253, 180);
+const STEEL_BLUE: Color32 = Color32::from_rgb(29, 78, 216);
 
 fn draw_canvas(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, 3.0, Color32::WHITE);
-    painter.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, theme::BORDER_LIGHT),
-        egui::StrokeKind::Inside,
-    );
+    let _ = primitives::draw_cad_canvas(painter, rect);
 }
 
 /// 绘制工程红色点划线中心轴（— · — · —）
 fn draw_centerline(painter: &Painter, a: Pos2, b: Pos2) {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let len = dx.hypot(dy);
-    if len < 1.0 {
-        return;
-    }
-    let ux = dx / len;
-    let uy = dy / len;
-    let stroke = Stroke::new(0.9, CENTER_RED);
-    let mut t = 0.0_f32;
-    let mut is_dash = true;
-    while t < len {
-        let seg = if is_dash { 9.0 } else { 2.0 };
-        let t1 = (t + seg).min(len);
-        painter.line_segment(
-            [pos2(a.x + ux * t, a.y + uy * t), pos2(a.x + ux * t1, a.y + uy * t1)],
-            stroke,
-        );
-        t = t1 + 3.0;
-        is_dash = !is_dash;
-    }
+    primitives::draw_axis_centerline(painter, a, b, DiagramPalette::current().centerline);
 }
 
 /// 绘制带工程箭头的水平尺寸线
@@ -117,6 +110,82 @@ mod tests {
         // 边界零值输入防呆
         draw_sphere_shell_diagram(&painter, rect, 0.0, 0.0, 0);
         draw_skirt_diagram(&painter, rect, 0.0, 0.0, 0.0, 0.0, 0.0, 0, "M20");
+
+        // 全套 VCAD 风格新图元与 15 类专属辅助工程图验证（含黑/白模式）
+        for dark in [false, true] {
+            set_dark_cad_diagram_mode(dark);
+            for facing in ["RF", "FF", "MFM", "TG", "RJ"] {
+                for ft in ["WN", "SO", "PL", "BL"] {
+                    draw_pipe_flange_detail_diagram(
+                        &painter,
+                        rect,
+                        &PipeFlangeDiagramInput {
+                            standard: "HG/T 20592-2009",
+                            flange_type: ft,
+                            facing,
+                            dn_mm: 100.0,
+                            pressure_label: "PN16",
+                            flange_od_mm: 220.0,
+                            bolt_circle_k_mm: 180.0,
+                            bolt_hole_l_mm: 18.0,
+                            bolt_count: 8,
+                            bolt_spec: "M16",
+                            thickness_c_mm: 20.0,
+                            total_height_h_mm: 52.0,
+                            rf_dia_d_mm: 158.0,
+                            w_mm: Some(129.0),
+                            x_mm: Some(149.0),
+                            y_mm: Some(150.0),
+                            z_mm: Some(128.0),
+                            f1_mm: Some(3.0),
+                            f2_mm: Some(4.5),
+                            rj_ring_no: Some("R37"),
+                            rj_p_mm: Some(149.2),
+                        },
+                    );
+                }
+            }
+            draw_vessel_flange_detail_diagram(&painter, rect, "A", "RF", 1000.0, 1230.0, 1160.0, 62.0, 80.0, 28, "M33", 170.0);
+            draw_vessel_flange_detail_diagram(&painter, rect, "B", "TG", 1000.0, 1250.0, 1180.0, 76.0, 110.0, 28, "M33", 210.0);
+            draw_nozzle_detail_diagram(
+                &painter,
+                rect,
+                &NozzleDetailInput {
+                    name: "N1",
+                    host_kind: "EllipticalHead",
+                    dn_mm: 150.0,
+                    proj_mm: 250.0,
+                    internal_proj_mm: 40.0,
+                    eccentricity_mm: 120.0,
+                    tilt_angle_deg: 75.0,
+                    angle_deg: 90.0,
+                    has_repad: true,
+                    has_blind: true,
+                    has_elbow: true,
+                    flange_type: "WN",
+                    facing: "TG",
+                },
+            );
+            draw_manhole_handhole_diagram(&painter, rect, false, "HG/T 21518-2014", "TG", 450.0, 1.6, 300.0, 640.0, "垂直右开", true);
+            draw_manhole_handhole_diagram(&painter, rect, true, "HG/T 21528-2014", "RF", 200.0, 1.6, 205.0, 340.0, "回转开盖", true);
+            draw_equatorial_columns_diagram(&painter, rect, 9200.0, 8, 530.0, 5600.0);
+            draw_preweld_clip_diagram(&painter, rect, 4, 15.0, 180.0, 120.0, &[0.0, 90.0, 180.0, 270.0]);
+            draw_helical_strake_diagram(&painter, rect, 3, 8000.0, 4500.0, 160.0);
+            draw_ladder_diagram(&painter, rect, false, 0.0, 6500.0, 450.0, true);
+            draw_ladder_diagram(&painter, rect, true, 0.0, 6500.0, 750.0, false);
+            draw_nameplate_ground_diagram(&painter, rect, 80.0, true, 1200.0);
+            draw_level_gauge_diagram(&painter, rect, true, 25.0, 1200.0, 320.0, 1.6);
+            draw_insulation_ring_diagram(&painter, rect, 4, 2800.0, 80.0, 8.0);
+            draw_internal_baffle_diagram(&painter, rect, "破涡器", 300.0, 8.0, 180.0);
+            draw_bracket_support_diagram(&painter, rect, true, 4, 450.0, 280.0, true);
+            draw_safety_relief_diagram(&painter, rect, false, 80.0, 1.8, 340.0);
+            draw_jacket_coil_diagram(&painter, rect, true, 1800.0, 80.0, 6.0, 120.0);
+            draw_agitator_diagram(&painter, rect, 65.0, 2600.0, 950.0, 2, 15.0);
+            draw_breather_arrestor_diagram(&painter, rect, 150.0, 420.0, true);
+            draw_cathodic_anode_diagram(&painter, rect, 6, 500.0, 300.0);
+            draw_drain_vent_diagram(&painter, rect, false, true, 50.0, 220.0);
+        }
+        set_dark_cad_diagram_mode(false);
 
         let mut output = ctx.end_pass();
         output.textures_delta.clear();

@@ -70,6 +70,16 @@ pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
         )));
     }
 
+    if target
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("sc"))
+    {
+        return Err(StorageError::Ghpv(
+            "该文件为 SolidCraft (.sc) 工程包，请通过支持 SolidCore B-Rep 的桌面端/引擎加载".into(),
+        ));
+    }
+
     // 窥探文件头 4 字节魔数：识别 ZIP 归档（PK\x03\x04）与旧版高惠 BINFILE，避免仅靠后缀误判
     let mut header = [0u8; 4];
     let has_zip_or_bin_magic = fs::File::open(target)

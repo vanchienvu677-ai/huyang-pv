@@ -33,13 +33,16 @@ pub(super) fn try_show_special_attachment_dialog(
             ring_thickness_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("保温支承圈 — HG/T 20583-2020 《钢制化工容器结构设计规范》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 640.0, 385.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_1",
+                "保温支承圈 · HG/T 20583-2020",
+                [640.0, 415.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
                     ui.add_space(4.0);
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or(1400.0);
@@ -81,13 +84,14 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("共 {ring_count} 圈  间距 {ring_spacing_mm:.0} mm"),
-                            format!("截面: {ring_width_mm:.0}×{ring_thickness_mm:.0} mm"),
-                            format!("总估算重: {total_mass:.1} kg"),
-                            "间断 E 类角焊缝".to_string(),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 20583 保温圈", &lines);
+                        diagrams::draw_insulation_ring_diagram(
+                            ui.painter(),
+                            rect,
+                            *ring_count,
+                            *ring_spacing_mm,
+                            *ring_width_mm,
+                            *ring_thickness_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "支承圈计算摘要", &[
@@ -100,40 +104,41 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = AttachmentKind::InsulationSupportRing {
-                            axial_start_mm: *axial_start_mm,
-                            ring_count: *ring_count,
-                            ring_spacing_mm: *ring_spacing_mm,
-                            ring_width_mm: *ring_width_mm,
-                            ring_thickness_mm: *ring_thickness_mm,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(226, 152, 64),
-                            });
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = AttachmentKind::InsulationSupportRing {
+                    axial_start_mm: *axial_start_mm,
+                    ring_count: *ring_count,
+                    ring_spacing_mm: *ring_spacing_mm,
+                    ring_width_mm: *ring_width_mm,
+                    ring_thickness_mm: *ring_thickness_mm,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(226, 152, 64),
+                    });
+                }
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::InternalBaffleOrPipe {
             edit_id,
@@ -146,13 +151,16 @@ pub(super) fn try_show_special_attachment_dialog(
             thickness_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("入口防冲板 / 破涡器 / 液体分布管 — HG/T 20583-2020")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 665.0, 395.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_2",
+                "入口防冲板 / 破涡器 / 液体分布管 · HG/T 20583-2020",
+                [665.0, 425.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     let est_mass_kg = (*size_mm / 1000.0).powi(2) * (*thickness_mm / 1000.0) * 7850.0;
@@ -194,13 +202,14 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("型式: {}", baffle_kind.label()),
-                            format!("特征尺寸: {size_mm:.0}×{thickness_mm:.0} mm"),
-                            format!("安装方位: {angle_deg:.0}°"),
-                            "按 X 透视壳内对位".to_string(),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "壳内防冲/导流件", &lines);
+                        diagrams::draw_internal_baffle_diagram(
+                            ui.painter(),
+                            rect,
+                            baffle_kind.label(),
+                            *size_mm,
+                            *thickness_mm,
+                            *angle_deg,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "内件核算摘要", &[
@@ -213,47 +222,48 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        let kind = AttachmentKind::InternalBaffleOrPipe {
-                            baffle_kind: *baffle_kind,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                            size_mm: *size_mm,
-                            thickness_mm: *thickness_mm,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(132, 168, 224),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *axial_offset_mm += 500.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                let kind = AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: *baffle_kind,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    size_mm: *size_mm,
+                    thickness_mm: *thickness_mm,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(132, 168, 224),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *axial_offset_mm += 500.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::BracketSupport {
             edit_id,
@@ -272,13 +282,16 @@ pub(super) fn try_show_special_attachment_dialog(
                 let eb = (b.height_mm - *support_height_mm).abs() + (b.base_plate_w_mm - *base_width_mm).abs();
                 ea.total_cmp(&eb)
             });
-            egui::Window::new("支承式支座 — NB/T 47065.4-2018 《容器支座 第4部分：支承式支座》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 680.0, 450.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_3",
+                "支承式支座 · NB/T 47065.4-2018",
+                [680.0, 480.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -346,13 +359,15 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 205.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("数量: ×{count} 均布 @{start_angle_deg:.0}°"),
-                            format!("支座高 H = {support_height_mm:.0} mm"),
-                            format!("底板宽 B = {base_width_mm:.0} mm"),
-                            format!("补强垫板: {}", if *has_repad { "带弧形垫板" } else { "无" }),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "NB/T 47065.4 支座", &lines);
+                        diagrams::draw_bracket_support_diagram(
+                            ui.painter(),
+                            rect,
+                            false,
+                            *count,
+                            *support_height_mm,
+                            *base_width_mm,
+                            *has_repad,
+                        );
                     });
                     ui.add_space(4.0);
                     if let Some(b) = matched_brk {
@@ -361,7 +376,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         Frame::new()
                             .fill(theme::SURFACE_TOP)
                             .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
+                            .corner_radius(CornerRadius::same(2))
                             .inner_margin(Margin::symmetric(8, 5))
                             .show(ui, |ui| {
                                 ui.horizontal_wrapped(|ui| {
@@ -380,41 +395,42 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = AttachmentKind::BracketSupport {
-                            count: *count,
-                            support_height_mm: *support_height_mm,
-                            base_width_mm: *base_width_mm,
-                            axial_offset_mm: *axial_offset_mm,
-                            start_angle_deg: *start_angle_deg,
-                            has_repad: *has_repad,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(156, 184, 72),
-                            });
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = AttachmentKind::BracketSupport {
+                    count: *count,
+                    support_height_mm: *support_height_mm,
+                    base_width_mm: *base_width_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    start_angle_deg: *start_angle_deg,
+                    has_repad: *has_repad,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(156, 184, 72),
+                    });
+                }
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::SafetyReliefDevice {
             edit_id,
@@ -444,13 +460,16 @@ pub(super) fn try_show_special_attachment_dialog(
             let pn_bar_u = rec_pn_bar.round().max(16.0) as u32;
             let std_sv = StandardsCatalog::find_safety_valve(dn_u, pn_bar_u);
             let std_rd = StandardsCatalog::find_rupture_disc(dn_u, pn_bar_u);
-            egui::Window::new("安全阀 / 爆破片 — GB/T 12243-2021 / GB/T 567-2012")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 680.0, 455.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_4",
+                "安全阀 / 爆破片 · GB/T 12243-2021 / GB/T 567-2012",
+                [680.0, 490.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -504,13 +523,14 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 210.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("型式: {}", device_kind.label()),
-                            format!("进口 DN{dn_mm:.0}  Pset={set_pressure_mpa:.2} MPa"),
-                            format!("外伸 H = {projection_mm:.0} mm"),
-                            format!("方位: {angle_deg:.0}°"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "超压安全泄放装置", &lines);
+                        diagrams::draw_safety_relief_diagram(
+                            ui.painter(),
+                            rect,
+                            *device_kind == SafetyReliefKind::RuptureDisc,
+                            *dn_mm,
+                            *set_pressure_mpa,
+                            *projection_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     match device_kind {
@@ -575,49 +595,50 @@ pub(super) fn try_show_special_attachment_dialog(
                     if relief_std_missing {
                         warnings.push(format!("当前整定压力 {set_pressure_mpa:.2} MPa（PN{pn_bar_u}）超出内置泄放装置标准表上限（PN40），请手动核定型号与重量"));
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        let kind = AttachmentKind::SafetyReliefDevice {
-                            device_kind: *device_kind,
-                            dn_mm: *dn_mm,
-                            set_pressure_mpa: *set_pressure_mpa,
-                            projection_mm: *projection_mm,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(228, 66, 62),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *name = next_incremented_tag(name);
-                            *angle_deg = (*angle_deg + 90.0) % 360.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                let kind = AttachmentKind::SafetyReliefDevice {
+                    device_kind: *device_kind,
+                    dn_mm: *dn_mm,
+                    set_pressure_mpa: *set_pressure_mpa,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(228, 66, 62),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *name = next_incremented_tag(name);
+                    *angle_deg = (*angle_deg + 90.0) % 360.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::ExternalJacketOrCoil {
             edit_id,
@@ -631,13 +652,16 @@ pub(super) fn try_show_special_attachment_dialog(
             coil_pitch_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("整体夹套 / 外半管盘管 — NB/T 47003.1 / HG/T 20583")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 675.0, 420.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_5",
+                "整体夹套 / 外半管盘管 · NB/T 47003.1 / HG/T 20583",
+                [675.0, 450.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
                     ui.add_space(4.0);
                     let turns = if *jacket_kind == JacketKind::HalfPipeCoil {
@@ -690,15 +714,15 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 190.0), egui::Sense::hover());
-                        let mut lines = vec![
-                            format!("型式: {}", jacket_kind.label()),
-                            format!("覆盖长 L = {jacket_length_mm:.0} mm"),
-                            format!("规格: {gap_or_pipe_dn_mm:.0} × δ{wall_thickness_mm:.1}"),
-                        ];
-                        if turns > 0 {
-                            lines.push(format!("螺旋圈数: 约 {turns} 圈 (P={coil_pitch_mm:.0})"));
-                        }
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "夹套/盘管换热", &lines);
+                        diagrams::draw_jacket_coil_diagram(
+                            ui.painter(),
+                            rect,
+                            *jacket_kind == JacketKind::HalfPipeCoil,
+                            *jacket_length_mm,
+                            *gap_or_pipe_dn_mm,
+                            *wall_thickness_mm,
+                            *coil_pitch_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "换热夹套摘要", &[
@@ -711,41 +735,42 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = AttachmentKind::ExternalJacketOrCoil {
-                            jacket_kind: *jacket_kind,
-                            axial_start_mm: *axial_start_mm,
-                            jacket_length_mm: *jacket_length_mm,
-                            gap_or_pipe_dn_mm: *gap_or_pipe_dn_mm,
-                            wall_thickness_mm: *wall_thickness_mm,
-                            coil_pitch_mm: *coil_pitch_mm,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgba(232, 146, 56, 210),
-                            });
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = AttachmentKind::ExternalJacketOrCoil {
+                    jacket_kind: *jacket_kind,
+                    axial_start_mm: *axial_start_mm,
+                    jacket_length_mm: *jacket_length_mm,
+                    gap_or_pipe_dn_mm: *gap_or_pipe_dn_mm,
+                    wall_thickness_mm: *wall_thickness_mm,
+                    coil_pitch_mm: *coil_pitch_mm,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgba(232, 146, 56, 210),
+                    });
+                }
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::AgitatorAssembly {
             edit_id,
@@ -759,13 +784,16 @@ pub(super) fn try_show_special_attachment_dialog(
             axial_mount_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("顶置搅拌器总成 — HG/T 20569-2013 《机械搅拌设备》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 660.0, 395.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_6",
+                "顶置搅拌器总成 · HG/T 20569-2013",
+                [660.0, 425.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_mount_mm);
                     ui.add_space(4.0);
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or(1600.0);
@@ -806,13 +834,15 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("驱动功率: {motor_power_kw:.1} kW"),
-                            format!("搅拌轴: Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0}"),
-                            format!("桨叶: Φ{impeller_diameter_mm:.0} × {impeller_stages} 层"),
-                            format!("桨径比 d/Di = {d_ratio:.2}"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "HG/T 20569 搅拌器", &lines);
+                        diagrams::draw_agitator_diagram(
+                            ui.painter(),
+                            rect,
+                            *shaft_diameter_mm,
+                            *shaft_length_mm,
+                            *impeller_diameter_mm,
+                            *impeller_stages,
+                            *motor_power_kw,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "搅拌校核摘要", &[
@@ -832,41 +862,42 @@ pub(super) fn try_show_special_attachment_dialog(
                     if d_ratio > 0.80 && *impeller_diameter_mm < parent_di {
                         warnings.push(format!("桨径比 d/Di = {d_ratio:.2} 偏大，注意与内件/盘管避让"));
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = AttachmentKind::AgitatorAssembly {
-                            shaft_diameter_mm: *shaft_diameter_mm,
-                            shaft_length_mm: *shaft_length_mm,
-                            impeller_diameter_mm: *impeller_diameter_mm,
-                            impeller_stages: *impeller_stages,
-                            motor_power_kw: *motor_power_kw,
-                            axial_mount_mm: *axial_mount_mm,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(88, 128, 198),
-                            });
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = AttachmentKind::AgitatorAssembly {
+                    shaft_diameter_mm: *shaft_diameter_mm,
+                    shaft_length_mm: *shaft_length_mm,
+                    impeller_diameter_mm: *impeller_diameter_mm,
+                    impeller_stages: *impeller_stages,
+                    motor_power_kw: *motor_power_kw,
+                    axial_mount_mm: *axial_mount_mm,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(88, 128, 198),
+                    });
+                }
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::BreatherAndArrestor {
             edit_id,
@@ -879,13 +910,16 @@ pub(super) fn try_show_special_attachment_dialog(
             has_flame_arrestor,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("呼吸阀 + 阻火器 — GB/T 13347-2010 / SY/T 0511.1-2010")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 675.0, 425.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_7",
+                "呼吸阀 + 阻火器 · GB/T 13347-2010 / SY/T 0511.1-2010",
+                [675.0, 455.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     let std_flg = pv_standards::FlangeCatalog::find_20592_wn(10.0, *dn_mm)
@@ -936,13 +970,13 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 195.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("规格: DN{dn_mm:.0} (PN1.0)"),
-                            format!("外伸 H = {projection_mm:.0} mm"),
-                            format!("方位: {angle_deg:.0}°"),
-                            format!("阻火器: {}", if *has_flame_arrestor { "串联波纹板" } else { "仅呼吸阀" }),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "呼吸阀/阻火器", &lines);
+                        diagrams::draw_breather_arrestor_diagram(
+                            ui.painter(),
+                            rect,
+                            *dn_mm,
+                            *projection_mm,
+                            *has_flame_arrestor,
+                        );
                     });
                     ui.add_space(4.0);
                     if let Some(ba) = std_ba {
@@ -964,48 +998,49 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("位号不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        let kind = AttachmentKind::BreatherAndArrestor {
-                            dn_mm: *dn_mm,
-                            projection_mm: *projection_mm,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                            has_flame_arrestor: *has_flame_arrestor,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(64, 178, 198),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *name = next_incremented_tag(name);
-                            *angle_deg = (*angle_deg + 180.0) % 360.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                let kind = AttachmentKind::BreatherAndArrestor {
+                    dn_mm: *dn_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    has_flame_arrestor: *has_flame_arrestor,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(64, 178, 198),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *name = next_incremented_tag(name);
+                    *angle_deg = (*angle_deg + 180.0) % 360.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::CathodicAnode {
             edit_id,
@@ -1018,13 +1053,16 @@ pub(super) fn try_show_special_attachment_dialog(
             axial_spacing_mm,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("牺牲阳极防腐块组 — GB/T 4948-2002 《铝-锌-铟系合金牺牲阳极》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 645.0, 380.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_8",
+                "牺牲阳极防腐块组 · GB/T 4948-2002",
+                [645.0, 410.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
                     ui.add_space(4.0);
                     let total_kg = f64::from(*count) * *unit_weight_kg;
@@ -1060,13 +1098,13 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 170.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("合金牌号: {material}"),
-                            format!("数量: ×{count} 块 (L={anode_length_mm:.0})"),
-                            format!("阳极总净重: {total_kg:.1} kg"),
-                            format!("布设间距: {axial_spacing_mm:.0} mm"),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB/T 4948 牺牲阳极", &lines);
+                        diagrams::draw_cathodic_anode_diagram(
+                            ui.painter(),
+                            rect,
+                            *count,
+                            *anode_length_mm,
+                            *axial_start_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(ui, "阴极保护摘要", &[
@@ -1079,40 +1117,41 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = AttachmentKind::CathodicAnode {
-                            count: *count,
-                            anode_length_mm: *anode_length_mm,
-                            unit_weight_kg: *unit_weight_kg,
-                            axial_start_mm: *axial_start_mm,
-                            axial_spacing_mm: *axial_spacing_mm,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(176, 186, 198),
-                            });
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = AttachmentKind::CathodicAnode {
+                    count: *count,
+                    anode_length_mm: *anode_length_mm,
+                    unit_weight_kg: *unit_weight_kg,
+                    axial_start_mm: *axial_start_mm,
+                    axial_spacing_mm: *axial_spacing_mm,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(176, 186, 198),
+                    });
+                }
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::DrainAndVentSet {
             edit_id,
@@ -1126,13 +1165,16 @@ pub(super) fn try_show_special_attachment_dialog(
             has_siphon_or_elbow,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            egui::Window::new("排净口 / 放空口 / 虹吸弯管 — HG/T 20583-2020")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 675.0, 440.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_9",
+                "排净口 / 放空口 / 虹吸弯管 · HG/T 20583-2020",
+                [675.0, 470.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     let std_flg = pv_standards::FlangeCatalog::find_20592_wn((*pn_mpa * 10.0).max(2.5), *dn_mm);
@@ -1186,13 +1228,15 @@ pub(super) fn try_show_special_attachment_dialog(
                             });
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 200.0), egui::Sense::hover());
-                        let lines = vec![
-                            format!("规格: DN{dn_mm:.0} PN{pn_mpa:.1}"),
-                            format!("外伸 H = {projection_mm:.0} mm"),
-                            format!("方位: {angle_deg:.0}°"),
-                            format!("引出型式: {}", if *has_siphon_or_elbow { "90° 弯管/虹吸" } else { "直管排净" }),
-                        ];
-                        diagrams::draw_generic_part_diagram(ui.painter(), rect, "排净/放空组件", &lines);
+                        let is_vent = name.contains("放空") || name.contains("排气");
+                        diagrams::draw_drain_vent_diagram(
+                            ui.painter(),
+                            rect,
+                            is_vent,
+                            *has_siphon_or_elbow,
+                            *dn_mm,
+                            *projection_mm,
+                        );
                     });
                     ui.add_space(4.0);
                     if let Some(f) = std_flg {
@@ -1206,49 +1250,50 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("位号不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        let kind = AttachmentKind::DrainAndVentSet {
-                            dn_mm: *dn_mm,
-                            projection_mm: *projection_mm,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                            pn_mpa: *pn_mpa,
-                            has_siphon_or_elbow: *has_siphon_or_elbow,
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(72, 168, 186),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *name = next_incremented_tag(name);
-                            *axial_offset_mm += 400.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                let kind = AttachmentKind::DrainAndVentSet {
+                    dn_mm: *dn_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    pn_mpa: *pn_mpa,
+                    has_siphon_or_elbow: *has_siphon_or_elbow,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(72, 168, 186),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *name = next_incremented_tag(name);
+                    *axial_offset_mm += 400.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::CustomPart {
             edit_id,
@@ -1279,13 +1324,16 @@ pub(super) fn try_show_special_attachment_dialog(
             } else {
                 "新增自定义非标部件 / 外购件（计重进 BOM/报价/DXF/STEP）"
             };
-            egui::Window::new(title)
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 560.0, 500.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_att_spec_10",
+                title,
+                [560.0, 535.0],
+                &mut keep_open,
+                |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -1379,71 +1427,72 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("部件名称不能为空".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &[]);
-                    let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), true, btn, can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        let shape = match *shape_mode {
-                            0 => pv_model::CustomPartShape::Box {
-                                length_mm: *length_mm,
-                                width_mm: *width_mm,
-                                height_mm: *height_mm,
-                            },
-                            1 => pv_model::CustomPartShape::Cylinder {
-                                od_mm: *od_mm,
-                                id_mm: *id_mm,
-                                length_mm: *length_mm,
-                            },
-                            2 => pv_model::CustomPartShape::RevolvedProfile {
-                                profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(profile_text),
-                            },
-                            _ => pv_model::CustomPartShape::ExternalMesh {
-                                mesh_path: mesh_path.trim().to_string(),
-                                scale: *mesh_scale,
-                            },
-                        };
-                        let kind = AttachmentKind::CustomPart {
-                            part_no: part_no.trim().to_string(),
-                            shape,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                            radial_offset_mm: *radial_offset_mm,
-                            rot_deg: *rot_deg,
-                            override_weight_kg: (*use_override_weight).then_some(*override_weight_kg),
-                            is_purchased: *is_purchased,
-                            remark: remark.trim().to_string(),
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(168, 122, 214),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *name = next_incremented_tag(name);
-                            *axial_offset_mm += 400.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                let shape = match *shape_mode {
+                    0 => pv_model::CustomPartShape::Box {
+                        length_mm: *length_mm,
+                        width_mm: *width_mm,
+                        height_mm: *height_mm,
+                    },
+                    1 => pv_model::CustomPartShape::Cylinder {
+                        od_mm: *od_mm,
+                        id_mm: *id_mm,
+                        length_mm: *length_mm,
+                    },
+                    2 => pv_model::CustomPartShape::RevolvedProfile {
+                        profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(profile_text),
+                    },
+                    _ => pv_model::CustomPartShape::ExternalMesh {
+                        mesh_path: mesh_path.trim().to_string(),
+                        scale: *mesh_scale,
+                    },
+                };
+                let kind = AttachmentKind::CustomPart {
+                    part_no: part_no.trim().to_string(),
+                    shape,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    radial_offset_mm: *radial_offset_mm,
+                    rot_deg: *rot_deg,
+                    override_weight_kg: (*use_override_weight).then_some(*override_weight_kg),
+                    is_purchased: *is_purchased,
+                    remark: remark.trim().to_string(),
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(168, 122, 214),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *name = next_incremented_tag(name);
+                    *axial_offset_mm += 400.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         _ => {
             handled = false;

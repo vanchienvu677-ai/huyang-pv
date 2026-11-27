@@ -13,7 +13,10 @@ use glam::{Mat4, Vec3};
 use pv_geom::{InstanceRaw, MeshVertex};
 use pv_kernel::EvaluatedScene;
 use pv_model::{MfgStage, NodeId, WorkMode};
-use pv_viewport::{DisplayMode, ViewportState, resolve_part_rgba};
+use pv_viewport::{
+    DisplayMode, ViewportState, apply_clash_highlight, build_liquid_level_mesh,
+    collect_clash_sets, is_gasket_render_part, part_clash_edge_rgba, resolve_part_rgba,
+};
 use std::sync::Arc;
 
 const OFFSCREEN_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -35,6 +38,7 @@ struct FrameUniforms {
 struct PartUniforms {
     explode_offset: [f32; 4],
     color: [f32; 4],
+    edge_color: [f32; 4],
 }
 
 /// 单帧 GPU 渲染统计（供 60fps 万管性能监控与回归测试）
@@ -53,6 +57,7 @@ pub struct GpuFrameStats {
 struct GpuPartBuffer {
     scene_part_index: usize,
     node_id: NodeId,
+    name: String,
     visible: bool,
     is_shell: bool,
     assembly_stage: u8,
@@ -73,6 +78,9 @@ struct GpuPartBuffer {
 struct GpuInstancedBatch {
     scene_batch_index: usize,
     node_id: NodeId,
+    name: String,
+    is_fastener: bool,
+    assembly_stage: u8,
     visible: bool,
     mfg_stage: MfgStage,
     explode_offset_mm: Vec3,
@@ -83,6 +91,17 @@ struct GpuInstancedBatch {
     inst_buf: wgpu::Buffer,
     instance_count: u32,
     part_ubuf: wgpu::Buffer,
+    part_bg: wgpu::BindGroup,
+}
+
+struct GpuLiquidBuffer {
+    revision: u64,
+    level_q: u32,
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    index_count: u32,
+    edge_vbuf: Option<wgpu::Buffer>,
+    edge_vertex_count: u32,
     part_bg: wgpu::BindGroup,
 }
 
@@ -111,6 +130,7 @@ pub struct GpuCadResources {
     cached_revision: u64,
     cached_parts: Vec<GpuPartBuffer>,
     cached_instanced: Vec<GpuInstancedBatch>,
+    cached_liquid: Option<GpuLiquidBuffer>,
     last_stats: GpuFrameStats,
 }
 
@@ -411,6 +431,7 @@ impl GpuCadResources {
             cached_revision: 0,
             cached_parts: Vec::new(),
             cached_instanced: Vec::new(),
+            cached_liquid: None,
             last_stats: GpuFrameStats::default(),
         }
     }
@@ -489,10 +510,12 @@ impl GpuCadResources {
         }
         self.cached_parts.clear();
         self.cached_instanced.clear();
+        self.cached_liquid = None;
 
         let default_uni = PartUniforms {
             explode_offset: [0.0; 4],
             color: [1.0; 4],
+            edge_color: [0.10, 0.13, 0.18, 0.85],
         };
 
         for (scene_part_index, part) in scene.parts.iter().enumerate() {
@@ -536,6 +559,7 @@ impl GpuCadResources {
             self.cached_parts.push(GpuPartBuffer {
                 scene_part_index,
                 node_id: part.node_id,
+                name: part.name.clone(),
                 visible: part.visual.visible,
                 is_shell: part.is_shell,
                 assembly_stage: pv_viewport::part_assembly_stage(&part.type_label, part.is_shell),
@@ -589,10 +613,65 @@ impl GpuCadResources {
             self.cached_instanced.push(GpuInstancedBatch {
                 scene_batch_index,
                 node_id: batch.node_id,
+                name: "换热管束".to_string(),
+                is_fastener: false,
+                assembly_stage: 1,
                 visible: batch.visible,
                 mfg_stage: batch.mfg_stage,
                 explode_offset_mm: batch.explode_offset_mm,
                 bundle_pull_offset_mm: batch.bundle_pull_offset_mm,
+                vbuf,
+                ibuf,
+                index_count: batch.unit_mesh.indices.len() as u32,
+                inst_buf,
+                instance_count: batch.instances.len() as u32,
+                part_ubuf,
+                part_bg,
+            });
+        }
+
+        for (scene_batch_index, batch) in scene.instanced_fasteners.iter().enumerate() {
+            if batch.instances.is_empty() || batch.unit_mesh.indices.is_empty() {
+                continue;
+            }
+            let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fastener_ubuf"),
+                contents: bytemuck::bytes_of(&default_uni),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let part_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fastener_bg"),
+                layout: &self.part_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: part_ubuf.as_entire_binding(),
+                }],
+            });
+            let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fastener_vbuf"),
+                contents: bytemuck::cast_slice(&batch.unit_mesh.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fastener_ibuf"),
+                contents: bytemuck::cast_slice(&batch.unit_mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fastener_inst_buf"),
+                contents: bytemuck::cast_slice(&batch.instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            self.cached_instanced.push(GpuInstancedBatch {
+                scene_batch_index,
+                node_id: batch.node_id,
+                name: batch.name.clone(),
+                is_fastener: true,
+                assembly_stage: batch.assembly_stage,
+                visible: batch.visible,
+                mfg_stage: batch.mfg_stage,
+                explode_offset_mm: batch.explode_offset_mm,
+                bundle_pull_offset_mm: Vec3::ZERO,
                 vbuf,
                 ibuf,
                 index_count: batch.unit_mesh.indices.len() as u32,
@@ -658,17 +737,19 @@ impl GpuCadResources {
         };
         queue.write_buffer(&self.frame_ubuf, 0, bytemuck::bytes_of(&uniforms));
 
-        // 每帧同步最新颜色/显隐/报工状态并仅原地刷新 32B 构件 Uniform（零 GPU 缓冲重建）
+        let clashes = collect_clash_sets(scene);
+        // 每帧同步最新颜色/显隐/报工状态并仅原地刷新 48B 构件 Uniform（零 GPU 缓冲重建）
         for part in &mut self.cached_parts {
             if let Some(sp) = scene.parts.get(part.scene_part_index) {
-                part.visible = sp.visual.visible;
+                part.visible = sp.visual.visible
+                    && (vp_state.show_fasteners_gaskets || !is_gasket_render_part(sp));
                 part.base_rgba = sp.visual.to_f32_rgba();
                 part.mfg_stage = sp.mfg_stage;
             }
             if !part.visible {
                 continue;
             }
-            let rgba = resolve_part_rgba(
+            let base_rgba = resolve_part_rgba(
                 part.base_rgba,
                 part.is_shell,
                 part.node_id,
@@ -677,29 +758,43 @@ impl GpuCadResources {
                 part.mfg_stage,
                 vp_state.display_mode,
             );
+            let rgba =
+                apply_clash_highlight(base_rgba, &part.name, &clashes, vp_state.highlight_clashes);
+            let edge_color =
+                part_clash_edge_rgba(&part.name, &clashes, vp_state.highlight_clashes);
             let offset = part.explode_offset_mm * vp_state.effective_explode_for_stage(part.assembly_stage)
                 + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
             let p_uni = PartUniforms {
                 explode_offset: [offset.x, offset.y, offset.z, 0.0],
                 color: rgba,
+                edge_color,
             };
             queue.write_buffer(&part.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
             part.is_transparent = rgba[3] < 0.96;
         }
 
-        let bundle_exp = vp_state.effective_explode_for_stage(1);
         let bundle_pull = vp_state.effective_bundle_pull();
         for batch in &mut self.cached_instanced {
-            if let Some(sb) = scene.instanced_batches.get(batch.scene_batch_index) {
+            if batch.is_fastener {
+                if let Some(sb) = scene.instanced_fasteners.get(batch.scene_batch_index) {
+                    batch.visible = sb.visible && vp_state.show_fasteners_gaskets;
+                    batch.mfg_stage = sb.mfg_stage;
+                }
+            } else if let Some(sb) = scene.instanced_batches.get(batch.scene_batch_index) {
                 batch.visible = sb.visible;
                 batch.mfg_stage = sb.mfg_stage;
             }
             if !batch.visible {
                 continue;
             }
-            let offset = batch.explode_offset_mm * bundle_exp
-                + batch.bundle_pull_offset_mm * bundle_pull;
-            let tint = match work_mode {
+            let exp_factor = vp_state.effective_explode_for_stage(batch.assembly_stage);
+            let offset = batch.explode_offset_mm * exp_factor
+                + if batch.is_fastener {
+                    Vec3::ZERO
+                } else {
+                    batch.bundle_pull_offset_mm * bundle_pull
+                };
+            let base_tint = match work_mode {
                 WorkMode::Design => {
                     if selected == Some(batch.node_id) {
                         [1.0, 0.86, 0.35, 1.0]
@@ -717,11 +812,75 @@ impl GpuCadResources {
                     vp_state.display_mode,
                 ),
             };
+            let tint =
+                apply_clash_highlight(base_tint, &batch.name, &clashes, vp_state.highlight_clashes);
             let p_uni = PartUniforms {
                 explode_offset: [offset.x, offset.y, offset.z, 0.0],
                 color: tint,
+                edge_color: [0.10, 0.13, 0.18, 0.85],
             };
             queue.write_buffer(&batch.part_ubuf, 0, bytemuck::bytes_of(&p_uni));
+        }
+
+        // 同步动态液位半透明体网格缓冲（按场景版本 + 液位千分位懒更新）
+        let level_q = (vp_state.liquid_level.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        if vp_state.liquid_level <= 0.005 {
+            self.cached_liquid = None;
+        } else if self
+            .cached_liquid
+            .as_ref()
+            .is_none_or(|c| c.revision != scene.revision || c.level_q != level_q)
+        {
+            self.cached_liquid = build_liquid_level_mesh(scene, vp_state.liquid_level).map(|liq| {
+                let uni = PartUniforms {
+                    explode_offset: [0.0; 4],
+                    color: [0.10, 0.62, 0.94, 0.34],
+                    edge_color: [0.18, 0.86, 1.0, 0.92],
+                };
+                let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("liquid_ubuf"),
+                    contents: bytemuck::bytes_of(&uni),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                });
+                let part_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("liquid_bg"),
+                    layout: &self.part_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: part_ubuf.as_entire_binding(),
+                    }],
+                });
+                let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("liquid_vbuf"),
+                    contents: bytemuck::cast_slice(&liq.vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("liquid_ibuf"),
+                    contents: bytemuck::cast_slice(&liq.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                let (edge_vbuf, edge_vertex_count) = if !liq.edge_positions.is_empty() {
+                    let eb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("liquid_ebuf"),
+                        contents: bytemuck::cast_slice(&liq.edge_positions),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    (Some(eb), liq.edge_positions.len() as u32)
+                } else {
+                    (None, 0)
+                };
+                GpuLiquidBuffer {
+                    revision: scene.revision,
+                    level_q,
+                    vbuf,
+                    ibuf,
+                    index_count: liq.indices.len() as u32,
+                    edge_vbuf,
+                    edge_vertex_count,
+                    part_bg,
+                }
+            });
         }
 
         let draw_hidden_line = vp_state.display_mode == DisplayMode::HiddenLine;
@@ -803,7 +962,7 @@ impl GpuCadResources {
                 draw_calls += 1;
             }
 
-            // Pass 4: 半透明壳体
+            // Pass 4: 半透明壳体与三维液位水柱
             pass.set_pipeline(&self.solid_alpha_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
             for part in self.cached_parts.iter().filter(|p| p.visible && p.is_transparent) {
@@ -813,9 +972,18 @@ impl GpuCadResources {
                 pass.draw_indexed(0..part.index_count, 0, 0..1);
                 draw_calls += 1;
             }
+            if let Some(liq) = &self.cached_liquid
+                && liq.index_count > 0
+            {
+                pass.set_bind_group(1, &liq.part_bg, &[]);
+                pass.set_vertex_buffer(0, liq.vbuf.slice(..));
+                pass.set_index_buffer(liq.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..liq.index_count, 0, 0..1);
+                draw_calls += 1;
+            }
         }
 
-        // Pass 5: 黑色 CAD 工程轮廓硬边
+        // Pass 5: CAD 工程轮廓硬边（含碰撞警示红线与水波青蓝液面线）
         if draw_edges {
             pass.set_pipeline(&self.edge_pipeline);
             pass.set_bind_group(0, &self.frame_bg, &[]);
@@ -828,6 +996,15 @@ impl GpuCadResources {
                     pass.draw(0..part.edge_vertex_count, 0..1);
                     draw_calls += 1;
                 }
+            }
+            if let Some(liq) = &self.cached_liquid
+                && let Some(ebuf) = &liq.edge_vbuf
+                && liq.edge_vertex_count > 0
+            {
+                pass.set_bind_group(1, &liq.part_bg, &[]);
+                pass.set_vertex_buffer(0, ebuf.slice(..));
+                pass.draw(0..liq.edge_vertex_count, 0..1);
+                draw_calls += 1;
             }
         }
 
@@ -984,6 +1161,7 @@ struct FrameUniforms {
 struct PartUniforms {
     explode_offset: vec4<f32>,
     color: vec4<f32>,
+    edge_color: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -1115,7 +1293,7 @@ fn fs_edge(in: EdgeOut) -> @location(0) vec4<f32> {
     if (check_clip(in.world_pos)) {
         discard;
     }
-    return vec4<f32>(0.10, 0.13, 0.18, 0.85);
+    return part.edge_color;
 }
 
 @group(0) @binding(0) var blit_tex: texture_2d<f32>;

@@ -77,3 +77,53 @@ pub fn find_flange_by_alias(
         record: rec,
     })
 }
+
+/// 按标准名称字符串（覆盖 `HG/T 20592/20615/20623A/B`、`GB/T 9124.1/.2`、`SH/T 3406`）统一查询管法兰记录
+#[must_use]
+pub fn find_flange_by_standard_name(
+    standard_name: &str,
+    ftype: FlangeType,
+    pressure: f64,
+    dn_mm: f64,
+) -> Option<AliasedFlangeLookup> {
+    let s = standard_name.trim();
+    if s.contains("9124.1") {
+        find_flange_by_alias(FlangeStandardAlias::Gbt9124Part1Pn, ftype, pressure, dn_mm)
+    } else if s.contains("9124.2") {
+        find_flange_by_alias(FlangeStandardAlias::Gbt9124Part2Class, ftype, pressure, dn_mm)
+    } else if s.contains("3406") {
+        if pressure >= 100.0 || s.to_ascii_lowercase().contains("class") {
+            find_flange_by_alias(FlangeStandardAlias::Sht3406Class, ftype, pressure, dn_mm)
+        } else {
+            find_flange_by_alias(FlangeStandardAlias::Sht3406Pn, ftype, pressure, dn_mm)
+        }
+    } else if s.contains("20623A") {
+        StandardsCatalog::find_flange(FlangeStandard::Hgt20623A_2009, ftype, pressure, dn_mm).map(
+            |rec| AliasedFlangeLookup {
+                target_standard: "HG/T 20623A-2009",
+                record: rec,
+            },
+        )
+    } else if s.contains("20623B") || s.contains("20623") {
+        StandardsCatalog::find_flange(FlangeStandard::Hgt20623B_2009, ftype, pressure, dn_mm).map(
+            |rec| AliasedFlangeLookup {
+                target_standard: "HG/T 20623B-2009",
+                record: rec,
+            },
+        )
+    } else if s.contains("20615") {
+        StandardsCatalog::find_flange(FlangeStandard::Hgt20615_2009, ftype, pressure, dn_mm).map(
+            |rec| AliasedFlangeLookup {
+                target_standard: "HG/T 20615-2009",
+                record: rec,
+            },
+        )
+    } else {
+        StandardsCatalog::find_flange(FlangeStandard::Hgt20592_2009, ftype, pressure, dn_mm).map(
+            |rec| AliasedFlangeLookup {
+                target_standard: "HG/T 20592-2009",
+                record: rec,
+            },
+        )
+    }
+}

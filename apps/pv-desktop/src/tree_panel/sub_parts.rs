@@ -29,36 +29,38 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                     "管法兰",
                     format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
                 ));
-                out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
-                let std_enum = if flange_spec.standard.contains("20623A") {
-                    pv_standards::FlangeStandard::Hgt20623A_2009
-                } else if flange_spec.standard.contains("20623B") {
-                    pv_standards::FlangeStandard::Hgt20623B_2009
-                } else if flange_spec.standard.contains("20615") {
-                    pv_standards::FlangeStandard::Hgt20615_2009
-                } else {
-                    pv_standards::FlangeStandard::Hgt20592_2009
-                };
-                let ft_enum = if flange_spec.flange_type.contains("SO") {
-                    pv_standards::FlangeType::SlipOn
-                } else if flange_spec.flange_type.contains("PL") {
-                    pv_standards::FlangeType::PlateWeld
-                } else if flange_spec.flange_type.contains("LWN") {
-                    pv_standards::FlangeType::LongWeldNeck
-                } else {
-                    pv_standards::FlangeType::WeldNeck
-                };
-                let bolt_info = pv_standards::StandardsCatalog::find_flange(
-                    std_enum,
-                    ft_enum,
-                    flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
-                    dn_mm.round(),
-                )
-                .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
-                .unwrap_or_else(|| format!("{p_str} 配对紧固件"));
-                out.push(("螺柱/螺母组", bolt_info));
+                if flange_spec.has_effective_gasket_and_bolts(*is_manhole) {
+                    out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
+                    let std_enum = if flange_spec.standard.contains("20623A") {
+                        pv_standards::FlangeStandard::Hgt20623A_2009
+                    } else if flange_spec.standard.contains("20623B") {
+                        pv_standards::FlangeStandard::Hgt20623B_2009
+                    } else if flange_spec.standard.contains("20615") {
+                        pv_standards::FlangeStandard::Hgt20615_2009
+                    } else {
+                        pv_standards::FlangeStandard::Hgt20592_2009
+                    };
+                    let ft_enum = if flange_spec.flange_type.contains("SO") {
+                        pv_standards::FlangeType::SlipOn
+                    } else if flange_spec.flange_type.contains("PL") {
+                        pv_standards::FlangeType::PlateWeld
+                    } else if flange_spec.flange_type.contains("LWN") {
+                        pv_standards::FlangeType::LongWeldNeck
+                    } else {
+                        pv_standards::FlangeType::WeldNeck
+                    };
+                    let bolt_info = pv_standards::StandardsCatalog::find_flange(
+                        std_enum,
+                        ft_enum,
+                        flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
+                        dn_mm.round(),
+                    )
+                    .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
+                    .unwrap_or_else(|| format!("{p_str} 配对紧固件"));
+                    out.push(("螺柱/螺母组", bolt_info));
+                }
             }
-            if flange_spec.has_blind_flange || *is_manhole {
+            if flange_spec.has_effective_blind_flange(*is_manhole) {
                 let p_str = flange_spec.pressure_display(*pn_mpa);
                 let fmat = flange_spec.effective_flange_material(&att.material);
                 out.push(("法兰盖(BL)", format!("DN{dn_mm:.0} {p_str} {fmat}")));
@@ -76,13 +78,28 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             center_height_mm,
             wrap_angle_deg,
             width_mm,
+            spec,
             ..
-        } => vec![
-            ("垫板", format!("有效包角>{:.0}° 鞍座垫板", wrap_angle_deg + 12.0)),
-            ("腹板", format!("中心高 H={center_height_mm:.0} mm")),
-            ("筋板", format!("×4~6 加强筋板 (包角 {wrap_angle_deg:.0}°)")),
-            ("底板", format!("宽 {width_mm:.0} mm {}", att.material)),
-        ],
+        } => {
+            let stype = if spec.saddle_type.trim().is_empty() {
+                "BI"
+            } else {
+                spec.saddle_type.trim()
+            };
+            let end_lbl = if spec.is_sliding { "滑动端S" } else { "固定端F" };
+            let web_lbl = if spec.web_on_left { "居左" } else { "居右" };
+            let rmat = if spec.repad_material.trim().is_empty() {
+                att.material.as_str()
+            } else {
+                spec.repad_material.trim()
+            };
+            vec![
+                ("垫板", format!("{stype}型 包角>{:.0}° {rmat}", wrap_angle_deg + 12.0)),
+                ("腹板", format!("{web_lbl} H={center_height_mm:.0}mm {}", att.material)),
+                ("筋板", format!("包角{wrap_angle_deg:.0}° 肋板组 {}", att.material)),
+                ("底板", format!("{end_lbl} 宽{width_mm:.0}mm {}", att.material)),
+            ]
+        }
         AttachmentKind::SupportLeg {
             count,
             leg_height_mm,
@@ -347,7 +364,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
 }
 
 /// 对标 GHPV 真实模型树：主构件子零件展开清单（裙座螺栓座/检查孔/引出管/排气管、设备法兰螺柱、管板孔群等）
-pub(super) fn main_component_sub_parts(mc: &MainComponent) -> Vec<(&'static str, String)> {
+pub(super) fn main_component_sub_parts(
+    mc: &MainComponent,
+    has_fasteners: bool,
+) -> Vec<(&'static str, String)> {
     match &mc.kind {
         MainComponentKind::Skirt {
             top_diameter_mm,
@@ -379,10 +399,19 @@ pub(super) fn main_component_sub_parts(mc: &MainComponent) -> Vec<(&'static str,
             facing,
             pn_mpa,
             flipped,
-        } => vec![
-            ("法兰本体", format!("Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})", if *flipped { "反向" } else { "正向" })),
-            ("螺柱/螺母组", format!("×{bolt_count} 套配对紧固件")),
-        ],
+        } => {
+            let mut out = vec![(
+                "法兰本体",
+                format!(
+                    "Di={inner_diameter_mm:.0} Do={outer_diameter_mm:.0} H={height_mm:.0} PN{pn_mpa:.1} {facing} ({})",
+                    if *flipped { "反向" } else { "正向" }
+                ),
+            )];
+            if has_fasteners {
+                out.push(("螺柱/螺母组", format!("×{bolt_count} 套配对紧固件")));
+            }
+            out
+        }
         MainComponentKind::Tubesheet {
             outer_diameter_mm,
             thickness_mm,

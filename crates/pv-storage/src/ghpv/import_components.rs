@@ -1,7 +1,7 @@
 //! GHPV V2.1 构件链（主构件 kind=2 与附属件 kind=3）节点转换器
 
 use super::import::{collect_meta_attachment, format_ghpv_metadata_summary};
-use super::import_attachments::convert_attachment_node;
+use super::import_attachments::convert_attachment_node_with_extras;
 use super::*;
 use pv_model::{
     MainComponent, MainComponentKind, MfgStatus, NodeId, PartVisual, SkirtChairSpec,
@@ -122,7 +122,13 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
             )
             .unwrap_or(1000.0);
 
-            let pv_kind = extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]);
+            let pv_kind = main_sub_node
+                .user_def_data
+                .as_ref()
+                .and_then(|u| u.get("pv_kind"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]));
             if pv_kind.as_deref() == Some("ExpansionJoint") {
                 let wave_count = extract_f64_any(&props, contrast, &["wave_count"], &["波数"])
                     .map_or(3u32, |v| (v.round() as u32).clamp(1, 20));
@@ -425,13 +431,8 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
                 &["大端内径", "大端直径"],
             )
             .unwrap_or(1000.0);
-            let cone_overturn = extract_str_any(&props, contrast, &["cone_overturn"], &["锥壳反向"])
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let (d1_mm, d2_mm) = if cone_overturn {
-                (raw_d2_mm, raw_d1_mm)
-            } else {
-                (raw_d1_mm, raw_d2_mm)
-            };
+            let small_d = raw_d1_mm.min(raw_d2_mm);
+            let large_d = raw_d1_mm.max(raw_d2_mm);
             let thickness_mm = extract_f64_any(
                 &props,
                 contrast,
@@ -446,6 +447,30 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
                 &["锥体总长", "总长", "高度"],
             )
             .unwrap_or(800.0);
+            // 物理重心不变量第一优先：圆台质心永远偏向大端（距起始截面 > H/2 则小端在前，否则大端在前）
+            let com = extract_f64_any(
+                &props,
+                contrast,
+                &["ha_CentreOfMass", "CentreOfMass", "ka_GravityCenter"],
+                &["质心(距焊缝线)", "质心(距起始点)", "质心"],
+            );
+            let cone_overturn = extract_str_any(&props, contrast, &["cone_overturn"], &["锥壳反向"])
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            let (d1_mm, d2_mm) = if let Some(c) = com
+                && length_mm > 1.0
+                && (large_d - small_d).abs() > 1.0
+                && (c - length_mm * 0.5).abs() > length_mm * 0.002
+            {
+                if c > length_mm * 0.5 {
+                    (small_d, large_d)
+                } else {
+                    (large_d, small_d)
+                }
+            } else if cone_overturn {
+                (raw_d2_mm, raw_d1_mm)
+            } else {
+                (raw_d1_mm, raw_d2_mm)
+            };
             MainComponentKind::Cone {
                 d1_mm,
                 d2_mm,
@@ -509,8 +534,33 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
                     24u32
                 }
             });
-            let flipped = extract_str_any(&props, contrast, &["flange_overturn"], &["法兰反向"])
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            // 高惠规范实证：flange_overturn="0" 表示锥脖在前(-axis)、密封盘面在后(+axis)，对应本核 flipped=true；
+            // flange_overturn="1" 表示密封盘面在前(-axis)、锥脖在后(+axis)，对应本核 flipped=false；
+            // 缺失显式标志时按质心偏移（> h/2 则盘面偏后）推断，均无时交由装配链垫片邻居校准。
+            let explicit_overturn = extract_str_any(&props, contrast, &["flange_overturn"], &["法兰反向"])
+                .and_then(|v| {
+                    let s = v.trim();
+                    if s == "0" || s.eq_ignore_ascii_case("false") {
+                        Some(true)
+                    } else if s == "1" || s.eq_ignore_ascii_case("true") {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                });
+            let com = extract_f64_any(
+                &props,
+                contrast,
+                &["ha_CentreOfMass", "CentreOfMass", "ka_GravityCenter"],
+                &["质心(距焊缝线)", "质心(距起始点)", "质心"],
+            );
+            let flipped = if let Some(f) = explicit_overturn {
+                f
+            } else if let Some(c) = com && height_mm > 1.0 && (c - height_mm * 0.5).abs() > height_mm * 0.002 {
+                c > height_mm * 0.5
+            } else {
+                false
+            };
 
             MainComponentKind::EquipmentFlange {
                 inner_diameter_mm,
@@ -642,7 +692,13 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
             )
             .unwrap_or(16.0);
 
-            let pv_kind = extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]);
+            let pv_kind = main_sub_node
+                .user_def_data
+                .as_ref()
+                .and_then(|u| u.get("pv_kind"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| extract_str_any(&props, contrast, &["pv_kind"], &["构件类型"]));
             if pv_kind.as_deref() == Some("SphereShell") {
                 let petal_bands = extract_f64_any(&props, contrast, &["petal_bands"], &["瓜瓣带数"])
                     .map_or(3u32, |v| (v.round() as u32).clamp(2, 12));
@@ -925,13 +981,14 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
                 collect_meta_attachment(sub, extracted_meta_extras);
                 continue;
             }
-            if let Some(att) = convert_attachment_node(
+            if let Some(att) = convert_attachment_node_with_extras(
                 sub,
                 cylinder_len,
                 cylinder_radius,
                 is_parent_head,
                 att_idx,
                 alloc_id,
+                extracted_meta_extras,
             ) {
                 let a_props = sub.additional_data.as_ref().unwrap_or(&empty_att_props);
                 if let Some(a_std) = extract_str_any(
@@ -950,6 +1007,36 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
     }
 
     let main_id = alloc_id();
+    // 传递暂存协调标记（如无质心锥壳/无显式方向法兰/1060液包母径），在 import.rs 全链校准后自动清除
+    if part_type == 1060
+        && let Some(md) = extract_f64_any(&props, contrast, &["matherdiameter", "mother_diameter"], &["母壳直径"])
+        && md > 50.0
+    {
+        extracted_meta_extras.push((format!("__ghpv_mother_d.{main_id}"), format!("{md}")));
+    }
+    if part_type == 1010
+        && extract_f64_any(
+            &props,
+            contrast,
+            &["ha_CentreOfMass", "CentreOfMass", "ka_GravityCenter"],
+            &["质心(距焊缝线)", "质心(距起始点)", "质心"],
+        )
+        .is_none()
+    {
+        extracted_meta_extras.push((format!("__ghpv_cone_nocom.{main_id}"), "1".to_string()));
+    }
+    if part_type == 1040
+        && extract_str_any(&props, contrast, &["flange_overturn"], &["法兰反向"]).is_none()
+        && extract_f64_any(
+            &props,
+            contrast,
+            &["ha_CentreOfMass", "CentreOfMass", "ka_GravityCenter"],
+            &["质心(距焊缝线)", "质心(距起始点)", "质心"],
+        )
+        .is_none()
+    {
+        extracted_meta_extras.push((format!("__ghpv_flange_auto.{main_id}"), "1".to_string()));
+    }
     if let Some(m_std) = extract_str_any(
         &props,
         contrast,
@@ -958,6 +1045,30 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
     ) && !m_std.trim().is_empty()
     {
         extracted_stds.push((main_id, m_std.trim().to_string()));
+    }
+    if matches!(part_type, 1060 | 1100 | 1120 | 1210 | 1260 | 1270 | 1280) {
+        extracted_meta_extras.push((format!("__ghpv_orig_pt.{main_id}"), part_type.to_string()));
+    }
+    if let Some(cone_off) = main_sub_node
+        .user_def_data
+        .as_ref()
+        .and_then(|u| u.get("PV_CONE_END_OFFSET"))
+    {
+        extracted_meta_extras.push((format!("__ghpv_cone_end_off.{main_id}"), cone_off.to_string()));
+    }
+    let dcond_opt = main_sub_node
+        .user_def_data
+        .as_ref()
+        .and_then(|u| u.get("PV_DCOND_JSON"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| extract_str_any(&props, contrast, &["PV_DCOND_JSON"], &["单构件设计条件"]));
+    if let Some(dcond_json) = dcond_opt
+        && let Ok(dc) = serde_json::from_str::<pv_model::ComponentDesignCondition>(&dcond_json)
+        && dc.override_enabled
+        && let Ok(clean_json) = serde_json::to_string(&dc)
+    {
+        extracted_meta_extras.push((format!("__dcond.{main_id}"), clean_json));
     }
     let mfg = MfgStatus {
         remark: format_ghpv_metadata_summary(main_sub_node, &props, part_type),

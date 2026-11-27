@@ -692,6 +692,13 @@ pub fn show_cad_viewport(
         if dock_ui.selectable_label(vp_state.show_cg_marker, "重心").clicked() {
             vp_state.show_cg_marker = !vp_state.show_cg_marker;
         }
+        if !scene.clash_alerts.is_empty()
+            && dock_ui
+                .selectable_label(vp_state.highlight_clashes, format!("警示({})", scene.clash_alerts.len()))
+                .clicked()
+        {
+            vp_state.highlight_clashes = !vp_state.highlight_clashes;
+        }
         if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口标牌").clicked() {
             if vp_state.show_nozzle_labels && vp_state.nozzle_label_pill {
                 vp_state.show_nozzle_labels = false;

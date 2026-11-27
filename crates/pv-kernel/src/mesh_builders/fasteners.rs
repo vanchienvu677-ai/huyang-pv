@@ -186,12 +186,32 @@ fn lookup_nut_washer_dims(thread_dia_mm: u32, heavy_nut: bool) -> (f32, f32, f32
 /// - 常压/普通螺栓（GB/T 6170 + GB/T 97.1）：`heavy_nut = false, with_washers = true`
 ///
 /// `grip_z0` 与 `grip_z1` 为被夹紧件两外端面坐标，组件沿 `+Z` 对齐，螺母紧贴夹紧面。
+#[cfg(test)]
 pub(crate) fn make_standard_stud_bolt_assembly(
     thread_dia_mm: u32,
     grip_z0: f32,
     grip_z1: f32,
     heavy_nut: bool,
     with_washers: bool,
+) -> CadMesh {
+    make_standard_stud_bolt_assembly_with_len(
+        thread_dia_mm,
+        grip_z0,
+        grip_z1,
+        heavy_nut,
+        with_washers,
+        None,
+    )
+}
+
+/// 生成标准双头螺柱紧固件组件，支持按标准查表/内衬加长总长度仅伸长螺柱杆身（螺母保持紧贴夹紧面）
+pub(crate) fn make_standard_stud_bolt_assembly_with_len(
+    thread_dia_mm: u32,
+    grip_z0: f32,
+    grip_z1: f32,
+    heavy_nut: bool,
+    with_washers: bool,
+    target_stud_len_mm: Option<f32>,
 ) -> CadMesh {
     let d_u32 = thread_dia_mm.clamp(10, 64);
     let bolt_r = (d_u32 as f32) * 0.5;
@@ -203,9 +223,15 @@ pub(crate) fn make_standard_stud_bolt_assembly(
 
     let z_lo = grip_z0.min(grip_z1);
     let z_hi = grip_z0.max(grip_z1);
-    let stud_z0 = z_lo - washer_t - nut_h - protrusion;
-    let stud_z1 = z_hi + washer_t + nut_h + protrusion;
-    let stud_len = (stud_z1 - stud_z0).max(bolt_r * 4.0);
+    let default_stud_z0 = z_lo - washer_t - nut_h - protrusion;
+    let default_stud_z1 = z_hi + washer_t + nut_h + protrusion;
+    let default_stud_len = (default_stud_z1 - default_stud_z0).max(bolt_r * 4.0);
+    let stud_len = target_stud_len_mm
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.max(default_stud_len))
+        .unwrap_or(default_stud_len);
+    let stud_mid_z = (default_stud_z0 + default_stud_z1) * 0.5;
+    let stud_z0 = stud_mid_z - stud_len * 0.5;
 
     let mut mesh = CadMesh::default();
     // 1. 双头螺柱杆身
@@ -254,14 +280,16 @@ pub(crate) fn make_standard_stud_bolt_assembly(
 
 /// 为主构件链中的设备法兰执行高惠风格「螺栓连接件自动匹配」：
 ///
-/// - 配对设备法兰（中间可夹垫片或管板）仅在主法兰上生成 **1 套** 贯通整副连接件的螺柱/螺母，
+/// - 配对设备法兰（支持 3 件 `法兰+垫片+法兰`、4 件及 5 件 `法兰+垫片+管板+垫片+法兰`）仅在主法兰上生成 **1 套** 贯通整副连接件的螺柱/螺母，
 ///   配对的另一片法兰返回 `None` 避免重复建两套螺栓；
-/// - 法兰 + 垫片 + 管板/平盖 自动跨越被夹紧的垫片与管板/平盖厚度。
+/// - 孤立单法兰不生成悬空螺栓（返回 `None`），并检查步间 `axial_gap_mm` 是否在连续配合容差内。
 pub(crate) fn compute_equipment_flange_bolt_plan(
+    doc: &pv_model::PvDocument,
     chain: &[pv_model::MainComponent],
 ) -> Vec<Option<(f32, f32)>> {
     use pv_model::MainComponentKind;
 
+    const MAX_STEP_GAP_MM: f32 = 150.0;
     let n = chain.len();
     let mut plan: Vec<Option<(f32, f32)>> = vec![None; n];
     let mut claimed = vec![false; n];
@@ -283,11 +311,16 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
         let ring_lo = if *flipped { h * 0.45 } else { 0.0 };
         let ring_hi = if *flipped { h } else { h * 0.55 };
 
-        // 1. 优先向后扫描相连的垫片 / 管板 / 平盖 / 同径配对设备法兰
+        // 1. 优先向后扫描相连的垫片 / 管板 / 平盖 / 同径配对设备法兰（窗口扩至 i+4 覆盖 5 件夹管板结构）
         let mut forward_end: Option<f32> = None;
         let mut cursor = h;
         let mut j = i + 1;
-        while j < n && j <= i + 3 {
+        while j < n && j <= i + 4 {
+            let step_gap = doc.get_main_placement(chain[j].id).axial_gap_mm as f32;
+            if step_gap.abs() > MAX_STEP_GAP_MM {
+                break;
+            }
+            cursor += step_gap;
             match &chain[j].kind {
                 MainComponentKind::Gasket { thickness_mm, .. } => {
                     cursor += *thickness_mm as f32;
@@ -325,12 +358,16 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
         let mut k = i;
         let mut steps = 0usize;
         while k > 0 && steps < 2 {
+            let step_gap = doc.get_main_placement(chain[k].id).axial_gap_mm as f32;
+            if step_gap.abs() > MAX_STEP_GAP_MM {
+                break;
+            }
             k -= 1;
             match &chain[k].kind {
                 MainComponentKind::Gasket { thickness_mm, .. }
                 | MainComponentKind::Tubesheet { thickness_mm, .. }
                 | MainComponentKind::FlatCover { thickness_mm, .. } => {
-                    back_span += *thickness_mm as f32;
+                    back_span += *thickness_mm as f32 + step_gap;
                     steps += 1;
                 }
                 _ => break,
@@ -338,8 +375,6 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
         }
         if back_span > 0.5 {
             plan[i] = Some((-back_span, ring_hi));
-        } else {
-            plan[i] = Some((ring_lo, ring_hi));
         }
     }
     plan

@@ -7,7 +7,7 @@
 //! - 采用零堆分配 128-bit 双通道 FNV-1a `serde::Serializer` 对完整结构体逐字段指纹化，
 //!   新增任意模型字段均自动参与失效判定，杜绝漏字段导致的脏缓存。
 
-use crate::{InstancedTubeBatch, RenderPart};
+use crate::{InstancedFastenerBatch, InstancedTubeBatch, RenderPart};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, PhysicalProps};
 use pv_model::{AssemblyPoint, Attachment, MainComponent, NodeId, PvDocument};
@@ -35,22 +35,25 @@ pub struct CacheEvalStats {
     pub attachment_misses: usize,
 }
 
-/// 缓存的单个主构件求值结果（含裙座螺栓座、复层与设备法兰紧固件子件）
+/// 缓存的单个主构件求值结果（含裙座螺栓座、复层与设备法兰紧固件 GPU 实例化批次）
 #[derive(Debug, Clone)]
 pub(crate) struct CachedMainNode {
     pub fingerprint: NodeFingerprint,
     pub parts: Vec<RenderPart>,
+    pub instanced_fasteners: Vec<InstancedFastenerBatch>,
     pub props: PhysicalProps,
     pub aabb: Aabb,
     pub triangle_count: usize,
+    pub instance_count: usize,
 }
 
-/// 缓存的单个附属件求值结果（含普通网格与万管 GPU Instancing 批次）
+/// 缓存的单个附属件求值结果（含普通网格、万管与紧固件 GPU Instancing 批次）
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAttachmentNode {
     pub fingerprint: NodeFingerprint,
     pub parts: Vec<RenderPart>,
     pub instanced_batches: Vec<InstancedTubeBatch>,
+    pub instanced_fasteners: Vec<InstancedFastenerBatch>,
     pub props: Option<PhysicalProps>,
     pub aabb: Aabb,
     pub dry_weight_delta: f64,
@@ -107,14 +110,21 @@ pub(crate) fn fingerprint_main_node(
     local_to_world: Mat4,
     explode_offset_mm: Vec3,
     precision: u8,
+    use_brep: bool,
+    eq_bolt_plan: Option<(f32, f32)>,
 ) -> NodeFingerprint {
     let mut h = FingerprintHasher::new();
     h.feed_u8(precision);
+    h.feed_u8(u8::from(use_brep));
     h.feed_f32_slice(&local_to_world.to_cols_array());
     h.feed_f32_slice(&explode_offset_mm.to_array());
     h.feed_serializable(mc);
     let clad = doc.get_clad(mc.id);
     h.feed_serializable(&clad);
+    let placement = doc.get_main_placement(mc.id);
+    h.feed_serializable(&placement);
+    h.feed_serializable(&doc.lining);
+    h.feed_serializable(&eq_bolt_plan);
     let subhide_key = format!("__subhide.{}", mc.id);
     h.feed_opt_str(doc.meta.extra_params.get(&subhide_key).map(String::as_str));
     h.finish()
@@ -131,9 +141,11 @@ pub(crate) fn fingerprint_attachment_node(
     parent_radius_mm: f64,
     parent_explode: Vec3,
     precision: u8,
+    use_brep: bool,
 ) -> NodeFingerprint {
     let mut h = FingerprintHasher::new();
     h.feed_u8(precision);
+    h.feed_u8(u8::from(use_brep));
     h.feed_f32_slice(&parent_to_world.to_cols_array());
     h.feed_f64(parent_radius_mm);
     h.feed_f32_slice(&parent_explode.to_array());
@@ -141,6 +153,13 @@ pub(crate) fn fingerprint_attachment_node(
     h.feed_serializable(&ap.custom_frame);
     h.feed_serializable(&parent.kind);
     h.feed_serializable(att);
+    h.feed_serializable(&doc.lining);
+    let plat_spec = doc.get_platform_spec(att.id);
+    h.feed_serializable(&plat_spec);
+    let ladder_spec = doc.get_ladder_spec(att.id);
+    h.feed_serializable(&ladder_spec);
+    let att_extra = doc.get_attachment_extra(att.id);
+    h.feed_serializable(&att_extra);
     let subhide_key = format!("__subhide.{}", att.id);
     h.feed_opt_str(doc.meta.extra_params.get(&subhide_key).map(String::as_str));
     h.finish()
@@ -612,6 +631,7 @@ mod tests {
             assert_eq!(s1.parts.len(), ref_scene.parts.len());
             assert_eq!(s2.parts.len(), ref_scene.parts.len());
             assert_eq!(s2.instanced_batches.len(), ref_scene.instanced_batches.len());
+            assert_eq!(s2.instanced_fasteners.len(), ref_scene.instanced_fasteners.len());
             assert_eq!(s2.summary.instance_count, ref_scene.summary.instance_count);
             assert_eq!(s2.summary.triangle_count, ref_scene.summary.triangle_count);
             assert!((s2.summary.dry_weight_kg - ref_scene.summary.dry_weight_kg).abs() < 1e-6);

@@ -24,8 +24,9 @@ pub use document::{
     NamedCheckpoint, PvDocument, ReviewNote, is_skirt_nested_bottom_head,
 };
 pub use specs::{
-    CladSpec, ComponentDesignCondition, EnterpriseProfile, NozzleFlangeSpec, PlatformDetailSpec,
-    SaddleDetailSpec, SkirtChairSpec, StiffeningRingSection,
+    AttachmentExtraSpec, CladSpec, ComponentDesignCondition, EnterpriseProfile, LadderDetailSpec,
+    MainPartExtraMeta, MainPlacementOverride, NozzleFlangeSpec, PlatformDetailSpec, SaddleDetailSpec,
+    SkirtChairSpec, StiffeningRingSection,
 };
 
 

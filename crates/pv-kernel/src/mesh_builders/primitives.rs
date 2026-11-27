@@ -74,6 +74,168 @@ pub(crate) fn make_hollow_frustum(
     mesh
 }
 
+/// 生成起终截面中心偏置的斜接空心锥壳 / 偏心圆台网格（如釜式换热器 `3E-128` 上切平齐偏心锥壳）
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn make_eccentric_hollow_frustum(
+    r0_in: f32,
+    r0_out: f32,
+    r1_in: f32,
+    r1_out: f32,
+    z0: f32,
+    z1: f32,
+    dx_end: f32,
+    dy_end: f32,
+    segs: usize,
+    with_edges: bool,
+) -> CadMesh {
+    let segs = scale_radial_segs(segs);
+    let mut mesh = CadMesh::default();
+    let end_off = Vec3::new(dx_end, dy_end, 0.0);
+
+    for i in 0..segs {
+        let a0 = (i as f32 / segs as f32) * TAU;
+        let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+        let (c0, s0) = (a0.cos(), a0.sin());
+        let (c1, s1) = (a1.cos(), a1.sin());
+
+        let o00 = Vec3::new(r0_out * c0, r0_out * s0, z0);
+        let o01 = Vec3::new(r0_out * c1, r0_out * s1, z0);
+        let o10 = end_off + Vec3::new(r1_out * c0, r1_out * s0, z1);
+        let o11 = end_off + Vec3::new(r1_out * c1, r1_out * s1, z1);
+        let t0 = Vec3::new(-s0, c0, 0.0);
+        let t1 = Vec3::new(-s1, c1, 0.0);
+        let no0 = t0.cross(o10 - o00).normalize_or_zero();
+        let no1 = t1.cross(o11 - o01).normalize_or_zero();
+        push_quad(&mut mesh, o00, o01, o11, o10, no0, no1, no1, no0);
+
+        let i00 = Vec3::new(r0_in * c0, r0_in * s0, z0);
+        let i01 = Vec3::new(r0_in * c1, r0_in * s1, z0);
+        let i10 = end_off + Vec3::new(r1_in * c0, r1_in * s0, z1);
+        let i11 = end_off + Vec3::new(r1_in * c1, r1_in * s1, z1);
+        let ni0 = (i10 - i00).cross(t0).normalize_or_zero();
+        let ni1 = (i11 - i01).cross(t1).normalize_or_zero();
+        push_quad(&mut mesh, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+
+        let n_start = -Vec3::Z;
+        push_quad(&mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start);
+        let n_end = Vec3::Z;
+        push_quad(&mut mesh, o10, o11, i11, i10, n_end, n_end, n_end, n_end);
+
+        if with_edges {
+            mesh.edge_positions
+                .extend_from_slice(&[o00.to_array(), o01.to_array(), o10.to_array(), o11.to_array()]);
+            if i % (segs / 4).max(1) == 0 {
+                mesh.edge_positions
+                    .extend_from_slice(&[o00.to_array(), o10.to_array()]);
+            }
+        }
+    }
+    mesh
+}
+
+/// 生成连续空间螺旋盘管 / 贴壁外半管实体网格
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn make_helical_tube_mesh(
+    coil_r: f32,
+    tube_r: f32,
+    z0: f32,
+    length: f32,
+    pitch: f32,
+    half_pipe_outer: bool,
+    start_angle_rad: f32,
+) -> CadMesh {
+    let mut mesh = CadMesh::default();
+    let r_c = coil_r.max(40.0);
+    let tr = tube_r.clamp(6.0, 90.0);
+    let len = length.max(60.0);
+    let p = pitch.max(tr * 1.8);
+    let turns = (len / p).clamp(0.4, 60.0);
+    let sweep_rad = turns * TAU;
+    let steps = ((turns * 24.0).ceil() as usize).clamp(16, 540);
+    let ring_segs = 10_usize;
+
+    let phis: Vec<f32> = if half_pipe_outer {
+        // 半圆外半管弧从 -90° 至 +90° 外凸，再封闭内侧贴壳底平面
+        (0..=ring_segs)
+            .map(|j| -std::f32::consts::FRAC_PI_2 + (j as f32 / ring_segs as f32) * std::f32::consts::PI)
+            .collect()
+    } else {
+        (0..=ring_segs)
+            .map(|j| (j as f32 / ring_segs as f32) * TAU)
+            .collect()
+    };
+
+    let dz_dtheta = len / sweep_rad;
+    let sample_ring = |k: usize| -> (Vec3, Vec3, Vec<Vec3>, Vec<Vec3>) {
+        let frac = k as f32 / steps as f32;
+        let theta = start_angle_rad + sweep_rad * frac;
+        let z = z0 + len * frac;
+        let (ct, st) = (theta.cos(), theta.sin());
+        let center = Vec3::new(r_c * ct, r_c * st, z);
+        let tangent = Vec3::new(-r_c * st, r_c * ct, dz_dtheta).normalize_or_zero();
+        let radial = Vec3::new(ct, st, 0.0);
+        let binorm = tangent.cross(radial).normalize_or_zero();
+        let mut pts = Vec::with_capacity(phis.len() + usize::from(half_pipe_outer));
+        let mut norms = Vec::with_capacity(phis.len() + usize::from(half_pipe_outer));
+        for &phi in &phis {
+            let n = (radial * phi.cos() + binorm * phi.sin()).normalize_or_zero();
+            pts.push(center + n * tr);
+            norms.push(n);
+        }
+        if half_pipe_outer {
+            // 闭合半圆底边连接
+            let p_close = center - binorm * tr;
+            pts.push(p_close);
+            norms.push(-radial);
+        }
+        (center, tangent, pts, norms)
+    };
+
+    let (c0, t0, mut prev_pts, mut prev_norms) = sample_ring(0);
+    // 起始端盖
+    for j in 0..prev_pts.len().saturating_sub(1) {
+        let p_a = prev_pts[j];
+        let p_b = prev_pts[j + 1];
+        push_quad(&mut mesh, c0, p_b, p_a, c0, -t0, -t0, -t0, -t0);
+    }
+
+    for k in 1..=steps {
+        let (ck, tk, cur_pts, cur_norms) = sample_ring(k);
+        let n_seg = cur_pts.len().min(prev_pts.len()).saturating_sub(1);
+        for j in 0..n_seg {
+            push_quad(
+                &mut mesh,
+                prev_pts[j],
+                prev_pts[j + 1],
+                cur_pts[j + 1],
+                cur_pts[j],
+                prev_norms[j],
+                prev_norms[j + 1],
+                cur_norms[j + 1],
+                cur_norms[j],
+            );
+        }
+        if k == steps {
+            for j in 0..n_seg {
+                push_quad(
+                    &mut mesh,
+                    ck,
+                    cur_pts[j],
+                    cur_pts[j + 1],
+                    ck,
+                    tk,
+                    tk,
+                    tk,
+                    tk,
+                );
+            }
+        }
+        prev_pts = cur_pts;
+        prev_norms = cur_norms;
+    }
+    mesh
+}
+
 /// 生成标准 90° 空心环面弯管段（外管壁 + 内管壁 + 两端圆环轮廓硬边）
 ///
 /// 弯管曲率中心位于 `(0, bend_r, 0)`，在 YZ 平面上从 `alpha=0`（切向为 +Z）平滑弯转 90° 至 `alpha=PI/2`（切向为 +Y）

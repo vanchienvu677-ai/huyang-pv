@@ -122,6 +122,90 @@ impl VesselFlangeRecord {
             total_height_h: self.total_height_h,
         }
     }
+
+    /// 依据螺栓孔直径 L 按 NB/T 47020~47023-2012 推导配对双头螺柱规格（如 `M20` / `M27` / `M36`）
+    #[must_use]
+    pub fn bolt_spec_label(&self) -> &'static str {
+        let d = self.bolt_hole_dia;
+        if d <= 18.5 {
+            "M16"
+        } else if d <= 22.5 {
+            "M20"
+        } else if d <= 26.5 {
+            "M24"
+        } else if d <= 30.5 {
+            "M27"
+        } else if d <= 33.5 {
+            "M30"
+        } else if d <= 36.5 {
+            "M33"
+        } else if d <= 40.5 {
+            "M36"
+        } else if d <= 43.5 {
+            "M39"
+        } else if d <= 46.5 {
+            "M42"
+        } else if d <= 49.5 {
+            "M45"
+        } else if d <= 53.5 {
+            "M48"
+        } else if d <= 57.5 {
+            "M52"
+        } else if d <= 63.0 {
+            "M56"
+        } else {
+            "M64"
+        }
+    }
+
+    /// 推导螺栓名义直径（mm）
+    #[must_use]
+    pub fn bolt_diameter_mm(&self) -> f64 {
+        let digits: String = self.bolt_spec_label().chars().filter(char::is_ascii_digit).collect();
+        digits.parse::<f64>().unwrap_or(24.0)
+    }
+
+    /// 依据 NB/T 47020-2012 计算容器法兰全密封面接口尺寸（MFM 凹凸面 / TG 榫槽面，mm）
+    /// 返回 `(d1 凹凸凸台/榫外径, d2 凹槽/榫内径, d3 凹面/槽外径, d4 槽内径, f2 凸台/榫高, f3 槽深)`
+    #[must_use]
+    pub fn mfm_tg_interface_dims(&self) -> (f64, f64, f64, f64, f64, f64) {
+        let dn = f64::from(self.dn_mm);
+        let d_rf = self.rf_dia_d;
+        // 垫片压紧环带宽度按 DN 分级 (NB/T 47020 表2 梯级规律)
+        let ring_w = if self.dn_mm <= 600 {
+            16.0
+        } else if self.dn_mm <= 1200 {
+            20.0
+        } else if self.dn_mm <= 2000 {
+            24.0
+        } else {
+            28.0
+        };
+        let f2 = if self.dn_mm <= 800 { 5.0 } else { 6.0 };
+        let f3 = f2 - 1.0;
+        let tg_outer = (d_rf - 4.0).max(dn + ring_w * 2.0);
+        let tg_inner = (tg_outer - ring_w * 2.0).max(dn + 10.0);
+        let groove_outer = tg_outer + 2.0;
+        let groove_inner = (tg_inner - 2.0).max(dn + 8.0);
+        (tg_outer, tg_inner, groove_outer, groove_inner, f2, f3)
+    }
+
+    /// 联动 `NB/T 47027-2012` 计算配对等长双头螺柱规格、标准长度与单套理论重
+    #[must_use]
+    pub fn recommended_stud(&self, facing: &str, gasket_thk_mm: f64) -> crate::accessories::StudBoltCalcResult {
+        let f = facing.trim().to_ascii_uppercase();
+        let extra = match f.as_str() {
+            "MFM" | "FM" | "M" => 4.0,
+            "TG" | "T" | "G" => 6.0,
+            _ => 0.0,
+        };
+        crate::accessories::calc_nbt47027_stud(
+            self.bolt_diameter_mm(),
+            self.thickness_c,
+            gasket_thk_mm,
+            extra,
+        )
+    }
 }
 
 /// 设备法兰索引键

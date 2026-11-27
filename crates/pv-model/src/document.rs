@@ -1,7 +1,10 @@
 //! 核心设备文档 `PvDocument`、装配点拓扑与主从构件容器
 
 use crate::attachments::AttachmentKind;
-use crate::specs::{CladSpec, ComponentDesignCondition, EnterpriseProfile, PlatformDetailSpec};
+use crate::specs::{
+    AttachmentExtraSpec, CladSpec, ComponentDesignCondition, EnterpriseProfile, LadderDetailSpec,
+    MainPartExtraMeta, MainPlacementOverride, PlatformDetailSpec,
+};
 use crate::{
     LiningSpec, MainComponentKind, MfgStage, MfgStatus, NodeId, Orientation, PartVisual,
     ProjectMeta, WorkMode,
@@ -733,6 +736,27 @@ impl PvDocument {
         self.dirty = true;
     }
 
+    /// 读取主构件工艺扩展元数据（封头型式/成形方法/筒体类型/锥壳折边/法兰BCD等）
+    #[must_use]
+    pub fn get_main_extra_meta(&self, node_id: NodeId) -> MainPartExtraMeta {
+        self.meta
+            .extra_params
+            .get(&format!("__main_extra.{node_id}"))
+            .and_then(|s| serde_json::from_str::<MainPartExtraMeta>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入主构件工艺扩展元数据（全空时自动清理侧表键）
+    pub fn set_main_extra_meta(&mut self, node_id: NodeId, meta: &MainPartExtraMeta) {
+        let key = format!("__main_extra.{node_id}");
+        if meta.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(meta) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
     /// 读取 HG/T 21543 平台托架与绝热细部规格
     #[must_use]
     pub fn get_platform_spec(&self, node_id: NodeId) -> PlatformDetailSpec {
@@ -747,6 +771,69 @@ impl PvDocument {
     pub fn set_platform_spec(&mut self, node_id: NodeId, spec: &PlatformDetailSpec) {
         let key = format!("__plat.{node_id}");
         if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取主构件三维偏心与轴向跳变定位覆写（未设置时返回全零默认）
+    #[must_use]
+    pub fn get_main_placement(&self, node_id: NodeId) -> MainPlacementOverride {
+        self.meta
+            .extra_params
+            .get(&format!("__mc_place.{node_id}"))
+            .and_then(|s| serde_json::from_str::<MainPlacementOverride>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入主构件三维偏心与轴向跳变定位覆写（全空时自动清理侧表键）
+    pub fn set_main_placement(&mut self, node_id: NodeId, spec: &MainPlacementOverride) {
+        let key = format!("__mc_place.{node_id}");
+        if spec.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取梯子三维几何增强细部规格（卧式/跨变径/盘梯旋向等）
+    #[must_use]
+    pub fn get_ladder_spec(&self, node_id: NodeId) -> LadderDetailSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__ladder.{node_id}"))
+            .and_then(|s| serde_json::from_str::<LadderDetailSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入梯子三维几何增强细部规格（全空时自动清理侧表键）
+    pub fn set_ladder_spec(&mut self, node_id: NodeId, spec: &LadderDetailSpec) {
+        let key = format!("__ladder.{node_id}");
+        if spec.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(spec) {
+            self.meta.extra_params.insert(key, json);
+        }
+        self.dirty = true;
+    }
+
+    /// 读取附属件/内件/外盘管精细三维参数
+    #[must_use]
+    pub fn get_attachment_extra(&self, node_id: NodeId) -> AttachmentExtraSpec {
+        self.meta
+            .extra_params
+            .get(&format!("__att_extra.{node_id}"))
+            .and_then(|s| serde_json::from_str::<AttachmentExtraSpec>(s).ok())
+            .unwrap_or_default()
+    }
+
+    /// 写入附属件/内件/外盘管精细三维参数（全空时自动清理侧表键）
+    pub fn set_attachment_extra(&mut self, node_id: NodeId, spec: &AttachmentExtraSpec) {
+        let key = format!("__att_extra.{node_id}");
+        if spec.is_empty() {
+            self.meta.extra_params.remove(&key);
+        } else if let Ok(json) = serde_json::to_string(spec) {
             self.meta.extra_params.insert(key, json);
         }
         self.dirty = true;
@@ -889,6 +976,55 @@ mod hidden_count_tests {
 
         doc.clear_all_hidden_subparts();
         assert_eq!(doc.hidden_node_count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn main_extra_meta_roundtrip_and_empty_cleanup() -> Result<(), String> {
+        let mut doc = crate::presets::preset_3e_128_kettle_exchanger();
+        let node_id = doc
+            .assemblies
+            .first()
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "preset should have first main component".to_string())?;
+
+        // 写入扩展工艺元数据并验证 JSON 序列化往返一致性
+        let meta = crate::MainPartExtraMeta {
+            head_type: "EHB".to_string(),
+            forming_method: "热冲压法".to_string(),
+            thinning_pct: 10.0,
+            shell_kind: "锻焊筒体".to_string(),
+            cone_kind: "双折边".to_string(),
+            cone_r1_mm: 80.0,
+            cone_r2_mm: 120.0,
+            cone_h1_mm: 40.0,
+            cone_h2_mm: 45.0,
+            flange_type_label: "NB/T 47023 长颈对焊 (WN)".to_string(),
+            flange_bcd_mm: 1180.0,
+            flange_bolt_spec: "M30".to_string(),
+            flange_standard: "NB/T 47023-2012".to_string(),
+        };
+        doc.set_main_extra_meta(node_id, &meta);
+        assert!(
+            doc.meta
+                .extra_params
+                .contains_key(&format!("__main_extra.{node_id}"))
+        );
+
+        let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+        let restored: crate::PvDocument =
+            serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        assert_eq!(restored.get_main_extra_meta(node_id), meta);
+
+        // 全空结构体写回后应清理侧表键，保持模型精简
+        doc.set_main_extra_meta(node_id, &crate::MainPartExtraMeta::default());
+        assert!(
+            !doc.meta
+                .extra_params
+                .contains_key(&format!("__main_extra.{node_id}"))
+        );
+        assert!(doc.get_main_extra_meta(node_id).is_empty());
         Ok(())
     }
 }

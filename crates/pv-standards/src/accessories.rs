@@ -11,13 +11,13 @@
 
 use serde::{Deserialize, Serialize};
 
-/// NB/T 47065.2-2018 腿式支座标准记录
+/// NB/T 47065.2-2018 腿式支座标准记录（含 A/B/C 型及垫板、盖板、底板细部参数）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LegSupportRecord {
     pub standard: &'static str,
     /// 系列代号（如 "A1"~"A5"、"B1"~"B5"）
     pub model_code: &'static str,
-    /// 结构型式（"A" 管式/角钢、"C" 重型槽钢/B型重型）
+    /// 结构型式（"A" 管式/轻型、"B" 角钢/混合、"C" 重型槽钢）
     pub series_group: &'static str,
     /// 单腿最大许用载荷 Q（kN）
     pub max_load_kn: f64,
@@ -31,6 +31,33 @@ pub struct LegSupportRecord {
     pub anchor_bolt: &'static str,
     /// 单根支腿参考质量（kg，按基准高度）
     pub unit_weight_kg: f64,
+}
+
+/// NB/T 47065.2 腿式支座细部尺寸五元组：`(垫板厚δ2, (垫板宽Aφ, 垫板长Ax), (盖板边长l, 厚δc), (底板边长B, 厚δb), 螺栓孔db)`
+pub type LegDetailPlateDims = (f64, (f64, f64), (f64, f64), (f64, f64), f64);
+
+impl LegSupportRecord {
+    /// 按 NB/T 47065.2-2018 推导对应支腿垫板、盖板、底板标准细部尺寸（mm）
+    /// 返回 `(垫板厚δ2, 垫板宽×长(Aφ, Ax), 盖板边长l×厚δc, 底板边长B×厚δb, 螺栓孔db)`
+    #[must_use]
+    pub fn detail_plate_dims(&self) -> LegDetailPlateDims {
+        let s = self.section_size_mm;
+        let pad_thk: f64 = if s <= 100.0 { 6.0 } else if s <= 140.0 { 8.0 } else if s <= 180.0 { 10.0 } else { 12.0 };
+        let pad_w = (s + 80.0).ceil();
+        let pad_h = (s + 140.0).ceil();
+        let cap_len = (s + 30.0).ceil();
+        let cap_thk = pad_thk + 2.0;
+        let base_len = (s + 100.0).ceil();
+        let base_thk = (pad_thk + 6.0_f64).clamp(12.0, 26.0);
+        let bolt_hole = match self.anchor_bolt {
+            "M16" => 20.0,
+            "M20" => 24.0,
+            "M24" => 28.0,
+            "M27" => 32.0,
+            _ => 36.0,
+        };
+        (pad_thk, (pad_w, pad_h), (cap_len, cap_thk), (base_len, base_thk), bolt_hole)
+    }
 }
 
 /// NB/T 47065.2-2018 腿式支座常用标准系列表
@@ -145,6 +172,39 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
         anchor_bolt: "M30",
         unit_weight_kg: 88.4,
     },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "L1",
+        series_group: "B",
+        max_load_kn: 12.0,
+        section_size_mm: 75.0,
+        section_spec: "等边角钢 ∠75×7",
+        default_height_mm: 900.0,
+        anchor_bolt: "M16",
+        unit_weight_kg: 13.8,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "L2",
+        series_group: "B",
+        max_load_kn: 22.0,
+        section_size_mm: 90.0,
+        section_spec: "等边角钢 ∠90×8",
+        default_height_mm: 1100.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 21.4,
+    },
+    LegSupportRecord {
+        standard: "NB/T 47065.2-2018",
+        model_code: "L3",
+        series_group: "B",
+        max_load_kn: 35.0,
+        section_size_mm: 110.0,
+        section_spec: "等边角钢 ∠110×10",
+        default_height_mm: 1200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 33.6,
+    },
 ];
 
 /// NB/T 47065.3-2018 耳式支座标准记录
@@ -160,8 +220,33 @@ pub struct EarLugSupportRecord {
     pub unit_weight_kg: f64,
 }
 
-/// NB/T 47065.3-2018 耳式支座（B 型带垫板常用系列）
+impl EarLugSupportRecord {
+    /// 返回 NB/T 47065.3-2018 耳式支座细部尺寸（系列字母、底板厚 t1、筋板厚 t2、垫板 W×L×t3、孔间距）
+    #[must_use]
+    pub fn detail_dims(&self) -> (&'static str, f64, f64, (f64, f64, f64), f64) {
+        let series = if self.model_code.starts_with('A') {
+            "A型无垫板"
+        } else if self.model_code.starts_with('C') {
+            "C型重型加宽"
+        } else {
+            "B型带垫板"
+        };
+        let t1 = (self.base_width_mm * 0.08).round().clamp(12.0, 28.0);
+        let t2 = (self.base_width_mm * 0.05).round().clamp(8.0, 18.0);
+        let pad_w = self.base_width_mm + 40.0;
+        let pad_l = self.height_mm + 50.0;
+        let pad_t = if self.model_code.starts_with('A') { 0.0 } else { t2 };
+        let pitch = (self.base_width_mm * 0.52).round();
+        (series, t1, t2, (pad_w, pad_l, pad_t), pitch)
+    }
+}
+
+/// NB/T 47065.3-2018 耳式支座（A/B/C 型全系列）
 pub const EAR_LUG_SUPPORT_STANDARDS: &[EarLugSupportRecord] = &[
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A1", max_load_kn: 15.0,  base_width_mm: 120.0, base_length_mm: 140.0, height_mm: 185.0, anchor_bolt: "M16", unit_weight_kg: 5.4 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A2", max_load_kn: 30.0,  base_width_mm: 155.0, base_length_mm: 185.0, height_mm: 230.0, anchor_bolt: "M20", unit_weight_kg: 10.6 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A3", max_load_kn: 55.0,  base_width_mm: 195.0, base_length_mm: 230.0, height_mm: 280.0, anchor_bolt: "M24", unit_weight_kg: 19.2 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A4", max_load_kn: 95.0,  base_width_mm: 240.0, base_length_mm: 285.0, height_mm: 340.0, anchor_bolt: "M27", unit_weight_kg: 33.8 },
     EarLugSupportRecord {
         standard: "NB/T 47065.3-2018",
         model_code: "B1",
@@ -212,6 +297,9 @@ pub const EAR_LUG_SUPPORT_STANDARDS: &[EarLugSupportRecord] = &[
         anchor_bolt: "M36",
         unit_weight_kg: 78.4,
     },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C1", max_load_kn: 150.0, base_width_mm: 300.0, base_length_mm: 360.0, height_mm: 420.0, anchor_bolt: "M30", unit_weight_kg: 68.0 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C2", max_load_kn: 220.0, base_width_mm: 350.0, base_length_mm: 420.0, height_mm: 490.0, anchor_bolt: "M36", unit_weight_kg: 105.0 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C3", max_load_kn: 310.0, base_width_mm: 400.0, base_length_mm: 480.0, height_mm: 560.0, anchor_bolt: "M42", unit_weight_kg: 156.0 },
 ];
 
 /// HG/T 21574-2018 化工设备吊耳标准记录
@@ -344,8 +432,18 @@ pub struct SightGlassRecord {
     pub unit_weight_kg: f64,
 }
 
-/// HG/T 21619(圆形) & HG/T 21620(长圆形) 视镜标准系列表
+/// NB/T 47017-2011 与 HG/T 21619~21620-1986 视镜标准系列表
 pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
+    // 现行 NB/T 47017-2011 《压力容器视镜》 带颈/平焊圆形视镜 (PN0.6 / PN1.0 / PN1.6 / PN2.5)
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 50,  pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 150.0, bolt_spec: "M12", bolt_count: 4, unit_weight_kg: 4.8 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 80,  pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 185.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 8.4 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 100, pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 210.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 11.2 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 150, pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 265.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 19.8 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 80,  pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 200.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 11.4 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 100, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 220.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 14.6 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 150, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 285.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 26.8 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 200, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 340.0, bolt_spec: "M20", bolt_count: 12, unit_weight_kg: 41.2 },
+    // 传统 HG/T 21619(圆形) & HG/T 21620(长圆形)
     SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 50, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 6.2 },
     SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 80, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 200.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 10.5 },
     SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 100, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 220.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 13.8 },
@@ -356,6 +454,7 @@ pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
     SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 80, pn_bar: 16, slot_length_mm: 240.0, outer_dia_or_width_mm: 140.0, bolt_spec: "M16", bolt_count: 10, unit_weight_kg: 16.5 },
     SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 100, pn_bar: 16, slot_length_mm: 320.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 12, unit_weight_kg: 24.0 },
     SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 125, pn_bar: 16, slot_length_mm: 400.0, outer_dia_or_width_mm: 195.0, bolt_spec: "M20", bolt_count: 14, unit_weight_kg: 34.5 },
+    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: true, dn_mm: 100, pn_bar: 25, slot_length_mm: 320.0, outer_dia_or_width_mm: 185.0, bolt_spec: "M20", bolt_count: 12, unit_weight_kg: 31.0 },
 ];
 
 /// NB/T 47027-2012 等长双头螺柱与螺母标准参数
@@ -1040,5 +1139,38 @@ mod tests {
                 "missing verified standard citation: {expected}"
             );
         }
+    }
+
+    #[test]
+    fn flange_json_all_facing_dims_and_stud_lengths_loaded() -> Result<(), &'static str> {
+        use crate::catalog::StandardsCatalog;
+        use crate::flange::{FlangeStandard, FlangeType};
+
+        assert_eq!(StandardsCatalog::raw_flange_count(), 1866, "4 套管法兰 JSON 必须零丢行全量加载");
+
+        let wn_20592 = StandardsCatalog::find_flange(FlangeStandard::Hgt20592_2009, FlangeType::WeldNeck, 16.0, 100.0)
+            .ok_or("20592 wn dn100")?;
+        assert!(wn_20592.facing_dims.w.is_some(), "缺少 TG 尺寸 W");
+        assert!(wn_20592.facing_dims.x.is_some(), "缺少 MFM/TG 尺寸 X");
+        assert!(wn_20592.facing_dims.f2.is_some(), "缺少密封面高度 f2");
+        assert!(wn_20592.stud_lengths.lsr_mm.is_some(), "缺少螺柱长度 LSR");
+
+        let wn_20615 = StandardsCatalog::find_flange(FlangeStandard::Hgt20615_2009, FlangeType::WeldNeck, 300.0, 100.0)
+            .ok_or("20615 wn cl300 dn100")?;
+        assert!(wn_20615.facing_dims.rj_ring_no.is_some() || wn_20615.stud_lengths.lzm_mm.is_some());
+        assert!(wn_20615.stud_length_for_facing("TG").is_some());
+
+        let gb_lookup = StandardsCatalog::find_flange_by_standard_name("GB/T 9124.1-2019", FlangeType::WeldNeck, 16.0, 100.0)
+            .ok_or("gb9124")?;
+        assert_eq!(gb_lookup.target_standard, "GB/T 9124.1-2019");
+        assert_eq!(gb_lookup.record.flange_od, wn_20592.flange_od);
+
+        let vf = StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700)
+            .ok_or("vessel flange dn700")?;
+        let stud = vf.recommended_stud("MFM", 4.5);
+        assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
+        assert!(crate::vessel_gaskets::find_vessel_gasket(crate::VesselGasketKind::SpiralWound, 700).is_some());
+
+        Ok(())
     }
 }

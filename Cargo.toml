@@ -58,6 +58,13 @@ pv-ui-kit = { path = "crates/pv-ui-kit" }
 pv-viewport-gpu = { path = "crates/pv-viewport-gpu" }
 pv-viewport-egui = { path = "crates/pv-viewport-egui" }
 
+# 内部 B-Rep 纯 Rust 几何内核（锁定 Tangency Labs SolidCore 稳定提交，零 C++/GUI 依赖）
+solidcore = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcore.git", rev = "a99ddcaba75b90288c0f369234fc8f474ce88e3b" }
+
 # 核心基础库（L0~L4 全平台无头可用）
 glam = { version = "0.34", features = ["serde", "bytemuck"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -74,3 +81,16 @@ egui-wgpu = "0.37"
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
 wgpu = "30"
 resvg = { version = "0.50", default-features = false }
+
+# SolidCore 曲面求交与布尔在 opt-level = 0 下耗时高一个数量级，开发期单独开启局部优化；同时关闭第三方依赖调试符号防止磁盘膨胀
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.solidcore]
+opt-level = 2
+
+[profile.dev.package.solidcore-ops]
+opt-level = 2
+
+[profile.dev.package.solidcore-tess]
+opt-level = 2

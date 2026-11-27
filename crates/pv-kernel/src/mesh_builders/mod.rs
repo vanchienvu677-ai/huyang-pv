@@ -7,19 +7,19 @@ mod primitives;
 pub(crate) use fasteners::{
     compute_equipment_flange_bolt_plan, infer_standard_metric_dia_from_hole_mm,
     make_standard_anchor_bolt_assembly, make_standard_hex_bolt_assembly,
-    make_standard_stud_bolt_assembly, parse_metric_bolt_dia_mm,
+    make_standard_stud_bolt_assembly_with_len, parse_metric_bolt_dia_mm,
 };
 #[cfg(test)]
-pub(crate) use fasteners::make_hex_prism;
+pub(crate) use fasteners::{make_hex_prism, make_standard_stud_bolt_assembly};
 pub(crate) use perforated::{
     build_revolved_shell_with_openings, make_hollow_frustum_with_openings,
     make_perforated_disc_with_openings, make_saddle_cut_nozzle_pipe, make_saddle_cut_repad,
 };
 pub(crate) use primitives::{
-    equipment_flange_bolt_layout, make_box, make_elliptical_head, make_expansion_joint_mesh,
-    make_hollow_elbow_90, make_hollow_frustum, make_perforated_blind_flange,
-    make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head, make_uv_sphere,
-    make_uv_sphere_with_openings,
+    equipment_flange_bolt_layout, make_box, make_eccentric_hollow_frustum, make_elliptical_head,
+    make_expansion_joint_mesh, make_helical_tube_mesh, make_hollow_elbow_90, make_hollow_frustum,
+    make_perforated_blind_flange, make_perforated_flange_ring, make_solid_cylinder,
+    make_spherical_dished_head, make_uv_sphere, make_uv_sphere_with_openings,
 };
 
 use glam::Vec3;

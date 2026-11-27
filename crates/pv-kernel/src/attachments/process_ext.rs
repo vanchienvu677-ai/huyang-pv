@@ -2,9 +2,11 @@
 
 use crate::mesh_builders::{
     make_box,
+    make_helical_tube_mesh,
     make_hollow_frustum,
     make_perforated_flange_ring,
     make_solid_cylinder,
+    make_spherical_dished_head,
     make_uv_sphere,
 };
 use crate::{EvaluatedScene, RenderPart};
@@ -55,34 +57,58 @@ pub(super) fn build_process_attachment_ext(
             let ang = (*angle_deg as f32).to_radians();
             let rot = Mat4::from_rotation_z(ang);
             let z_pos = *axial_offset_mm as f32;
+            let att_extra = doc.get_attachment_extra(att.id);
+            let parent_is_head = matches!(
+                parent.kind,
+                MainComponentKind::EllipticalHead { .. }
+                    | MainComponentKind::SphericalDishedHead { .. }
+                    | MainComponentKind::FlatCover { .. }
+            );
             let mut local_mesh = CadMesh::default();
             match baffle_kind {
                 InternalBaffleKind::ImpingementPlate => {
-                    let plate_sz = sz.min(r * 1.85);
-                    let plate = make_box(thk, plate_sz, plate_sz);
+                    let plate_w = if att_extra.channel_width_mm > 40.0 {
+                        (att_extra.channel_width_mm as f32).min(r * 1.65)
+                    } else {
+                        sz.min(r * 1.65)
+                    };
+                    let plate_h = sz.min(r * 1.65);
+                    let r_mount = (r - 85.0).max(20.0);
+                    let plate = make_box(thk, plate_w, plate_h);
                     local_mesh.append_transformed(
                         &plate,
-                        rot * Mat4::from_translation(Vec3::new((r - 90.0).max(20.0), 0.0, z_pos)),
+                        rot * Mat4::from_translation(Vec3::new(r_mount, 0.0, z_pos)),
                     );
-                    for dy in [-plate_sz * 0.35, plate_sz * 0.35] {
-                        let leg = make_box(90.0, thk, 32.0);
+                    for dy in [-plate_w * 0.35, plate_w * 0.35] {
+                        let leg = make_box(80.0, thk, 32.0);
                         local_mesh.append_transformed(
                             &leg,
-                            rot * Mat4::from_translation(Vec3::new((r - 45.0).max(10.0), dy, z_pos)),
+                            rot * Mat4::from_translation(Vec3::new(r_mount + 40.0, dy, z_pos)),
                         );
                     }
                 }
                 InternalBaffleKind::VortexBreaker => {
-                    let vb_sz = sz.min(r * 1.85);
-                    let b1 = make_box(vb_sz * 0.55, thk, vb_sz);
-                    let b2 = make_box(vb_sz * 0.55, vb_sz, thk);
+                    // 挂于封头底部中心时严格居中对齐极轴并收缩半径防止穿出封头壁
+                    let vb_sz = sz.min(r * 1.1);
+                    let vb_h = if att_extra.channel_width_mm > 20.0 {
+                        (att_extra.channel_width_mm as f32).min(r * 0.65)
+                    } else {
+                        vb_sz * 0.55
+                    };
+                    let r_cx = if parent_is_head {
+                        0.0
+                    } else {
+                        (r - vb_sz * 0.32).max(20.0)
+                    };
+                    let b1 = make_box(vb_sz, thk, vb_h);
+                    let b2 = make_box(thk, vb_sz, vb_h);
                     local_mesh.append_transformed(
                         &b1,
-                        rot * Mat4::from_translation(Vec3::new((r - vb_sz * 0.28).max(20.0), 0.0, z_pos)),
+                        rot * Mat4::from_translation(Vec3::new(r_cx, 0.0, z_pos + vb_h * 0.5)),
                     );
                     local_mesh.append_transformed(
                         &b2,
-                        rot * Mat4::from_translation(Vec3::new((r - vb_sz * 0.28).max(20.0), 0.0, z_pos)),
+                        rot * Mat4::from_translation(Vec3::new(r_cx, 0.0, z_pos + vb_h * 0.5)),
                     );
                 }
                 InternalBaffleKind::DistributorPipe => {
@@ -113,7 +139,6 @@ pub(super) fn build_process_attachment_ext(
                     local_mesh.append_transformed(&cap, Mat4::from_translation(Vec3::new(0.0, 0.0, hood_z0 + hood_h)));
                 }
                 InternalBaffleKind::HelicalGuideVane => {
-                    // 3 段 120° 连续接力右旋贴壁环形螺旋导流叶片（累计 360° 整圈，r_in=Ø1310/2=655mm，r_out=R975=shell_r_in-25mm，板宽 B=320mm）
                     let r_out = (shell_r_in - 25.0).max(200.0);
                     let r_in = (shell_r_in * 0.655).clamp(120.0, r_out - 120.0);
                     let blade_w = r_out - r_in;
@@ -140,6 +165,198 @@ pub(super) fn build_process_attachment_ext(
                                 * Mat4::from_rotation_x(helix_tilt);
                             local_mesh.append_transformed(&strip, xf);
                         }
+                    }
+                }
+                InternalBaffleKind::ChannelPassPartition => {
+                    // 管箱分程隔板（3200）：严格居中剖分管箱通道（支持 1 字单程及 4 程十字隔板）
+                    let span_w = sz.min(shell_r_in * 1.98);
+                    let ax_len = if att_extra.channel_width_mm > 30.0 {
+                        att_extra.channel_width_mm as f32
+                    } else {
+                        (parent.kind.axial_advance_mm() as f32 * 0.95).clamp(150.0, 800.0)
+                    };
+                    let plate_main = make_box(span_w, thk, ax_len);
+                    local_mesh.append_transformed(
+                        &plate_main,
+                        rot * Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + ax_len * 0.5)),
+                    );
+                    if att_extra.sub_mode.contains('4') || att_extra.sub_mode.contains('十') {
+                        let plate_cross = make_box(thk, span_w, ax_len);
+                        local_mesh.append_transformed(
+                            &plate_cross,
+                            rot * Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + ax_len * 0.5)),
+                        );
+                    }
+                }
+                InternalBaffleKind::LongitudinalBaffle => {
+                    // 壳程纵向分程隔板（3670）：沿壳程全长 ltb_L1 剖分圆筒，并带两侧纵向密封扁钢条
+                    let span_w = sz.min(shell_r_in * 1.98);
+                    let ax_len = if att_extra.channel_width_mm > 80.0 {
+                        att_extra.channel_width_mm as f32
+                    } else {
+                        parent.kind.axial_advance_mm() as f32
+                    };
+                    let plate = make_box(span_w, thk, ax_len);
+                    local_mesh.append_transformed(
+                        &plate,
+                        rot * Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + ax_len * 0.5)),
+                    );
+                    for sx in [-0.5_f32, 0.5] {
+                        let seal = make_box(thk * 1.4, thk * 2.2, ax_len);
+                        local_mesh.append_transformed(
+                            &seal,
+                            rot * Mat4::from_translation(Vec3::new(
+                                sx * (span_w - thk),
+                                0.0,
+                                z_pos + ax_len * 0.5,
+                            )),
+                        );
+                    }
+                }
+                InternalBaffleKind::ShellOverflowBaffle => {
+                    // 筒体溢流挡液隔板（3640）：在 z_pos 处按弓高占满筒底下半剖面弦板（防止矩形飞出圆壁）
+                    let baffle_h = sz.clamp(80.0, r * 1.9);
+                    let strips = 8_usize;
+                    for i in 0..strips {
+                        let h_frac = (i as f32 + 0.5) / strips as f32;
+                        let dx_from_wall = h_frac * baffle_h;
+                        let x_c = r - dx_from_wall;
+                        let chord = (2.0 * (r * r - x_c * x_c).max(0.0).sqrt()).max(20.0);
+                        let strip_h = (baffle_h / strips as f32) * 1.04;
+                        let strip = make_box(strip_h, chord, thk);
+                        local_mesh.append_transformed(
+                            &strip,
+                            rot * Mat4::from_translation(Vec3::new(-x_c, 0.0, z_pos)),
+                        );
+                    }
+                }
+                InternalBaffleKind::FloatingHeadHookRing => {
+                    // 浮头勾圈与浮头球冠组件（3150）：按 ftbsh_loc 置于管束尾端，包含浮头管板 + 勾圈法兰 + 球冠封头
+                    let ft_ri = (sz * 0.5).clamp(120.0, shell_r_in * 1.15);
+                    let ft_ro = if att_extra.secondary_od_mm > f64::from(sz) {
+                        (att_extra.secondary_od_mm * 0.5) as f32
+                    } else {
+                        ft_ri + 55.0
+                    };
+                    let hook_h = thk.clamp(24.0, 140.0);
+                    let plate = make_solid_cylinder(ft_ri, hook_h, 40);
+                    local_mesh.append_transformed(
+                        &plate,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos)),
+                    );
+                    let hook_ring = make_perforated_flange_ring(
+                        ft_ri * 0.92,
+                        ft_ro,
+                        z_pos + hook_h * 0.25,
+                        z_pos + hook_h * 1.15,
+                        0.5 * (ft_ri + ft_ro),
+                        14.0,
+                        20,
+                        true,
+                    );
+                    local_mesh.append_transformed(&hook_ring, Mat4::IDENTITY);
+                    let crown_r = if att_extra.secondary_radius_mm > f64::from(ft_ri * 0.9) {
+                        att_extra.secondary_radius_mm as f32
+                    } else {
+                        ft_ri * 1.65
+                    };
+                    let dome_h = (crown_r - (crown_r * crown_r - ft_ri * ft_ri).max(0.0).sqrt())
+                        .clamp(ft_ri * 0.16, ft_ri * 0.75);
+                    let cap_thk = if att_extra.channel_width_mm > 4.0 {
+                        (att_extra.channel_width_mm as f32).clamp(6.0, 36.0)
+                    } else {
+                        12.0
+                    };
+                    let cap = make_spherical_dished_head(
+                        pv_model::SphericalHeadKind::SphericalCap,
+                        ft_ri,
+                        cap_thk,
+                        dome_h,
+                        15.0,
+                        false,
+                        36,
+                        12,
+                        0.0,
+                        &[],
+                    );
+                    local_mesh.append_transformed(
+                        &cap,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + hook_h)),
+                    );
+                }
+                InternalBaffleKind::JacketHelicalBaffle => {
+                    // 夹套外环隙螺旋导流板（3550）：贴合母壳外径向 SpiralBaffle_od 环隙连续螺旋展开
+                    let shell_out_r = (parent_radius_mm as f32).max(150.0);
+                    let outer_r = if att_extra.secondary_od_mm > parent_radius_mm * 2.05 {
+                        (att_extra.secondary_od_mm * 0.5) as f32
+                    } else {
+                        shell_out_r + sz.clamp(25.0, 140.0)
+                    };
+                    let blade_w = (outer_r - shell_out_r).clamp(20.0, 160.0);
+                    let r_mid = shell_out_r + blade_w * 0.5;
+                    let pitch = if att_extra.pitch_mm > 30.0 {
+                        att_extra.pitch_mm as f32
+                    } else {
+                        sz.clamp(80.0, 350.0)
+                    };
+                    let total_len = if att_extra.channel_width_mm > 100.0 {
+                        att_extra.channel_width_mm as f32
+                    } else {
+                        parent.kind.axial_advance_mm() as f32
+                    };
+                    let turns = (total_len / pitch).clamp(1.0, 40.0);
+                    let segs = ((turns * 18.0).ceil() as usize).clamp(18, 420);
+                    let sweep = turns * TAU;
+                    let step_a = sweep / segs as f32;
+                    let seg_arc = (r_mid * step_a).max(20.0);
+                    let tilt = (pitch / (TAU * r_mid)).atan();
+                    for s in 0..segs {
+                        let frac = (s as f32 + 0.5) / segs as f32;
+                        let a = (*angle_deg as f32).to_radians() + sweep * frac;
+                        let z_seg = z_pos + total_len * frac;
+                        let strip = make_box(blade_w, seg_arc * 1.06, thk);
+                        let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z_seg))
+                            * Mat4::from_rotation_z(a)
+                            * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0))
+                            * Mat4::from_rotation_x(tilt);
+                        local_mesh.append_transformed(&strip, xf);
+                    }
+                }
+                InternalBaffleKind::InternalSlopeLadder => {
+                    // 容器内部斜梯（3460）：严格约束在圆腔弦高之内，斜梁沿 Z 轴建模绕 Y 轴倾斜对齐踏步
+                    let w_lad = sz.clamp(260.0, r * 0.9);
+                    let x_chord = ((r * r - (0.5 * w_lad).powi(2)).max(0.0).sqrt() - 35.0).max(120.0);
+                    let span_h = (x_chord * 1.65).clamp(240.0, 2600.0);
+                    let slope_rad = (att_extra.slope_deg as f32).clamp(25.0, 70.0).to_radians();
+                    let parent_len = parent.kind.axial_advance_mm() as f32;
+                    let raw_run_z = span_h / slope_rad.tan();
+                    let run_z = if parent_len > 500.0 {
+                        raw_run_z.min((parent_len - z_pos - 80.0).max(span_h * 0.45))
+                    } else {
+                        raw_run_z
+                    };
+                    let beam_len = span_h.hypot(run_z);
+                    let eff_slope_rad = span_h.atan2(run_z);
+                    let mid_z = z_pos + run_z * 0.5;
+                    let mid_x = -x_chord * 0.05;
+                    for side in [-0.5_f32, 0.5] {
+                        let beam = make_box(56.0, 24.0, beam_len);
+                        local_mesh.append_transformed(
+                            &beam,
+                            rot * Mat4::from_translation(Vec3::new(mid_x, side * w_lad, mid_z))
+                                * Mat4::from_rotation_y(-eff_slope_rad),
+                        );
+                    }
+                    let steps = ((span_h / 260.0).floor() as usize).clamp(3, 18);
+                    for st in 0..=steps {
+                        let frac = st as f32 / steps as f32 - 0.5;
+                        let px = mid_x - frac * span_h;
+                        let pz = mid_z + frac * run_z;
+                        let tread = make_box(22.0, w_lad, 160.0);
+                        local_mesh.append_transformed(
+                            &tread,
+                            rot * Mat4::from_translation(Vec3::new(px, 0.0, pz)),
+                        );
                     }
                 }
             }
@@ -171,6 +388,27 @@ pub(super) fn build_process_attachment_ext(
                     let area_one_mm2 = 0.5 * (li + lo) * (r_out - r_in) * (120.0 / 360.0);
                     (3.0 * area_one_mm2 * *thickness_mm) / 1e9
                 }
+                InternalBaffleKind::ChannelPassPartition | InternalBaffleKind::LongitudinalBaffle => {
+                    let l = if att_extra.channel_width_mm > 50.0 {
+                        att_extra.channel_width_mm
+                    } else {
+                        *size_mm
+                    };
+                    (*size_mm * l * *thickness_mm) / 1e9
+                }
+                InternalBaffleKind::ShellOverflowBaffle => (0.45 * *size_mm * parent_radius_mm * *thickness_mm) / 1e9,
+                InternalBaffleKind::FloatingHeadHookRing => (PI * (*size_mm * 0.5).powi(2) * *thickness_mm) / 1e9,
+                InternalBaffleKind::JacketHelicalBaffle => {
+                    let l = if att_extra.channel_width_mm > 100.0 {
+                        att_extra.channel_width_mm
+                    } else {
+                        parent.kind.axial_advance_mm()
+                    };
+                    let p = if att_extra.pitch_mm > 20.0 { att_extra.pitch_mm } else { 120.0 };
+                    let turns = (l / p).max(1.0);
+                    (turns * std::f64::consts::TAU * parent_radius_mm * *size_mm * *thickness_mm) / 1e9
+                }
+                InternalBaffleKind::InternalSlopeLadder => (*size_mm * 1200.0 * *thickness_mm * 0.25) / 1e9,
             };
             let weight = (solid_vol * rho).max(1.5);
             let cg = aabb.center();
@@ -216,38 +454,72 @@ pub(super) fn build_process_attachment_ext(
             has_repad,
         } => {
             let r = parent_radius_mm as f32;
+            let att_extra = doc.get_attachment_extra(att.id);
             let n = (*count).clamp(2, 8);
-            let h = (*support_height_mm as f32).clamp(200.0, 1800.0);
-            let w = (*base_width_mm as f32).clamp(140.0, 480.0);
+            let h = (*support_height_mm as f32).clamp(160.0, 1800.0);
+            let w = (*base_width_mm as f32).clamp(140.0, 1800.0);
             let z_top = *axial_offset_mm as f32;
-            let z_bot = z_top - h;
             let mut local_mesh = CadMesh::default();
-            for i in 0..n {
-                let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
-                let rot = Mat4::from_rotation_z(ang);
-                let base = make_box(w * 1.15, w, 22.0);
+            if att_extra.sub_mode == "HORIZ_BRACKET" {
+                // 卧式平台托架梁 / 平台支耳（3310/3510）：在 +X_local(世界竖直上) 的平台下方与筒体肩部之间水平架梁与撑耳
+                let x_top = (att_extra.bracket_height_mm as f32).max(r + 60.0);
+                let y_c = att_extra.bracket_y_mm as f32;
+                let span_y = (att_extra.channel_width_mm as f32).clamp(240.0, 2200.0);
+                let shoulder_x = if y_c.abs() < r {
+                    (r * r - y_c * y_c).max(0.0).sqrt()
+                } else {
+                    0.0
+                };
+                // 水平槽钢主梁（横贯 Y 方向撑平台）
+                let beam = make_box(120.0, span_y, 70.0);
                 local_mesh.append_transformed(
-                    &base,
-                    rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + 11.0)),
+                    &beam,
+                    Mat4::from_translation(Vec3::new(x_top - 60.0, y_c, z_top)),
                 );
-                let web = make_box(w * 0.95, 18.0, h);
+                // 贴壳竖向支撑柱与垫板
+                let strut_h = (x_top - 60.0 - shoulder_x).max(60.0);
+                let strut = make_box(strut_h, 75.0, 75.0);
+                let y_strut = if y_c.abs() > 10.0 { y_c } else { 0.0 };
                 local_mesh.append_transformed(
-                    &web,
-                    rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + h * 0.5)),
+                    &strut,
+                    Mat4::from_translation(Vec3::new(shoulder_x + strut_h * 0.5, y_strut, z_top)),
                 );
-                for dy in [-w * 0.36, w * 0.36] {
-                    let side_rib = make_box(w * 0.85, 14.0, h * 0.88);
-                    local_mesh.append_transformed(
-                        &side_rib,
-                        rot * Mat4::from_translation(Vec3::new(r * 0.94, dy, z_bot + h * 0.44)),
-                    );
-                }
                 if *has_repad {
-                    let pad = make_box(16.0, w * 1.2, (h * 0.4).clamp(160.0, 320.0));
+                    let pad = make_box(16.0, 240.0, 170.0);
                     local_mesh.append_transformed(
                         &pad,
-                        rot * Mat4::from_translation(Vec3::new(r * 0.96, 0.0, z_top - 40.0)),
+                        Mat4::from_translation(Vec3::new(shoulder_x + 8.0, y_strut, z_top)),
                     );
+                }
+            } else {
+                let z_bot = z_top - h;
+                for i in 0..n {
+                    let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
+                    let rot = Mat4::from_rotation_z(ang);
+                    let base = make_box(w * 1.15, w, 22.0);
+                    local_mesh.append_transformed(
+                        &base,
+                        rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + 11.0)),
+                    );
+                    let web = make_box(w * 0.95, 18.0, h);
+                    local_mesh.append_transformed(
+                        &web,
+                        rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + h * 0.5)),
+                    );
+                    for dy in [-w * 0.36, w * 0.36] {
+                        let side_rib = make_box(w * 0.85, 14.0, h * 0.88);
+                        local_mesh.append_transformed(
+                            &side_rib,
+                            rot * Mat4::from_translation(Vec3::new(r * 0.94, dy, z_bot + h * 0.44)),
+                        );
+                    }
+                    if *has_repad {
+                        let pad = make_box(16.0, w * 1.2, (h * 0.4).clamp(160.0, 320.0));
+                        local_mesh.append_transformed(
+                            &pad,
+                            rot * Mat4::from_translation(Vec3::new(r * 0.96, 0.0, z_top - 40.0)),
+                        );
+                    }
                 }
             }
             let mut world_mesh = CadMesh::default();
@@ -431,25 +703,47 @@ pub(super) fn build_process_attachment_ext(
                     formulas::cylinder_solid_volume_m3(f64::from(ri * 2.0), *wall_thickness_mm, *jacket_length_mm)
                 }
                 JacketKind::HalfPipeCoil => {
-                    let pipe_r = ((*gap_or_pipe_dn_mm * 0.5) as f32).clamp(25.0, 90.0);
-                    let pitch = (*coil_pitch_mm as f32).max(pipe_r * 2.4);
-                    let turns = ((j_len / pitch).floor() as usize).clamp(1, 36);
-                    for t_idx in 0..turns {
-                        let zc = z0 + (t_idx as f32 + 0.5) * pitch;
-                        let ring = make_hollow_frustum(
-                            r_shell,
-                            r_shell + pipe_r,
-                            r_shell,
-                            r_shell + pipe_r,
-                            zc - pipe_r * 0.7,
-                            zc + pipe_r * 0.7,
-                            36,
-                            true,
+                    let att_extra = doc.get_attachment_extra(att.id);
+                    let pipe_r = ((*gap_or_pipe_dn_mm * 0.5) as f32).clamp(14.0, 90.0);
+                    let pitch = (*coil_pitch_mm as f32).max(pipe_r * 2.2);
+                    let is_half = att_extra.coil_radius_mm <= 40.0 || att_extra.coil_half_pipe;
+                    let coil_r = if att_extra.coil_radius_mm > 40.0 {
+                        att_extra.coil_radius_mm as f32
+                    } else if is_half {
+                        parent_radius_mm as f32
+                    } else {
+                        parent_radius_mm as f32 + pipe_r
+                    };
+                    let in_rad = (att_extra.coil_inlet_angle_deg as f32).to_radians();
+                    let coil = make_helical_tube_mesh(coil_r, pipe_r, z0, j_len, pitch, is_half, in_rad);
+                    local_mesh.append_transformed(&coil, Mat4::IDENTITY);
+                    // 进出口径向接管短管及连接法兰示意
+                    let out_rad = (att_extra.coil_outlet_angle_deg as f32).to_radians();
+                    for (z_stub, ang_stub) in [(z0, in_rad), (z0 + j_len, out_rad)] {
+                        let r_stub_base = if att_extra.coil_inside {
+                            coil_r
+                        } else {
+                            coil_r.max(parent_radius_mm as f32)
+                        };
+                        let stub_l = if att_extra.coil_inside {
+                            (parent_radius_mm as f32 - coil_r + 180.0).clamp(150.0, 600.0)
+                        } else {
+                            160.0
+                        };
+                        let stub = make_box(stub_l, pipe_r * 1.4, pipe_r * 1.4);
+                        local_mesh.append_transformed(
+                            &stub,
+                            Mat4::from_translation(Vec3::new(0.0, 0.0, z_stub))
+                                * Mat4::from_rotation_z(ang_stub)
+                                * Mat4::from_translation(Vec3::new(r_stub_base + stub_l * 0.5, 0.0, 0.0)),
                         );
-                        local_mesh.append_transformed(&ring, Mat4::IDENTITY);
                     }
-                    let coil_len_m = f64::from(turns as u32) * PI * (f64::from(r_shell + pipe_r * 0.5) * 2.0) / 1000.0;
-                    let arc_sec_m2 = 0.5 * PI * (*gap_or_pipe_dn_mm / 1000.0) * (*wall_thickness_mm / 1000.0);
+                    let turns = (j_len / pitch).max(1.0);
+                    let coil_len_m = f64::from(turns) * PI * (f64::from(coil_r) * 2.0) / 1000.0;
+                    let arc_sec_m2 = (if is_half { 0.5 } else { 1.0 })
+                        * PI
+                        * (*gap_or_pipe_dn_mm / 1000.0)
+                        * (*wall_thickness_mm / 1000.0);
                     coil_len_m * arc_sec_m2
                 }
             };

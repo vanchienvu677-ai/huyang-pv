@@ -3,23 +3,10 @@
 use crate::PvStudioApp;
 use crate::dialogs::ActiveDialog;
 use crate::inspector_panel::InspectorTab;
-use crate::project_dialogs::{NativePickTarget, ProjectDialog};
-use egui::{Context, RichText, Ui};
+use egui::{RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
 use pv_viewport::{DisplayMode, NavigationPreset, StandardView};
-
-/// 直接打开本地项目管理窗并立即唤起原生文件或目录选择器
-pub(crate) fn open_file_io_with_native_pick(
-    app: &mut PvStudioApp,
-    ctx: &Context,
-    target: NativePickTarget,
-) {
-    app.open_project_file_io_dialog();
-    if let Some(ProjectDialog::ProjectFileIo { picker, .. }) = &mut app.project_dialog {
-        picker.start(target, ctx.clone());
-    }
-}
 
 /// 供 3D 视口右键与左树右键共用的 6 分组附属件添加菜单
 pub(crate) fn render_shared_attachment_submenu(
@@ -39,7 +26,7 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_nozzle_smart(app, true));
             ui.close();
         }
-        if ui.button("批量管口表...").clicked() {
+        if ui.button("批量管口导入...").clicked() {
             chosen = Some(ActiveDialog::new_batch_nozzles(di));
             ui.close();
         }
@@ -149,7 +136,7 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_ladder(false));
             ui.close();
         }
-        if ui.button("储罐螺旋盘梯...").clicked() {
+        if ui.button("螺旋盘梯...").clicked() {
             chosen = Some(ActiveDialog::new_ladder(true));
             ui.close();
         }
@@ -184,7 +171,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
 
     // 1. 文件
     ui.menu_button("文件", |ui| {
-        if ui.button("向导新建设备...").clicked() {
+        if ui.button("设备建模向导...").clicked() {
             app.active_dialog = Some(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
@@ -195,11 +182,11 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("打开文件 (Ctrl+O)...").clicked() {
-            open_file_io_with_native_pick(app, ui.ctx(), NativePickTarget::ModelFile);
+            app.trigger_native_open_project(ui.ctx());
             ui.close();
         }
-        if ui.button("打开文件夹...").clicked() {
-            open_file_io_with_native_pick(app, ui.ctx(), NativePickTarget::Folder);
+        if ui.button("打开文件夹并扫描...").clicked() {
+            app.trigger_native_open_folder_dialog(ui.ctx());
             ui.close();
         }
         let recents = app.recent_files.clone();
@@ -225,14 +212,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         });
         ui.menu_button("打开内置示例", |ui| {
-            for (key, lbl) in [
-                ("3e128", "3E-128 卧式扩径换热器"),
-                ("v1101", "V-1101 立式衬氟储罐"),
-                ("sphere", "T-201 400m³ 球形储罐"),
-                ("aes", "E-208 AES 浮头式换热器"),
-                ("y101", "Y-101 干熄焦喷淋塔 (Ø2500×30000)"),
-                ("ydt10", "压送桶 VN=10m³ (DN2000×2455 S30408)"),
-            ] {
+            for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
                 if ui.button(lbl).clicked() {
                     app.engine.dispatch(EngineCommand::OpenPreset {
                         key: key.to_string(),
@@ -243,10 +223,14 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
         ui.separator();
         if ui.button("保存当前文档 (Ctrl+S)").clicked() {
-            let _ = app.quick_save_current_document();
+            let _ = app.quick_save_current_document(ui.ctx());
             ui.close();
         }
-        if ui.button("另存为 / 本地项目管理...").clicked() {
+        if ui.button("另存为 (.pvdoc) (Ctrl+Shift+S)...").clicked() {
+            app.trigger_native_save_pvdoc(ui.ctx());
+            ui.close();
+        }
+        if ui.button("工作区管理与批量导入...").clicked() {
             app.open_project_file_io_dialog();
             ui.close();
         }
@@ -254,19 +238,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_export_config_dialog();
             ui.close();
         }
-        if ui.button("导出兼容模型 (.ghpv)").clicked() {
-            let tag = app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.equipment_tag.clone())
-                .unwrap_or_else(|| "vessel".to_string());
-            let path = app.export_file_path(&format!("{tag}.ghpv"));
-            app.engine.dispatch(EngineCommand::ExportGhpv { path });
+        if ui.button("导出兼容归档包 (.ghpv)...").clicked() {
+            app.trigger_native_export_ghpv(ui.ctx());
             ui.close();
         }
         ui.separator();
         if ui.button("导入参考底模 (.stl / .obj)...").clicked() {
-            open_file_io_with_native_pick(app, ui.ctx(), NativePickTarget::ModelFile);
+            app.trigger_native_import_reference_mesh(ui.ctx());
             ui.close();
         }
         if ui.button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...").clicked() {
@@ -359,11 +337,11 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("批量换材...").clicked() {
-            app.trigger_registered_command("edit.batch_material");
+            app.trigger_registered_command(ui.ctx(), "edit.batch_material");
             ui.close();
         }
         if ui.button("液位与保温估算...").clicked() {
-            app.trigger_registered_command("edit.batch_liquid_insulation");
+            app.trigger_registered_command(ui.ctx(), "edit.batch_liquid_insulation");
             ui.close();
         }
         if ui.button("管口表双向联动...").clicked() {
@@ -374,8 +352,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("保存命名检查点").clicked() {
-            app.trigger_registered_command("edit.checkpoint");
+        if ui.button("保存方案快照").clicked() {
+            app.trigger_registered_command(ui.ctx(), "edit.checkpoint");
             ui.close();
         }
     });
@@ -429,7 +407,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         }
         ui.separator();
-        if ui.button("三向剖视图控制 (X/Y/Z)...").clicked() {
+        if ui.button("三向剖视图 (X/Y/Z)...").clicked() {
             app.active_dialog = Some(ActiveDialog::TriClip);
             ui.close();
         }
@@ -449,7 +427,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .add_enabled(has_sel, egui::Button::new("隔离仅显示选中构件"))
+            .add_enabled(has_sel, egui::Button::new("隔离显示选中构件"))
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
@@ -469,7 +447,19 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.checkbox(&mut tab.viewport.show_cg_marker, "显示整机重心 (CG)");
                 ui.checkbox(&mut tab.viewport.show_overall_dims, "显示整机外形尺寸");
                 ui.checkbox(&mut tab.viewport.show_world_axes, "显示 3D 空间三轴基准线");
+                ui.checkbox(&mut tab.viewport.show_fasteners_gaskets, "显示螺栓与垫片");
                 ui.checkbox(&mut tab.viewport.show_review_notes, "显示审图批注气泡");
+                ui.separator();
+                ui.checkbox(&mut tab.viewport.highlight_clashes, "高亮干涉与安全净距告警构件");
+                let mut brep_on = pv_engine::brep_viewport_mode();
+                if ui
+                    .checkbox(&mut brep_on, "SolidCore 真布尔 B-Rep 实体视图")
+                    .on_hover_text("全局启用 SolidCore B-Rep 布尔开孔裁剪、真马鞍形补强圈与实体精确重量校准")
+                    .changed()
+                {
+                    pv_engine::set_brep_viewport_mode(brep_on);
+                    tab.rebuild_scene();
+                }
             }
         });
         let ref_cnt = app
@@ -536,7 +526,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.open_new_dialog(ActiveDialog::new_spherical_dished_head(di));
                 ui.close();
             }
-            if ui.button("平盖...").clicked() {
+            if ui.button("平盖封头...").clicked() {
                 app.open_new_dialog(ActiveDialog::new_flat_cover(di));
                 ui.close();
             }
@@ -619,7 +609,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("3D 干涉与安全净距检查...").clicked() {
-            app.trigger_registered_command("inspect.clash");
+            app.trigger_registered_command(ui.ctx(), "inspect.clash");
             ui.close();
         }
         if ui.button("工程规范速查工具箱...").clicked() {
@@ -627,7 +617,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("自定义公式计算...").clicked() {
-            app.trigger_registered_command("calc.custom_formula");
+            app.trigger_registered_command(ui.ctx(), "calc.custom_formula");
             ui.close();
         }
         ui.separator();
@@ -635,7 +625,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_bom_dialog();
             ui.close();
         }
-        if ui.button("14 列成本报价单...").clicked() {
+        if ui.button("14 列设备报价单...").clicked() {
             app.open_quote14_dialog();
             ui.close();
         }
@@ -711,8 +701,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("视口背景、字高与配色方案...").clicked() {
-            app.trigger_registered_command("view.config_bg");
+        if ui.button("视口与显示设置...").clicked() {
+            app.trigger_registered_command(ui.ctx(), "view.config_bg");
             ui.close();
         }
         if ui.button("一键随机区分配色").clicked() {
@@ -751,11 +741,6 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.engine.status_message =
                 "快捷键：F适配全机 | Home复位等轴测 | X半透明 | H隐藏 | Shift+H全显 | Ctrl+D复制 | Ctrl+1~7标准视角 | Esc退测距/取消选中 | S命令面板"
                     .to_string();
-            ui.close();
-        }
-        if ui.button("快捷命令面板 (S)").clicked() {
-            app.show_palette = true;
-            app.palette_query.clear();
             ui.close();
         }
         ui.separator();

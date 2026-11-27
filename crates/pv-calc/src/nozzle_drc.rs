@@ -338,6 +338,7 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
             rf_diameter: Some(rec.rf_dia_d),
             rf_height: Some(rec.rf_height_f1),
             mass_kg: Some(rec.estimated_mass_kg()),
+            ..Default::default()
         });
     }
     None

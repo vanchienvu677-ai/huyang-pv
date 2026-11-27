@@ -1,8 +1,8 @@
 //! 高惠风格支座与梯台三段式弹窗：立式耳座、外压加强圈、塔器/卧式平台、直梯/盘梯
 
 use super::{
-    DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_ui,
-    exact_gb150_material, gh_group_box, gh_kv_chip, gh_window_clamp_size, material_picker_ui,
+    DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
+    exact_gb150_material, gh_group_box, gh_kv_chip, material_picker_ui,
     render_parent_el_banner, render_standard_driven_header,
 };
 use egui::{Color32, Grid, RichText, Vec2};
@@ -30,14 +30,15 @@ pub fn show_support_lug_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.3-2018"));
-    let mut action = DialogAction::None;
-    egui::Window::new("立式耳式支座 — NB/T 47065.3 / NB/T 47065.5")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 605.0, 405.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let btn = if is_edit { "保存修改" } else { "确定挂载" };
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_supp_acc_1",
+        "立式耳式支座 · NB/T 47065.3 / NB/T 47065.5",
+        [620.0, 425.0],
+        keep_open,
+        |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
             let _ = render_standard_driven_header(ui, "lug_std_hdr_cb", "耳座", &mut std_hdr);
@@ -155,9 +156,10 @@ pub fn show_support_lug_dialog(
                     .color(theme::TEXT_MUTED),
                 );
             }
-            let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-            action = dialog_footer_ui(ui, edit_id.is_some(), false, btn);
-        });
+        },
+        |ui| dialog_footer_buttons_ui(ui, is_edit, false, btn),
+    )
+    .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {
@@ -235,15 +237,16 @@ pub fn show_stiffening_ring_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
-    let mut action = DialogAction::None;
+    let is_edit = edit_id.is_some();
+    let batch_cnt_cell = std::cell::Cell::new(ui_st.batch_count);
 
-    egui::Window::new("外压加强圈 — GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 660.0, 465.0))
-        .show(ctx, |ui| {
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_supp_acc_2",
+        "外压加强圈 · GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）",
+        [670.0, 485.0],
+        keep_open,
+        |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
             let _ = render_standard_driven_header(ui, "sring_std_hdr_cb", "加强圈", &mut std_hdr);
@@ -302,7 +305,7 @@ pub fn show_stiffening_ring_dialog(
                                     ui.radio_value(&mut section.on_inside, true, "筒体内侧");
                                 });
                                 ui.end_row();
-                                ui.label("VCAD 型钢快选:");
+                                ui.label("标准型钢快选:");
                                 if section.profile_kind == "扁钢" || section.profile_kind.trim().is_empty() {
                                     ui.horizontal_wrapped(|ui| {
                                         for &(lbl, ph, pt) in &[
@@ -337,7 +340,7 @@ pub fn show_stiffening_ring_dialog(
                                         .selected_text(
                                             cur_spec
                                                 .map(|s| format!("{} ({:.0}×{:.0}×{:.1}, {:.2}kg/m)", s.model, s.h_mm, s.b_mm, s.d_web_mm, s.kg_per_m))
-                                                .unwrap_or_else(|| "选择 VCAD 国标型钢规格".to_string()),
+                                                .unwrap_or_else(|| "选择国标型钢规格".to_string()),
                                         )
                                         .width(245.0)
                                         .show_ui(ui, |ui| {
@@ -460,16 +463,20 @@ pub fn show_stiffening_ring_dialog(
                     });
                 });
             });
-
-            let btn = if edit_id.is_some() {
+            batch_cnt_cell.set(ui_st.batch_count);
+        },
+        |ui| {
+            let btn = if is_edit {
                 "保存修改"
-            } else if ui_st.batch_count > 1 {
+            } else if batch_cnt_cell.get() > 1 {
                 "批量挂载加强圈"
             } else {
                 "确定挂载"
             };
-            action = dialog_footer_ui(ui, edit_id.is_some(), true, btn);
-        });
+            dialog_footer_buttons_ui(ui, is_edit, true, btn)
+        },
+    )
+    .unwrap_or(DialogAction::None);
 
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st.clone()));
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
@@ -574,14 +581,15 @@ pub fn show_platform_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2018"));
-    let mut action = DialogAction::None;
-    egui::Window::new("平台图 — HG/T 21543 / GB 4053.3 / D-CV510901C")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 840.0, 555.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let btn = if is_edit { "保存修改" } else { "确定" };
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_supp_acc_3",
+        "平台图 · HG/T 21543 / GB 4053.3 / D-CV510901C",
+        [860.0, 560.0],
+        keep_open,
+        |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
             ui.add_space(4.0);
             let hdr_out = render_standard_driven_header(ui, "plat_std_hdr_cb", "平台", &mut std_hdr);
@@ -762,7 +770,7 @@ pub fn show_platform_dialog(
                     });
                 });
 
-                // 右区：高惠标志性黑底 CAD 实时平面布置图
+                // 右区：CAD 实时平面布置图
                 ui.vertical(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(295.0, 395.0), egui::Sense::hover());
                     diagrams::draw_platform_plan_preview(
@@ -778,10 +786,10 @@ pub fn show_platform_dialog(
                     );
                 });
             });
-
-            let btn = if edit_id.is_some() { "保存修改" } else { "确定" };
-            action = dialog_footer_ui(ui, edit_id.is_some(), true, btn);
-        });
+        },
+        |ui| dialog_footer_buttons_ui(ui, is_edit, true, btn),
+    )
+    .unwrap_or(DialogAction::None);
 
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<pv_model::PlatformDetailSpec>(spec_id));
@@ -860,14 +868,15 @@ pub fn show_ladder_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("GB 4053.1-2009"));
-    let mut action = DialogAction::None;
-    egui::Window::new("钢直梯 / 螺旋盘梯 — GB 4053.1 / HG/T 21543 / D-CV510901C")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 600.0, 385.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let btn = if is_edit { "保存修改" } else { "确定挂载" };
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_supp_acc_4",
+        "钢直梯 / 螺旋盘梯 · GB 4053.1 / HG/T 21543 / D-CV510901C",
+        [620.0, 415.0],
+        keep_open,
+        |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
             ui.add_space(4.0);
             let hdr_out = render_standard_driven_header(ui, "ladder_std_hdr_cb", "直梯", &mut std_hdr);
@@ -974,14 +983,16 @@ pub fn show_ladder_dialog(
                         ui.checkbox(has_safety_cage, "配置安全护笼（直梯高 > 3m 强制）");
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(215.0, 170.0), egui::Sense::hover());
-                let lines = vec![
-                    format!("梯段净高: {span_mm:.0} mm"),
-                    format!("安装方位: {angle_deg:.0}°"),
-                    format!("推荐支耳: {bracket_count} 副 (≤1.5m)"),
-                    format!("安全护笼: {}", if *has_safety_cage { "已配置" } else { "未配置" }),
-                ];
-                diagrams::draw_generic_part_diagram(ui.painter(), rect, "GB 4053.1 梯子", &lines);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
+                diagrams::draw_ladder_diagram(
+                    ui.painter(),
+                    rect,
+                    *is_spiral,
+                    *start_elevation_mm,
+                    *end_elevation_mm,
+                    *width_mm,
+                    *has_safety_cage,
+                );
             });
             if needs_cage_by_code && !*has_safety_cage {
                 ui.horizontal(|ui| {
@@ -1003,9 +1014,10 @@ pub fn show_ladder_dialog(
                     .color(theme::ACCENT_DARK),
                 );
             }
-            let btn = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-            action = dialog_footer_ui(ui, edit_id.is_some(), true, btn);
-        });
+        },
+        |ui| dialog_footer_buttons_ui(ui, is_edit, true, btn),
+    )
+    .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {

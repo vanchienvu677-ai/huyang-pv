@@ -268,39 +268,39 @@ pub fn draw_skirt_diagram(
     painter.line_segment([pos2(cx - r_top, top_y - 16.0), pos2(cx - r_top, top_y)], sh_st);
     painter.line_segment([pos2(cx + r_top, top_y - 16.0), pos2(cx + r_top, top_y)], sh_st);
 
-    // 裙座壁剖面
-    let outer = vec![
+    // 裙座壁剖面斜线填充与焊缝坡口
+    let pal = super::DiagramPalette::current();
+    let teal = Stroke::new(2.0, pal.primary_line);
+    let blue_in = Stroke::new(1.2, pal.secondary_line);
+    let left_wall = vec![
         pos2(cx - r_top, top_y),
-        pos2(cx + r_top, top_y),
-        pos2(cx + r_bot, bot_y),
+        pos2(cx - r_top + wall, top_y),
+        pos2(cx - r_bot + wall, bot_y),
         pos2(cx - r_bot, bot_y),
     ];
-    let inner = vec![
-        pos2(cx - r_top + wall, top_y),
+    let right_wall = vec![
         pos2(cx + r_top - wall, top_y),
+        pos2(cx + r_top, top_y),
+        pos2(cx + r_bot, bot_y),
         pos2(cx + r_bot - wall, bot_y),
-        pos2(cx - r_bot + wall, bot_y),
     ];
-    painter.add(Shape::convex_polygon(outer.clone(), WALL_FILL, Stroke::NONE));
-    painter.add(Shape::convex_polygon(inner.clone(), Color32::WHITE, Stroke::NONE));
-    let teal = Stroke::new(2.0, theme::GH_TEAL);
-    let blue_in = Stroke::new(1.2, theme::ACCENT_BLUE);
-    painter.line_segment([outer[0], outer[3]], teal);
-    painter.line_segment([outer[1], outer[2]], teal);
-    painter.line_segment([outer[0], outer[1]], teal);
-    painter.line_segment([inner[0], inner[3]], blue_in);
-    painter.line_segment([inner[1], inner[2]], blue_in);
+    super::primitives::draw_section_hatch_polygon(painter, &left_wall, 5.0, false, &pal);
+    super::primitives::draw_section_hatch_polygon(painter, &right_wall, 5.0, false, &pal);
+    painter.add(Shape::closed_line(left_wall, teal));
+    painter.add(Shape::closed_line(right_wall, teal));
+    painter.line_segment([pos2(cx - r_top + wall, top_y), pos2(cx + r_top - wall, top_y)], blue_in);
 
-    // 底部基础环及地脚螺栓座板
+    // 底部基础环及地脚螺栓座板 + 筋板与角焊缝（对标 skirt_1.png）
     let ring_r = Rect::from_min_max(
         pos2(cx - r_bot - 12.0, bot_y),
         pos2(cx + r_bot + 12.0, bot_y + 7.0),
     );
-    painter.rect_filled(ring_r, 0.0, WALL_FILL);
+    super::primitives::draw_section_hatch_rect(painter, ring_r, 4.5, true, &pal);
     painter.rect_stroke(ring_r, 0.0, teal, egui::StrokeKind::Inside);
     for sign in [-1.0_f32, 1.0_f32] {
         let bx = cx + sign * (r_bot + 6.5);
         painter.line_segment([pos2(bx, bot_y - 10.0), pos2(bx, bot_y + 11.0)], Stroke::new(1.2, CENTER_RED));
+        super::primitives::draw_weld_fillet(painter, pos2(cx + sign * r_bot, bot_y), sign * 4.5, -4.5, &pal);
     }
 
     draw_centerline(painter, pos2(cx, top_y - 18.0), pos2(cx, bot_y + 16.0));

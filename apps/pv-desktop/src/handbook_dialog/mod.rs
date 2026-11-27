@@ -160,14 +160,21 @@ pub fn show_material_preset_window(
     preset: &mut MaterialPreset,
     cmds: &mut Vec<EngineCommand>,
 ) -> bool {
-    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Window::new("设备主材预设 — 借鉴 VCAD mainmt（新建元件自动向下继承）")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(crate::dialog_helpers::gh_window_clamp_size(ctx, 560.0, 360.0))
-        .show(ctx, |ui| {
+    #[derive(Clone, Copy)]
+    enum MatPresetBtn {
+        None,
+        Cancel,
+        SaveOnly,
+        SaveAndApplyShells,
+    }
+    let mut close_clicked = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let footer_btn = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_material_preset",
+        "设备主材预设（新建元件自动向下继承）",
+        [590.0, 395.0],
+        keep_open,
+        |ui| {
             ui.label(
                 RichText::new("一键套用常见压力容器材料体系：")
                     .size(11.5)
@@ -195,7 +202,7 @@ pub fn show_material_preset_window(
             Frame::new()
                 .fill(theme::SURFACE_TOP)
                 .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                .corner_radius(CornerRadius::same(4))
+                .corner_radius(CornerRadius::same(2))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     Grid::new("mat_preset_grid")
@@ -231,31 +238,20 @@ pub fn show_material_preset_window(
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
             );
-            ui.add_space(8.0);
+        },
+        |ui| {
+            let mut picked = MatPresetBtn::None;
             ui.horizontal(|ui| {
                 if ui
                     .button("保存并同步替换当前全部主壳体")
                     .on_hover_text("同时将当前设备已有的筒体、封头、锥壳、球壳统一替换为第 1 项主壳体材料")
                     .clicked()
                 {
-                    let info = lookup_gb150_material(&preset.shell_plate, 16.0, 20.0);
-                    cmds.push(EngineCommand::BatchTransaction {
-                        label: format!("保存主材预设并统一替换主壳体为 {}", preset.shell_plate),
-                        commands: vec![
-                            EngineCommand::UpdateMaterialPreset {
-                                preset: preset.clone(),
-                            },
-                            EngineCommand::ApplyMaterialToAllShells {
-                                material: preset.shell_plate.clone(),
-                                density_kg_m3: info.density_kg_m3,
-                            },
-                        ],
-                    });
-                    close_clicked = true;
+                    picked = MatPresetBtn::SaveAndApplyShells;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("取消").clicked() {
-                        close_clicked = true;
+                        picked = MatPresetBtn::Cancel;
                     }
                     if ui
                         .add(
@@ -264,15 +260,40 @@ pub fn show_material_preset_window(
                         )
                         .clicked()
                     {
-                        cmds.push(EngineCommand::UpdateMaterialPreset {
-                            preset: preset.clone(),
-                        });
-                        close_clicked = true;
+                        picked = MatPresetBtn::SaveOnly;
                     }
                 });
             });
-        });
-    close_clicked
+            picked
+        },
+    );
+    match footer_btn.unwrap_or(MatPresetBtn::None) {
+        MatPresetBtn::SaveAndApplyShells => {
+            let info = lookup_gb150_material(&preset.shell_plate, 16.0, 20.0);
+            cmds.push(EngineCommand::BatchTransaction {
+                label: format!("保存主材预设并统一替换主壳体为 {}", preset.shell_plate),
+                commands: vec![
+                    EngineCommand::UpdateMaterialPreset {
+                        preset: preset.clone(),
+                    },
+                    EngineCommand::ApplyMaterialToAllShells {
+                        material: preset.shell_plate.clone(),
+                        density_kg_m3: info.density_kg_m3,
+                    },
+                ],
+            });
+            close_clicked = true;
+        }
+        MatPresetBtn::SaveOnly => {
+            cmds.push(EngineCommand::UpdateMaterialPreset {
+                preset: preset.clone(),
+            });
+            close_clicked = true;
+        }
+        MatPresetBtn::Cancel => close_clicked = true,
+        MatPresetBtn::None => {}
+    }
+    close_clicked || !*keep_open
 }
 
 /// 渲染「工程规范速查工具箱」弹窗
@@ -285,13 +306,13 @@ pub fn show_code_handbook_window(
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         *keep_open = false;
     }
-    egui::Window::new("工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(true)
-        .default_size(crate::dialog_helpers::gh_window_clamp_size(ctx, 880.0, 550.0))
-        .show(ctx, |ui| {
+    crate::dialog_helpers::cad_floating_window_canvas(
+        ctx,
+        "pv_dlg_code_handbook",
+        "工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线",
+        [880.0, 560.0],
+        keep_open,
+        |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(
                     &mut state.active_tab,
@@ -648,7 +669,7 @@ fn render_insulation_liquid_tab(
         return;
     };
     ui.label(
-        RichText::new("一、当前设备油漆与保温工程量估算（借鉴 VCAD baow，直接基于 3D 主壳体几何）")
+        RichText::new("一、当前设备油漆与保温工程量估算（直接基于 3D 主壳体几何）")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -680,7 +701,7 @@ fn render_insulation_liquid_tab(
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             Grid::new("hb_insul_grid")
@@ -713,7 +734,7 @@ fn render_insulation_liquid_tab(
 
     ui.add_space(10.0);
     ui.label(
-        RichText::new("二、当前设备任意液位充液体积与充装系数速算（借鉴 VCAD ywtj）")
+        RichText::new("二、当前设备任意液位充液体积与充装系数速算")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -749,7 +770,7 @@ fn render_insulation_liquid_tab(
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {

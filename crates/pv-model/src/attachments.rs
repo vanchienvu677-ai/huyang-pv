@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// 附属件类型（寄生于父主构件上，父动子随）
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum AttachmentKind {
     /// 工艺接管 / 人孔（带法兰盘、补强圈与 3D 位号标注）
@@ -771,6 +772,18 @@ pub enum InternalBaffleKind {
     CenterStandpipe,
     /// 内部螺旋导流曲线叶片（3 瓣 120° 均布空间螺旋面导流板）
     HelicalGuideVane,
+    /// 管箱分程隔板（3200，一字/十字/多程密封分隔管程通道）
+    ChannelPassPartition,
+    /// 壳程纵向分程隔板（3670，沿轴向贯穿壳体对剖传热流道）
+    LongitudinalBaffle,
+    /// 筒体/容器溢流挡液隔板（3640，卧式堰板/切弦折流板）
+    ShellOverflowBaffle,
+    /// 浮头勾圈及球冠浮头封头组件（3150）
+    FloatingHeadHookRing,
+    /// 夹套环隙螺旋导流板（3550）
+    JacketHelicalBaffle,
+    /// 容器内部斜梯（3460，人孔内检修钢斜梯与踏步）
+    InternalSlopeLadder,
 }
 
 impl InternalBaffleKind {
@@ -783,16 +796,28 @@ impl InternalBaffleKind {
             Self::DistributorPipe => "液体分布管",
             Self::CenterStandpipe => "中心立管与顶罩",
             Self::HelicalGuideVane => "螺旋导流曲线叶片",
+            Self::ChannelPassPartition => "管箱分程隔板",
+            Self::LongitudinalBaffle => "纵向分程隔板",
+            Self::ShellOverflowBaffle => "筒体挡液隔板",
+            Self::FloatingHeadHookRing => "浮头勾圈组件",
+            Self::JacketHelicalBaffle => "夹套螺旋导流板",
+            Self::InternalSlopeLadder => "容器内部斜梯",
         }
     }
 
     /// 全部选项
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 11] = [
         Self::ImpingementPlate,
         Self::VortexBreaker,
         Self::DistributorPipe,
         Self::CenterStandpipe,
         Self::HelicalGuideVane,
+        Self::ChannelPassPartition,
+        Self::LongitudinalBaffle,
+        Self::ShellOverflowBaffle,
+        Self::FloatingHeadHookRing,
+        Self::JacketHelicalBaffle,
+        Self::InternalSlopeLadder,
     ];
 }
 

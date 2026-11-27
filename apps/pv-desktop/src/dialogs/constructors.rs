@@ -17,6 +17,8 @@ impl ActiveDialog {
             thinning_pct: 15.0,
             flipped: false,
             standard: "GB/T 25198-2023".to_string(),
+            head_type: "EHA".to_string(),
+            forming_method: "冷冲压法".to_string(),
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -33,6 +35,7 @@ impl ActiveDialog {
             di_mm,
             thickness_mm: 14.0,
             length_mm: 2000.0,
+            shell_kind: "卷制筒体".to_string(),
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -53,6 +56,7 @@ impl ActiveDialog {
             di_mm,
             thickness_mm: 14.0,
             length_mm: 1200.0,
+            shell_kind: "卷制筒体".to_string(),
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -61,13 +65,74 @@ impl ActiveDialog {
     /// 从当前文档回填构件复层与单构件设计条件（编辑态读持久值，新建态继承项目总工况并自动生成防重名顺序编号）
     pub fn hydrate_from_doc(&mut self, doc: &pv_model::PvDocument) {
         match self {
-            Self::EllipticalHead { edit_id, clad, design_cond, .. }
-            | Self::Cylinder { edit_id, clad, design_cond, .. } => {
+            Self::EllipticalHead {
+                edit_id,
+                clad,
+                design_cond,
+                head_type,
+                forming_method,
+                thinning_pct,
+                ..
+            } => {
                 if let Some(id) = *edit_id {
                     *clad = doc.get_clad(id);
                     *design_cond = doc.get_design_cond(id);
+                    let extra = doc.get_main_extra_meta(id);
+                    if !extra.head_type.trim().is_empty() {
+                        *head_type = extra.head_type;
+                    }
+                    if !extra.forming_method.trim().is_empty() {
+                        *forming_method = extra.forming_method;
+                    }
+                    if extra.thinning_pct > 0.0 {
+                        *thinning_pct = extra.thinning_pct;
+                    }
                 } else {
                     *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
+                }
+            }
+            Self::Cylinder {
+                edit_id,
+                clad,
+                design_cond,
+                shell_kind,
+                ..
+            } => {
+                if let Some(id) = *edit_id {
+                    *clad = doc.get_clad(id);
+                    *design_cond = doc.get_design_cond(id);
+                    let extra = doc.get_main_extra_meta(id);
+                    if !extra.shell_kind.trim().is_empty() {
+                        *shell_kind = extra.shell_kind;
+                    }
+                } else {
+                    *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
+                }
+            }
+            Self::Cone {
+                edit_id: Some(id),
+                cone_kind,
+                r1_mm,
+                r2_mm,
+                h1_mm,
+                h2_mm,
+                ..
+            } => {
+                let extra = doc.get_main_extra_meta(*id);
+                if !extra.cone_kind.trim().is_empty() {
+                    *cone_kind = extra.cone_kind;
+                }
+                if extra.cone_r1_mm > 0.0 {
+                    *r1_mm = extra.cone_r1_mm;
+                }
+                if extra.cone_r2_mm > 0.0 {
+                    *r2_mm = extra.cone_r2_mm;
+                }
+                if extra.cone_h1_mm > 0.0 {
+                    *h1_mm = extra.cone_h1_mm;
+                }
+                if extra.cone_h2_mm > 0.0 {
+                    *h2_mm = extra.cone_h2_mm;
                 }
             }
             _ => {}
@@ -166,6 +231,11 @@ impl ActiveDialog {
             d2_mm: (d1_mm * 0.7).max(400.0),
             thickness_mm: 14.0,
             length_mm: 750.0,
+            cone_kind: "正锥".to_string(),
+            r1_mm: 0.0,
+            r2_mm: 0.0,
+            h1_mm: 25.0,
+            h2_mm: 25.0,
         }
     }
 
@@ -567,6 +637,7 @@ impl ActiveDialog {
             pn_mpa: 1.6,
             is_manhole,
             flange_standard: FlangeStandard::Hgt20592_2009,
+            flange_standard_code: "HG/T 20592-2009".to_string(),
             flange_type: FlangeType::WeldNeck,
             class_rating: 150,
             facing: "RF".to_string(),
@@ -574,7 +645,8 @@ impl ActiveDialog {
             repad_material: "Q345R".to_string(),
             internal_projection_mm: 0.0,
             eccentricity_mm: 0.0,
-            has_blind_flange: false,
+            has_blind_flange: is_manhole,
+            has_mating_fasteners: false,
             has_elbow: false,
             service_purpose: String::new(),
             reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
@@ -582,6 +654,8 @@ impl ActiveDialog {
             elbow_radius_kind: "LR".to_string(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: "垂直左开".to_string(),
+            manhole_standard: if is_manhole { "HG/T 21518-2014".to_string() } else { String::new() },
+            manhole_facing: "RF".to_string(),
         }
     }
 
@@ -606,6 +680,7 @@ impl ActiveDialog {
             pn_mpa: 1.6,
             is_manhole,
             flange_standard: FlangeStandard::Hgt20592_2009,
+            flange_standard_code: "HG/T 20592-2009".to_string(),
             flange_type: FlangeType::WeldNeck,
             class_rating: 150,
             facing: "RF".to_string(),
@@ -613,7 +688,8 @@ impl ActiveDialog {
             repad_material: primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string()),
             internal_projection_mm: 0.0,
             eccentricity_mm: 0.0,
-            has_blind_flange: false,
+            has_blind_flange: is_manhole,
+            has_mating_fasteners: false,
             has_elbow: false,
             service_purpose: String::new(),
             reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
@@ -621,6 +697,8 @@ impl ActiveDialog {
             elbow_radius_kind: "LR".to_string(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: "垂直左开".to_string(),
+            manhole_standard: if is_manhole { "HG/T 21518-2014".to_string() } else { String::new() },
+            manhole_facing: "RF".to_string(),
         }
     }
 

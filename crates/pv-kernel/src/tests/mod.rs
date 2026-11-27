@@ -867,24 +867,285 @@ fn standard_fasteners_build_hex_nuts_washers_and_standard_specs() {
     assert!(gb_aabb.max[0] >= 9.9, "M10 平垫圈外半径应 ≈ 10mm");
     assert!(gb_aabb.max[2] - gb_aabb.min[2] > 40.0);
 
-    // 4. 实盘预置：设备法兰与所有带法兰接管均须输出带国标号的重型六角螺母紧固件
+    // 4. 实盘预置：设备法兰与所有带法兰接管均须输出带国标号的重型六角螺母紧固件（走 GPU Instancing 批次）
     let doc = preset_3e_128_kettle_exchanger();
     let scene = evaluate_document(&doc);
-    let eq_bolts: Vec<&RenderPart> = scene
-        .parts
+    let eq_bolts: Vec<&InstancedFastenerBatch> = scene
+        .instanced_fasteners
         .iter()
-        .filter(|p| p.type_label == "法兰紧固件")
+        .filter(|b| b.type_label == "法兰紧固件")
         .collect();
     assert!(!eq_bolts.is_empty());
     assert!(eq_bolts
         .iter()
-        .all(|p| p.spec.contains("NB/T 47027-2012") && p.spec.contains("重型六角螺母")));
+        .all(|b| b.spec.contains("NB/T 47027-2012") && b.spec.contains("重型六角螺母") && !b.instances.is_empty()));
 
-    let noz_bolts: Vec<&RenderPart> = scene
-        .parts
+    let noz_bolts: Vec<&InstancedFastenerBatch> = scene
+        .instanced_fasteners
         .iter()
-        .filter(|p| p.sub_part_key.as_deref() == Some("螺柱/螺母组") && p.type_label == "紧固件")
+        .filter(|b| b.sub_part_key.as_deref() == Some("螺柱/螺母组") && b.type_label == "紧固件")
         .collect();
     assert!(!noz_bolts.is_empty());
-    assert!(noz_bolts.iter().all(|p| p.spec.contains("重型六角螺母")));
+    assert!(noz_bolts
+        .iter()
+        .all(|b| b.spec.contains("重型六角螺母") && !b.instances.is_empty()));
+
+    // 5. 射线拾取应当支持直接点选命中实例化螺栓并返回所属接管 NodeId
+    let sample_batch = noz_bolts[0];
+    let first_inst = sample_batch.instances[0];
+    let inst_xf = Mat4::from_cols_array_2d(&first_inst.model);
+    let bolt_center = inst_xf.transform_point3(sample_batch.unit_mesh.compute_aabb().center());
+    let ray_origin = bolt_center + Vec3::new(0.0, 0.0, 200.0);
+    let hit = pick_ray(&scene, ray_origin, Vec3::NEG_Z, 0.0, 0.0, None);
+    assert!(
+        hit.is_some_and(|h| h.node_id == sample_batch.node_id),
+        "射线穿透螺栓中心时应当命中紧固件所属接管节点 ID={}",
+        sample_batch.node_id
+    );
+}
+
+#[test]
+fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, LiningKind, LiningSpec, MainComponent,
+        MainComponentKind, MfgStatus, NozzleFlangeSpec, Orientation, PartVisual, ProjectMeta,
+        PvDocument, WorkMode,
+    };
+
+    // 1. 接管/人孔规则 + 内衬螺栓加长增量缓存失效 + 3D 长度同步
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "FASTENER-RULE-TEST".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta::default(),
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 1,
+    };
+    let shell_id = doc.alloc_id();
+    let open_noz_id = doc.alloc_id();
+    let mating_noz_id = doc.alloc_id();
+    let elbow_manhole_id = doc.alloc_id();
+    let open_manhole_id = doc.alloc_id();
+
+    let make_noz = |id, name: &str, angle: f64, axial: f64, is_mh: bool, blind: bool, mating: bool, elbow: bool| {
+        Attachment {
+            id,
+            name: name.to_string(),
+            material: "20#".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: if is_mh { 450.0 } else { 150.0 },
+                projection_mm: 950.0,
+                wall_thickness_mm: 10.0,
+                axial_offset_mm: axial,
+                angle_deg: angle,
+                has_repad: false,
+                pn_mpa: 1.6,
+                is_manhole: is_mh,
+                flange_spec: NozzleFlangeSpec {
+                    standard: "ASME B16.5".to_string(),
+                    class_rating: Some(150),
+                    has_blind_flange: blind,
+                    has_mating_fasteners: mating,
+                    has_elbow: elbow,
+                    ..NozzleFlangeSpec::default()
+                },
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        }
+    };
+
+    let shell = MainComponent {
+        id: shell_id,
+        name: "筒体1".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1400.0,
+            thickness_mm: 14.0,
+            length_mm: 3000.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            make_noz(open_noz_id, "N1敞口", 0.0, 500.0, false, false, false, false),
+            make_noz(mating_noz_id, "N2单配", 90.0, 1000.0, false, false, true, false),
+            make_noz(elbow_manhole_id, "M1弯头互斥", 180.0, 1500.0, true, true, true, true),
+            make_noz(open_manhole_id, "M2人孔成套", 270.0, 2200.0, true, false, false, false),
+        ],
+    };
+
+    let ap_id = doc.alloc_id();
+    doc.assemblies = vec![AssemblyPoint {
+        id: ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![shell],
+    }];
+
+    let mut cache = GeometryCache::default();
+    let s1 = evaluate_document_cached(&doc, &mut cache);
+    assert!(!s1.parts.iter().any(|p| p.node_id == open_noz_id && p.sub_part_key.as_deref() == Some("垫片")));
+    assert!(!s1.instanced_fasteners.iter().any(|b| b.node_id == open_noz_id));
+    assert!(s1.parts.iter().any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("垫片")));
+    assert!(s1.instanced_fasteners.iter().any(|b| b.node_id == mating_noz_id));
+    assert!(!s1.parts.iter().any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)")));
+    assert!(!s1.parts.iter().any(|p| p.node_id == elbow_manhole_id && p.sub_part_key.as_deref() == Some("垫片")));
+    assert!(!s1.instanced_fasteners.iter().any(|b| b.node_id == elbow_manhole_id));
+    assert!(s1.parts.iter().any(|p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)")));
+    assert!(s1.parts.iter().any(|p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("垫片")));
+    assert!(s1.instanced_fasteners.iter().any(|b| b.node_id == open_manhole_id));
+
+    let stud_len_before = s1
+        .instanced_fasteners
+        .iter()
+        .find(|b| b.node_id == mating_noz_id)
+        .map(|b| {
+            let ab = b.unit_mesh.compute_aabb();
+            ab.max[2] - ab.min[2]
+        })
+        .unwrap_or(0.0);
+
+    // 启用内衬加长螺栓后，缓存必须失效重算，且 3D 螺柱总长实际增长
+    doc.lining.kind = LiningKind::Ptfe;
+    doc.lining.thickness_mm = 4.0;
+    doc.lining.extend_bolts = true;
+    let s2 = evaluate_document_cached(&doc, &mut cache);
+    let stud_len_after = s2
+        .instanced_fasteners
+        .iter()
+        .find(|b| b.node_id == mating_noz_id)
+        .map(|b| {
+            let ab = b.unit_mesh.compute_aabb();
+            ab.max[2] - ab.min[2]
+        })
+        .unwrap_or(0.0);
+    assert!(
+        stud_len_after > stud_len_before + 1.0,
+        "开启内衬螺栓加长后 3D 螺柱杆身长度应增加: before={stud_len_before}, after={stud_len_after}"
+    );
+
+    // 2. 设备法兰配对与孤立单法兰验证
+    let mut eq_doc = PvDocument {
+        schema_version: 1,
+        title: "EQ-FLANGE-PAIR".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta::default(),
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 1,
+    };
+    let f1 = eq_doc.alloc_id();
+    let g1 = eq_doc.alloc_id();
+    let ts = eq_doc.alloc_id();
+    let g2 = eq_doc.alloc_id();
+    let f2 = eq_doc.alloc_id();
+    let cyl = eq_doc.alloc_id();
+    let f_iso = eq_doc.alloc_id();
+
+    let mk_flange = |id, name: &str, flipped: bool| MainComponent {
+        id,
+        name: name.to_string(),
+        material: "16MnIII".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EquipmentFlange {
+            inner_diameter_mm: 1000.0,
+            outer_diameter_mm: 1140.0,
+            height_mm: 80.0,
+            bolt_count: 28,
+            facing: "RF".to_string(),
+            pn_mpa: 1.6,
+            flipped,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mk_gasket = |id, name: &str| MainComponent {
+        id,
+        name: name.to_string(),
+        material: "304缠绕垫".to_string(),
+        density_kg_m3: 7930.0,
+        kind: MainComponentKind::Gasket {
+            inner_diameter_mm: 1010.0,
+            outer_diameter_mm: 1080.0,
+            thickness_mm: 6.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let eq_ap_id = eq_doc.alloc_id();
+    eq_doc.assemblies = vec![AssemblyPoint {
+        id: eq_ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![
+            mk_flange(f1, "法兰1", false),
+            mk_gasket(g1, "垫片1"),
+            MainComponent {
+                id: ts,
+                name: "管板1".to_string(),
+                material: "16MnIII".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::Tubesheet {
+                    outer_diameter_mm: 1140.0,
+                    thickness_mm: 60.0,
+                    tube_od_mm: 25.0,
+                    tube_pitch_mm: 32.0,
+                    hole_count: 120,
+                },
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+                attachments: Vec::new(),
+            },
+            mk_gasket(g2, "垫片2"),
+            mk_flange(f2, "法兰2", true),
+            MainComponent {
+                id: cyl,
+                name: "筒体".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::Cylinder {
+                    inner_diameter_mm: 1000.0,
+                    thickness_mm: 12.0,
+                    length_mm: 1200.0,
+                },
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+                attachments: Vec::new(),
+            },
+            mk_flange(f_iso, "孤立法兰", false),
+        ],
+    }];
+    let eq_scene = evaluate_document(&eq_doc);
+    assert_eq!(
+        eq_scene
+            .instanced_fasteners
+            .iter()
+            .filter(|b| b.node_id == f1)
+            .count(),
+        1,
+        "5件夹管板主法兰应只生成1套贯通螺栓"
+    );
+    assert!(
+        !eq_scene.instanced_fasteners.iter().any(|b| b.node_id == f2),
+        "5件夹管板被配对的第二片法兰不应重复生成第二套螺栓"
+    );
+    assert!(
+        !eq_scene.instanced_fasteners.iter().any(|b| b.node_id == f_iso),
+        "孤立单片设备法兰不应生成悬空螺栓"
+    );
 }

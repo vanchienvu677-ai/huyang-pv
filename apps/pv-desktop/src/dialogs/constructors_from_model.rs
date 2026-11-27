@@ -29,6 +29,11 @@ impl ActiveDialog {
                 pn_mpa: *pn_mpa,
                 is_manhole: *is_manhole,
                 flange_standard: flange_standard_from_code(&flange_spec.standard),
+                flange_standard_code: if flange_spec.standard.trim().is_empty() {
+                    "HG/T 20592-2009".to_string()
+                } else {
+                    flange_spec.standard.clone()
+                },
                 flange_type: flange_type_from_code(&flange_spec.flange_type),
                 class_rating: flange_spec
                     .class_rating
@@ -43,6 +48,7 @@ impl ActiveDialog {
                 internal_projection_mm: flange_spec.internal_projection_mm,
                 eccentricity_mm: flange_spec.eccentricity_mm,
                 has_blind_flange: flange_spec.has_blind_flange,
+                has_mating_fasteners: flange_spec.has_mating_fasteners,
                 has_elbow: flange_spec.has_elbow,
                 service_purpose: flange_spec.service_purpose.clone(),
                 reinforce_type: flange_spec.reinforce_type.clone(),
@@ -50,6 +56,20 @@ impl ActiveDialog {
                 elbow_radius_kind: flange_spec.elbow_radius_kind.clone(),
                 elbow_orient_deg: flange_spec.elbow_orient_deg,
                 manhole_open_dir: flange_spec.manhole_open_dir.clone(),
+                manhole_standard: if flange_spec.manhole_standard.trim().is_empty() {
+                    if *is_manhole {
+                        "HG/T 21518-2014".to_string()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    flange_spec.manhole_standard.clone()
+                },
+                manhole_facing: if flange_spec.manhole_facing.trim().is_empty() {
+                    "RF".to_string()
+                } else {
+                    flange_spec.manhole_facing.clone()
+                },
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,
@@ -560,6 +580,7 @@ impl ActiveDialog {
                 di_mm: *inner_diameter_mm,
                 thickness_mm: *thickness_mm,
                 length_mm: *length_mm,
+                shell_kind: "卷制筒体".to_string(),
                 clad: CladSpec::default(),
                 design_cond: ComponentDesignCondition::default(),
             },
@@ -589,6 +610,8 @@ impl ActiveDialog {
                     thinning_pct,
                     flipped: *flipped,
                     standard: standard.clone(),
+                    head_type: "EHA".to_string(),
+                    forming_method: "冷冲压法".to_string(),
                     clad: CladSpec::default(),
                     design_cond: ComponentDesignCondition::default(),
                 }
@@ -606,6 +629,11 @@ impl ActiveDialog {
                 d2_mm: *d2_mm,
                 thickness_mm: *thickness_mm,
                 length_mm: *length_mm,
+                cone_kind: "正锥".to_string(),
+                r1_mm: 0.0,
+                r2_mm: 0.0,
+                h1_mm: 25.0,
+                h2_mm: 25.0,
             },
             MainComponentKind::EquipmentFlange {
                 inner_diameter_mm,

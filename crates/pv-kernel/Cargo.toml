@@ -9,9 +9,27 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = []
+# SolidCore 纯 Rust B-Rep 布尔/三角化内核轨道（零 GUI/GPU 依赖，供 L2 真布尔求交与 L3 共享复用）
+solidcore-brep = [
+    "dep:solidcore",
+    "dep:solidcore-ops",
+    "dep:solidcore-record",
+    "dep:solidcore-tess",
+    "dep:serde_json",
+    "dep:zip",
+]
+
 [dependencies]
 pv-geom = { workspace = true }
 pv-standards = { workspace = true }
 pv-model = { workspace = true }
 glam = { workspace = true }
 serde = { workspace = true }
+solidcore = { workspace = true, optional = true }
+solidcore-ops = { workspace = true, optional = true }
+solidcore-record = { workspace = true, optional = true }
+solidcore-tess = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }

@@ -2,18 +2,41 @@
 
 use super::*;
 use pv_model::{
-    AttachmentKind, InternalBaffleKind, JacketKind, LiftingLugKind, SightGlassKind,
+    AttachmentExtraSpec, AttachmentKind, InternalBaffleKind, JacketKind, LadderDetailSpec,
+    LiftingLugKind, PlatformDetailSpec, SightGlassKind,
 };
 
-/// 转换扩展附属件类型（3060 及以上各类型及兜底占位）
-pub(super) fn convert_extended_attachment_kind(
+/// 扩展附属件节点转换完整产出（兼顾主 enum 与侧表增强三维细部规格）
+pub(super) struct ExtendedAttachmentOutcome {
+    pub kind: AttachmentKind,
+    pub platform_spec: Option<PlatformDetailSpec>,
+    pub ladder_spec: Option<LadderDetailSpec>,
+    pub att_extra: Option<AttachmentExtraSpec>,
+    /// 标高是否以塔器/装配点为绝对起算坐标，待 import 全链确定后扣减父壳体起始位置
+    pub abs_elevation_scope: bool,
+}
+
+impl ExtendedAttachmentOutcome {
+    fn plain(kind: AttachmentKind) -> Self {
+        Self {
+            kind,
+            platform_spec: None,
+            ladder_spec: None,
+            att_extra: None,
+            abs_elevation_scope: false,
+        }
+    }
+}
+
+/// 转换扩展附属件类型（3060 及以上各类型及兜底占位，带侧表增强字段）
+pub(super) fn convert_extended_attachment_kind_full(
     part_type: u32,
     name: &str,
     props: &HashMap<String, GhpvProperty>,
     contrast: Option<&HashMap<String, String>>,
     parent_cylinder_len: Option<f64>,
     parent_radius: Option<f64>,
-) -> AttachmentKind {
+) -> ExtendedAttachmentOutcome {
     match part_type {
         // 3060 / 3110 / 3340 / 3350: 侧壁吊耳 / 轴耳 / 零部件吊耳 / 尾部吊耳 (LiftingLug)
         3060 | 3110 | 3340 | 3350 => {
@@ -63,14 +86,14 @@ pub(super) fn convert_extended_attachment_kind(
                 &["外伸长度"],
             )
             .unwrap_or(220.0);
-            AttachmentKind::LiftingLug {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::LiftingLug {
                 lug_kind,
                 count,
                 rated_load_ton,
                 axial_offset_mm,
                 start_angle_deg,
                 projection_mm,
-            }
+            })
         }
         // 3070: 外压加强圈 (StiffeningRing)
         3070 => {
@@ -121,12 +144,12 @@ pub(super) fn convert_extended_attachment_kind(
                 on_inside,
                 ..Default::default()
             };
-            AttachmentKind::StiffeningRing {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::StiffeningRing {
                 axial_offset_mm,
                 height_mm: h,
                 thickness_mm: t,
                 section,
-            }
+            })
         }
         // 3160: 支承式支座 (BracketSupport)
         3160 => {
@@ -144,14 +167,14 @@ pub(super) fn convert_extended_attachment_kind(
                 &["起始角度", "角度"],
             )
             .unwrap_or(30.0);
-            AttachmentKind::BracketSupport {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::BracketSupport {
                 count: 4,
                 support_height_mm,
                 base_width_mm: 200.0,
                 axial_offset_mm: 250.0,
                 start_angle_deg,
                 has_repad: true,
-            }
+            })
         }
         // 3190: 铭牌 (NameplateAndGround)
         3190 => {
@@ -176,39 +199,106 @@ pub(super) fn convert_extended_attachment_kind(
                 &["保温厚度"],
             )
             .unwrap_or(60.0);
-            AttachmentKind::NameplateAndGround {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::NameplateAndGround {
                 axial_offset_mm,
                 angle_deg,
                 insulation_thickness_mm,
                 has_ground_lug: true,
-            }
+            })
         }
         // 3240 / 3270: 立式直梯/盘梯 与 卧式容器梯子 (Ladder)
         3240 | 3270 => {
-            let start_elevation_mm = extract_f64_any(
+            let is_horiz_3270 = part_type == 3270;
+            let raw_start = extract_f64_any(
                 props,
                 contrast,
-                &["g_startHeight", "start_h"],
+                &["g_startHeight", "ld_start", "start_h"],
                 &["起始标高", "标高"],
             )
             .unwrap_or(0.0);
-            let end_elevation_mm = extract_f64_any(
+            let raw_end = extract_f64_any(
                 props,
                 contrast,
-                &["h_endHeight", "end_h"],
+                &["h_endHeight", "ld_end", "end_h"],
                 &["结束标高"],
             )
             .unwrap_or(4000.0);
             let width_mm = extract_f64_any(props, contrast, &["ld_W", "width"], &["梯宽", "宽度"])
                 .unwrap_or(500.0);
-            let angle_deg = if part_type == 3270 {
-                // 卧式梯子按 ed_Direction (1/3) 与 ec_Yp 符号映射至前/后侧方位
-                let yp = extract_f64_any(props, contrast, &["ec_Yp", "ld_Yp"], &[]).unwrap_or(0.0);
-                if yp < 0.0 { 270.0 } else { 90.0 }
-            } else {
-                extract_f64_any(props, contrast, &["ed_angle", "ld_angle", "angle"], &["起始角度", "角度"])
-                    .unwrap_or(0.0)
-            };
+
+            let (start_elevation_mm, end_elevation_mm, angle_deg, ladder_spec, abs_elevation_scope) =
+                if is_horiz_3270 {
+                    // 卧式梯子标高相对于地坪，扣除中心基准标高 f_startEl 后得到相对容器中心轴 X 坐标
+                    let start_el = extract_f64_any(
+                        props,
+                        contrast,
+                        &["f_startEl", "ld_startEl"],
+                        &["起始基准标高"],
+                    )
+                    .unwrap_or(0.0);
+                    let yp = extract_f64_any(props, contrast, &["ec_Yp", "ld_Yp"], &[])
+                        .unwrap_or(0.0);
+                    let xp = extract_f64_any(props, contrast, &["eb_Xp", "ld_Xp"], &[])
+                        .unwrap_or(1000.0);
+                    let raw_dir = extract_f64_any(
+                        props,
+                        contrast,
+                        &["ed_Direction", "ld_ladderDirection"],
+                        &[],
+                    )
+                    .map(|v| v.round() as i32);
+                    let horiz_dir = match raw_dir {
+                        Some(3) => -1,
+                        Some(1) => 1,
+                        _ if yp < 0.0 => -1,
+                        _ => 1,
+                    };
+                    let ang = if yp < 0.0 { 270.0 } else { 90.0 };
+                    let spec = LadderDetailSpec {
+                        is_horizontal_vessel: true,
+                        horiz_z_mm: xp,
+                        horiz_y_mm: yp,
+                        horiz_dir,
+                        ..Default::default()
+                    };
+                    (
+                        raw_start - start_el,
+                        raw_end - start_el,
+                        ang,
+                        Some(spec),
+                        false,
+                    )
+                } else {
+                    let ang = extract_f64_any(
+                        props,
+                        contrast,
+                        &["ed_angle", "ld_angle", "angle"],
+                        &["起始角度", "角度"],
+                    )
+                    .unwrap_or(0.0);
+                    let start_od = extract_f64_any(
+                        props,
+                        contrast,
+                        &["ld_startod", "ld_od"],
+                        &[],
+                    )
+                    .filter(|&d| (100.0..=50_000.0).contains(&d))
+                    .map_or(0.0, |d| d * 0.5);
+                    let end_od = extract_f64_any(props, contrast, &["ld_endod"], &[])
+                        .filter(|&d| (100.0..=50_000.0).contains(&d))
+                        .map_or(0.0, |d| d * 0.5);
+                    let spec = if start_od > 0.0 || end_od > 0.0 {
+                        Some(LadderDetailSpec {
+                            start_shell_radius_mm: start_od,
+                            end_shell_radius_mm: if end_od > 0.0 { end_od } else { start_od },
+                            ..Default::default()
+                        })
+                    } else {
+                        None
+                    };
+                    (raw_start, raw_end, ang, spec, true)
+                };
+
             let has_safety_cage = extract_str_any(
                 props,
                 contrast,
@@ -218,59 +308,111 @@ pub(super) fn convert_extended_attachment_kind(
             .map_or(end_elevation_mm - start_elevation_mm > 2200.0, |v| {
                 v == "1" || v.eq_ignore_ascii_case("true")
             });
-            AttachmentKind::Ladder {
-                start_elevation_mm,
-                end_elevation_mm,
-                angle_deg,
-                width_mm,
-                is_spiral: name.contains("盘梯"),
-                has_safety_cage,
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::Ladder {
+                    start_elevation_mm,
+                    end_elevation_mm,
+                    angle_deg,
+                    width_mm,
+                    is_spiral: name.contains("盘梯"),
+                    has_safety_cage,
+                },
+                platform_spec: None,
+                ladder_spec,
+                att_extra: None,
+                abs_elevation_scope,
             }
         }
-        // 3250 / 3260 / 3520: 立式操作平台 & 卧式容器平台 (Platform)
+        // 3250 / 3260 / 3520: 立式操作平台 & 顶平台 & 卧式容器平台 (Platform)
         3250 | 3260 | 3520 => {
             let is_horizontal_vessel = part_type == 3520;
+            let is_top_platform = part_type == 3260;
             let elevation_mm = extract_f64_any(
                 props,
                 contrast,
-                &["g_startHeight", "f_Distance", "HCP_H", "hc_height", "hd_EL", "platform_h"],
+                &[
+                    "g_startHeight",
+                    "ld_plateStartHeight",
+                    "hc_height",
+                    "ld_topHeight",
+                    "f_Distance",
+                    "HCP_H",
+                    "hd_EL",
+                    "platform_h",
+                ],
                 &["平台标高", "标高"],
             )
             .unwrap_or(if is_horizontal_vessel { 700.0 } else { 3000.0 });
             let raw_start = extract_f64_any(
                 props,
                 contrast,
-                &["ed_angle", "j_angle", "start_angle"],
+                &["ed_angle", "ld_plate_StartAngle", "j_angle", "start_angle"],
                 &["起始角度", "角度"],
             )
             .unwrap_or(0.0);
             let end_angle = extract_f64_any(
                 props,
                 contrast,
-                &["eda_endAngle", "end_angle"],
+                &["eda_endAngle", "ld_plate_endAngle", "end_angle"],
                 &["结束角度"],
             )
             .unwrap_or(raw_start + 135.0);
+            let end_angle2 = extract_f64_any(
+                props,
+                contrast,
+                &["edb_endAangle2", "ld_plate_endAngle2", "end_angle2"],
+                &["第二结束角度"],
+            );
             let in_type = extract_str_any(
                 props,
                 contrast,
-                &["ec_inType", "platform_kind"],
+                &["ec_inType", "ld_inType", "platform_kind"],
                 &["入口型式", "平台型式"],
             )
             .unwrap_or_default();
-            let (start_angle_deg, sweep_angle_deg) = if in_type.contains("整圈") {
+            let (start_angle_deg, sweep_angle_deg) = if is_top_platform || in_type.contains("整圈") {
                 (raw_start, 360.0)
+            } else if in_type.contains("两侧") {
+                // 部分平台-两侧进：一翼由 raw_start 正向至 end_angle，另一翼由 raw_start 反向至 end_angle2
+                if let Some(ea2) = end_angle2 {
+                    let cw = (end_angle - raw_start).rem_euclid(360.0);
+                    let ccw = (raw_start - ea2).rem_euclid(360.0);
+                    let total = cw + ccw;
+                    if total >= 359.0 || (cw < 1e-3 && ccw < 1e-3) {
+                        (raw_start, 360.0)
+                    } else {
+                        (ea2, total.max(45.0))
+                    }
+                } else {
+                    (raw_start, 360.0)
+                }
             } else if in_type.contains("右侧进") {
                 // 高惠「右侧进」从 ed_angle 顺时针画至 eda_endAngle（如 225° -> 135°），逆时针起角应为 eda_endAngle
-                let sw = (raw_start - end_angle).rem_euclid(360.0).max(45.0);
+                let raw_sw = (raw_start - end_angle).rem_euclid(360.0);
+                let sw = if ((raw_start - end_angle).abs() - 360.0).abs() < 1.0 {
+                    360.0
+                } else {
+                    raw_sw.max(45.0)
+                };
                 (end_angle, sw)
             } else {
-                let sw = (end_angle - raw_start).rem_euclid(360.0).max(45.0);
+                let sw = if ((end_angle - raw_start).abs() - 360.0).abs() < 1.0 {
+                    360.0
+                } else {
+                    (end_angle - raw_start).rem_euclid(360.0).max(45.0)
+                };
                 (raw_start, sw)
             };
-            let width_mm = if is_horizontal_vessel {
+
+            let hcp_bounds = if is_horizontal_vessel {
                 extract_str_any(props, contrast, &["HCP_platformInformation"], &[])
-                    .and_then(|s| parse_hcp_platform_width(&s))
+                    .and_then(|s| parse_hcp_platform_bounds(&s))
+            } else {
+                None
+            };
+            let width_mm = if is_horizontal_vessel {
+                hcp_bounds
+                    .map(|(_, _, y0, y1)| (y1 - y0).abs())
                     .or_else(|| {
                         extract_f64_any(
                             props,
@@ -285,7 +427,7 @@ pub(super) fn convert_extended_attachment_kind(
                 extract_f64_any(
                     props,
                     contrast,
-                    &["i_W", "g_W1", "HCP_dpLength", "width"],
+                    &["i_W", "ld_sideLength2", "g_W1", "ld_topW1", "HCP_dpLength", "width"],
                     &["实际宽度", "平台宽", "宽度"],
                 )
                 .unwrap_or(1000.0)
@@ -297,27 +439,111 @@ pub(super) fn convert_extended_attachment_kind(
                 &["护栏高度"],
             )
             .unwrap_or(1050.0);
-            AttachmentKind::Platform {
-                elevation_mm,
-                start_angle_deg,
-                sweep_angle_deg,
-                width_mm,
-                guardrail_height_mm,
-                is_horizontal_vessel,
+
+            let top_inner_r = if is_top_platform {
+                extract_f64_any(props, contrast, &["f_R1", "ld_topR1"], &["内圈半径"])
+                    .filter(|&r| r > 50.0)
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let ps_angles = extract_str_any(props, contrast, &["ld_psAngle"], &[]).unwrap_or_default();
+            let ps_dirs = extract_str_any(props, contrast, &["ld_psDirection"], &[]).unwrap_or_default();
+            let need_plat_spec = is_top_platform
+                || hcp_bounds.is_some()
+                || !in_type.is_empty()
+                || !ps_angles.is_empty();
+            let platform_spec = if need_plat_spec {
+                let mut spec = PlatformDetailSpec {
+                    is_top_platform,
+                    top_inner_radius_mm: top_inner_r,
+                    ..Default::default()
+                };
+                if !in_type.is_empty() {
+                    spec.platform_kind = in_type;
+                }
+                if !ps_angles.is_empty() {
+                    spec.bracket_angles = ps_angles;
+                }
+                if !ps_dirs.is_empty() {
+                    spec.channel_open_dirs = ps_dirs;
+                }
+                if let Some((ax0, ax1, y0, y1)) = hcp_bounds {
+                    spec.horiz_has_bounds = true;
+                    spec.horiz_axial_start_mm = ax0;
+                    spec.horiz_axial_end_mm = ax1;
+                    spec.horiz_y_min_mm = y0;
+                    spec.horiz_y_max_mm = y1;
+                }
+                Some(spec)
+            } else {
+                None
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::Platform {
+                    elevation_mm,
+                    start_angle_deg,
+                    sweep_angle_deg,
+                    width_mm,
+                    guardrail_height_mm,
+                    is_horizontal_vessel,
+                },
+                platform_spec,
+                ladder_spec: None,
+                att_extra: None,
+                abs_elevation_scope: !is_horizontal_vessel,
             }
         }
         // 3310 / 3510: 卧式平台托架梁 / 卧式平台支耳
         3310 | 3510 => {
-            let axial_offset_mm = extract_f64_any(props, contrast, &["HCPS_X1", "h_lc"], &["定位"]).unwrap_or(1000.0);
-            let base_width_mm = extract_f64_any(props, contrast, &["HCPS_W", "j_W"], &["宽度"]).unwrap_or(300.0);
-            let support_height_mm = extract_f64_any(props, contrast, &["i_H", "HCPS_Length2"], &["高度"]).unwrap_or(400.0);
-            AttachmentKind::BracketSupport {
-                count: 1,
-                support_height_mm,
-                base_width_mm,
-                axial_offset_mm,
-                start_angle_deg: 0.0,
-                has_repad: true,
+            let axial_offset_mm = extract_f64_any(
+                props,
+                contrast,
+                &["HCPS_X1", "h_lc"],
+                &["定位"],
+            )
+            .unwrap_or(1000.0);
+            let raw_w = extract_f64_any(
+                props,
+                contrast,
+                &["HCPS_W", "j_W", "HCPS_Length1"],
+                &["宽度"],
+            )
+            .unwrap_or(300.0);
+            let support_height_mm = extract_f64_any(
+                props,
+                contrast,
+                &["i_H", "HCPS_distance", "HCPS_Length2"],
+                &["高度"],
+            )
+            .unwrap_or(700.0);
+            let y1 = extract_f64_any(props, contrast, &["HCPS_Y1"], &[]);
+            let y2 = extract_f64_any(props, contrast, &["HCPS_Y2"], &[]);
+            let (bracket_y_mm, span_y) = match (y1, y2) {
+                (Some(a), Some(b)) => (0.5 * (a + b), (b - a).abs().max(200.0)),
+                _ => (raw_w, raw_w.abs().max(180.0)),
+            };
+            let extra = AttachmentExtraSpec {
+                sub_mode: "HORIZ_BRACKET".to_string(),
+                channel_width_mm: span_y,
+                pitch_mm: extract_f64_any(props, contrast, &["HCPS_Length2"], &[]).unwrap_or(140.0),
+                bracket_y_mm,
+                bracket_height_mm: support_height_mm,
+                ..Default::default()
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::BracketSupport {
+                    count: 1,
+                    support_height_mm,
+                    base_width_mm: span_y,
+                    axial_offset_mm,
+                    start_angle_deg: if bracket_y_mm < 0.0 { 270.0 } else { 90.0 },
+                    has_repad: true,
+                },
+                platform_spec: None,
+                ladder_spec: None,
+                att_extra: Some(extra),
+                abs_elevation_scope: false,
             }
         }
         // 3320: 保温支承圈 (InsulationSupportRing)
@@ -355,13 +581,13 @@ pub(super) fn convert_extended_attachment_kind(
                 &["厚度"],
             )
             .unwrap_or(6.0);
-            AttachmentKind::InsulationSupportRing {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::InsulationSupportRing {
                 axial_start_mm,
                 ring_count,
                 ring_spacing_mm,
                 ring_width_mm,
                 ring_thickness_mm,
-            }
+            })
         }
         // 3370: 基础模板 (BracketSupport)
         3370 => {
@@ -386,34 +612,35 @@ pub(super) fn convert_extended_attachment_kind(
                 &["起始角度"],
             )
             .unwrap_or(0.0);
-            AttachmentKind::BracketSupport {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::BracketSupport {
                 count,
                 support_height_mm,
                 base_width_mm: 200.0,
                 axial_offset_mm: 0.0,
                 start_angle_deg,
                 has_repad: true,
-            }
+            })
         }
-        // 3390: 外半管盘管/夹套 (ExternalJacketOrCoil)
+        // 3390: 盘管（兼容外半管 / 外螺旋圆管 / 内螺旋盘管）
         3390 => {
-            let axial_start_mm = extract_f64_any(
+            let e1 = extract_f64_any(
                 props,
                 contrast,
-                &["ine", "axial_start"],
+                &["ine", "coil_e1", "axial_start"],
                 &["入口定位", "起始位置"],
-            )
-            .unwrap_or(300.0);
-            let axial_end = extract_f64_any(
-                props,
-                contrast,
-                &["oute"],
-                &["出口定位"],
             );
-            let jacket_length_mm = axial_end
-                .map(|e| (e - axial_start_mm).abs().max(300.0))
-                .or_else(|| extract_f64_any(props, contrast, &["length"], &["覆盖长度"]))
-                .unwrap_or(1800.0);
+            let e2 = extract_f64_any(props, contrast, &["oute", "coil_e2"], &["出口定位"]);
+            let (axial_start_mm, jacket_length_mm) = match (e1, e2) {
+                (Some(a), Some(b)) => (a.min(b), (b - a).abs().max(200.0)),
+                (Some(a), None) | (None, Some(a)) => (
+                    a,
+                    extract_f64_any(props, contrast, &["length"], &["覆盖长度"]).unwrap_or(1800.0),
+                ),
+                (None, None) => (
+                    300.0,
+                    extract_f64_any(props, contrast, &["length"], &["覆盖长度"]).unwrap_or(1800.0),
+                ),
+            };
             let gap_or_pipe_dn_mm = extract_f64_any(
                 props,
                 contrast,
@@ -424,7 +651,7 @@ pub(super) fn convert_extended_attachment_kind(
             let wall_thickness_mm = extract_f64_any(
                 props,
                 contrast,
-                &["pipet", "abt", "thk"],
+                &["pipet", "coil_t", "abt", "thk"],
                 &["壁厚"],
             )
             .unwrap_or(5.0);
@@ -435,13 +662,42 @@ pub(super) fn convert_extended_attachment_kind(
                 &["螺距"],
             )
             .unwrap_or(140.0);
-            AttachmentKind::ExternalJacketOrCoil {
-                jacket_kind: JacketKind::HalfPipeCoil,
-                axial_start_mm,
-                jacket_length_mm,
-                gap_or_pipe_dn_mm,
-                wall_thickness_mm,
-                coil_pitch_mm,
+            let coil_radius_mm = extract_f64_any(
+                props,
+                contrast,
+                &["coil_R", "R"],
+                &["盘管中心半径", "盘管半径"],
+            )
+            .filter(|&r| r > 40.0)
+            .unwrap_or(0.0);
+            let face_str = extract_str_any(props, contrast, &["coil_facetype", "facetype"], &[])
+                .unwrap_or_default();
+            let coil_half_pipe = !(face_str.contains('圆') && !face_str.contains('半'));
+            // 根据盘管轨道中心半径与母壳外半径比对区分内盘管 vs 外贴壁盘管
+            let coil_inside = parent_radius.is_some_and(|r| coil_radius_mm > 40.0 && coil_radius_mm < r - 18.0);
+            let in_ang = extract_f64_any(props, contrast, &["coil_a1", "inang"], &[]).unwrap_or(0.0);
+            let out_ang = extract_f64_any(props, contrast, &["coil_a2", "outang"], &[]).unwrap_or(in_ang);
+            let extra = AttachmentExtraSpec {
+                coil_inside,
+                coil_half_pipe,
+                coil_radius_mm,
+                coil_inlet_angle_deg: in_ang,
+                coil_outlet_angle_deg: out_ang,
+                ..Default::default()
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::ExternalJacketOrCoil {
+                    jacket_kind: JacketKind::HalfPipeCoil,
+                    axial_start_mm,
+                    jacket_length_mm,
+                    gap_or_pipe_dn_mm,
+                    wall_thickness_mm,
+                    coil_pitch_mm,
+                },
+                platform_spec: None,
+                ladder_spec: None,
+                att_extra: Some(extra),
+                abs_elevation_scope: false,
             }
         }
         // 3401: 储罐盘梯 (Ladder is_spiral=true)
@@ -449,7 +705,7 @@ pub(super) fn convert_extended_attachment_kind(
             let end_elevation_mm = extract_f64_any(
                 props,
                 contrast,
-                &["topPlatformHeight", "intermediatePlatformHeight", "h_endHeight"],
+                &["topPlatformHeight", "intermediatePlatformHeight", "tkldm_h2", "h_endHeight"],
                 &["顶平台高度", "中间平台高度", "结束标高"],
             )
             .unwrap_or(4000.0);
@@ -467,13 +723,36 @@ pub(super) fn convert_extended_attachment_kind(
                 &["盘梯宽度", "梯宽"],
             )
             .unwrap_or(600.0);
-            AttachmentKind::Ladder {
-                start_elevation_mm: 0.0,
-                end_elevation_mm,
-                angle_deg,
-                width_mm,
-                is_spiral: true,
-                has_safety_cage: false,
+            let end_angle = extract_f64_any(
+                props,
+                contrast,
+                &["stairEndAngle", "tkldm_stairendangle"],
+                &["盘梯出口角度"],
+            );
+            let ccw_spiral = extract_str_any(props, contrast, &["stairDirection"], &[])
+                .is_some_and(|s| s.contains('逆'));
+            let rise_angle = extract_f64_any(props, contrast, &["stairRiseAngle", "tkldm_stairphi"], &[])
+                .unwrap_or(45.0);
+            let ladder_spec = Some(LadderDetailSpec {
+                end_angle_deg: end_angle.unwrap_or(0.0),
+                has_custom_end_angle: end_angle.is_some(),
+                ccw_spiral,
+                slope_or_span_hint: rise_angle,
+                ..Default::default()
+            });
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::Ladder {
+                    start_elevation_mm: 0.0,
+                    end_elevation_mm,
+                    angle_deg,
+                    width_mm,
+                    is_spiral: true,
+                    has_safety_cage: false,
+                },
+                platform_spec: None,
+                ladder_spec,
+                att_extra: None,
+                abs_elevation_scope: false,
             }
         }
         // 3430: 储罐螺栓座 (Tkskirt -> BracketSupport)
@@ -508,16 +787,16 @@ pub(super) fn convert_extended_attachment_kind(
             .unwrap_or(22.5);
             let has_repad = extract_str_any(props, contrast, &["Tkskirt_isPad"], &[])
                 .is_none_or(|v| v != "0");
-            AttachmentKind::BracketSupport {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::BracketSupport {
                 count,
                 support_height_mm,
                 base_width_mm,
                 axial_offset_mm: 0.0,
                 start_angle_deg,
                 has_repad,
-            }
+            })
         }
-        // 3460: 内部斜梯 (InsideLadder -> 容器内件，不画到壳体外壁)
+        // 3460: 内部斜梯 (InsideLadder -> 容器内部检修斜梯)
         3460 => {
             let axial_offset_mm = extract_f64_any(
                 props,
@@ -529,8 +808,8 @@ pub(super) fn convert_extended_attachment_kind(
             let angle_deg = extract_f64_any(
                 props,
                 contrast,
-                &["InsideLadder_alf", "angle"],
-                &["角度", "方位角"],
+                &["angle"],
+                &["方位角", "安装角度"],
             )
             .unwrap_or(0.0);
             let size_mm = extract_f64_any(
@@ -547,12 +826,26 @@ pub(super) fn convert_extended_attachment_kind(
                 &["厚度"],
             )
             .unwrap_or(10.0);
-            AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::ImpingementPlate,
-                axial_offset_mm,
-                angle_deg,
-                size_mm,
-                thickness_mm,
+            let slope_deg = extract_f64_any(props, contrast, &["InsideLadder_alf"], &[])
+                .unwrap_or(45.0)
+                .clamp(20.0, 75.0);
+            let extra = AttachmentExtraSpec {
+                slope_deg,
+                channel_width_mm: parent_radius.map_or(1200.0, |r| (r * 1.55).clamp(400.0, 3200.0)),
+                ..Default::default()
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: InternalBaffleKind::InternalSlopeLadder,
+                    axial_offset_mm,
+                    angle_deg,
+                    size_mm,
+                    thickness_mm,
+                },
+                platform_spec: None,
+                ladder_spec: None,
+                att_extra: Some(extra),
+                abs_elevation_scope: false,
             }
         }
         // 3490: 内部梯子把手 (PreWeldClip)
@@ -562,15 +855,15 @@ pub(super) fn convert_extended_attachment_kind(
             let count = ((n1 + n2).round() as u32).clamp(1, 32);
             let clip_width_mm = extract_f64_any(props, contrast, &["insideh_W1"], &[]).unwrap_or(200.0);
             let clip_height_mm = extract_f64_any(props, contrast, &["insideh_H1"], &[]).unwrap_or(100.0);
-            AttachmentKind::PreWeldClip {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::PreWeldClip {
                 count,
                 latitude_deg: 0.0,
                 clip_width_mm,
                 clip_height_mm,
                 azimuths_deg: Vec::new(),
-            }
+            })
         }
-        // 3550: 螺旋板 (InternalBaffleOrPipe HelicalGuideVane)
+        // 3550: 螺旋板 (夹套螺旋导流板)
         3550 => {
             let angle_deg = extract_f64_any(
                 props,
@@ -593,12 +886,33 @@ pub(super) fn convert_extended_attachment_kind(
                 &["厚度"],
             )
             .unwrap_or(8.0);
-            AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::HelicalGuideVane,
-                axial_offset_mm: 0.0,
-                angle_deg,
-                size_mm,
-                thickness_mm,
+            let pitch_mm = extract_f64_any(props, contrast, &["SpiralBaffle_p"], &[]).unwrap_or(120.0);
+            let channel_width_mm = extract_f64_any(props, contrast, &["SpiralBaffle_L"], &[])
+                .or(parent_cylinder_len)
+                .unwrap_or(2000.0);
+            let count_hint = extract_f64_any(props, contrast, &["SpiralBaffle_nc"], &[])
+                .map_or(8, |v| (v.round() as u32).clamp(1, 100));
+            let secondary_od_mm = extract_f64_any(props, contrast, &["SpiralBaffle_od"], &[])
+                .unwrap_or(0.0);
+            let extra = AttachmentExtraSpec {
+                pitch_mm,
+                channel_width_mm,
+                count_hint,
+                secondary_od_mm,
+                ..Default::default()
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: InternalBaffleKind::JacketHelicalBaffle,
+                    axial_offset_mm: 0.0,
+                    angle_deg,
+                    size_mm,
+                    thickness_mm,
+                },
+                platform_spec: None,
+                ladder_spec: None,
+                att_extra: Some(extra),
+                abs_elevation_scope: false,
             }
         }
         // 3600: 圆形视镜 (SightGlass Circular)
@@ -622,7 +936,7 @@ pub(super) fn convert_extended_attachment_kind(
                     parent_radius.map(|r| r + l1)
                 })
                 .unwrap_or(1000.0);
-            AttachmentKind::SightGlass {
+            ExtendedAttachmentOutcome::plain(AttachmentKind::SightGlass {
                 glass_kind: SightGlassKind::Circular,
                 dn_mm,
                 slot_length_mm: 0.0,
@@ -630,9 +944,9 @@ pub(super) fn convert_extended_attachment_kind(
                 axial_offset_mm,
                 angle_deg,
                 pn_mpa,
-            }
+            })
         }
-        // 3640: 筒体隔板 (Liquidbaffle)
+        // 3640: 筒体隔板 (ShellOverflowBaffle)
         3640 => {
             let axial_offset_mm = extract_f64_any(
                 props,
@@ -647,7 +961,7 @@ pub(super) fn convert_extended_attachment_kind(
                 &["Liquidbaffle_angle", "angle"],
                 &["角度"],
             )
-            .unwrap_or(0.0);
+            .unwrap_or(180.0);
             let size_mm = extract_f64_any(
                 props,
                 contrast,
@@ -662,23 +976,23 @@ pub(super) fn convert_extended_attachment_kind(
                 &["厚度"],
             )
             .unwrap_or(10.0);
-            AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::ImpingementPlate,
+            ExtendedAttachmentOutcome::plain(AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::ShellOverflowBaffle,
                 axial_offset_mm,
                 angle_deg,
                 size_mm,
                 thickness_mm,
-            }
+            })
         }
         // 3670: 纵向分程隔板 (LongitudinalBaffle)
         3670 => {
+            // 保留负向搭接偏移（如 -155 使分程板紧贴前端管板端面），不能随意 .abs() 反转偏移方向
             let axial_offset_mm = extract_f64_any(
                 props,
                 contrast,
                 &["ltb_loc", "axial_offset"],
                 &["定位"],
             )
-            .map(f64::abs)
             .unwrap_or(0.0);
             let size_mm = extract_f64_any(
                 props,
@@ -694,15 +1008,35 @@ pub(super) fn convert_extended_attachment_kind(
                 &["厚度"],
             )
             .unwrap_or(10.0);
-            AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::ImpingementPlate,
-                axial_offset_mm,
-                angle_deg: 0.0,
-                size_mm,
-                thickness_mm,
+            let length_mm = extract_f64_any(
+                props,
+                contrast,
+                &["ltb_L1", "ltb_L5", "ltb_len"],
+                &["隔板长度", "长度"],
+            )
+            .or(parent_cylinder_len)
+            .unwrap_or(2000.0);
+            let angle_deg = extract_str_any(props, contrast, &["ltb_orientation"], &[])
+                .map_or(0.0, |s| if s.contains('横') || s.contains('平') { 0.0 } else { 90.0 });
+            let extra = AttachmentExtraSpec {
+                channel_width_mm: length_mm,
+                ..Default::default()
+            };
+            ExtendedAttachmentOutcome {
+                kind: AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: InternalBaffleKind::LongitudinalBaffle,
+                    axial_offset_mm,
+                    angle_deg,
+                    size_mm,
+                    thickness_mm,
+                },
+                platform_spec: None,
+                ladder_spec: None,
+                att_extra: Some(extra),
+                abs_elevation_scope: false,
             }
         }
-        _ => AttachmentKind::Nozzle {
+        _ => ExtendedAttachmentOutcome::plain(AttachmentKind::Nozzle {
             dn_mm: 50.0,
             projection_mm: 200.0,
             wall_thickness_mm: 4.5,
@@ -712,6 +1046,6 @@ pub(super) fn convert_extended_attachment_kind(
             pn_mpa: 2.5,
             is_manhole: false,
             flange_spec: Default::default(),
-        },
+        }),
     }
 }

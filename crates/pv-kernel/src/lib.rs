@@ -9,6 +9,8 @@
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
 mod attachments;
+#[cfg(feature = "solidcore-brep")]
+pub mod brep;
 mod cache;
 pub mod heat_exchanger;
 mod main_parts;
@@ -26,11 +28,12 @@ use cache::{
 };
 use glam::{Mat4, Vec3};
 use main_parts::{
-    assembly_frame_quat, build_clad_inner_mesh, build_main_component, build_skirt_chair_mesh,
+    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_placement,
+    build_skirt_chair_mesh,
 };
 use mesh_builders::{
     compute_equipment_flange_bolt_plan, equipment_flange_bolt_layout,
-    infer_standard_metric_dia_from_hole_mm, make_standard_stud_bolt_assembly,
+    infer_standard_metric_dia_from_hole_mm, make_standard_stud_bolt_assembly_with_len,
 };
 use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps};
 use pv_model::{
@@ -39,10 +42,49 @@ use pv_model::{
 };
 use raycast::{classify_tsg21, detect_nozzle_clearances};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 static NEXT_SCENE_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// 分配单调递增的 3D 场景版本号（供缓存/导入模型刷新 GPU 缓冲）
+#[must_use]
+pub fn next_scene_revision() -> u64 {
+    NEXT_SCENE_REVISION.fetch_add(1, Ordering::Relaxed)
+}
 static MESH_PRECISION_LEVEL: AtomicU8 = AtomicU8::new(3);
+static BREP_VIEWPORT_MODE: AtomicBool = AtomicBool::new(false);
+static SMART_BREP_AUTO_UPGRADE: AtomicBool = AtomicBool::new(true);
+
+/// 设置是否全局启用 SolidCore 真 B-Rep 布尔实体视口与体积校准模式，返回状态是否变化
+pub fn set_brep_viewport_mode(enabled: bool) -> bool {
+    BREP_VIEWPORT_MODE.swap(enabled, Ordering::Relaxed) != enabled
+}
+
+/// 获取当前是否全局启用 SolidCore 真 B-Rep 布尔实体视口模式
+#[must_use]
+pub fn brep_viewport_mode() -> bool {
+    BREP_VIEWPORT_MODE.load(Ordering::Relaxed)
+}
+
+/// 设置是否在检测到偏心/斜插接管时自动局部切换 SolidCore 真三维布尔裁剪（默认开启）
+pub fn set_smart_brep_auto_upgrade(enabled: bool) -> bool {
+    SMART_BREP_AUTO_UPGRADE.swap(enabled, Ordering::Relaxed) != enabled
+}
+
+/// 获取当前偏心/斜插接管的智能 B-Rep 局部升级开关
+#[must_use]
+pub fn smart_brep_auto_upgrade() -> bool {
+    SMART_BREP_AUTO_UPGRADE.load(Ordering::Relaxed)
+}
+
+fn doc_requests_brep(doc: &PvDocument) -> bool {
+    brep_viewport_mode()
+        || doc
+            .meta
+            .extra_params
+            .get("__kernel.brep_viewport")
+            .is_some_and(|v| v == "true" || v == "1")
+}
 
 /// 设置全局 3D 曲面网格显示精度档位（1..=5，默认 3 档），返回档位是否发生变更
 pub fn set_mesh_precision(level: u8) -> bool {
@@ -204,6 +246,56 @@ pub struct InstancedTubeBatch {
     pub aabb: Aabb,
 }
 
+/// GPU 实例化紧固件（设备/接管法兰螺柱与螺母）批次（同规格单圈螺栓单 DrawCall）
+#[derive(Debug, Clone)]
+pub struct InstancedFastenerBatch {
+    /// 所属主构件或接管节点 ID
+    pub node_id: NodeId,
+    /// 子零件显隐键（例如 `"螺柱/螺母组"`）
+    pub sub_part_key: Option<String>,
+    /// 紧固件组名称
+    pub name: String,
+    /// 类型标签（`"法兰紧固件"` 或 `"紧固件"`）
+    pub type_label: String,
+    /// 国标规格描述
+    pub spec: String,
+    /// 装配动画阶段序号（0..=4，紧固件对应第 3 阶段）
+    pub assembly_stage: u8,
+    /// 单套螺柱与重型六角螺母原型网格
+    pub unit_mesh: CadMesh,
+    /// 全部螺栓实例的世界空间刚体矩阵与各自颜色
+    pub instances: Vec<InstanceRaw>,
+    /// 爆炸图位移基准（mm）
+    pub explode_offset_mm: Vec3,
+    /// 是否可见
+    pub visible: bool,
+    /// 制造报工阶段
+    pub mfg_stage: MfgStage,
+    /// 全部紧固件联合世界空间包围盒
+    pub aabb: Aabb,
+}
+
+/// 由局部网格包围盒与刚体变换估算变换后的世界空间保守包围盒
+#[must_use]
+pub(crate) fn transform_aabb(local: &Aabb, m: Mat4) -> Aabb {
+    if !local.is_valid() {
+        return Aabb::empty();
+    }
+    let mut out = Aabb::empty();
+    for ix in 0..2 {
+        let x = if ix == 0 { local.min[0] } else { local.max[0] };
+        for iy in 0..2 {
+            let y = if iy == 0 { local.min[1] } else { local.max[1] };
+            for iz in 0..2 {
+                let z = if iz == 0 { local.min[2] } else { local.max[2] };
+                let p = m.transform_point3(Vec3::new(x, y, z));
+                out.expand_point(p.to_array());
+            }
+        }
+    }
+    out
+}
+
 /// 干涉或安全净距告警条目
 #[derive(Debug, Clone)]
 pub struct ClashAlert {
@@ -255,6 +347,8 @@ pub struct EvaluatedScene {
     pub parts: Vec<RenderPart>,
     /// GPU 实例化管束批次
     pub instanced_batches: Vec<InstancedTubeBatch>,
+    /// GPU 实例化法兰与设备紧固件批次
+    pub instanced_fasteners: Vec<InstancedFastenerBatch>,
     /// 按节点 ID 快速索引物理属性
     pub props_by_id: HashMap<NodeId, PhysicalProps>,
     /// 整机总包围盒
@@ -267,6 +361,40 @@ pub struct EvaluatedScene {
 
 /// 只读参考底模保留节点 ID 起始值（与文档正常自增 NodeId 彻底隔离）
 pub const REFERENCE_NODE_ID_BASE: NodeId = u64::MAX - 10_000;
+
+/// 构造从外部 B-Rep 工程包（如 SolidCraft `.sc`）解码得到的独立渲染单元
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn build_imported_brep_render_part(
+    node_id: NodeId,
+    name: String,
+    type_label: String,
+    spec: String,
+    is_shell: bool,
+    visual: PartVisual,
+    mfg_stage: MfgStage,
+    explode_offset_mm: [f32; 3],
+    mesh: CadMesh,
+    props: PhysicalProps,
+) -> RenderPart {
+    let aabb = mesh.compute_aabb();
+    RenderPart {
+        node_id,
+        sub_part_key: None,
+        name,
+        type_label,
+        spec,
+        is_shell,
+        visual,
+        mfg_stage,
+        explode_offset_mm: Vec3::from_array(explode_offset_mm),
+        bundle_pull_offset_mm: Vec3::ZERO,
+        mesh,
+        aabb,
+        props,
+        nozzle_label: None,
+    }
+}
 
 /// 构造只读外部参考底模的渲染单元（不计入重量/BOM/干涉告警）
 #[must_use]
@@ -323,6 +451,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     };
 
     let precision = mesh_precision();
+    let doc_brep = doc_requests_brep(doc);
+    #[cfg(not(feature = "solidcore-brep"))]
+    let _ = doc_brep;
     let mut stats = CacheEvalStats::default();
     let mut live_main = HashSet::new();
     let mut live_att = HashSet::new();
@@ -358,7 +489,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             .sum();
         let half_len = (total_len * 0.5) as f32;
 
-        let eq_flange_bolt_plan = compute_equipment_flange_bolt_plan(&ap.main_chain);
+        let eq_flange_bolt_plan = compute_equipment_flange_bolt_plan(doc, &ap.main_chain);
         let mut cursor_mm = 0.0_f64;
 
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
@@ -366,12 +497,18 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
             let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
             let advance = mc.kind.axial_advance_mm();
+            let placement = doc.get_main_placement(mc.id);
             let seg_cursor_mm = if nested_in_skirt {
                 cursor_mm - advance
             } else {
-                cursor_mm
+                cursor_mm + placement.axial_gap_mm
             };
-            let seg_origin = origin + axis_dir * (seg_cursor_mm as f32);
+            let x_axis = base_rot * Vec3::X;
+            let y_axis = base_rot * Vec3::Y;
+            let seg_origin = origin
+                + x_axis * (placement.radial_offset_mm[0] as f32)
+                + y_axis * (placement.radial_offset_mm[1] as f32)
+                + axis_dir * (seg_cursor_mm as f32);
             let local_to_world = Mat4::from_translation(seg_origin) * Mat4::from_quat(base_rot);
 
             let seg_center_axial = (seg_cursor_mm + advance * 0.5) as f32;
@@ -400,7 +537,21 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             };
             let explode_offset_mm = axis_dir * explode_scale + shell_lift;
 
-            let main_fp = fingerprint_main_node(doc, mc, local_to_world, explode_offset_mm, precision);
+            #[cfg(feature = "solidcore-brep")]
+            let use_mc_brep =
+                doc_brep || (smart_brep_auto_upgrade() && brep::mc_has_complex_nozzle(mc));
+            #[cfg(not(feature = "solidcore-brep"))]
+            let use_mc_brep = false;
+
+            let main_fp = fingerprint_main_node(
+                doc,
+                mc,
+                local_to_world,
+                explode_offset_mm,
+                precision,
+                use_mc_brep,
+                eq_flange_bolt_plan.get(mc_idx).copied().flatten(),
+            );
             if let Some(cached) = cache.main_nodes.get(&mc.id).filter(|e| e.fingerprint == main_fp) {
                 stats.main_hits += 1;
                 let props = cached.props;
@@ -414,10 +565,27 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 }
                 scene.props_by_id.insert(mc.id, props);
                 scene.summary.triangle_count += cached.triangle_count;
+                scene.summary.instance_count += cached.instance_count;
                 scene.parts.extend(cached.parts.iter().cloned());
+                scene
+                    .instanced_fasteners
+                    .extend(cached.instanced_fasteners.iter().cloned());
             } else {
                 stats.main_misses += 1;
-                let (mut mesh, mut props, is_shell) = build_main_component(mc);
+                let has_eccentric_cone = matches!(mc.kind, MainComponentKind::Cone { .. })
+                    && (placement.end_radial_offset_mm[0].abs() > 0.5
+                        || placement.end_radial_offset_mm[1].abs() > 0.5);
+                let (mut mesh, mut props, is_shell) =
+                    build_main_component_with_placement(mc, placement.end_radial_offset_mm);
+                #[cfg(feature = "solidcore-brep")]
+                if use_mc_brep && !has_eccentric_cone {
+                    let (brep_mesh, brep_props, _cuts) =
+                        brep::build_main_component_brep(mc, precision, mesh, props);
+                    mesh = brep_mesh;
+                    props = brep_props;
+                }
+                #[cfg(not(feature = "solidcore-brep"))]
+                let _ = has_eccentric_cone;
                 let mut world_mesh = CadMesh::default();
                 world_mesh.append_transformed(&mesh, local_to_world);
                 mesh = world_mesh;
@@ -441,7 +609,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 let aabb = mesh.compute_aabb();
                 let mut node_aabb = aabb;
                 let mut node_tris = mesh.indices.len() / 3;
+                let mut node_instances = 0usize;
                 let mut node_parts = Vec::new();
+                let mut node_fasteners = Vec::new();
 
                 let render_spec = if clad.is_active() {
                     if let MainComponentKind::EllipticalHead {
@@ -607,26 +777,30 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     let stud_calc = pv_standards::StandardsCatalog::calc_nbt47027_stud(
                         f64::from(bolt_dia_mm),
                         f64::from(grip_span) * 0.5,
-                        3.0,
+                        0.0,
                         lining_extra,
                     );
-                    let bolt_unit = make_standard_stud_bolt_assembly(
+                    let bolt_unit = make_standard_stud_bolt_assembly_with_len(
                         stud_calc.bolt_dia_mm,
                         grip_z0,
                         grip_z1,
                         true,
                         false,
+                        Some(stud_calc.standard_length_mm as f32),
                     );
                     let bolt_spec_label = format!(
                         "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
                         stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
                     );
                     let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
-                    let bolt_palette: [(u8, u8, u8); 4] = [
-                        (228, 198, 56),
-                        (214, 92, 186),
-                        (68, 196, 214),
-                        (98, 206, 128),
+                    let unit_aabb = bolt_unit.compute_aabb();
+                    let mut bolts_aabb = Aabb::empty();
+                    let mut bolt_instances = Vec::with_capacity(n_bolts as usize);
+                    let rgba = [
+                        224.0 / 255.0,
+                        196.0 / 255.0,
+                        66.0 / 255.0,
+                        f32::from(mc.visual.alpha) / 255.0,
                     ];
                     for bi in 0..n_bolts {
                         // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布
@@ -634,38 +808,32 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
                         let bx = bcd_r * local_dir.x;
                         let by = bcd_r * local_dir.y;
-                        let bolt_xform = local_to_world * Mat4::from_translation(Vec3::new(bx, by, 0.0));
-                        let mut bolt_world = CadMesh::default();
-                        bolt_world.append_transformed(&bolt_unit, bolt_xform);
-                        let bolt_aabb = bolt_world.compute_aabb();
-                        node_tris += bolt_world.indices.len() / 3;
-                        let world_radial = local_to_world.transform_vector3(local_dir).normalize_or_zero();
-                        let (br, bg, bb) = bolt_palette[(bi as usize) % bolt_palette.len()];
-                        let bolt_sub_key = "螺柱/螺母组";
-                        node_parts.push(RenderPart {
-                            node_id: mc.id,
-                            sub_part_key: Some(bolt_sub_key.to_string()),
-                            name: format!("{}-螺栓{}", mc.name, bi + 1),
-                            type_label: "法兰紧固件".to_string(),
-                            spec: bolt_spec_label.clone(),
-                            is_shell: false,
-                            visual: PartVisual {
-                                r: br,
-                                g: bg,
-                                b: bb,
-                                alpha: 255,
-                                visible: mc.visual.visible
-                                    && doc.is_subpart_visible(mc.id, bolt_sub_key),
-                            },
-                            mfg_stage: mc.mfg.stage,
-                            explode_offset_mm: explode_offset_mm + world_radial * radial_explode,
-                            bundle_pull_offset_mm: Vec3::ZERO,
-                            mesh: bolt_world,
-                            aabb: bolt_aabb,
-                            props: PhysicalProps::default(),
-                            nozzle_label: None,
+                        let bolt_xform =
+                            local_to_world * Mat4::from_translation(Vec3::new(bx, by, 0.0));
+                        bolts_aabb.union(&transform_aabb(&unit_aabb, bolt_xform));
+                        bolt_instances.push(InstanceRaw {
+                            model: bolt_xform.to_cols_array_2d(),
+                            color: rgba,
                         });
                     }
+                    let bolt_sub_key = "螺柱/螺母组";
+                    node_aabb.union(&bolts_aabb);
+                    node_instances += bolt_instances.len();
+                    let _ = radial_explode;
+                    node_fasteners.push(InstancedFastenerBatch {
+                        node_id: mc.id,
+                        sub_part_key: Some(bolt_sub_key.to_string()),
+                        name: format!("{}-螺栓组", mc.name),
+                        type_label: "法兰紧固件".to_string(),
+                        spec: bolt_spec_label,
+                        assembly_stage: 3,
+                        unit_mesh: bolt_unit,
+                        instances: bolt_instances,
+                        explode_offset_mm: explode_offset_mm + axis_dir * 95.0,
+                        visible: mc.visual.visible && doc.is_subpart_visible(mc.id, bolt_sub_key),
+                        mfg_stage: mc.mfg.stage,
+                        aabb: bolts_aabb,
+                    });
                 }
 
                 scene.total_aabb.union(&node_aabb);
@@ -678,16 +846,22 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 }
                 scene.props_by_id.insert(mc.id, props);
                 scene.summary.triangle_count += node_tris;
+                scene.summary.instance_count += node_instances;
                 scene.parts.extend(node_parts.iter().cloned());
+                scene
+                    .instanced_fasteners
+                    .extend(node_fasteners.iter().cloned());
 
                 cache.main_nodes.insert(
                     mc.id,
                     CachedMainNode {
                         fingerprint: main_fp,
                         parts: node_parts,
+                        instanced_fasteners: node_fasteners,
                         props,
                         aabb: node_aabb,
                         triangle_count: node_tris,
+                        instance_count: node_instances,
                     },
                 );
             }
@@ -696,6 +870,14 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let parent_radius_mm = mc.kind.end_diameter_mm() * 0.5;
             for att in &mc.attachments {
                 live_att.insert(att.id);
+                #[cfg(feature = "solidcore-brep")]
+                let use_att_brep = doc_brep
+                    || (smart_brep_auto_upgrade()
+                        && (brep::attachment_is_complex_nozzle(att)
+                            || brep::mc_has_complex_nozzle(mc)));
+                #[cfg(not(feature = "solidcore-brep"))]
+                let use_att_brep = false;
+
                 let att_fp = fingerprint_attachment_node(
                     doc,
                     att,
@@ -705,6 +887,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     parent_radius_mm,
                     explode_offset_mm,
                     precision,
+                    use_att_brep,
                 );
                 if let Some(cached) = cache
                     .attachment_nodes
@@ -727,6 +910,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     scene
                         .instanced_batches
                         .extend(cached.instanced_batches.iter().cloned());
+                    scene
+                        .instanced_fasteners
+                        .extend(cached.instanced_fasteners.iter().cloned());
                 } else {
                     stats.attachment_misses += 1;
                     let mut scratch = EvaluatedScene {
@@ -744,6 +930,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         local_to_world,
                         parent_radius_mm,
                         explode_offset_mm,
+                        use_att_brep,
                         &mut scratch,
                         &mut att_dry,
                         &mut att_outer,
@@ -754,6 +941,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     }
                     for b in &scratch.instanced_batches {
                         scratch.total_aabb.union(&b.aabb);
+                    }
+                    for f in &scratch.instanced_fasteners {
+                        scratch.total_aabb.union(&f.aabb);
                     }
                     let att_props = scratch.props_by_id.get(&att.id).copied();
                     scene.total_aabb.union(&scratch.total_aabb);
@@ -771,6 +961,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     scene
                         .instanced_batches
                         .extend(scratch.instanced_batches.iter().cloned());
+                    scene
+                        .instanced_fasteners
+                        .extend(scratch.instanced_fasteners.iter().cloned());
 
                     cache.attachment_nodes.insert(
                         att.id,
@@ -778,6 +971,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                             fingerprint: att_fp,
                             parts: scratch.parts,
                             instanced_batches: scratch.instanced_batches,
+                            instanced_fasteners: scratch.instanced_fasteners,
                             props: att_props,
                             aabb: scratch.total_aabb,
                             dry_weight_delta: att_dry,
@@ -791,7 +985,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             }
 
             if !nested_in_skirt {
-                cursor_mm += advance;
+                cursor_mm = seg_cursor_mm + advance;
             }
         }
     }
@@ -844,6 +1038,14 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
 }
 
 
+
+/// 判断文件路径是否为 SolidCraft 原生工程包（`.sc`）
+#[must_use]
+pub fn is_solidcraft_sc_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("sc"))
+}
 
 #[cfg(test)]
 mod tests;

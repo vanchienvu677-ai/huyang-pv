@@ -1,14 +1,15 @@
 //! GHPV V2.1 附属件节点（kind=3）到 `Attachment` 的转换器
 
 use super::import::format_ghpv_metadata_summary;
-use super::import_attachments_ext::convert_extended_attachment_kind;
+use super::import_attachments_ext::convert_extended_attachment_kind_full;
 use super::*;
 use pv_model::{
-    Attachment, AttachmentKind, InternalBaffleKind, LegType, LiftingLugKind, MfgStatus, NodeId,
-    NozzleFlangeSpec, PartVisual, TowerInternalKind, TubeBundleKind,
+    Attachment, AttachmentExtraSpec, AttachmentKind, InternalBaffleKind, LegType, LiftingLugKind,
+    MfgStatus, NodeId, NozzleFlangeSpec, PartVisual, TowerInternalKind, TubeBundleKind,
 };
 
 /// 将附属件节点（kind=3）转换为 `Attachment`
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
     node: &GhpvNode,
     parent_cylinder_len: Option<f64>,
@@ -17,6 +18,29 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
     att_index: usize,
     alloc_id: &mut F,
 ) -> Option<Attachment> {
+    let mut ignored = Vec::new();
+    convert_attachment_node_with_extras(
+        node,
+        parent_cylinder_len,
+        parent_radius,
+        is_parent_head,
+        att_index,
+        alloc_id,
+        &mut ignored,
+    )
+}
+
+/// 将附属件节点（kind=3）转换为 `Attachment`，同时提取侧表三维扩展规格与标高作用域标记
+pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
+    node: &GhpvNode,
+    parent_cylinder_len: Option<f64>,
+    parent_radius: Option<f64>,
+    is_parent_head: bool,
+    att_index: usize,
+    alloc_id: &mut F,
+    extra_specs: &mut Vec<(String, String)>,
+) -> Option<Attachment> {
+    let mut inline_extra: Option<AttachmentExtraSpec> = None;
     let mut name = node.name.clone().unwrap_or_default();
     let part_type = node.part_type.unwrap_or(3030);
     let props = node.additional_data.clone().unwrap_or_default();
@@ -39,6 +63,28 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
     .map_or(7850.0, |d| if d < 50.0 { d * 1000.0 } else { d });
 
     let visual = PartVisual::rgb(230, 207, 46);
+
+    if let Some(raw_ext) = node
+        .user_def_data
+        .as_ref()
+        .and_then(|u| u.get("pv_att_kind_ext"))
+        && let Ok(ext_kind) = serde_json::from_value::<AttachmentKind>(raw_ext.clone())
+    {
+        let att_id = alloc_id();
+        let mfg = MfgStatus {
+            remark: format_ghpv_metadata_summary(node, &props, part_type),
+            ..Default::default()
+        };
+        return Some(Attachment {
+            id: att_id,
+            name,
+            material,
+            density_kg_m3,
+            kind: ext_kind,
+            visual,
+            mfg,
+        });
+    }
 
     let kind = match part_type {
         // 3030: 工艺接管/人孔 (Nozzle)
@@ -242,6 +288,12 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
             {
                 flange_spec.eccentricity_mm = ecc;
             }
+            if let Some(tilt) =
+                extract_f64_any(&props, contrast, NOZZLE_TILT_ANGLE_KEYS, &["斜接夹角"])
+                && (30.0..=150.0).contains(&tilt)
+            {
+                flange_spec.tilt_angle_deg = tilt;
+            }
             flange_spec.has_blind_flange = extract_str_any(
                 &props,
                 contrast,
@@ -254,6 +306,13 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 contrast,
                 NOZZLE_ELBOW_KEYS,
                 &["90度弯头", "带弯头"],
+            )
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            flange_spec.has_mating_fasteners = extract_str_any(
+                &props,
+                contrast,
+                &["pv_mating_fasteners", "has_mating_fasteners"],
+                &["配对垫片螺栓", "配对紧固件"],
             )
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
@@ -457,6 +516,33 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 TubeBundleKind::FixedTubesheet
             };
 
+            let baffle_cut_ratio = extract_f64_any(&props, contrast, &["baffle_cut_ratio"], &[])
+                .unwrap_or(0.25);
+            let pass_partition_lanes = extract_f64_any(&props, contrast, &["pass_partition_lanes"], &[])
+                .map_or(0u32, |v| v.round() as u32);
+            let u_bend_min_radius_mm = extract_f64_any(&props, contrast, &["u_bend_min_radius_mm"], &[])
+                .unwrap_or(0.0);
+            let axial_start_mm = extract_f64_any(&props, contrast, &["axial_start"], &[])
+                .unwrap_or(0.0);
+            let center_exclude_dia_mm = extract_f64_any(&props, contrast, &["center_exclude_dia_mm"], &[])
+                .unwrap_or(0.0);
+            let (disabled_tube_indices, tie_rod_tube_indices) = node
+                .user_def_data
+                .as_ref()
+                .and_then(|u| u.get("pv_tube_overrides"))
+                .map(|ov| {
+                    let dis = ov
+                        .get("disabled")
+                        .and_then(|a| serde_json::from_value::<Vec<usize>>(a.clone()).ok())
+                        .unwrap_or_default();
+                    let tie = ov
+                        .get("tie_rods")
+                        .and_then(|a| serde_json::from_value::<Vec<usize>>(a.clone()).ok())
+                        .unwrap_or_default();
+                    (dis, tie)
+                })
+                .unwrap_or_default();
+
             AttachmentKind::TubeBundle {
                 bundle_kind,
                 layout_pattern,
@@ -466,15 +552,15 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 length_mm,
                 outer_limit_dia_mm,
                 baffle_count,
-                baffle_cut_ratio: 0.25,
+                baffle_cut_ratio,
                 tie_rod_count,
                 tie_rod_dia_mm,
-                pass_partition_lanes: 0,
-                u_bend_min_radius_mm: 0.0,
-                axial_start_mm: 0.0,
-                center_exclude_dia_mm: 0.0,
-                disabled_tube_indices: Vec::new(),
-                tie_rod_tube_indices: Vec::new(),
+                pass_partition_lanes,
+                u_bend_min_radius_mm,
+                axial_start_mm,
+                center_exclude_dia_mm,
+                disabled_tube_indices,
+                tie_rod_tube_indices,
             }
         }
         // 3010: A/C型支腿 (SupportLeg)
@@ -711,6 +797,17 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["厚度"],
             )
             .unwrap_or(8.0);
+            let height_mm = extract_f64_any(&props, contrast, &["vtxbr_h3", "vtxbr_h1"], &[])
+                .unwrap_or(0.0);
+            let pipe_od = extract_f64_any(&props, contrast, &["vtxbr_d2", "vtxbr_pipeod"], &[])
+                .unwrap_or(0.0);
+            if height_mm > 0.0 || pipe_od > 0.0 {
+                inline_extra = Some(AttachmentExtraSpec {
+                    channel_width_mm: height_mm,
+                    secondary_od_mm: pipe_od,
+                    ..Default::default()
+                });
+            }
             AttachmentKind::InternalBaffleOrPipe {
                 baffle_kind: InternalBaffleKind::VortexBreaker,
                 axial_offset_mm,
@@ -735,31 +832,40 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 azimuths_deg: Vec::new(),
             }
         }
-        // 3150: 浮头勾圈 (FloatingTubeSheet)
+        // 3150: 浮头勾圈 (FloatingHeadHookRing)
         3150 => {
             let axial_offset_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["f_", "axial_offset"],
+                &["f_", "ftbsh_loc", "axial_offset"],
                 &["浮动管板定位距离"],
             )
             .unwrap_or(1000.0);
             let size_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["g_b", "ftbsh_dn"],
+                &["ftbsh_dns", "g_b", "ftbsh_dn", "ftbsh_db"],
                 &["公称直径"],
             )
             .unwrap_or(600.0);
             let thickness_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["h_a", "thk"],
+                &["ftbsh_det1", "ftbsh_det2", "h_a", "thk"],
                 &["管板厚度δ1"],
             )
             .unwrap_or(50.0);
+            let sr = extract_f64_any(&props, contrast, &["ftbsh_sr"], &[]).unwrap_or(0.0);
+            let dfo = extract_f64_any(&props, contrast, &["ftbsh_dfo"], &[]).unwrap_or(0.0);
+            let cap_thk = extract_f64_any(&props, contrast, &["ftbsh_l", "ftbsh_det2"], &[]).unwrap_or(0.0);
+            inline_extra = Some(AttachmentExtraSpec {
+                secondary_radius_mm: sr,
+                secondary_od_mm: dfo,
+                channel_width_mm: cap_thk,
+                ..Default::default()
+            });
             AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::ImpingementPlate,
+                baffle_kind: InternalBaffleKind::FloatingHeadHookRing,
                 axial_offset_mm,
                 angle_deg: 0.0,
                 size_mm,
@@ -796,6 +902,15 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["厚度"],
             )
             .unwrap_or(8.0);
+            let b2 = extract_f64_any(&props, contrast, &["imping_b2"], &[]).unwrap_or(0.0);
+            let h = extract_f64_any(&props, contrast, &["imping_h"], &[]).unwrap_or(0.0);
+            if b2 > 0.0 || h > 0.0 {
+                inline_extra = Some(AttachmentExtraSpec {
+                    channel_width_mm: b2,
+                    pitch_mm: h,
+                    ..Default::default()
+                });
+            }
             AttachmentKind::InternalBaffleOrPipe {
                 baffle_kind: InternalBaffleKind::ImpingementPlate,
                 axial_offset_mm,
@@ -834,7 +949,7 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 tray_no_step: 1,
             }
         }
-        // 3200: 分程隔板 (Partition)
+        // 3200: 管箱分程隔板 (ChannelPassPartition)
         3200 => {
             let angle_deg = extract_f64_any(
                 &props,
@@ -846,9 +961,10 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
             let size_mm = extract_f64_any(
                 &props,
                 contrast,
-                &["Partition_DN", "Partition_L", "size"],
-                &["公称直径", "长度"],
+                &["Partition_DN", "size"],
+                &["公称直径"],
             )
+            .or_else(|| parent_radius.map(|r| (r * 2.0).max(200.0)))
             .unwrap_or(500.0);
             let thickness_mm = extract_f64_any(
                 &props,
@@ -857,22 +973,96 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
                 &["厚度(mm)", "厚度"],
             )
             .unwrap_or(10.0);
+            let axial_len = extract_f64_any(&props, contrast, &["Partition_L"], &["长度"])
+                .unwrap_or(350.0);
+            let part_mode = extract_str_any(&props, contrast, &["Partitiontype"], &[])
+                .unwrap_or_default();
+            let offset_gh = extract_f64_any(&props, contrast, &["Partition_gH"], &[])
+                .unwrap_or(0.0);
+            inline_extra = Some(AttachmentExtraSpec {
+                channel_width_mm: axial_len,
+                sub_mode: part_mode,
+                ..Default::default()
+            });
             AttachmentKind::InternalBaffleOrPipe {
-                baffle_kind: InternalBaffleKind::ImpingementPlate,
-                axial_offset_mm: 0.0,
+                baffle_kind: InternalBaffleKind::ChannelPassPartition,
+                axial_offset_mm: offset_gh,
                 angle_deg,
                 size_mm,
                 thickness_mm,
             }
         }
-        _ => convert_extended_attachment_kind(
-            part_type,
-            &name,
-            &props,
-            contrast,
-            parent_cylinder_len,
-            parent_radius,
-        ),
+        _ => {
+            let mut outcome = convert_extended_attachment_kind_full(
+                part_type,
+                &name,
+                &props,
+                contrast,
+                parent_cylinder_len,
+                parent_radius,
+            );
+            if let Some(slot_mm) = node
+                .user_def_data
+                .as_ref()
+                .and_then(|u| u.get("pv_sight_slot_mm"))
+                .and_then(|v| v.as_f64())
+                && let AttachmentKind::SightGlass {
+                    glass_kind,
+                    slot_length_mm,
+                    ..
+                } = &mut outcome.kind
+            {
+                *glass_kind = pv_model::SightGlassKind::Oblong;
+                *slot_length_mm = slot_mm;
+            }
+            let att_id = alloc_id();
+            if matches!(
+                part_type,
+                3000 | 3060 | 3090 | 3110 | 3340 | 3350 | 3160 | 3310 | 3370 | 3430 | 3510 | 3270
+            ) {
+                extra_specs.push((format!("__ghpv_orig_pt.{att_id}"), part_type.to_string()));
+            }
+            if let Some(ps) = outcome.platform_spec
+                && let Ok(json) = serde_json::to_string(&ps)
+            {
+                extra_specs.push((format!("__plat.{att_id}"), json));
+            }
+            if let Some(ls) = outcome.ladder_spec
+                && !ls.is_empty()
+                && let Ok(json) = serde_json::to_string(&ls)
+            {
+                extra_specs.push((format!("__ladder.{att_id}"), json));
+            }
+            if let Some(es) = outcome.att_extra
+                && !es.is_empty()
+                && let Ok(json) = serde_json::to_string(&es)
+            {
+                extra_specs.push((format!("__att_extra.{att_id}"), json));
+            }
+            if outcome.abs_elevation_scope {
+                extra_specs.push((format!("__ghpv_abs_elev.{att_id}"), "1".to_string()));
+            }
+            // R3：未识别 partType 保留占位几何（DN50 接管），但附件名加可识别后缀（审计侧同步计入 UnknownPartType 告警）
+            if !KNOWN_ATTACHMENT_PART_TYPES.contains(&part_type) {
+                name.push_str(&format!(
+                    "{UNKNOWN_PART_NAME_MARK}{part_type} partKey={}]",
+                    node.part_key.as_deref().unwrap_or("")
+                ));
+            }
+            let mfg = MfgStatus {
+                remark: format_ghpv_metadata_summary(node, &props, part_type),
+                ..Default::default()
+            };
+            return Some(Attachment {
+                id: att_id,
+                name,
+                material,
+                density_kg_m3,
+                kind: outcome.kind,
+                visual,
+                mfg,
+            });
+        }
     };
 
     // R3：未识别 partType 保留占位几何（DN50 接管），但附件名加可识别后缀（审计侧同步计入 UnknownPartType 告警）
@@ -883,12 +1073,22 @@ pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
         ));
     }
 
+    let att_id = alloc_id();
+    if matches!(part_type, 3000 | 3090) {
+        extra_specs.push((format!("__ghpv_orig_pt.{att_id}"), part_type.to_string()));
+    }
+    if let Some(es) = inline_extra
+        && !es.is_empty()
+        && let Ok(json) = serde_json::to_string(&es)
+    {
+        extra_specs.push((format!("__att_extra.{att_id}"), json));
+    }
     let mfg = MfgStatus {
         remark: format_ghpv_metadata_summary(node, &props, part_type),
         ..Default::default()
     };
     Some(Attachment {
-        id: alloc_id(),
+        id: att_id,
         name,
         material,
         density_kg_m3,

@@ -9,6 +9,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = []
+solidcore-brep = ["pv-kernel/solidcore-brep", "pv-export/solidcore-brep"]
+
 [dependencies]
 pv-geom = { workspace = true }
 pv-model = { workspace = true }

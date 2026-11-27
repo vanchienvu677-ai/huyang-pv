@@ -319,7 +319,7 @@ fn render_design_condition_tab(
     Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .stroke(Stroke::new(1.0, pass_col))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin::symmetric(10, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -368,58 +368,60 @@ pub(super) fn try_show_main_part_dialog(
             thinning_pct,
             flipped,
             standard,
+            head_type,
+            forming_method,
             clad,
             design_cond,
         } => {
             let eh_tab_id = egui::Id::NULL.with("pv_eh_gh_tab");
             let mut eh_tab = ctx.data_mut(|d| d.get_temp::<usize>(eh_tab_id)).unwrap_or(0);
-            let eh_form_id = egui::Id::NULL.with("pv_eh_form_method");
-            let mut form_method = ctx.data_mut(|d| d.get_temp::<u8>(eh_form_id)).unwrap_or(0);
-            egui::Window::new("椭圆封头 — GB/T 25198-2023（双页签：几何信息与复层 / 设计条件）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 675.0, 525.0))
-                .show(ctx, |ui| {
+            let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
+            let dome_hi = *di_mm * 0.25;
+            let total_depth = dome_hi + *straight_flange_mm;
+            let inner_area =
+                formulas::elliptical_head_2to1_surface_area_m2(*di_mm, *straight_flange_mm);
+            let outer_area = formulas::elliptical_head_2to1_surface_area_m2(
+                *di_mm + 2.0 * *thickness_mm,
+                *straight_flange_mm,
+            );
+            let vol_m3 = formulas::elliptical_head_2to1_volume_m3(*di_mm, *straight_flange_mm);
+            let eh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
+            let base_mass_kg = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0) * eh_rho;
+            let clad_mass_kg = clad.clad_weight_kg(inner_area);
+            let total_mass_kg = base_mass_kg + clad_mass_kg;
+            let blank_d = formulas::elliptical_head_blank_diameter_mm(
+                *di_mm,
+                *straight_flange_mm,
+                *thickness_mm,
+            );
+            let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
+            let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
+            let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
+            let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
+            let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
+            let allow_s = mat_q.sigma_t_mpa;
+            let head_calc = StrengthEstimator::estimate_elliptical_head_thickness(
+                eff_p,
+                *di_mm,
+                allow_s,
+                eff_phi,
+                eff_c,
+                mat_q.mill_tolerance_mm,
+            );
+            let head_invalid_reason =
+                strength_invalid_reason(&mat_q, head_calc.applicability_note.as_deref());
+            let head_ok = head_invalid_reason.is_none()
+                && min_formed >= head_calc.design_thickness_mm;
+
+            let is_edit = edit_id.is_some();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_elliptical_head",
+                "椭圆封头 (GB/T 25198-2023)",
+                [720.0, 540.0],
+                &mut keep_open,
+                |ui| {
                     gh_tab_bar(ui, &mut eh_tab, &["几何信息", "设计条件"]);
-                    let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
-                    let dome_hi = *di_mm * 0.25;
-                    let total_depth = dome_hi + *straight_flange_mm;
-                    let inner_area =
-                        formulas::elliptical_head_2to1_surface_area_m2(*di_mm, *straight_flange_mm);
-                    let outer_area = formulas::elliptical_head_2to1_surface_area_m2(
-                        *di_mm + 2.0 * *thickness_mm,
-                        *straight_flange_mm,
-                    );
-                    let vol_m3 = formulas::elliptical_head_2to1_volume_m3(*di_mm, *straight_flange_mm);
-                    let eh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
-                    let base_mass_kg = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0) * eh_rho;
-                    let clad_mass_kg = clad.clad_weight_kg(inner_area);
-                    let total_mass_kg = base_mass_kg + clad_mass_kg;
-                    let blank_d = formulas::elliptical_head_blank_diameter_mm(
-                        *di_mm,
-                        *straight_flange_mm,
-                        *thickness_mm,
-                    );
-                    let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
-                    let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
-                    let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
-                    let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
-                    let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
-                    let allow_s = mat_q.sigma_t_mpa;
-                    let head_calc = StrengthEstimator::estimate_elliptical_head_thickness(
-                        eff_p,
-                        *di_mm,
-                        allow_s,
-                        eff_phi,
-                        eff_c,
-                        mat_q.mill_tolerance_mm,
-                    );
-                    let head_invalid_reason =
-                        strength_invalid_reason(&mat_q, head_calc.applicability_note.as_deref());
-                    let head_ok = head_invalid_reason.is_none()
-                        && min_formed >= head_calc.design_thickness_mm;
 
                     if eh_tab == 0 {
                         ui.horizontal(|ui| {
@@ -428,6 +430,12 @@ pub(super) fn try_show_main_part_dialog(
                                 ui.set_width(355.0);
                                 gh_group_box(ui, "封头基本几何参数", |ui| {
                                     Grid::new("eh_form").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                                        ui.label("封头型式:");
+                                        ui.horizontal(|ui| {
+                                            ui.radio_value(head_type, "EHA".to_string(), "EHA (以内径)");
+                                            ui.radio_value(head_type, "EHB".to_string(), "EHB (以外径)");
+                                        });
+                                        ui.end_row();
                                         ui.label("元件名称:");
                                         ui.horizontal(|ui| {
                                             ui.add(egui::TextEdit::singleline(name).desired_width(120.0));
@@ -436,9 +444,6 @@ pub(super) fn try_show_main_part_dialog(
                                         ui.end_row();
                                         ui.label("基层材料:");
                                         material_picker_ui(ui, "eh_mat", material, shell_mat.as_deref(), 120.0);
-                                        ui.end_row();
-                                        ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                         ui.end_row();
                                         ui.label("封头内径 Di(mm):");
                                         ui.horizontal(|ui| {
@@ -463,19 +468,24 @@ pub(super) fn try_show_main_part_dialog(
                                         });
                                         ui.end_row();
                                     });
+                                    ui.add_space(4.0);
+                                    render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                 });
                                 ui.add_space(4.0);
                                 gh_group_box(ui, "封头成形（GB/T 25198）", |ui| {
                                     Grid::new("eh_forming_inline").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                                         ui.label("成形方法:");
                                         ui.horizontal(|ui| {
-                                            if ui.radio_value(&mut form_method, 0, "冷冲压").clicked() {
+                                            if ui.radio(forming_method == "冷冲压法", "冷冲压").clicked() {
+                                                *forming_method = "冷冲压法".to_string();
                                                 *thinning_pct = 15.0;
                                             }
-                                            if ui.radio_value(&mut form_method, 1, "热冲压").clicked() {
+                                            if ui.radio(forming_method == "热冲压法", "热冲压").clicked() {
+                                                *forming_method = "热冲压法".to_string();
                                                 *thinning_pct = 10.0;
                                             }
-                                            if ui.radio_value(&mut form_method, 2, "旋压").clicked() {
+                                            if ui.radio(forming_method == "冷旋压法", "旋压").clicked() {
+                                                *forming_method = "冷旋压法".to_string();
                                                 *thinning_pct = 12.0;
                                             }
                                         });
@@ -492,9 +502,9 @@ pub(super) fn try_show_main_part_dialog(
                                         ui.horizontal(|ui| {
                                             ui.add(egui::DragValue::new(thinning_pct).range(5.0..=25.0).speed(0.5).suffix("%"));
                                             if ui.small_button("查询").on_hover_text("按 GB/T 25198 常规减薄率复位").clicked() {
-                                                *thinning_pct = match form_method {
-                                                    1 => 10.0,
-                                                    2 => 12.0,
+                                                *thinning_pct = match forming_method.as_str() {
+                                                    "热冲压法" => 10.0,
+                                                    "冷旋压法" => 12.0,
                                                     _ => 15.0,
                                                 };
                                             }
@@ -528,10 +538,15 @@ pub(super) fn try_show_main_part_dialog(
                                 });
                             });
 
-                            // 右段：高惠标志性蓝色矢量工程尺寸图（含粉色内复层）
+                            // 右段：矢量工程尺寸图 + 实时规范查询结果卡（上下平衡）
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("图示 (2:1 标准椭圆封头 EHA)").size(11.5).color(theme::TEXT_SECONDARY));
-                                let (rect, _) = ui.allocate_exact_size(Vec2::new(295.0, 240.0), egui::Sense::hover());
+                                ui.set_width(310.0);
+                                ui.label(
+                                    RichText::new(format!("图示 (2:1 标准椭圆封头 {head_type})"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 215.0), egui::Sense::hover());
                                 diagrams::draw_elliptical_head_diagram_clad(
                                     ui.painter(),
                                     rect,
@@ -546,86 +561,89 @@ pub(super) fn try_show_main_part_dialog(
                                         "规格: {}",
                                         clad.head_spec_description(*di_mm, *thickness_mm, min_formed, *straight_flange_mm)
                                     ))
-                                    .size(10.8)
-                                    .strong()
+                                    .size(10.5)
+                                    .family(theme::semibold_family())
                                     .color(theme::ACCENT_DARK),
+                                );
+                                ui.add_space(4.0);
+
+                                let std_head = StandardsCatalog::find_head_eha(di_mm.round() as u32);
+                                crate::dialog_helpers::cad_result_card(
+                                    ui,
+                                    "查询结果 (GB/T 25198-2023)",
+                                    |ui| {
+                                        if let Some(rec) = std_head {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("标准直边参考 h={:.0}mm", rec.straight_flange_h))
+                                                        .size(10.3)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                );
+                                                if ui.small_button(format!("套用h={:.0}", rec.straight_flange_h)).clicked() {
+                                                    *straight_flange_mm = rec.straight_flange_h;
+                                                }
+                                            });
+                                        }
+                                        let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
+                                        Grid::new("eh_calc_kv").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
+                                            ui.label(RichText::new(format!("容积: {vol_m3:.4} m³")).size(10.8));
+                                            ui.label(RichText::new(format!("封头质量: {total_mass_kg:.1} kg")).size(10.8));
+                                            ui.end_row();
+                                            ui.label(RichText::new(format!("曲面/总深: {dome_hi:.0}/{total_depth:.0} mm")).size(10.8));
+                                            ui.label(RichText::new(format!("展开径: {std_d0:.0} mm")).size(10.8));
+                                            ui.end_row();
+                                            if clad.is_active() {
+                                                ui.label(
+                                                    RichText::new(format!("复层质量: {clad_mass_kg:.2} kg"))
+                                                        .size(10.8)
+                                                        .family(theme::semibold_family())
+                                                        .color(Color32::from_rgb(156, 36, 132)),
+                                                );
+                                                ui.label("");
+                                                ui.end_row();
+                                            }
+                                        });
+                                        ui.add_space(3.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            let (tag, col) = if head_invalid_reason.is_some() {
+                                                ("超限/未校核", Color32::from_rgb(206, 42, 42))
+                                            } else if head_ok {
+                                                ("合格", Color32::from_rgb(16, 132, 58))
+                                            } else {
+                                                ("成形厚度不足", Color32::from_rgb(206, 42, 42))
+                                            };
+                                            let res_lbl = ui.label(
+                                                RichText::new(format!(
+                                                    "GB/T 150.2({}): [σ]ᵗ={allow_s:.1} → δd={:.1}/推荐δn={:.0}mm [{tag}]",
+                                                    mat_q.grade,
+                                                    head_calc.design_thickness_mm,
+                                                    head_calc.recommended_nominal_mm,
+                                                ))
+                                                .size(10.4)
+                                                .color(col),
+                                            );
+                                            if let Some(reason) = &head_invalid_reason {
+                                                res_lbl.on_hover_text(reason);
+                                            }
+                                            if head_invalid_reason.is_none()
+                                                && !head_ok
+                                                && ui.small_button("套用推荐厚").clicked()
+                                            {
+                                                *thickness_mm = head_calc.recommended_nominal_mm;
+                                                *blank_thickness_mm = (head_calc.recommended_nominal_mm + 2.0).max(*blank_thickness_mm);
+                                            }
+                                        });
+                                        if let Some(reason) = &head_invalid_reason {
+                                            ui.label(
+                                                RichText::new(format!("⚠ {reason}"))
+                                                    .size(10.2)
+                                                    .color(Color32::from_rgb(206, 42, 42)),
+                                            );
+                                        }
+                                    },
                                 );
                             });
                         });
-
-                        ui.add_space(6.0);
-                        // 底段：实时规范查询结果栏（含封头质量 + 复(覆)层质量）
-                        let std_head = StandardsCatalog::find_head_eha(di_mm.round() as u32);
-                        Frame::new()
-                            .fill(theme::SURFACE_TOP)
-                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("查询结果（GB/T 25198-2023 + GB/T 150.3 内压初算）").size(11.0).strong());
-                                    if let Some(rec) = std_head {
-                                        if ui.small_button(format!("套用标准直边 h={:.0}mm", rec.straight_flange_h)).clicked() {
-                                            *straight_flange_mm = rec.straight_flange_h;
-                                        }
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(format!("容积: {vol_m3:.4} m³"));
-                                    ui.separator();
-                                    ui.label(format!("封头质量: {total_mass_kg:.1} kg"));
-                                    if clad.is_active() {
-                                        ui.separator();
-                                        ui.label(
-                                            RichText::new(format!("复(覆)层质量: {clad_mass_kg:.2} kg"))
-                                                .strong()
-                                                .color(Color32::from_rgb(156, 36, 132)),
-                                        );
-                                    }
-                                    ui.separator();
-                                    ui.label(format!("曲面高/总深: {dome_hi:.0}/{total_depth:.0} mm"));
-                                    ui.separator();
-                                    let std_d0 = std_head.map(|r| r.blank_diameter_d0).unwrap_or(blank_d);
-                                    ui.label(format!("展开径: {std_d0:.0} mm"));
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    let (tag, col) = if head_invalid_reason.is_some() {
-                                        ("超限/未校核", Color32::from_rgb(206, 42, 42))
-                                    } else if head_ok {
-                                        ("合格", Color32::from_rgb(16, 132, 58))
-                                    } else {
-                                        ("成形厚度不足", Color32::from_rgb(206, 42, 42))
-                                    };
-                                    let res_lbl = ui.label(
-                                        RichText::new(format!(
-                                            "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa → 设计δd={:.1} / 推荐δn={:.0}mm [{tag}]",
-                                            mat_q.grade,
-                                            mat_q.thickness_range_label,
-                                            head_calc.design_thickness_mm,
-                                            head_calc.recommended_nominal_mm,
-                                        ))
-                                        .size(10.6)
-                                        .color(col),
-                                    );
-                                    if let Some(reason) = &head_invalid_reason {
-                                        res_lbl.on_hover_text(reason);
-                                    }
-                                    if head_invalid_reason.is_none()
-                                        && !head_ok
-                                        && ui.small_button("套用推荐厚").clicked()
-                                    {
-                                        *thickness_mm = head_calc.recommended_nominal_mm;
-                                        *blank_thickness_mm = (head_calc.recommended_nominal_mm + 2.0).max(*blank_thickness_mm);
-                                    }
-                                });
-                                if let Some(reason) = &head_invalid_reason {
-                                    ui.label(
-                                        RichText::new(format!("⚠ {reason}"))
-                                            .size(10.2)
-                                            .color(Color32::from_rgb(206, 42, 42)),
-                                    );
-                                }
-                            });
                     } else {
                         render_design_condition_tab(
                             ui,
@@ -639,50 +657,60 @@ pub(super) fn try_show_main_part_dialog(
                             design_cond,
                         );
                     }
-
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::EllipticalHead {
-                            inner_diameter_mm: *di_mm,
-                            thickness_mm: *thickness_mm,
-                            blank_thickness_mm: *blank_thickness_mm,
-                            min_formed_thickness_mm: min_formed,
-                            straight_flange_mm: *straight_flange_mm,
-                            flipped: *flipped,
-                            standard: standard.clone(),
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(78, 152, 218),
-                            }
-                        });
-                        extra_cmds.push(EngineCommand::SetNodeCladAndDesignCond {
-                            node_id: edit_id.unwrap_or(0),
-                            clad: clad.clone(),
-                            design_cond: design_cond.clone(),
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let min_formed_out = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
+                let kind = MainComponentKind::EllipticalHead {
+                    inner_diameter_mm: *di_mm,
+                    thickness_mm: *thickness_mm,
+                    blank_thickness_mm: *blank_thickness_mm,
+                    min_formed_thickness_mm: min_formed_out,
+                    straight_flange_mm: *straight_flange_mm,
+                    flipped: *flipped,
+                    standard: standard.clone(),
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(78, 152, 218),
                     }
                 });
+                extra_cmds.push(EngineCommand::SetNodeCladAndDesignCond {
+                    node_id: edit_id.unwrap_or(0),
+                    clad: clad.clone(),
+                    design_cond: design_cond.clone(),
+                });
+                extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
+                    node_id: edit_id.unwrap_or(0),
+                    meta: pv_model::MainPartExtraMeta {
+                        head_type: head_type.clone(),
+                        forming_method: forming_method.clone(),
+                        thinning_pct: *thinning_pct,
+                        ..Default::default()
+                    },
+                });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
             ctx.data_mut(|d| {
                 d.insert_temp(eh_tab_id, eh_tab);
-                d.insert_temp(eh_form_id, form_method);
             });
         }
         ActiveDialog::Cylinder {
@@ -693,52 +721,53 @@ pub(super) fn try_show_main_part_dialog(
             di_mm,
             thickness_mm,
             length_mm,
+            shell_kind,
             clad,
             design_cond,
         } => {
             let cyl_tab_id = egui::Id::NULL.with("pv_cyl_gh_tab");
             let mut cyl_tab = ctx.data_mut(|d| d.get_temp::<usize>(cyl_tab_id)).unwrap_or(0);
-            let cyl_type_id = egui::Id::NULL.with("pv_cyl_gh_type");
-            let mut cyl_type = ctx.data_mut(|d| d.get_temp::<u8>(cyl_type_id)).unwrap_or(0);
             let title = if insert_before.is_some() {
-                "插入主构件（筒节）— 顺推后续构件"
+                "插入主构件（筒节）"
             } else {
-                "筒体 — 双页签：几何信息 / 设计条件与削边校核"
+                "筒体参数"
             };
-            egui::Window::new(title)
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 675.0, 505.0))
-                .show(ctx, |ui| {
+            let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
+            let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
+            let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
+            let outer_area = std::f64::consts::PI * ((*di_mm + 2.0 * *thickness_mm) / 1000.0) * (*length_mm / 1000.0);
+            let inner_area = std::f64::consts::PI * (*di_mm / 1000.0) * (*length_mm / 1000.0);
+            let clad_weight = clad.clad_weight_kg(inner_area);
+            let cyl_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
+            let weight = vol * cyl_rho + clad_weight;
+            let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
+            let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
+            let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
+            let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
+            let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
+            let allow_s = mat_q.sigma_t_mpa;
+            let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
+                eff_p,
+                *di_mm,
+                allow_s,
+                eff_phi,
+                eff_c,
+                mat_q.mill_tolerance_mm,
+            );
+            let cyl_invalid_reason =
+                strength_invalid_reason(&mat_q, cyl_calc.applicability_note.as_deref());
+            let cyl_ok = cyl_invalid_reason.is_none()
+                && *thickness_mm >= cyl_calc.design_thickness_mm;
+
+            let is_edit = edit_id.is_some();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_cylinder",
+                title,
+                [720.0, 535.0],
+                &mut keep_open,
+                |ui| {
                     gh_tab_bar(ui, &mut cyl_tab, &["几何信息", "设计条件"]);
-                    let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
-                    let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
-                    let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
-                    let outer_area = std::f64::consts::PI * ((*di_mm + 2.0 * *thickness_mm) / 1000.0) * (*length_mm / 1000.0);
-                    let inner_area = std::f64::consts::PI * (*di_mm / 1000.0) * (*length_mm / 1000.0);
-                    let clad_weight = clad.clad_weight_kg(inner_area);
-                    let cyl_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
-                    let weight = vol * cyl_rho + clad_weight;
-                    let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
-                    let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
-                    let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
-                    let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
-                    let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
-                    let allow_s = mat_q.sigma_t_mpa;
-                    let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
-                        eff_p,
-                        *di_mm,
-                        allow_s,
-                        eff_phi,
-                        eff_c,
-                        mat_q.mill_tolerance_mm,
-                    );
-                    let cyl_invalid_reason =
-                        strength_invalid_reason(&mat_q, cyl_calc.applicability_note.as_deref());
-                    let cyl_ok = cyl_invalid_reason.is_none()
-                        && *thickness_mm >= cyl_calc.design_thickness_mm;
 
                     // 高惠 PV 筒体始端/末端不等厚对焊削边自动校核（GB/T 150.4-2024）
                     let adj_thicknesses: (AdjacentCourseThk, AdjacentCourseThk) = app
@@ -780,9 +809,9 @@ pub(super) fn try_show_main_part_dialog(
                                     Grid::new("cyl_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                         ui.label("筒体类型:");
                                         ui.horizontal(|ui| {
-                                            ui.radio_value(&mut cyl_type, 0, "卷制筒体");
-                                            ui.radio_value(&mut cyl_type, 1, "无缝钢管");
-                                            ui.radio_value(&mut cyl_type, 2, "锻焊筒体");
+                                            for sk in ["卷制筒体", "无缝钢管", "锻焊筒体"] {
+                                                ui.radio_value(shell_kind, sk.to_string(), sk);
+                                            }
                                         });
                                         ui.end_row();
                                         ui.label("元件名:");
@@ -790,9 +819,6 @@ pub(super) fn try_show_main_part_dialog(
                                         ui.end_row();
                                         ui.label("基层材料:");
                                         material_picker_ui(ui, "cyl_mat", material, shell_mat.as_deref(), 125.0);
-                                        ui.end_row();
-                                        ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                         ui.end_row();
                                         ui.label("筒体内径 Di(mm):");
                                         ui.add(egui::DragValue::new(di_mm).range(150.0..=12000.0).speed(10.0));
@@ -804,6 +830,8 @@ pub(super) fn try_show_main_part_dialog(
                                         ui.add(egui::DragValue::new(length_mm).range(100.0..=30000.0).speed(25.0));
                                         ui.end_row();
                                     });
+                                    ui.add_space(4.0);
+                                    render_material_mech_card(ui, material, *thickness_mm, eff_t);
                                 });
                                 ui.add_space(4.0);
                                 gh_group_box(ui, "复合板 / 堆焊复(覆)层", |ui| {
@@ -869,72 +897,78 @@ pub(super) fn try_show_main_part_dialog(
                                     }
                                 });
                             });
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(290.0, 210.0), egui::Sense::hover());
-                            diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
-                        });
-
-                        ui.add_space(6.0);
-                        Frame::new()
-                            .fill(theme::SURFACE_TOP)
-                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(format!("理论单重: {weight:.1} kg"));
-                                    if clad.is_active() {
-                                        ui.separator();
-                                        ui.label(
-                                            RichText::new(format!("复(覆)层质量: {clad_weight:.2} kg"))
-                                                .strong()
-                                                .color(Color32::from_rgb(156, 36, 132)),
-                                        );
-                                    }
-                                    ui.separator();
-                                    ui.label(format!("内容积: {ivol:.4} m³"));
-                                    ui.separator();
-                                    ui.label(format!("展开长: {unfold:.1} mm"));
-                                    ui.separator();
-                                    ui.label(format!("外/内面积: {outer_area:.2}/{inner_area:.2} m²"));
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    let (tag, col) = if cyl_invalid_reason.is_some() {
-                                        ("超限/未校核", Color32::from_rgb(206, 42, 42))
-                                    } else if cyl_ok {
-                                        ("合格", Color32::from_rgb(16, 132, 58))
-                                    } else {
-                                        ("壁厚不足", Color32::from_rgb(206, 42, 42))
-                                    };
-                                    let res_lbl = ui.label(
-                                        RichText::new(format!(
-                                            "GB/T 150.2({} {}): [σ]ᵗ={allow_s:.1}MPa, φ={eff_phi:.2} → 计算δ={:.2} / 设计δd={:.2} / 推荐δn={:.0}mm [{tag}]",
-                                            mat_q.grade,
-                                            mat_q.thickness_range_label,
-                                            cyl_calc.calculated_thickness_mm,
-                                            cyl_calc.design_thickness_mm,
-                                            cyl_calc.recommended_nominal_mm,
-                                        ))
-                                        .size(10.6)
-                                        .color(col),
-                                    );
-                                    if let Some(reason) = &cyl_invalid_reason {
-                                        res_lbl.on_hover_text(reason);
-                                    }
-                                    if cyl_invalid_reason.is_none()
-                                        && !cyl_ok
-                                        && ui.small_button("套用推荐 δn").clicked()
-                                    {
-                                        *thickness_mm = cyl_calc.recommended_nominal_mm;
-                                    }
-                                });
-                                if let Some(reason) = &cyl_invalid_reason {
-                                    ui.label(
-                                        RichText::new(format!("⚠ {reason}"))
-                                            .size(10.2)
-                                            .color(Color32::from_rgb(206, 42, 42)),
-                                    );
-                                }
+                            ui.vertical(|ui| {
+                                ui.set_width(310.0);
+                                ui.label(
+                                    RichText::new(format!("图示 ({shell_kind})"))
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 210.0), egui::Sense::hover());
+                                diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
+                                ui.add_space(6.0);
+                                crate::dialog_helpers::cad_result_card(
+                                    ui,
+                                    "实时查询与强度校核",
+                                    |ui| {
+                                        Grid::new("cyl_calc_kv").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
+                                            ui.label(RichText::new(format!("理论单重: {weight:.1} kg")).size(10.8));
+                                            ui.label(RichText::new(format!("内容积: {ivol:.4} m³")).size(10.8));
+                                            ui.end_row();
+                                            ui.label(RichText::new(format!("展开长度: {unfold:.1} mm")).size(10.8));
+                                            ui.label(RichText::new(format!("外/内面积: {outer_area:.2}/{inner_area:.2} m²")).size(10.8));
+                                            ui.end_row();
+                                            if clad.is_active() {
+                                                ui.label(
+                                                    RichText::new(format!("复层质量: {clad_weight:.2} kg"))
+                                                        .size(10.8)
+                                                        .family(theme::semibold_family())
+                                                        .color(Color32::from_rgb(156, 36, 132)),
+                                                );
+                                                ui.label("");
+                                                ui.end_row();
+                                            }
+                                        });
+                                        ui.add_space(3.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            let (tag, col) = if cyl_invalid_reason.is_some() {
+                                                ("超限/未校核", Color32::from_rgb(206, 42, 42))
+                                            } else if cyl_ok {
+                                                ("合格", Color32::from_rgb(16, 132, 58))
+                                            } else {
+                                                ("壁厚不足", Color32::from_rgb(206, 42, 42))
+                                            };
+                                            let res_lbl = ui.label(
+                                                RichText::new(format!(
+                                                    "GB/T 150.2({}): [σ]ᵗ={allow_s:.1}, φ={eff_phi:.2} → δ={:.2}/推荐δn={:.0}mm [{tag}]",
+                                                    mat_q.grade,
+                                                    cyl_calc.calculated_thickness_mm,
+                                                    cyl_calc.recommended_nominal_mm,
+                                                ))
+                                                .size(10.4)
+                                                .color(col),
+                                            );
+                                            if let Some(reason) = &cyl_invalid_reason {
+                                                res_lbl.on_hover_text(reason);
+                                            }
+                                            if cyl_invalid_reason.is_none()
+                                                && !cyl_ok
+                                                && ui.small_button("套用推荐 δn").clicked()
+                                            {
+                                                *thickness_mm = cyl_calc.recommended_nominal_mm;
+                                            }
+                                        });
+                                        if let Some(reason) = &cyl_invalid_reason {
+                                            ui.label(
+                                                RichText::new(format!("⚠ {reason}"))
+                                                    .size(10.2)
+                                                    .color(Color32::from_rgb(206, 42, 42)),
+                                            );
+                                        }
+                                    },
+                                );
                             });
+                        });
                     } else {
                         render_design_condition_tab(
                             ui,
@@ -948,55 +982,62 @@ pub(super) fn try_show_main_part_dialog(
                             design_cond,
                         );
                     }
-
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::Cylinder {
-                            inner_diameter_mm: *di_mm,
-                            thickness_mm: *thickness_mm,
-                            length_mm: *length_mm,
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else if let Some((ap_idx, ins_idx)) = *insert_before {
-                            EngineCommand::InsertMainComponent {
-                                assembly_index: ap_idx,
-                                insert_index: ins_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgba(82, 182, 224, 210),
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgba(82, 182, 224, 210),
-                            }
-                        });
-                        extra_cmds.push(EngineCommand::SetNodeCladAndDesignCond {
-                            node_id: edit_id.unwrap_or(0),
-                            clad: clad.clone(),
-                            design_cond: design_cond.clone(),
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::Cylinder {
+                    inner_diameter_mm: *di_mm,
+                    thickness_mm: *thickness_mm,
+                    length_mm: *length_mm,
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else if let Some((ap_idx, ins_idx)) = *insert_before {
+                    EngineCommand::InsertMainComponent {
+                        assembly_index: ap_idx,
+                        insert_index: ins_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgba(82, 182, 224, 210),
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgba(82, 182, 224, 210),
                     }
                 });
+                extra_cmds.push(EngineCommand::SetNodeCladAndDesignCond {
+                    node_id: edit_id.unwrap_or(0),
+                    clad: clad.clone(),
+                    design_cond: design_cond.clone(),
+                });
+                extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
+                    node_id: edit_id.unwrap_or(0),
+                    meta: pv_model::MainPartExtraMeta {
+                        shell_kind: shell_kind.clone(),
+                        ..Default::default()
+                    },
+                });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
             ctx.data_mut(|d| {
                 d.insert_temp(cyl_tab_id, cyl_tab);
-                d.insert_temp(cyl_type_id, cyl_type);
             });
         }
         _ => {

@@ -109,17 +109,13 @@ pub fn show_drawing_2d_preview_window(
         *keep_open = false;
     }
     let prev_mode = *mode;
-    egui::Window::new("2D 工程施工图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(true)
-        .default_size(crate::dialog_helpers::gh_window_clamp_size(
-            ctx,
-            default_size[0],
-            default_size[1],
-        ))
-        .show(ctx, |ui| {
+    crate::dialog_helpers::cad_floating_window_canvas(
+        ctx,
+        "pv_dlg_drawing_2d",
+        "2D 工程施工图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览",
+        default_size,
+        keep_open,
+        |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(mode, PreviewMode::Engineering, "总装施工图");
                 ui.selectable_value(mode, PreviewMode::FabUnfold, "筒体环纵焊缝展开图");
@@ -177,7 +173,7 @@ pub fn show_drawing_2d_preview_window(
                 if ui.checkbox(dark_cad_bg, "CAD黑底").clicked() && *dark_cad_bg {
                     *monochrome_print = false;
                 }
-                if ui.checkbox(monochrome_print, "打印校对").on_hover_text("参考 VCAD 工程出图线宽比（白底纯黑，粗实线:细实线 = 2:1）").clicked() && *monochrome_print {
+                if ui.checkbox(monochrome_print, "打印校对").on_hover_text("工程出图线宽比校对（白底纯黑，粗实线:细实线 = 2:1）").clicked() && *monochrome_print {
                     *dark_cad_bg = false;
                 }
                 ui.separator();

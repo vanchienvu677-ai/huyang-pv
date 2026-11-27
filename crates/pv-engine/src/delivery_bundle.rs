@@ -235,7 +235,7 @@ impl DocumentTab {
         ));
 
         // 7. 离线 3D 看图包 HTML
-        let view_name = format!("{safe_tag}_View离线看图包.html");
+        let view_name = format!("{safe_tag}_离线3D看图包.html");
         let view_path = dir.join(&view_name);
         let view_str = view_path.to_string_lossy().to_string();
         let view_rep = export_html_delivery_to_file(
@@ -249,7 +249,7 @@ impl DocumentTab {
                 ..Default::default()
             },
         )
-        .map_err(|e| format!("导出 View 离线看图包失败：{e}"))?;
+        .map_err(|e| format!("导出离线 3D 看图包失败：{e}"))?;
         total_bytes += view_rep.stats.byte_len;
         entries.push((
             "PVStudio 离线 3D 看图包",
@@ -268,7 +268,7 @@ impl DocumentTab {
         total_bytes += pvdoc_bytes;
         entries.push((
             "PVStudio 参数化源文档 (.pvdoc)",
-            "保留全部装配链、内衬配方、审图批注与检查点，支持后续二次改型",
+            "保留全部装配链、内衬配方、审图批注与方案快照，支持后续二次改型",
             pvdoc_name,
             pvdoc_bytes,
             false,

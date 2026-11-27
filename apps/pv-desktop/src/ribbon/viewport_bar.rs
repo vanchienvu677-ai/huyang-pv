@@ -3,7 +3,7 @@
 use super::draw_row_bottom_line;
 use crate::PvStudioApp;
 use crate::dialogs::ActiveDialog;
-use egui::{Frame, Margin, RichText, Ui};
+use egui::{CornerRadius, Frame, Margin, RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{theme, toolbar_icon_btn};
@@ -16,6 +16,10 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            let widgets = &mut ui.style_mut().visuals.widgets;
+            widgets.inactive.corner_radius = CornerRadius::same(2);
+            widgets.hovered.corner_radius = CornerRadius::same(2);
+            widgets.active.corner_radius = CornerRadius::same(2);
             egui::ScrollArea::horizontal()
                 .id_salt("viewport_toolbar_scroll")
                 .auto_shrink([false, true])
@@ -65,7 +69,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if ui
                                 .selectable_label(
                                     tab.viewport.camera.orthographic,
-                                    RichText::new(ortho_lbl).size(11.5),
+                                    RichText::new(ortho_lbl).size(11.0),
                                 )
                                 .on_hover_text("切换正交投影 / 透视投影")
                                 .clicked()
@@ -134,14 +138,13 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             let clip_active =
                                 tri_cnt > 0 || tab.viewport.clip_axis != pv_viewport::ClipAxis::Off;
                             let mut open_tri_clip = false;
-                            if toolbar_icon_btn(
+                            let clip_resp = toolbar_icon_btn(
                                 ui,
                                 CadIcon::Clip,
-                                "剖视图控制 (X/Y/Z 独立三向正反向剖切，亦可在右下角抽屉实时拖动)",
+                                "剖视图 (左键切换右侧剖视抽屉 / 右键弹出三向精调窗)",
                                 clip_active,
-                            )
-                            .clicked()
-                            {
+                            );
+                            if clip_resp.clicked() {
                                 if tri_cnt == 0 && tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
                                     let plane = pv_viewport::AxisClipPlane {
                                         enabled: true,
@@ -156,8 +159,25 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                     }
                                     tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
                                 }
-                                open_tri_clip = true;
+                                let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
+                                let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
+                                let was_clip = ui.ctx().data_mut(|d| {
+                                    let open = d.get_temp::<bool>(dock_open_id).unwrap_or(false);
+                                    let tab_idx = d.get_temp::<u8>(dock_tab_id).unwrap_or(0);
+                                    open && tab_idx == 1
+                                });
+                                app.show_inspector_panel = true;
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(dock_open_id, !was_clip);
+                                    d.insert_temp(dock_tab_id, 1_u8);
+                                });
                             }
+                            clip_resp.context_menu(|ui| {
+                                if ui.button("三向剖视图精确设置...").clicked() {
+                                    open_tri_clip = true;
+                                    ui.close();
+                                }
+                            });
                             if open_tri_clip {
                                 app.active_dialog = Some(ActiveDialog::TriClip);
                             }
@@ -415,6 +435,17 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             {
                                 tab.viewport.show_review_notes = !tab.viewport.show_review_notes;
                             }
+                            if toolbar_icon_btn(
+                                ui,
+                                CadIcon::Gasket,
+                                "显示/隐藏法兰紧固件与密封垫片 (螺栓 / 螺母 / 垫片)",
+                                tab.viewport.show_fasteners_gaskets,
+                            )
+                            .clicked()
+                            {
+                                tab.viewport.show_fasteners_gaskets =
+                                    !tab.viewport.show_fasteners_gaskets;
+                            }
                             if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
                                 .clicked()
                             {
@@ -428,12 +459,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if toolbar_icon_btn(
                                 ui,
                                 CadIcon::Settings,
-                                "视口背景颜色设置 (Dlg_Config)",
+                                "视口与显示设置",
                                 false,
                             )
                             .clicked()
                             {
-                                app.trigger_registered_command("view.config_bg");
+                                app.trigger_registered_command(ui.ctx(), "view.config_bg");
                             }
                         }
                     });

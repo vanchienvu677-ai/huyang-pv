@@ -31,14 +31,22 @@ pub(super) fn try_show_calc_tool_dialog(
         } => {
             let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
             let res = pv_engine::SiloEngine::calculate_detailed(input);
-            egui::Window::new("料仓计算 — GB 50077 / GB 50011 / NB/T 47041")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 780.0, 560.0))
-                .show(ctx, |ui| {
-                    // 顶部 5 页签（对标高惠料仓计算：设计主体参数 / 仓顶裙座数据 / 筒体数据 / 料斗数据 / 裙座数据）
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum SiloFooterAct {
+                None,
+                OpenReport,
+                Close,
+                ConfirmWrite,
+            }
+            let ok_all = res.shell_ok && res.hopper_ok && res.anchor_bolt_ok;
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_1",
+                "料仓计算 · GB 50077 / GB 50011 / NB/T 47041",
+                [780.0, 595.0],
+                &mut keep_open,
+                |ui| {
+                    // 顶部 5 页签（设计主体参数 / 仓顶裙座数据 / 筒体数据 / 料斗数据 / 裙座数据）
                     ui.horizontal(|ui| {
                         for (idx, lbl) in [
                             (0usize, "设计主体参数"),
@@ -284,7 +292,6 @@ pub(super) fn try_show_calc_tool_dialog(
                     });
 
                     ui.add_space(4.0);
-                    let ok_all = res.shell_ok && res.hopper_ok && res.anchor_bolt_ok;
                     gh_bottom_summary_bar(
                         ui,
                         "立式料仓校核摘要",
@@ -300,29 +307,52 @@ pub(super) fn try_show_calc_tool_dialog(
                             ),
                         ],
                     );
-                    ui.add_space(6.0);
+                },
+                |ui| {
+                    let mut out = SiloFooterAct::None;
                     ui.horizontal(|ui| {
-                        if ui.button("📐 打开公式计算书 (CalculateView)").clicked() {
-                            open_formula_report = Some(res.formula_report.clone());
+                        if ui.button("📐 打开公式计算书").clicked() {
+                            out = SiloFooterAct::OpenReport;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("关闭").clicked() {
-                                close_clicked = true;
+                                out = SiloFooterAct::Close;
                             }
-                            if ui.button("确定并写入状态栏").clicked() {
-                                app.engine.status_message = format!(
-                                    "料仓详细校核：V={:.1}m³ | m_eq={:.1}t | F_Ek={:.1}kN | σ_b={:.1}MPa | {}",
-                                    res.base.total_volume_m3,
-                                    res.equivalent_mass_kg / 1000.0,
-                                    res.horizontal_seismic_kn,
-                                    res.anchor_bolt_stress_mpa,
-                                    if ok_all { "仓壁/料斗/螺栓均合格" } else { "存在超限项" }
-                                );
-                                close_clicked = true;
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("确定并写入状态栏").color(Color32::WHITE))
+                                        .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                out = SiloFooterAct::ConfirmWrite;
                             }
                         });
                     });
-                });
+                    out
+                },
+            )
+            .unwrap_or(SiloFooterAct::None);
+            match act {
+                SiloFooterAct::None => {}
+                SiloFooterAct::OpenReport => {
+                    open_formula_report = Some(res.formula_report.clone());
+                }
+                SiloFooterAct::Close => {
+                    close_clicked = true;
+                }
+                SiloFooterAct::ConfirmWrite => {
+                    app.engine.status_message = format!(
+                        "料仓详细校核：V={:.1}m³ | m_eq={:.1}t | F_Ek={:.1}kN | σ_b={:.1}MPa | {}",
+                        res.base.total_volume_m3,
+                        res.equivalent_mass_kg / 1000.0,
+                        res.horizontal_seismic_kn,
+                        res.anchor_bolt_stress_mpa,
+                        if ok_all { "仓壁/料斗/螺栓均合格" } else { "存在超限项" }
+                    );
+                    close_clicked = true;
+                }
+            }
             if let Some(report) = open_formula_report {
                 *dlg = ActiveDialog::FormulaCalcView {
                     report,
@@ -340,14 +370,14 @@ pub(super) fn try_show_calc_tool_dialog(
             decimals,
             export_hint,
         } => {
-            egui::Window::new(format!("CalculateView — {}", report.title))
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 820.0, 580.0))
-                .show(ctx, |ui| {
-                    // 顶部工具条（对标高惠 CalculateView：方程公式模式 / 保留小数 / 导出 HTML）
+            let close_now = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_2",
+                &format!("公式计算书 — {}", report.title),
+                [820.0, 610.0],
+                &mut keep_open,
+                |ui| {
+                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 HTML）
                     ui.horizontal(|ui| {
                         ui.label("方程公式:");
                         ui.radio_value(math_mode, true, "数学公式");
@@ -457,20 +487,114 @@ pub(super) fn try_show_calc_tool_dialog(
                                 }
                             });
                         });
-                });
+                },
+                |ui| {
+                    let mut clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("支持 A4 分页浏览器打印 PDF 与 Word (.doc) 直接编辑")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
+                                        .fill(theme::SURFACE_WHITE)
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                        .min_size(egui::vec2(66.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                clicked = true;
+                            }
+                        });
+                    });
+                    clicked
+                },
+            )
+            .unwrap_or(false);
+            if close_now {
+                close_clicked = true;
+            }
         }
         ActiveDialog::BatchMaterialEdit {
             scope,
             target_material,
             last_result,
         } => {
-            egui::Window::new("批量修改材料 — 按构件类别一键换材（自动联动密度与重算）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 520.0, 290.0))
-                .show(ctx, |ui| {
+            // 统计当前换材范围匹配的构件列表
+            let mut preview_main: Vec<(NodeId, String, MainComponentKind)> = Vec::new();
+            let mut preview_att: Vec<(NodeId, String, AttachmentKind)> = Vec::new();
+            if let Some(tab) = app.engine.current() {
+                for ap in &tab.doc.assemblies {
+                    for mc in &ap.main_chain {
+                        let mc_hit = match *scope {
+                            0 => true,
+                            1 => matches!(
+                                mc.kind,
+                                MainComponentKind::Cylinder { .. }
+                                    | MainComponentKind::EllipticalHead { .. }
+                                    | MainComponentKind::SphericalDishedHead { .. }
+                                    | MainComponentKind::Cone { .. }
+                                    | MainComponentKind::SphereShell { .. }
+                                    | MainComponentKind::ExpansionJoint { .. }
+                                    | MainComponentKind::TankBottom { .. }
+                                    | MainComponentKind::TankRoof { .. }
+                            ),
+                            3 => matches!(
+                                mc.kind,
+                                MainComponentKind::EquipmentFlange { .. }
+                                    | MainComponentKind::Tubesheet { .. }
+                                    | MainComponentKind::FlatCover { .. }
+                            ),
+                            4 => matches!(mc.kind, MainComponentKind::Skirt { .. }),
+                            _ => false,
+                        };
+                        if mc_hit {
+                            preview_main.push((mc.id, mc.name.clone(), mc.kind.clone()));
+                        }
+                        for att in &mc.attachments {
+                            let att_hit = match *scope {
+                                0 => true,
+                                2 => matches!(
+                                    att.kind,
+                                    AttachmentKind::Nozzle { .. }
+                                        | AttachmentKind::Handhole { .. }
+                                        | AttachmentKind::SightGlass { .. }
+                                        | AttachmentKind::LevelGauge { .. }
+                                        | AttachmentKind::DrainAndVentSet { .. }
+                                ),
+                                4 => matches!(
+                                    att.kind,
+                                    AttachmentKind::Saddle { .. }
+                                        | AttachmentKind::SupportLug { .. }
+                                        | AttachmentKind::SupportLeg { .. }
+                                        | AttachmentKind::BracketSupport { .. }
+                                        | AttachmentKind::SphereColumns { .. }
+                                        | AttachmentKind::Platform { .. }
+                                        | AttachmentKind::Ladder { .. }
+                                ),
+                                _ => false,
+                            };
+                            if att_hit {
+                                preview_att.push((att.id, att.name.clone(), att.kind.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            let total_hits = preview_main.len() + preview_att.len();
+            let preview_main_cnt = preview_main.len();
+            let preview_att_cnt = preview_att.len();
+            let can_ok = total_hits > 0 && !target_material.trim().is_empty();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_3",
+                "批量换材 · 按构件类别一键替换材料（自动联动密度与重算）",
+                [520.0, 345.0],
+                &mut keep_open,
+                |ui| {
                     gh_group_box(ui, "1. 选择换材范围", |ui| {
                         ui.horizontal_wrapped(|ui| {
                             for (idx, lbl) in [
@@ -496,76 +620,10 @@ pub(super) fn try_show_calc_tool_dialog(
                             }
                         });
                     });
-
-                    // 统计本次匹配受影响的构件数量
-                    let mut preview_main: Vec<(NodeId, String, MainComponentKind)> = Vec::new();
-                    let mut preview_att: Vec<(NodeId, String, AttachmentKind)> = Vec::new();
-                    if let Some(tab) = app.engine.current() {
-                        for ap in &tab.doc.assemblies {
-                            for mc in &ap.main_chain {
-                                let mc_hit = match *scope {
-                                    0 => true,
-                                    1 => matches!(
-                                        mc.kind,
-                                        MainComponentKind::Cylinder { .. }
-                                            | MainComponentKind::EllipticalHead { .. }
-                                            | MainComponentKind::SphericalDishedHead { .. }
-                                            | MainComponentKind::Cone { .. }
-                                            | MainComponentKind::SphereShell { .. }
-                                            | MainComponentKind::ExpansionJoint { .. }
-                                            | MainComponentKind::TankBottom { .. }
-                                            | MainComponentKind::TankRoof { .. }
-                                    ),
-                                    3 => matches!(
-                                        mc.kind,
-                                        MainComponentKind::EquipmentFlange { .. }
-                                            | MainComponentKind::Tubesheet { .. }
-                                            | MainComponentKind::FlatCover { .. }
-                                    ),
-                                    4 => matches!(mc.kind, MainComponentKind::Skirt { .. }),
-                                    _ => false,
-                                };
-                                if mc_hit {
-                                    preview_main.push((mc.id, mc.name.clone(), mc.kind.clone()));
-                                }
-                                for att in &mc.attachments {
-                                    let att_hit = match *scope {
-                                        0 => true,
-                                        2 => matches!(
-                                            att.kind,
-                                            AttachmentKind::Nozzle { .. }
-                                                | AttachmentKind::Handhole { .. }
-                                                | AttachmentKind::SightGlass { .. }
-                                                | AttachmentKind::LevelGauge { .. }
-                                                | AttachmentKind::DrainAndVentSet { .. }
-                                        ),
-                                        4 => matches!(
-                                            att.kind,
-                                            AttachmentKind::Saddle { .. }
-                                                | AttachmentKind::SupportLug { .. }
-                                                | AttachmentKind::SupportLeg { .. }
-                                                | AttachmentKind::BracketSupport { .. }
-                                                | AttachmentKind::SphereColumns { .. }
-                                                | AttachmentKind::Platform { .. }
-                                                | AttachmentKind::Ladder { .. }
-                                        ),
-                                        _ => false,
-                                    };
-                                    if att_hit {
-                                        preview_att.push((att.id, att.name.clone(), att.kind.clone()));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    let total_hits = preview_main.len() + preview_att.len();
                     ui.add_space(5.0);
                     ui.label(
                         RichText::new(format!(
-                            "当前范围匹配 {} 个构件（主构件 {} 个，附属件 {} 个），点击确定将批量换材并入栈 Undo",
-                            total_hits,
-                            preview_main.len(),
-                            preview_att.len()
+                            "当前范围匹配 {total_hits} 个构件（主构件 {preview_main_cnt} 个，附属件 {preview_att_cnt} 个），点击确定将批量换材并入栈 Undo",
                         ))
                         .size(11.0)
                         .color(theme::ACCENT_DARK),
@@ -573,53 +631,53 @@ pub(super) fn try_show_calc_tool_dialog(
                     if !last_result.is_empty() {
                         ui.label(RichText::new(last_result.as_str()).size(10.8).color(theme::WORKSHOP_GREEN));
                     }
-
-                    let can_ok = total_hits > 0 && !target_material.trim().is_empty();
-                    let act = dialog_footer_checked_ui(ui, false, false, "一键批量换材", can_ok);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if act == DialogAction::ConfirmClose {
-                        let mat_clean = target_material.trim().to_string();
-                        let mut batch_cmds = Vec::with_capacity(total_hits);
-                        for (id, nm, kind) in preview_main {
-                            batch_cmds.push(EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: nm,
-                                material: mat_clean.clone(),
-                                kind,
-                            });
-                        }
-                        for (id, nm, kind) in preview_att {
-                            batch_cmds.push(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: nm,
-                                material: mat_clean.clone(),
-                                kind,
-                            });
-                        }
-                        if !batch_cmds.is_empty() {
-                            submit_cmd = Some(EngineCommand::BatchTransaction {
-                                label: format!("批量修改 {total_hits} 个构件材料为 {mat_clean}"),
-                                commands: batch_cmds,
-                            });
-                        }
-                        *last_result = format!("已提交 {total_hits} 个构件换材为 {mat_clean}");
-                        close_clicked = true;
-                    }
-                });
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, false, false, "一键批量换材", can_ok),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ConfirmClose | DialogAction::ApplyKeepOpen) {
+                let mat_clean = target_material.trim().to_string();
+                let mut batch_cmds = Vec::with_capacity(total_hits);
+                for (id, nm, kind) in preview_main {
+                    batch_cmds.push(EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: nm,
+                        material: mat_clean.clone(),
+                        kind,
+                    });
+                }
+                for (id, nm, kind) in preview_att {
+                    batch_cmds.push(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: nm,
+                        material: mat_clean.clone(),
+                        kind,
+                    });
+                }
+                if !batch_cmds.is_empty() {
+                    submit_cmd = Some(EngineCommand::BatchTransaction {
+                        label: format!("批量修改 {total_hits} 个构件材料为 {mat_clean}"),
+                        commands: batch_cmds,
+                    });
+                }
+                *last_result = format!("已提交 {total_hits} 个构件换材为 {mat_clean}");
+                close_clicked = true;
+            }
         }
         ActiveDialog::BatchLiquidInsulation {
             liquid_ratio,
             insulation_thk_mm,
             insulation_density_kg_m3,
         } => {
-            egui::Window::new("批量液体与保温估算 — 3D 液位联动 + GB/T 8175 保温涂装")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 560.0, 395.0))
-                .show(ctx, |ui| {
+            let close_now = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_4",
+                "批量液体与保温估算 · 3D 液位联动 + GB/T 8175 保温涂装",
+                [560.0, 440.0],
+                &mut keep_open,
+                |ui| {
                     let (max_h_mm, liq_res, ins_est, fluid_rho) = if let Some(tab) = app.engine.current() {
                         let mh = tab.max_liquid_level_mm();
                         let cur_h = mh * f64::from(*liquid_ratio);
@@ -707,12 +765,32 @@ pub(super) fn try_show_calc_tool_dialog(
                             ]);
                         }
                     });
-
-                    let act = dialog_footer_ui(ui, false, false, "关闭");
-                    if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
-                        close_clicked = true;
-                    }
-                });
+                },
+                |ui| {
+                    let mut clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("滑块改动实时同步 3D 液位动画").size(11.0).color(theme::TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
+                                        .fill(theme::SURFACE_WHITE)
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                        .min_size(egui::vec2(66.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                clicked = true;
+                            }
+                        });
+                    });
+                    clicked
+                },
+            )
+            .unwrap_or(false);
+            if close_now {
+                close_clicked = true;
+            }
         }
         ActiveDialog::CustomCalc {
             title,
@@ -728,13 +806,13 @@ pub(super) fn try_show_calc_tool_dialog(
                 .unwrap_or((0.0, 0.0));
             let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
             let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
-            egui::Window::new("自定义工程计算器 — 自定义公式求值与 Word/PDF 计算书生成")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 590.0, 430.0))
-                .show(ctx, |ui| {
+            let close_now = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_5",
+                "自定义工程计算器 · 自定义公式求值与 Word/PDF 计算书生成",
+                [590.0, 480.0],
+                &mut keep_open,
+                |ui| {
                     gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
                         ui.horizontal_wrapped(|ui| {
                             if ui.small_button("筒体内压壁厚").clicked() {
@@ -865,12 +943,32 @@ pub(super) fn try_show_calc_tool_dialog(
                             );
                         }
                     }
-
-                    let act = dialog_footer_ui(ui, false, false, "关闭");
-                    if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
-                        close_clicked = true;
-                    }
-                });
+                },
+                |ui| {
+                    let mut clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("可导出并生成计算书 (HTML/Word)").size(11.0).color(theme::TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
+                                        .fill(theme::SURFACE_WHITE)
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                        .min_size(egui::vec2(66.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                clicked = true;
+                            }
+                        });
+                    });
+                    clicked
+                },
+            )
+            .unwrap_or(false);
+            if close_now {
+                close_clicked = true;
+            }
             if let Some(report) = open_formula_report {
                 *dlg = ActiveDialog::FormulaCalcView {
                     report,

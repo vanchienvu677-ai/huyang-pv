@@ -12,8 +12,8 @@ use pv_export::{
 use pv_fab_quote::PricingProfile;
 use pv_model::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
-    MainComponentKind, MaterialPreset, MfgStage, MfgStatus, NodeId, Orientation, PartVisual,
-    PlatformDetailSpec, ProjectMeta, WorkMode,
+    MainComponentKind, MainPartExtraMeta, MaterialPreset, MfgStage, MfgStatus, NodeId,
+    Orientation, PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -435,6 +435,13 @@ pub enum EngineCommand {
         clad: CladSpec,
         /// 单构件设计条件
         design_cond: ComponentDesignCondition,
+    },
+    /// 设置主构件工艺扩展元数据（封头型式/成形方法/筒体类型/锥壳型式/设备法兰细部，node_id=0 时自动作用于当前选中构件）
+    SetMainPartExtraMeta {
+        /// 目标主构件节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 主构件工艺扩展元数据
+        meta: MainPartExtraMeta,
     },
     /// 设置 HG/T 21543 平台托架角度、槽钢方向与绝热细部（node_id=0 时自动作用于当前选中构件）
     SetPlatformDetailSpec {
