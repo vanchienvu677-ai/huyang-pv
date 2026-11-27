@@ -121,6 +121,56 @@ impl PvStudioApp {
                     options: pv_engine::DxfExportOptions::default(),
                 });
             }
+            "export.mesh" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.glb"));
+                self.engine.dispatch(EngineCommand::ExportMesh {
+                    path,
+                    options: pv_engine::MeshExportOptions::default(),
+                });
+            }
+            "export.hlr_dxf" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}_HLR消隐轴测图.dxf"));
+                self.engine.dispatch(EngineCommand::ExportHlrIsometricDxf {
+                    path,
+                    options: pv_engine::HlrDxfOptions::default(),
+                });
+            }
+            "export.dwg" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let path = self.export_file_path(&format!("{tag}.dwg"));
+                self.engine.dispatch(EngineCommand::ExportDwg {
+                    path,
+                    options: pv_engine::DwgExportOptions::default(),
+                });
+            }
+            "export.part_drawings" => {
+                let tag = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.meta.equipment_tag.clone())
+                    .unwrap_or_else(|| "vessel".to_string());
+                let output_dir = self.export_file_path(&format!("{tag}_部件图集"));
+                self.engine.dispatch(EngineCommand::ExportPartDrawings {
+                    output_dir,
+                    encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
+                    also_export_dwg: true,
+                    dwg_version: pv_engine::DwgVersion::R2018,
+                });
+            }
             "fea.export_inp" => {
                 let tag = self
                     .engine

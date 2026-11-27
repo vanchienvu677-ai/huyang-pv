@@ -684,7 +684,31 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
     refs
 }
 
-/// 按设备类型（通用/换热器/塔器/储罐/卧式鞍座/防腐衬里）自动拼装国标技术要求条款（对标 VCAD 技术要求模板）
+/// 判断材料牌号是否属于奥氏体/双相不锈钢（需酸洗钝化与氯离子限制）
+fn is_stainless_material(mat: &str) -> bool {
+    let u = mat.to_ascii_uppercase();
+    u.contains("S304")
+        || u.contains("S316")
+        || u.contains("S321")
+        || u.contains("S310")
+        || u.contains("S2205")
+        || u.contains("304")
+        || u.contains("316")
+        || u.contains("2205")
+        || u.contains("06CR19NI10")
+        || u.contains("022CR17NI12MO2")
+}
+
+/// 判断材料牌号是否属于低温压力容器专用钢
+fn is_low_temp_steel(mat: &str) -> bool {
+    let u = mat.to_ascii_uppercase();
+    u.contains("16MNDR") || u.contains("09MNNIDR") || u.contains("16MNDG") || u.contains("16MND")
+}
+
+/// 按设备类型、材料体系、介质工况与防腐内衬自动拼装国标技术要求条款
+///
+/// 覆盖 8 大工程分类：通用制造检验、引用标准、设备专有（换热器/塔器/常压储罐/球罐/鞍座/夹套盘管/搅拌）、
+/// 材料专有（不锈钢/复合板/低温钢）、介质专有（湿 H2S / 极高度危害或易爆）、特种防腐内衬、涂装包装运输与扩展注记。
 #[must_use]
 pub fn build_equipment_tech_notes(
     doc: &PvDocument,
@@ -730,19 +754,36 @@ pub fn build_equipment_tech_notes(
         note_no += 1;
     }
 
-    // 按设备类型自动识别并追加专有技术要求（换热器 / 塔器 / 立式储罐 / 卧式鞍座）
+    // 按设备类型、材料体系与附属件自动识别专有技术要求
     let mut is_hx = false;
     let mut is_tower = false;
     let mut is_tank = false;
+    let mut is_sphere = false;
     let mut has_saddle = false;
+    let mut has_jacket_or_coil = false;
+    let mut has_agitator = false;
+    let mut has_stainless = is_stainless_material(&doc.meta.material_preset.shell_plate);
+    let mut has_clad = doc.meta.material_preset.shell_plate.contains('+');
+    let mut has_low_temp_mat = is_low_temp_steel(&doc.meta.material_preset.shell_plate);
+
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
+            if is_stainless_material(&mc.material) {
+                has_stainless = true;
+            }
+            if mc.material.contains('+') || doc.get_clad(mc.id).enabled {
+                has_clad = true;
+            }
+            if is_low_temp_steel(&mc.material) {
+                has_low_temp_mat = true;
+            }
             match &mc.kind {
                 MainComponentKind::Tubesheet { .. } => is_hx = true,
                 MainComponentKind::Skirt { .. } => is_tower = true,
                 MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
                     is_tank = true;
                 }
+                MainComponentKind::SphereShell { .. } => is_sphere = true,
                 _ => {}
             }
             for att in &mc.attachments {
@@ -750,14 +791,18 @@ pub fn build_equipment_tech_notes(
                     AttachmentKind::TubeBundle { .. } => is_hx = true,
                     AttachmentKind::TowerInternal { .. } => is_tower = true,
                     AttachmentKind::Saddle { .. } => has_saddle = true,
+                    AttachmentKind::ExternalJacketOrCoil { .. } => has_jacket_or_coil = true,
+                    AttachmentKind::AgitatorAssembly { .. } => has_agitator = true,
                     _ => {}
                 }
             }
         }
     }
+
+    // 一、设备专有技术要求
     if is_hx {
         lines.push(format!(
-            "{note_no}. 换热器管板钻孔、换热管与管板连接及壳/管程分级耐压试验按 GB/T 151-2014 执行。"
+            "{note_no}. 换热器管板钻孔、折流板最小厚度及间距、换热管与管板胀焊及壳/管程分级耐压试验按 GB/T 151-2014 执行。"
         ));
         note_no += 1;
     }
@@ -773,28 +818,133 @@ pub fn build_equipment_tech_notes(
         ));
         note_no += 1;
     }
+    if is_sphere {
+        lines.push(format!(
+            "{note_no}. 球形储罐球壳板拼焊、支柱组焊、无损检测及充水沉降试验按 GB/T 12337-2014 执行。"
+        ));
+        note_no += 1;
+    }
     if has_saddle {
         lines.push(format!(
             "{note_no}. 卧式鞍座安装按 NB/T 47065.1-2018 执行，滑动端地脚螺栓应置于长圆孔中部并留出热膨胀间隙。"
         ));
         note_no += 1;
     }
+    if has_jacket_or_coil {
+        lines.push(format!(
+            "{note_no}. 夹套/外半管盘管结构制造按 HG/T 20582-2020 执行，须先对内筒进行耐压试验合格后再焊装外夹套并分级试压。"
+        ));
+        note_no += 1;
+    }
+    if has_agitator {
+        lines.push(format!(
+            "{note_no}. 机械搅拌装置机架安装法兰平面度、搅拌轴径向跳动及空载/水介质试运转按 HG/T 20569-2013 验收。"
+        ));
+        note_no += 1;
+    }
 
+    // 二、材料专有技术要求（不锈钢 / 复合板 / 低温）
+    if has_stainless {
+        lines.push(format!(
+            "{note_no}. 奥氏体不锈钢受压元件制造完毕后须进行酸洗钝化及蓝点法游离铁检验，水压试验用水氯离子含量 <= 25 mg/L，试压后应立即排净并吹干。"
+        ));
+        note_no += 1;
+    }
+    if has_clad {
+        lines.push(format!(
+            "{note_no}. 复合钢板基层、过渡层及复层焊接按 NB/T 47015-2023 执行，耐蚀复层焊缝表面须进行 100% 渗透检测（NB/T 47013.5 I 级合格）。"
+        ));
+        note_no += 1;
+    }
+    let is_low_temp = doc.meta.design_temp_a_c <= -20.0
+        || (doc.meta.design_pressure_b_mpa > 0.0 && doc.meta.design_temp_b_c <= -20.0)
+        || has_low_temp_mat;
+    if is_low_temp {
+        lines.push(format!(
+            "{note_no}. 低温压力容器受压元件及焊缝按 GB/T 150.4-2024 进行低温夏比冲击试验，焊缝表面应打磨圆滑过渡，严禁在受压件表面随意引弧。"
+        ));
+        note_no += 1;
+    }
+
+    // 三、介质与热处理专有技术要求（湿 H2S / 极高度危害或易爆）
+    let medium_upper = doc.meta.medium.to_ascii_uppercase();
+    let media_prop = doc
+        .meta
+        .extra_params
+        .get("介质特性")
+        .map(String::as_str)
+        .unwrap_or("");
+    let is_wet_h2s = medium_upper.contains("H2S")
+        || doc.meta.medium.contains("硫化氢")
+        || media_prop.contains("硫化氢")
+        || media_prop.contains("H2S")
+        || media_prop.contains("应力腐蚀");
+    if is_wet_h2s {
+        lines.push(format!(
+            "{note_no}. 湿硫化氢/应力腐蚀工况受压对接焊缝应进行 100% 射线或超声检测，焊缝及热影响区硬度控制 <= 200 HB，并按工艺评定执行焊后消除应力热处理。"
+        ));
+        note_no += 1;
+    }
+    let is_hazardous_or_explosive = (media_prop.contains("极度")
+        || media_prop.contains("高度")
+        || media_prop.contains("易爆")
+        || (media_prop.contains("有毒") && !media_prop.contains("无毒")))
+        && !media_prop.contains("无毒不易爆");
+    if is_hazardous_or_explosive {
+        lines.push(format!(
+            "{note_no}. 极度/高度危害或易燃易爆介质容器在耐压试验合格后，须按 TSG 21-2016 及 GB/T 150.4-2024 进行气密性试验，保压期间无泄漏为合格。"
+        ));
+        note_no += 1;
+    }
+
+    // 四、特种防腐内衬技术要求（按实际衬里类别与通气孔选配精准输出标准）
     if let Some(card) = build_document_lining_card(doc) {
         lines.push(format!(
-            "{note_no}. 防腐内衬按 HG/T 20678-2023 《衬里钢壳设计技术规定》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
+            "{note_no}. 防腐内衬钢壳预处理按 HG/T 20678-2023 《化工设备衬里钢壳设计标准》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
             card.lining_system_category,
             card.surface_prep_gate.max_weld_reinforcement_mm,
             card.surface_prep_gate.min_internal_corner_radius_r_mm
         ));
         note_no += 1;
-        if doc.lining.kind == LiningKind::GlassFlake {
+        match doc.lining.kind {
+            LiningKind::GlassFlake => {
+                lines.push(format!(
+                    "{note_no}. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。"
+                ));
+                note_no += 1;
+            }
+            LiningKind::Rubber | LiningKind::ButylRubber => {
+                lines.push(format!(
+                    "{note_no}. 橡胶衬里硫化、电火花检验、邵氏硬度及粘结强度验收按 HG/T 20677-2013 《橡胶衬里化工设备设计规范》 执行。"
+                ));
+                note_no += 1;
+            }
+            LiningKind::Ptfe
+            | LiningKind::Pfa
+            | LiningKind::Fep
+            | LiningKind::Po
+            | LiningKind::PpPe => {
+                lines.push(format!(
+                    "{note_no}. 塑料/氟塑料衬里制造与成品电火花、耐温及耐负压检验按 HG/T 4088-2024、HG/T 4089~4092-2022 及 GB/T 23711.1~7-2019 对应条款执行。"
+                ));
+                note_no += 1;
+                if doc.lining.vent_hole {
+                    lines.push(format!(
+                        "{note_no}. 本设备选配衬里检漏通气孔（衬塑管件按 HG/T 20538-2016 要求），在指定位置开设 Φ6 通气孔，涂装时严禁封堵。"
+                    ));
+                    note_no += 1;
+                }
+            }
+            LiningKind::None => {}
+        }
+    }
+
+    // 五、涂装、包装与运输
+    if let Some(paint_std) = doc.meta.extra_params.get("油漆包装运输") {
+        let trimmed = paint_std.trim();
+        if !trimmed.is_empty() {
             lines.push(format!(
-                "{note_no}. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。"
-            ));
-        } else {
-            lines.push(format!(
-                "{note_no}. 衬里成品水压、电火花、耐温及耐负压检验按 HG/T 4089~4093-2022 对应条款执行。"
+                "{note_no}. 设备表面除锈涂装、管口封堵、包装与运输按 {trimmed} 执行。"
             ));
         }
     }
@@ -852,6 +1002,34 @@ mod tests {
         let ptfe_notes =
             build_equipment_tech_notes(&ptfe, None, DrawingLanguage::Chinese).join("\n");
         assert!(ptfe_notes.contains("HG/T 20678-2023"));
-        assert!(ptfe_notes.contains("HG/T 4089~4093-2022"));
+        assert!(ptfe_notes.contains("HG/T 4088-2024"));
+        assert!(ptfe_notes.contains("GB/T 23711.1~7-2019"));
+        assert!(ptfe_notes.contains("HG/T 20538-2016"));
+
+        let mut ptfe_no_vent = ptfe.clone();
+        ptfe_no_vent.lining.vent_hole = false;
+        let ptfe_no_vent_notes =
+            build_equipment_tech_notes(&ptfe_no_vent, None, DrawingLanguage::Chinese).join("\n");
+        assert!(!ptfe_no_vent_notes.contains("HG/T 20538-2016"));
+    }
+
+    #[test]
+    fn tech_notes_cover_stainless_low_temp_wet_h2s_clad_and_rubber_lining() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.material_preset.shell_plate = "Q345R+S31603".to_string();
+        doc.meta.design_temp_a_c = -40.0;
+        doc.meta.medium = "湿H2S酸性气".to_string();
+        doc.meta
+            .extra_params
+            .insert("介质特性".to_string(), "高度危害、易爆".to_string());
+        doc.lining.kind = LiningKind::Rubber;
+
+        let notes = build_equipment_tech_notes(&doc, None, DrawingLanguage::Chinese).join("\n");
+        assert!(notes.contains("氯离子含量 <= 25 mg/L"));
+        assert!(notes.contains("复合钢板"));
+        assert!(notes.contains("低温夏比冲击试验"));
+        assert!(notes.contains("<= 200 HB"));
+        assert!(notes.contains("气密性试验"));
+        assert!(notes.contains("HG/T 20677-2013"));
     }
 }

@@ -32,6 +32,41 @@ pub fn collect_clash_sets(scene: &EvaluatedScene) -> ClashHighlightSets {
     sets
 }
 
+/// 查询构件的碰撞警示等级（`2` = 硬碰撞，`1` = 安全净距提醒，`0` = 正常）
+#[must_use]
+pub fn part_clash_level(part_name: &str, clashes: &ClashHighlightSets) -> u8 {
+    if clashes.hard.contains(part_name) {
+        2
+    } else if clashes.warn.contains(part_name) {
+        1
+    } else {
+        0
+    }
+}
+
+/// 按预缓存碰撞等级快速混入警示猩红或警示橙（零字符串哈希分配）
+#[must_use]
+pub fn apply_clash_highlight_level(rgba: [f32; 4], clash_level: u8, enabled: bool) -> [f32; 4] {
+    if !enabled {
+        return rgba;
+    }
+    match clash_level {
+        2 => [
+            (rgba[0] * 0.25 + 0.75).min(1.0),
+            (rgba[1] * 0.20 + 0.08).min(1.0),
+            (rgba[2] * 0.20 + 0.08).min(1.0),
+            rgba[3].max(0.95),
+        ],
+        1 => [
+            (rgba[0] * 0.25 + 0.74).min(1.0),
+            (rgba[1] * 0.25 + 0.42).min(1.0),
+            (rgba[2] * 0.20 + 0.04).min(1.0),
+            rgba[3].max(0.92),
+        ],
+        _ => rgba,
+    }
+}
+
 /// 当启用碰撞高亮且当前构件处于告警清单时，在原色上融合高饱和警示猩红或警示橙
 #[must_use]
 pub fn apply_clash_highlight(
@@ -40,25 +75,18 @@ pub fn apply_clash_highlight(
     clashes: &ClashHighlightSets,
     enabled: bool,
 ) -> [f32; 4] {
-    if !enabled {
-        return rgba;
-    }
-    if clashes.hard.contains(part_name) {
-        [
-            (rgba[0] * 0.25 + 0.75).min(1.0),
-            (rgba[1] * 0.20 + 0.08).min(1.0),
-            (rgba[2] * 0.20 + 0.08).min(1.0),
-            rgba[3].max(0.95),
-        ]
-    } else if clashes.warn.contains(part_name) {
-        [
-            (rgba[0] * 0.25 + 0.74).min(1.0),
-            (rgba[1] * 0.25 + 0.42).min(1.0),
-            (rgba[2] * 0.20 + 0.04).min(1.0),
-            rgba[3].max(0.92),
-        ]
+    apply_clash_highlight_level(rgba, part_clash_level(part_name, clashes), enabled)
+}
+
+/// 按预缓存碰撞等级快速计算轮廓边线色（零字符串哈希分配）
+#[must_use]
+pub const fn part_clash_edge_rgba_level(clash_level: u8, enabled: bool) -> [f32; 4] {
+    if enabled && clash_level == 2 {
+        [0.95, 0.08, 0.08, 0.98]
+    } else if enabled && clash_level == 1 {
+        [0.98, 0.50, 0.05, 0.95]
     } else {
-        rgba
+        [0.10, 0.13, 0.18, 0.85]
     }
 }
 
@@ -69,13 +97,7 @@ pub fn part_clash_edge_rgba(
     clashes: &ClashHighlightSets,
     enabled: bool,
 ) -> [f32; 4] {
-    if enabled && clashes.hard.contains(part_name) {
-        [0.95, 0.08, 0.08, 0.98]
-    } else if enabled && clashes.warn.contains(part_name) {
-        [0.98, 0.50, 0.05, 0.95]
-    } else {
-        [0.10, 0.13, 0.18, 0.85]
-    }
+    part_clash_edge_rgba_level(part_clash_level(part_name, clashes), enabled)
 }
 
 /// 计算主壳体（优先 `is_shell`）的有效内液位包围盒

@@ -326,32 +326,35 @@ pub fn extract_foundation_load_summary(
                         let bolt = StandardsCatalog::find_leg_support(grp, *section_size_mm)
                             .filter(|r| r.max_load_kn >= per_hydro)
                             .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
-                        Some((n_sup, bolt))
+                        // NB/T 47065.2-2018 常规单根支腿底板设 1 颗地脚螺栓
+                        Some((n_sup, n_sup, bolt))
                     }
                     AttachmentKind::SupportLug { count, .. } => {
                         let n_sup = (*count).max(2);
                         let per_hydro = hydro_kn / f64::from(n_sup);
                         let bolt = StandardsCatalog::find_ear_lug_support(per_hydro)
                             .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
-                        Some((n_sup, bolt))
+                        // NB/T 47065.3-2018 标准 A/B 型单副耳座设 1 颗地脚螺栓
+                        Some((n_sup, n_sup, bolt))
                     }
                     AttachmentKind::BracketSupport { count, .. } => {
                         let n_sup = (*count).max(2);
                         let per_hydro = hydro_kn / f64::from(n_sup);
                         let bolt = find_bracket_support("A", per_hydro)
                             .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
-                        Some((n_sup, bolt))
+                        // NB/T 47065.4-2018 支承式支座常规每副 2 颗地脚螺栓
+                        Some((n_sup, n_sup * 2, bolt))
                     }
                     _ => None,
                 };
-                if let Some((n_sup, bolt_size)) = matched {
+                if let Some((n_sup, total_bolts, bolt_size)) = matched {
                     let bcd = shell_d + 160.0;
                     return FoundationLoadSummary {
                         equipment_tag: doc.meta.equipment_tag.clone(),
                         equipment_name: doc.meta.equipment_name.clone(),
                         support_kind: FoundationSupportKind::LegsOrLugs,
                         support_count: n_sup,
-                        anchor_bolt_count: n_sup * 2,
+                        anchor_bolt_count: total_bolts,
                         anchor_bolt_size: bolt_size,
                         bcd_mm: bcd,
                         base_outer_dia_mm: bcd + 120.0,

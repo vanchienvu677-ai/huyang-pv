@@ -11,12 +11,14 @@ use pv_engine::{
 use pv_ui_kit::theme;
 use std::sync::Arc;
 
-/// 2D 预览弹窗三模式切换（总装施工图 / 环纵焊缝展开图 / 3D 可见构件消隐投影轮廓）
+/// 2D 预览弹窗四模式切换（总装施工图 / 独立部件图 / 环纵焊缝展开图 / 3D 可见构件消隐投影轮廓）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PreviewMode {
     /// GB/T 14689 2D 工程总装施工图
     #[default]
     Engineering,
+    /// 独立部件图集（管板 / 支座 / 裙座 / 法兰人孔 / 筒节封头）
+    PartDrawings,
     /// 3D 直出筒体环纵焊缝展开排板图
     FabUnfold,
     /// 3D 当前可见构件正交消隐轮廓投影
@@ -38,15 +40,18 @@ pub struct Drawing2DPreviewCacheKey {
 pub struct Drawing2DPreviewCache {
     pub key: Drawing2DPreviewCacheKey,
     pub sheet: Result<Arc<DrawingSheet>, String>,
+    pub part_sheets: Vec<(String, String, Arc<DrawingSheet>)>,
     pub seam_report: Option<ShellWeldSeamReport>,
 }
 
-/// 2D 工程施工图 / 环纵焊缝展开图 / 可见轮廓投影实时矢量预览弹窗状态
+/// 2D 工程施工图 / 独立部件图 / 环纵焊缝展开图 / 可见轮廓投影实时矢量预览弹窗状态
 #[derive(Debug, Clone)]
 pub struct Drawing2DPreviewState {
     pub opts: DxfExportOptions,
     pub fab_opts: FabricationDxfOptions,
     pub mode: PreviewMode,
+    /// 独立部件图模式下当前选中的部件图索引
+    pub selected_part_idx: usize,
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
@@ -74,6 +79,7 @@ impl Drawing2DPreviewState {
             opts: DxfExportOptions::default(),
             fab_opts: FabricationDxfOptions::default(),
             mode,
+            selected_part_idx: 0,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
@@ -97,6 +103,7 @@ pub fn show_drawing_2d_preview_window(
         opts,
         fab_opts,
         mode,
+        selected_part_idx,
         zoom,
         pan,
         dark_cad_bg,
@@ -105,19 +112,17 @@ pub fn show_drawing_2d_preview_window(
         cache,
     } = state;
 
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        *keep_open = false;
-    }
     let prev_mode = *mode;
     crate::dialog_helpers::cad_floating_window_canvas(
         ctx,
         "pv_dlg_drawing_2d",
-        "2D 工程施工图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览",
+        "2D 工程施工图 / 独立部件图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览",
         default_size,
         keep_open,
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(mode, PreviewMode::Engineering, "总装施工图");
+                ui.selectable_value(mode, PreviewMode::PartDrawings, "独立部件图");
                 ui.selectable_value(mode, PreviewMode::FabUnfold, "筒体环纵焊缝展开图");
                 ui.selectable_value(mode, PreviewMode::VisibleProjection, "3D当前可见轮廓");
                 if *mode != prev_mode {
@@ -162,6 +167,13 @@ pub fn show_drawing_2d_preview_window(
                         ui.checkbox(&mut opts.include_nozzle_orientation_view, "管口方位图");
                         ui.checkbox(&mut opts.include_unfold_sheet, "展开排板");
                     }
+                    PreviewMode::PartDrawings => {
+                        ui.label(
+                            RichText::new("管板 / 支座 / 裙座 / 法兰人孔 / 筒节封头独立 A2/A3 零件图预览")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    }
                     PreviewMode::VisibleProjection => {
                         ui.label(
                             RichText::new("实时投影当前 3D 视口中所有可见构件（可在左侧树或视口隔离/隐藏构件后刷新）")
@@ -196,9 +208,33 @@ pub fn show_drawing_2d_preview_window(
                     *pan = egui::vec2(-340.0, -180.0);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let tag = app
+                        .engine
+                        .current()
+                        .map(|t| t.doc.meta.equipment_tag.clone())
+                        .unwrap_or_else(|| "vessel".to_string());
+                    if *mode == PreviewMode::Engineering
+                        && ui
+                            .add(
+                                egui::Button::new(RichText::new("导出原生 DWG").color(Color32::WHITE))
+                                    .fill(Color32::from_rgb(24, 128, 72)),
+                            )
+                            .on_hover_text("直接导出原生 AutoCAD 2018 (.dwg) 二进制工程施工图")
+                            .clicked()
+                    {
+                        let path = app.export_file_path(&format!("{tag}.dwg"));
+                        cmds.push(EngineCommand::ExportDwg {
+                            path,
+                            options: pv_engine::DwgExportOptions {
+                                dxf_options: opts.clone(),
+                                ..Default::default()
+                            },
+                        });
+                    }
                     let btn_txt = match *mode {
                         PreviewMode::FabUnfold => "导出环纵焊缝展开图 DXF",
                         PreviewMode::VisibleProjection => "导出当前可见轮廓 DXF",
+                        PreviewMode::PartDrawings => "导出全部部件图 (DXF+DWG)",
                         PreviewMode::Engineering => "导出当前 DXF",
                     };
                     if ui
@@ -208,11 +244,6 @@ pub fn show_drawing_2d_preview_window(
                         )
                         .clicked()
                     {
-                        let tag = app
-                            .engine
-                            .current()
-                            .map(|t| t.doc.meta.equipment_tag.clone())
-                            .unwrap_or_else(|| "vessel".to_string());
                         match *mode {
                             PreviewMode::FabUnfold => {
                                 let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
@@ -226,6 +257,15 @@ pub fn show_drawing_2d_preview_window(
                                 cmds.push(EngineCommand::ExportVisibleProjectionDxf {
                                     path,
                                     encoding: opts.encoding,
+                                });
+                            }
+                            PreviewMode::PartDrawings => {
+                                let output_dir = app.export_file_path(&format!("{tag}_部件图集"));
+                                cmds.push(EngineCommand::ExportPartDrawings {
+                                    output_dir,
+                                    encoding: opts.encoding,
+                                    also_export_dwg: true,
+                                    dwg_version: pv_engine::DwgVersion::R2018,
                                 });
                             }
                             PreviewMode::Engineering => {
@@ -251,12 +291,19 @@ pub fn show_drawing_2d_preview_window(
                 };
                 let need_rebuild = cache.as_ref().is_none_or(|c| c.key != desired_key);
                 if need_rebuild {
+                    let mut part_sheets = Vec::new();
                     let sheet = match *mode {
-                        PreviewMode::FabUnfold => tab.build_fabrication_dxf_preview_sheet(fab_opts),
-                        PreviewMode::VisibleProjection => tab.build_visible_projection_preview_sheet(),
-                        PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts),
-                    }
-                    .map(Arc::new);
+                        PreviewMode::FabUnfold => tab.build_fabrication_dxf_preview_sheet(fab_opts).map(Arc::new),
+                        PreviewMode::VisibleProjection => tab.build_visible_projection_preview_sheet().map(Arc::new),
+                        PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts).map(Arc::new),
+                        PreviewMode::PartDrawings => {
+                            part_sheets = tab.build_part_drawing_preview_sheets();
+                            part_sheets
+                                .first()
+                                .map(|(_, _, s)| Arc::clone(s))
+                                .ok_or_else(|| "当前设备未识别到可拆分的独立部件图".to_string())
+                        }
+                    };
                     let seam_report = if *mode == PreviewMode::FabUnfold {
                         Some(tab.analyze_shell_weld_seams(fab_opts))
                     } else {
@@ -265,11 +312,35 @@ pub fn show_drawing_2d_preview_window(
                     *cache = Some(Box::new(Drawing2DPreviewCache {
                         key: desired_key,
                         sheet,
+                        part_sheets,
                         seam_report,
                     }));
                 }
             } else {
                 *cache = None;
+            }
+
+            // 独立部件图模式下的多图切换标签条
+            if *mode == PreviewMode::PartDrawings
+                && let Some(c) = cache.as_deref()
+                && !c.part_sheets.is_empty()
+            {
+                if *selected_part_idx >= c.part_sheets.len() {
+                    *selected_part_idx = 0;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("部件图切换:").size(11.0).color(theme::TEXT_SECONDARY));
+                    for (idx, (pno, title, _)) in c.part_sheets.iter().enumerate() {
+                        if ui
+                            .selectable_label(*selected_part_idx == idx, format!("{pno} {title}"))
+                            .clicked()
+                        {
+                            *selected_part_idx = idx;
+                            *zoom = 1.0;
+                            *pan = egui::Vec2::ZERO;
+                        }
+                    }
+                });
             }
 
             if *mode == PreviewMode::FabUnfold
@@ -340,7 +411,17 @@ pub fn show_drawing_2d_preview_window(
             });
             ui.separator();
 
-            match cache.as_ref().map(|c| &c.sheet) {
+            let active_sheet: Option<Result<&Arc<DrawingSheet>, &str>> = cache.as_deref().map(|c| {
+                if *mode == PreviewMode::PartDrawings {
+                    c.part_sheets
+                        .get(*selected_part_idx)
+                        .map(|(_, _, s)| s)
+                        .ok_or("当前设备未识别到可拆分的独立部件图")
+                } else {
+                    c.sheet.as_ref().map_err(String::as_str)
+                }
+            });
+            match active_sheet {
                 Some(Ok(sheet)) => {
                     ui.label(
                         RichText::new(format!(

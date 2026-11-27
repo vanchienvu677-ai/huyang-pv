@@ -6,8 +6,9 @@
 use crate::nozzle_schedule;
 use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
 use pv_export::{
-    DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
-    HtmlDeliveryOptions, PdmsExportOptions, StepExportOptions,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
+    FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions, MeshExportOptions, PdmsExportOptions,
+    StepExportOptions,
 };
 use pv_fab_quote::PricingProfile;
 use pv_model::{
@@ -202,6 +203,24 @@ pub enum EngineCommand {
         /// DXF 导出配置
         options: DxfExportOptions,
     },
+    /// 导出原生二进制 AutoCAD `.dwg` 2D 工程施工图（默认 AutoCAD 2018 AC1032）
+    ExportDwg {
+        /// 目标输出文件路径（如 `output/3E-128.dwg`）
+        path: String,
+        /// 原生 DWG 导出配置
+        options: DwgExportOptions,
+    },
+    /// 批量导出 4 类高频独立部件图（管板/支座/法兰人孔/筒节封头下料图，支持 DXF + 原生 DWG）
+    ExportPartDrawings {
+        /// 目标输出目录（如 `output/3E-128_部件图集`）
+        output_dir: String,
+        /// DXF 字符编码策略
+        encoding: DxfTextEncoding,
+        /// 是否同步输出原生二进制 `.dwg`
+        also_export_dwg: bool,
+        /// 目标 DWG 版本
+        dwg_version: DwgVersion,
+    },
     /// 导出独立车间制造排板与开孔下料图 DXF（壳体/裙座按板宽分幅、纵环缝错缝、马鞍开孔与环板下料）
     ExportFabricationDxf {
         /// 目标输出文件路径（如 `output/Y-101_制造图.dxf`）
@@ -215,6 +234,20 @@ pub enum EngineCommand {
         path: String,
         /// 字符编码策略
         encoding: DxfTextEncoding,
+    },
+    /// 导出高精度三维网格（STL / 3MF / GLB，支持 Standard / Fine / Finest 弦高档位）
+    ExportMesh {
+        /// 目标输出文件路径（扩展名自动识别或按 options 指定）
+        path: String,
+        /// 网格导出配置
+        options: MeshExportOptions,
+    },
+    /// 基于 SolidCore `hlr` 导出真三维 B-Rep 精确消隐等轴测图 / 任意正交视图 AC1009 DXF
+    ExportHlrIsometricDxf {
+        /// 目标输出文件路径（如 `output/V-1101_HLR消隐轴测.dxf`）
+        path: String,
+        /// HLR 消隐投影配置
+        options: HlrDxfOptions,
     },
     /// 导出土建基础提资包（地脚螺栓孔定位条件图 AC1009 DXF + 基础载荷参数表 CSV）
     ExportFoundationPackage {

@@ -3,6 +3,7 @@
 //! 所有来自 GUI Ribbon、三段式弹窗、左侧树右键、命令面板 (`S`) 及未来 CLI/MCP/Server 的操作
 //! 均通过 `EngineCommand` 进入单一事务通道，自动获得无限步 Undo/Redo、检查点与日志审计。
 
+#![recursion_limit = "256"]
 #![allow(clippy::collapsible_if)]
 
 pub mod ai_tools;
@@ -29,9 +30,12 @@ pub use pv_calc::{
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
-    DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions, FeaExportOptions,
-    HtmlDeliveryOptions, PaperSize, PdmsExportOptions, ShellWeldSeamEntry, ShellWeldSeamReport,
-    StepExportMode, StepExportOptions, StepUpAxis, analyze_shell_weld_seams,
+    DrawingLanguage, DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding,
+    ExternalDwgSummary, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HlrViewPreset,
+    HtmlDeliveryOptions, MeshExportFormat, MeshExportOptions, MeshExportQuality, PaperSize,
+    PartDrawingBundleReport, PartDrawingFileItem, PartDrawingKind, PdmsExportOptions,
+    ShellWeldSeamEntry, ShellWeldSeamReport, StepExportMode, StepExportOptions, StepUpAxis,
+    analyze_shell_weld_seams, inspect_external_dwg,
 };
 pub use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, GrooveAreaBreakdown, GrooveParams, GrooveType,
@@ -821,11 +825,27 @@ impl PvEngine {
             EngineCommand::InspectWeldSummary => self.handle_inspect_weld_summary(),
             EngineCommand::ExportStep { path, options } => self.handle_export_step(path, options),
             EngineCommand::ExportDxf { path, options } => self.handle_export_dxf(path, options),
+            EngineCommand::ExportDwg { path, options } => self.handle_export_dwg(path, options),
+            EngineCommand::ExportPartDrawings {
+                output_dir,
+                encoding,
+                also_export_dwg,
+                dwg_version,
+            } => self.handle_export_part_drawings(
+                output_dir,
+                encoding,
+                also_export_dwg,
+                dwg_version,
+            ),
             EngineCommand::ExportFabricationDxf { path, options } => {
                 self.handle_export_fabrication_dxf(path, options);
             }
             EngineCommand::ExportVisibleProjectionDxf { path, encoding } => {
                 self.handle_export_visible_projection_dxf(path, encoding);
+            }
+            EngineCommand::ExportMesh { path, options } => self.handle_export_mesh(path, options),
+            EngineCommand::ExportHlrIsometricDxf { path, options } => {
+                self.handle_export_hlr_isometric_dxf(path, options);
             }
             EngineCommand::ExportFoundationPackage {
                 dxf_path,

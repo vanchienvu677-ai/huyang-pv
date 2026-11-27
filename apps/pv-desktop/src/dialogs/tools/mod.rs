@@ -621,6 +621,14 @@ pub(super) fn try_show_tool_dialog(
                             diagrams::set_dark_cad_diagram_mode(dark_cad);
                         }
                         ui.end_row();
+                        ui.label("曲面轮廓勾边:");
+                        if let Some(tab) = app.engine.current_mut() {
+                            ui.checkbox(
+                                &mut tab.viewport.show_silhouettes,
+                                "视角切线自动勾勒 1.5px 轮廓线 (Silhouette)",
+                            );
+                        }
+                        ui.end_row();
                     });
                     ui.label(
                         RichText::new("注：显示精度仅影响三维曲面显示光滑度，不影响实体重量与工程计算精度。")
@@ -751,16 +759,25 @@ pub(super) fn try_show_tool_dialog(
             let close_now = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_6",
-                "剖视图 · X/Y/Z 独立三向正反向剖切",
-                [460.0, 315.0],
+                "剖视图 · 多轴与任意斜剖 + Stencil 实心封口",
+                [500.0, 495.0],
                 &mut keep_open,
                 |ui| {
                     if let Some(tab) = app.engine.current_mut() {
                         let aabb = tab.scene.total_aabb;
+                        let center = if aabb.is_valid() {
+                            [
+                                (aabb.min[0] + aabb.max[0]) * 0.5,
+                                (aabb.min[1] + aabb.max[1]) * 0.5,
+                                (aabb.min[2] + aabb.max[2]) * 0.5,
+                            ]
+                        } else {
+                            [0.0, 0.0, 0.0]
+                        };
                         let tri = &mut tab.viewport.tri_clip;
                         Grid::new("tri_clip_grid")
                             .num_columns(4)
-                            .spacing([8.0, 8.0])
+                            .spacing([8.0, 6.0])
                             .show(ui, |ui| {
                                 let rows: [(&str, usize, &mut pv_viewport::AxisClipPlane); 3] = [
                                     ("X 平面", 0, &mut tri.x),
@@ -798,16 +815,120 @@ pub(super) fn try_show_tool_dialog(
                                     ui.end_row();
                                 }
                             });
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(
+                                &mut tab.viewport.show_section_cap,
+                                "实体实心封口 (Stencil)",
+                            );
+                            ui.checkbox(
+                                &mut tab.viewport.show_section_hatch,
+                                "按零件错角剖面线 (Hatch)",
+                            );
+                            ui.checkbox(
+                                &mut tab.viewport.show_silhouettes,
+                                "轮廓勾边",
+                            );
+                        });
                         ui.checkbox(
                             &mut tab.viewport.show_clip_planes,
                             "显示半透明剖切参考平面与位置读数（截图时可取消勾选）",
                         );
-                        ui.label(
-                            RichText::new("支持 X/Y/Z 任意组合同时剖切（GPU 实时 60fps 裁剪 + 射线拾取同步过滤）")
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
+
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("任意斜剖面（最多叠加 6 个平面）").strong().size(11.5));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("30° 管口斜切").clicked() {
+                                    tab.viewport.custom_clip_planes = vec![pv_viewport::ArbitraryClipPlane {
+                                        enabled: true,
+                                        name: "30°管口斜切".to_string(),
+                                        origin: center,
+                                        normal: [0.5, 0.0, 0.866_025_4],
+                                    }];
+                                }
+                                if ui.small_button("45° 斜剖 (X+Y)").clicked() {
+                                    tab.viewport.custom_clip_planes = vec![pv_viewport::ArbitraryClipPlane {
+                                        enabled: true,
+                                        name: "45°斜剖面".to_string(),
+                                        origin: center,
+                                        normal: [0.707_106_77, 0.707_106_77, 0.0],
+                                    }];
+                                }
+                            });
+                        });
+                        if tab.viewport.custom_clip_planes.is_empty() {
+                            tab.viewport.custom_clip_planes.push(pv_viewport::ArbitraryClipPlane {
+                                enabled: false,
+                                name: "自定义斜剖".to_string(),
+                                origin: center,
+                                normal: [0.707_106_77, 0.707_106_77, 0.0],
+                            });
+                        }
+                        if let Some(cp) = tab.viewport.custom_clip_planes.first_mut() {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut cp.enabled, "启用斜剖面");
+                                ui.add(egui::TextEdit::singleline(&mut cp.name).desired_width(96.0));
+                                if ui.small_button("过模型中心").clicked() {
+                                    cp.origin = center;
+                                }
+                                if ui.small_button("反转法向").clicked() {
+                                    cp.normal = [-cp.normal[0], -cp.normal[1], -cp.normal[2]];
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("过点(mm):").size(11.0).color(theme::TEXT_SECONDARY));
+                                for (lbl, idx) in [("X", 0usize), ("Y", 1), ("Z", 2)] {
+                                    ui.label(lbl);
+                                    ui.add_enabled(cp.enabled, egui::DragValue::new(&mut cp.origin[idx]).speed(10.0).fixed_decimals(0));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("外法向:").size(11.0).color(theme::TEXT_SECONDARY));
+                                for (lbl, idx) in [("nx", 0usize), ("ny", 1), ("nz", 2)] {
+                                    ui.label(lbl);
+                                    ui.add_enabled(cp.enabled, egui::DragValue::new(&mut cp.normal[idx]).range(-1.0..=1.0).speed(0.05).fixed_decimals(2));
+                                }
+                            });
+                        }
+
+                        ui.separator();
+                        let preset_id = ui.make_persistent_id("pv_tri_clip_preset_name");
+                        let mut preset_name = ui.ctx().data_mut(|d| {
+                            d.get_temp::<String>(preset_id)
+                                .unwrap_or_else(|| "内件检查剖面".to_string())
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("剖切方案:").size(11.0));
+                            ui.add(egui::TextEdit::singleline(&mut preset_name).desired_width(130.0));
+                            if ui.small_button("保存当前方案").clicked() {
+                                tab.viewport.save_section_preset(preset_name.clone());
+                            }
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(preset_id, preset_name));
+                        if !tab.viewport.saved_sections.is_empty() {
+                            let mut apply_name: Option<String> = None;
+                            let mut remove_idx: Option<usize> = None;
+                            ui.horizontal_wrapped(|ui| {
+                                for (idx, sec) in tab.viewport.saved_sections.iter().enumerate() {
+                                    if ui.small_button(&sec.name).clicked() {
+                                        apply_name = Some(sec.name.clone());
+                                    }
+                                    if ui.small_button("×").on_hover_text("删除方案").clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+                                }
+                            });
+                            if let Some(name) = apply_name {
+                                tab.viewport.apply_section_preset(&name);
+                            }
+                            if let Some(idx) = remove_idx
+                                && idx < tab.viewport.saved_sections.len()
+                            {
+                                tab.viewport.saved_sections.remove(idx);
+                            }
+                        }
+
                         ui.separator();
                         ui.horizontal(|ui| {
                             if ui.small_button("1/4 经典剖切 (X+Y)").clicked() {
@@ -820,8 +941,7 @@ pub(super) fn try_show_tool_dialog(
                                 tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
                             }
                             if ui.small_button("全部复位").clicked() {
-                                tab.viewport.tri_clip.reset();
-                                tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
+                                tab.viewport.reset_all_clips();
                             }
                         });
                     }

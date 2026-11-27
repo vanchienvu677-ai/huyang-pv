@@ -18,6 +18,7 @@ solidcore-brep = [
     "dep:solidcore-ops",
     "dep:solidcore-record",
     "dep:solidcore-step",
+    "dep:solidcore-tess",
 ]
 
 [dependencies]
@@ -33,9 +34,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
-
 # 可选 SolidCore B-Rep 布尔内核与 AP242 STEP 写入器（统一复用 workspace 锁定提交）
 solidcore = { workspace = true, optional = true }
 solidcore-ops = { workspace = true, optional = true }
 solidcore-record = { workspace = true, optional = true }
 solidcore-step = { workspace = true, optional = true }
+solidcore-tess = { workspace = true, optional = true }
+zip = { workspace = true }
+acadrust = { workspace = true }

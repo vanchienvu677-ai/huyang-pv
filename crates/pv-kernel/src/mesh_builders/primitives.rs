@@ -151,8 +151,8 @@ pub(crate) fn make_helical_tube_mesh(
     let p = pitch.max(tr * 1.8);
     let turns = (len / p).clamp(0.4, 60.0);
     let sweep_rad = turns * TAU;
-    let steps = ((turns * 24.0).ceil() as usize).clamp(16, 540);
-    let ring_segs = 10_usize;
+    let steps = ((turns * 36.0).ceil() as usize).clamp(24, 720);
+    let ring_segs = scale_radial_segs(12).clamp(16, 36);
 
     let phis: Vec<f32> = if half_pipe_outer {
         // 半圆外半管弧从 -90° 至 +90° 外凸，再封闭内侧贴壳底平面

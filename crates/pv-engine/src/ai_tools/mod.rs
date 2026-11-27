@@ -53,15 +53,19 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         EngineCommand::LoadReferenceMesh { path, .. }
         | EngineCommand::ExportStep { path, .. }
         | EngineCommand::ExportDxf { path, .. }
+        | EngineCommand::ExportDwg { path, .. }
         | EngineCommand::ExportFabricationDxf { path, .. }
         | EngineCommand::ExportVisibleProjectionDxf { path, .. }
+        | EngineCommand::ExportMesh { path, .. }
+        | EngineCommand::ExportHlrIsometricDxf { path, .. }
         | EngineCommand::ExportFeaInp { path, .. }
         | EngineCommand::ExportPdmsMacro { path, .. }
         | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
         EngineCommand::ExportFoundationPackage {
             dxf_path, csv_path, ..
         } => vec![dxf_path.as_str(), csv_path.as_str()],
-        EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
+        EngineCommand::ExportDeliveryBundle { output_dir, .. }
+        | EngineCommand::ExportPartDrawings { output_dir, .. } => vec![output_dir.as_str()],
         EngineCommand::BatchTransaction { commands, .. } => {
             commands.iter().flat_map(command_path_fields).collect()
         }
@@ -432,6 +436,30 @@ pub fn ai_tool_definitions() -> Value {
             }
         },
         {
+            "name": "export_dwg",
+            "description": "导出原生二进制 AutoCAD 2018 (AC1032) .dwg 2D 工程施工图（零外部转换器依赖）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "include_unfold": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_part_drawings",
+            "description": "批量导出独立部件制造图集（管板/支座/法兰人孔/筒节封头，支持 DXF + 原生 DWG）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["output_dir"],
+                "properties": {
+                    "output_dir": { "type": "string" },
+                    "also_export_dwg": { "type": "boolean" }
+                }
+            }
+        },
+        {
             "name": "export_fabrication_dxf",
             "description": "导出 AutoCAD R12 (AC1009) 独立车间制造排板与开孔下料图 DXF",
             "inputSchema": {
@@ -441,6 +469,34 @@ pub fn ai_tool_definitions() -> Value {
                     "path": { "type": "string" },
                     "plate_width_mm": { "type": "number" },
                     "min_long_seam_stagger_mm": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "export_mesh",
+            "description": "导出 STL/3MF/GLB 高精度三维网格（支持 standard 2e-4 / fine 5e-5 / finest 1e-5 精度）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "format": { "type": "string", "enum": ["stl", "stla", "3mf", "glb"] },
+                    "quality": { "type": "string", "enum": ["standard", "fine", "finest"] },
+                    "chord_mm": { "type": "number" },
+                    "include_fasteners": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_hlr_dxf",
+            "description": "导出基于 SolidCore 真三维 B-Rep 消隐算法的等轴测/标准正交视图 DXF",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "view": { "type": "string", "enum": ["iso_front_right", "iso_front_left", "front", "top", "right"] },
+                    "show_hidden_lines": { "type": "boolean" }
                 }
             }
         },

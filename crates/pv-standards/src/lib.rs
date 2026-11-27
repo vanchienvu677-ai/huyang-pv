@@ -9,6 +9,7 @@ pub mod flange_compat;
 pub mod forging;
 pub mod handbook_tables;
 pub mod head;
+pub mod heat_exchanger_tables;
 pub mod huyang_enterprise;
 pub mod huyang_flange_weights;
 pub mod instrumentation_safety;
@@ -69,6 +70,10 @@ pub use handbook_tables::{
     recommend_nelson_steel,
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
+pub use heat_exchanger_tables::{
+    GB151_BAFFLE_MIN_THICKNESS_MM, GB151_TUBE_PITCH_STANDARDS, TubePitchStandardRecord,
+    find_gb151_tube_pitch, gb151_baffle_min_thickness_mm,
+};
 pub use huyang_enterprise::{
     ConfirmedPipeLinerSpec, DrainRingSpec, HUYANG_CONFIRMED_PIPE_LINER_SPECS,
     HUYANG_DRAIN_RING_SPECS, HUYANG_LIFTING_BLIND_SPECS, HUYANG_LINED_FITTING_SPECS,

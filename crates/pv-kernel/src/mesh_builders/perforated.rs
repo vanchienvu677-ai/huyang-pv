@@ -1,7 +1,7 @@
 //! 壳体/封头/平盖开孔裁剪与马鞍口相贯网格生成器
 
 use super::{ShellOpening, make_hollow_frustum, make_solid_cylinder, push_quad};
-use crate::{scale_hole_refine, scale_meridional_segs, scale_radial_segs};
+use crate::{scale_hole_refine, scale_radial_segs};
 use glam::Vec3;
 use pv_geom::{CadMesh, MeshVertex};
 use std::f32::consts::TAU;
@@ -596,13 +596,13 @@ pub(crate) fn make_hollow_frustum_with_openings(
         out
     };
 
-    // 自适应 (theta, z) 网格：基础环向 segs 段 + 轴向加密段，并在每个开孔周围局部加密
+    // 自适应 (theta, z) 网格：基础环向 segs 段，零曲率轴向仅用 4 段骨架并在开孔带局部加密
     let refine = scale_hole_refine(16);
     let mut theta_raw: Vec<f32> = Vec::with_capacity(segs + 1 + openings.len() * (refine + 1));
     for i in 0..=segs {
         theta_raw.push((i as f32 / segs as f32) * TAU);
     }
-    let base_z_segs = scale_meridional_segs(8);
+    let base_z_segs = 4_usize;
     let mut z_raw: Vec<f32> = Vec::with_capacity(base_z_segs + 1 + openings.len() * (refine + 1));
     for j in 0..=base_z_segs {
         z_raw.push(z0 + (j as f32 / base_z_segs as f32) * dz);
@@ -717,25 +717,34 @@ pub(crate) fn make_hollow_frustum_with_openings(
 
     let mut mesh = CadMesh::default();
 
-    for j in 0..(nz - 1) {
-        let za = z_lines[j];
-        let zb = z_lines[j + 1];
-        for i in 0..(nt - 1) {
-            let ta = theta_lines[i];
-            let tb = theta_lines[i + 1];
-            let corners = [(ta, za), (tb, za), (tb, zb), (ta, zb)];
-            let sds = [
-                sd_grid[j * nt + i],
-                sd_grid[j * nt + (i + 1)],
-                sd_grid[(j + 1) * nt + (i + 1)],
-                sd_grid[(j + 1) * nt + i],
-            ];
+    for i in 0..(nt - 1) {
+        let ta = theta_lines[i];
+        let tb = theta_lines[i + 1];
+        let mut j = 0_usize;
+        while j < nz - 1 {
+            let cell_sds = |jj: usize| -> [f32; 4] {
+                [
+                    sd_grid[jj * nt + i],
+                    sd_grid[jj * nt + (i + 1)],
+                    sd_grid[(jj + 1) * nt + (i + 1)],
+                    sd_grid[(jj + 1) * nt + i],
+                ]
+            };
+            let sds = cell_sds(j);
             let all_out = sds.iter().all(|&s| s >= 0.0);
             let all_in = sds.iter().all(|&s| s < 0.0);
             if all_in {
+                j += 1;
                 continue;
             }
             if all_out {
+                // 沿零曲率轴向自动合并连续的未开孔单元，消减多管口笛卡尔积冗余三角形
+                let mut j_end = j + 1;
+                while j_end < nz - 1 && cell_sds(j_end).iter().all(|&s| s >= 0.0) {
+                    j_end += 1;
+                }
+                let za = z_lines[j];
+                let zb = z_lines[j_end];
                 let (o00, no00) = pt_out(ta, za);
                 let (o01, no01) = pt_out(tb, za);
                 let (o11, no11) = pt_out(tb, zb);
@@ -747,8 +756,13 @@ pub(crate) fn make_hollow_frustum_with_openings(
                 let (i11, ni11) = pt_in(tb, zb);
                 let (i10, ni10) = pt_in(ta, zb);
                 push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
+                j = j_end;
                 continue;
             }
+
+            let za = z_lines[j];
+            let zb = z_lines[j + 1];
+            let corners = [(ta, za), (tb, za), (tb, zb), (ta, zb)];
 
             // 混合单元（cut-cell）：沿零等值面精确线性插值裁剪，并生成孔壁厚度面与相贯线轮廓边
             let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
@@ -815,6 +829,7 @@ pub(crate) fn make_hollow_frustum_with_openings(
                     ]);
                 }
             }
+            j += 1;
         }
     }
 

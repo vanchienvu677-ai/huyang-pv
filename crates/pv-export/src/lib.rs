@@ -6,25 +6,38 @@
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
 pub mod dto;
+pub mod dwg;
 pub mod dxf;
 pub mod error;
 pub mod fea;
 pub mod html_viewer;
+pub mod mesh_export;
 pub mod pdms;
 pub mod sei_gate;
 pub mod sha256;
 pub mod step;
 
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
+pub use dwg::{
+    DwgExportOptions, DwgVersion, ExternalDwgSummary, export_dwg_to_file, inspect_external_dwg,
+};
 pub use dxf::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
-    FoundationLoadSummary, FoundationSupportKind, PaperSize, SaddleFoundationPoint,
-    ShellWeldSeamEntry, ShellWeldSeamReport, analyze_shell_weld_seams,
-    build_foundation_layout_sheet, export_dxf_to_file, export_dxf_to_string,
-    export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    FoundationLoadSummary, FoundationSupportKind, HlrDxfOptions, HlrViewPreset, PaperSize,
+    PartDrawingBundleReport, PartDrawingEntry, PartDrawingFileItem, PartDrawingKind,
+    SaddleFoundationPoint, ShellWeldSeamEntry, ShellWeldSeamReport, WeldingDetailKind,
+    WeldingDetailParams, analyze_shell_weld_seams, build_foundation_layout_sheet,
+    build_hlr_projection_sheet, collect_part_drawings, export_all_part_drawings,
+    export_dxf_to_file, export_dxf_to_string, export_fabrication_dxf_to_file,
+    export_fabrication_dxf_to_string,
     export_foundation_dxf_to_file, export_foundation_dxf_to_string, export_foundation_load_csv,
+    export_hlr_projection_dxf_to_file, export_hlr_projection_dxf_to_string,
     export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
-    extract_foundation_load_summary,
+    extract_foundation_load_summary, extract_welding_detail_params, roman_detail_index,
+};
+pub use mesh_export::{
+    MeshExportFormat, MeshExportOptions, MeshExportQuality, MeshExportReport,
+    export_mesh_to_bytes, export_mesh_to_file,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
@@ -61,6 +74,18 @@ pub fn export_dxf_r12(
     options: &DxfExportOptions,
 ) -> Result<ExportReport, ExportError> {
     export_dxf_to_file(path, doc, scene, bom, tech, options)
+}
+
+/// 快捷导出原生二进制 AutoCAD `.dwg` 2D 工程施工图（默认 AutoCAD 2018 AC1032）
+pub fn export_dwg_native(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DwgExportOptions,
+) -> Result<ExportReport, ExportError> {
+    export_dwg_to_file(path, doc, scene, bom, tech, options)
 }
 
 /// 快捷导出 AutoCAD R12 (AC1009) 独立车间制造图 DXF（筒节/裙座展开排板 + 马鞍开孔下料 + 环板/封头下料）

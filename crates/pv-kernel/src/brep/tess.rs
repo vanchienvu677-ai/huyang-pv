@@ -37,17 +37,17 @@ pub fn record_to_cad_mesh(
     let dz = (hi[2] - lo[2]).abs();
     let diag = (dx * dx + dy * dy + dz * dz).sqrt().max(10.0);
 
-    let ratio = match precision.clamp(1, 5) {
-        1 => 3.5e-3,
-        2 => 2.0e-3,
-        3 => 1.1e-3,
-        4 => 6.0e-4,
-        _ => 3.0e-4,
+    let (ratio, angle) = match precision.clamp(1, 5) {
+        1 => (1.5e-3, DISPLAY_ANGLE),
+        2 => (7.0e-4, DISPLAY_ANGLE * 0.85),
+        3 => (3.0e-4, DISPLAY_ANGLE * 0.65),
+        4 => (1.2e-4, DISPLAY_ANGLE * 0.45),
+        _ => (5.0e-5, DISPLAY_ANGLE * 0.30),
     };
-    let chord_tol = (diag * ratio).max(0.08);
+    let chord_tol = (diag * ratio).max(0.005);
     let tol = MeshTolerance {
         chord: chord_tol,
-        angle: Some(DISPLAY_ANGLE),
+        angle: Some(angle),
     };
 
     let (tess_plan, _stats) =
@@ -127,7 +127,7 @@ pub fn measure_body_physical_props(
     density_kg_m3: f64,
     fallback: PhysicalProps,
 ) -> PhysicalProps {
-    let Ok(est) = body.mass_properties(2e-3) else {
+    let Ok(est) = body.mass_properties(1e-6) else {
         return fallback;
     };
     if !est.volume.is_finite() || est.volume <= 1.0 {
@@ -170,6 +170,24 @@ pub fn measure_brep_min_clearance(a: &Body, b: &Body) -> Option<(f64, [f64; 3], 
         .ok()?;
     if res.distance.is_finite() {
         Some((res.distance, res.from, res.to))
+    } else {
+        None
+    }
+}
+
+/// 基于 SolidCore B-Rep 精确布尔求交测算两实体重叠干涉体积（mm³），不相交或无法求交时返回 `None`
+#[must_use]
+pub fn measure_brep_interference_volume_mm3(a: &Body, b: &Body) -> Option<f64> {
+    let (ra, _) = a.to_record().ok()?;
+    let (rb, _) = b.to_record().ok()?;
+    let (ba, _) = Body::from_record(&ra, true).ok()?;
+    let (bb, _) = Body::from_record(&rb, true).ok()?;
+    let inter =
+        solidcore_ops::boolean::boolean(ba, bb, solidcore_ops::boolean::BooleanOp::Intersect)
+            .ok()??;
+    let props = inter.mass_properties(1e-5).ok()?;
+    if props.volume.is_finite() && props.volume > 1e-3 {
+        Some(props.volume)
     } else {
         None
     }

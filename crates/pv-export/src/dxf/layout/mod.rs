@@ -447,6 +447,7 @@ fn draw_bom_table(
                 text_h,
                 &main_title,
                 lang,
+                false,
             );
             let left_x = x - w - 6.0 * scale;
             let _ = draw_bom_column(
@@ -460,6 +461,7 @@ fn draw_bom_table(
                 text_h,
                 &noz_title,
                 lang,
+                true,
             );
             return (top_y, true);
         }
@@ -513,6 +515,7 @@ fn draw_bom_table(
         text_h,
         &primary_footer,
         lang,
+        false,
     );
 
     if cont_cnt > 0 {
@@ -543,11 +546,25 @@ fn draw_bom_table(
             text_h,
             &cont_footer,
             lang,
+            false,
         );
         return (top_y, true);
     }
 
     (top_y, false)
+}
+
+/// 自适应格式化明细表单重/总重：小件（<1kg）保留 3 位小数，中件（<10kg）2 位，大件 1 位
+#[must_use]
+pub fn format_bom_weight(kg: f64) -> String {
+    let v = if kg.is_finite() && kg >= 0.0 { kg } else { 0.0 };
+    if v > 0.0 && v < 1.0 {
+        format!("{v:.3}")
+    } else if v < 10.0 {
+        format!("{v:.2}")
+    } else {
+        format!("{v:.1}")
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -562,8 +579,9 @@ fn draw_bom_column(
     text_h: f64,
     summary_text: &str,
     lang: DrawingLanguage,
+    is_nozzle_table: bool,
 ) -> f64 {
-    // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 高惠图面明细表由下向上生长）
+    // 底行表头 + 数据行 + 顶行净重总计（严格按 GB/T 10609.2 / 化工院习惯由下向上生长）
     let total_rows = rows.len() + 2;
     let total_h = row_h * (total_rows as f64);
     let data_top_y = base_y + row_h * ((rows.len() + 1) as f64);
@@ -571,29 +589,58 @@ fn draw_bom_column(
     sheet.add_rect("PV_TABLE", x, base_y, w, total_h);
     sheet.add_line("PV_TABLE", x, base_y + row_h, x + w, base_y + row_h);
 
-    // 7 列真实竖向表格分隔线：件号 | 图号/标准号 | 名称 | 数量 | 材料 | 单重 | 总重
-    let col_fracs: [f64; 7] = [0.07, 0.28, 0.21, 0.07, 0.15, 0.11, 0.11];
-    let mut col_x = [0.0_f64; 8];
+    // 对标化工院 9 列明细表：
+    // - 主体/总明细表：件号 | 图号/标准号 | 名称 | 规格 | 材料 | 数量 | 单重 | 总重 | 备注
+    // - 管口明细表：   管口 | 件号 | 标准号 | 名称 | 规格 | 材料 | 数量 | 单重 | 总重
+    let col_fracs: [f64; 9] = if is_nozzle_table {
+        [0.07, 0.05, 0.17, 0.13, 0.21, 0.12, 0.05, 0.10, 0.10]
+    } else {
+        [0.05, 0.17, 0.14, 0.19, 0.11, 0.05, 0.08, 0.08, 0.13]
+    };
+    let mut col_x = [0.0_f64; 10];
     col_x[0] = x;
-    for i in 0..7 {
+    for i in 0..9 {
         col_x[i + 1] = col_x[i] + w * col_fracs[i];
     }
-    for &cx in &col_x[1..7] {
+    for &cx in &col_x[1..9] {
         sheet.add_line("PV_TABLE", cx, base_y, cx, data_top_y);
     }
 
-    let headers = match lang {
-        DrawingLanguage::Chinese => ["件号", "图号/标准号", "零件名称", "数量", "材料", "单重", "总重"],
-        DrawingLanguage::English => ["No.", "Dwg./Std.", "Part Name", "Qty", "Material", "Unit", "Total"],
-        DrawingLanguage::Bilingual => ["件号/No", "图号/Std", "名称/Name", "数/Qty", "材料/Mat", "单重/Ut", "总重/Tot"],
+    let headers: [&str; 9] = if is_nozzle_table {
+        match lang {
+            DrawingLanguage::Chinese => [
+                "管口", "件号", "标准号", "名称", "规格", "材料", "数量", "单重", "总重",
+            ],
+            DrawingLanguage::English => [
+                "Mark", "No.", "Std.", "Part", "Spec.", "Mat.", "Qty", "Unit", "Total",
+            ],
+            DrawingLanguage::Bilingual => [
+                "管口/Mk", "号/No", "标准/Std", "名称/Nm", "规格/Sp", "材/Mat", "数/Q", "单/Ut",
+                "总/Tot",
+            ],
+        }
+    } else {
+        match lang {
+            DrawingLanguage::Chinese => [
+                "件号", "图号/标准号", "名称", "规格", "材料", "数量", "单重", "总重", "备注",
+            ],
+            DrawingLanguage::English => [
+                "No.", "Dwg./Std.", "Part", "Spec.", "Mat.", "Qty", "Unit", "Total", "Remark",
+            ],
+            DrawingLanguage::Bilingual => [
+                "号/No", "图号/Std", "名称/Nm", "规格/Sp", "材/Mat", "数/Q", "单/Ut", "总/Tot",
+                "备注/Rm",
+            ],
+        }
     };
+
     for (ci, hdr) in headers.iter().enumerate() {
         let cx = 0.5 * (col_x[ci] + col_x[ci + 1]);
         sheet.add_text(
             "PV_TEXT",
             cx,
             base_y + row_h * 0.28,
-            text_h * 0.72,
+            text_h * 0.58,
             0.0,
             TextAlign::Center,
             *hdr,
@@ -603,29 +650,58 @@ fn draw_bom_column(
     for (i, row) in rows.iter().enumerate() {
         let ry = base_y + row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry + row_h, x + w, ry + row_h);
-        let short_std: String = row.standard_or_drawing.chars().take(15).collect();
-        let short_name: String = row.name.chars().take(11).collect();
-        let short_mat: String = row.material.chars().take(9).collect();
-        let cells: [(String, TextAlign); 7] = [
-            (format!("{:>2}", row.item_no), TextAlign::Center),
-            (short_std, TextAlign::Left),
-            (short_name, TextAlign::Left),
-            (format!("{}", row.quantity), TextAlign::Center),
-            (short_mat, TextAlign::Center),
-            (format!("{:.1}", row.unit_weight_kg), TextAlign::Center),
-            (format!("{:.1}", row.total_weight_kg), TextAlign::Center),
-        ];
+        let short_std: String = row.standard_or_drawing.chars().take(18).collect();
+        let short_name: String = row.name.chars().take(12).collect();
+        let short_spec: String = row.effective_spec().chars().take(20).collect();
+        let short_mat: String = row.material.chars().take(11).collect();
+        let short_rmk: String = row.effective_remark().chars().take(12).collect();
+        let unit_wt = format_bom_weight(row.unit_weight_kg);
+        let tot_wt = format_bom_weight(row.total_weight_kg);
+
+        let cells: [(String, TextAlign); 9] = if is_nozzle_table {
+            let tag: String = row
+                .nozzle_tag
+                .as_deref()
+                .unwrap_or(&row.name)
+                .chars()
+                .take(6)
+                .collect();
+            [
+                (tag, TextAlign::Center),
+                (format!("{:>2}", row.item_no), TextAlign::Center),
+                (short_std, TextAlign::Left),
+                (short_name, TextAlign::Left),
+                (short_spec, TextAlign::Left),
+                (short_mat, TextAlign::Center),
+                (format!("{}", row.quantity), TextAlign::Center),
+                (unit_wt, TextAlign::Center),
+                (tot_wt, TextAlign::Center),
+            ]
+        } else {
+            [
+                (format!("{:>2}", row.item_no), TextAlign::Center),
+                (short_std, TextAlign::Left),
+                (short_name, TextAlign::Left),
+                (short_spec, TextAlign::Left),
+                (short_mat, TextAlign::Center),
+                (format!("{}", row.quantity), TextAlign::Center),
+                (unit_wt, TextAlign::Center),
+                (tot_wt, TextAlign::Center),
+                (short_rmk, TextAlign::Left),
+            ]
+        };
+
         for (ci, (val, align)) in cells.iter().enumerate() {
             let tx = match align {
-                TextAlign::Left => col_x[ci] + 1.8 * scale,
+                TextAlign::Left => col_x[ci] + 1.2 * scale,
                 TextAlign::Center => 0.5 * (col_x[ci] + col_x[ci + 1]),
-                TextAlign::Right => col_x[ci + 1] - 1.8 * scale,
+                TextAlign::Right => col_x[ci + 1] - 1.2 * scale,
             };
             sheet.add_text(
                 "PV_TEXT",
                 tx,
                 ry + row_h * 0.28,
-                text_h * 0.68,
+                text_h * 0.54,
                 0.0,
                 *align,
                 val,
@@ -637,7 +713,7 @@ fn draw_bom_column(
         "PV_TEXT",
         x + 3.0 * scale,
         data_top_y + row_h * 0.28,
-        text_h * 0.74,
+        text_h * 0.70,
         0.0,
         TextAlign::Left,
         summary_text,

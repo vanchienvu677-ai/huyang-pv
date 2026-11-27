@@ -3,14 +3,19 @@
 pub mod details;
 pub mod fabrication;
 pub mod foundation;
+pub mod hlr_iso;
 pub mod layers;
 pub mod layout;
+pub mod part_drawings;
 pub mod projection;
 pub mod r12_writer;
 pub mod sei;
 pub mod sheet;
 
-pub use details::{WeldingDetailKind, select_welding_details_for_doc};
+pub use details::{
+    WeldingDetailKind, WeldingDetailParams, extract_welding_detail_params, roman_detail_index,
+    select_welding_details_for_doc,
+};
 pub use fabrication::{
     FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, StiffeningRingWeldSpec,
     analyze_shell_weld_seams, calc_stiffening_ring_intermittent_weld,
@@ -19,6 +24,14 @@ pub use foundation::{
     FoundationLoadSummary, FoundationSupportKind, SaddleFoundationPoint,
     build_foundation_layout_sheet, export_foundation_dxf_to_file, export_foundation_dxf_to_string,
     export_foundation_load_csv, extract_foundation_load_summary,
+};
+pub use hlr_iso::{
+    HlrDxfOptions, HlrViewPreset, build_hlr_projection_sheet, export_hlr_projection_dxf_to_file,
+    export_hlr_projection_dxf_to_string,
+};
+pub use part_drawings::{
+    PartDrawingBundleReport, PartDrawingEntry, PartDrawingFileItem, PartDrawingKind,
+    collect_part_drawings, export_all_part_drawings,
 };
 
 use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};

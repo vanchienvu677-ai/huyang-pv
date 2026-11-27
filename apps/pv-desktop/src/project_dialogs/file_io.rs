@@ -166,11 +166,15 @@ pub(super) fn try_show_export_and_file_io(
                 PickDir,
                 OpenDir(String),
                 StepSlim,
+                NativeDwg,
+                PartDrawings,
                 FabDxf,
+                HlrIsoDxf,
                 Ghpv(String),
                 Html,
                 FeaInp,
                 PdmsMac,
+                MeshExport(pv_engine::MeshExportFormat, pv_engine::MeshExportQuality),
             }
             let (eq_tag, eq_name, part_count, tri_count, dry_wt_kg, env_label) = app
                 .engine
@@ -421,6 +425,21 @@ pub(super) fn try_show_export_and_file_io(
                                 if ui.button("焊缝展开图").clicked() {
                                     app_actions.push(PendingAppExport::FabDxf);
                                 }
+                                if ui.button("HLR 轴测消隐图").clicked() {
+                                    app_actions.push(PendingAppExport::HlrIsoDxf);
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("导出原生 DWG").color(Color32::WHITE))
+                                            .fill(Color32::from_rgb(24, 128, 72)),
+                                    )
+                                    .clicked()
+                                {
+                                    app_actions.push(PendingAppExport::NativeDwg);
+                                }
+                                if ui.button("部件图集(DXF+DWG)").clicked() {
+                                    app_actions.push(PendingAppExport::PartDrawings);
+                                }
                             },
                         );
 
@@ -495,10 +514,55 @@ pub(super) fn try_show_export_and_file_io(
                                 }
                             },
                         );
+
+                        // 卡片 7：三维网格与数字样机导出 (.stl / .3mf / .glb)
+                        render_export_format_card(
+                            ui,
+                            &ExportFormatCard {
+                                ext_badge: ".glb/.3mf",
+                                badge_color: Color32::from_rgb(2, 132, 199),
+                                title: "高保真三维网格与可视化模型 (.stl / .3mf / .glb)",
+                                recommended: false,
+                                description: "支持按 B-Rep 参数化弦高分档重离散：提供标准 3D 打印 STL、含材料信息的 3MF 以及含金属/漆面 PBR 材质的 glTF 2.0 二进制 GLB。",
+                                compatible_hint: "适用：Blender · Bambu Studio · WebGL 数字孪生 · 3D 打印",
+                            },
+                            |ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("GLB 精细").clicked() {
+                                            app_actions.push(PendingAppExport::MeshExport(
+                                                pv_engine::MeshExportFormat::Glb,
+                                                pv_engine::MeshExportQuality::Fine,
+                                            ));
+                                        }
+                                        if ui.small_button("3MF 精细").clicked() {
+                                            app_actions.push(PendingAppExport::MeshExport(
+                                                pv_engine::MeshExportFormat::ThreeMf,
+                                                pv_engine::MeshExportQuality::Fine,
+                                            ));
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("STL 标准").clicked() {
+                                            app_actions.push(PendingAppExport::MeshExport(
+                                                pv_engine::MeshExportFormat::StlBinary,
+                                                pv_engine::MeshExportQuality::Standard,
+                                            ));
+                                        }
+                                        if ui.small_button("STL 超精").clicked() {
+                                            app_actions.push(PendingAppExport::MeshExport(
+                                                pv_engine::MeshExportFormat::StlBinary,
+                                                pv_engine::MeshExportQuality::Finest,
+                                            ));
+                                        }
+                                    });
+                                });
+                            },
+                        );
                     } else {
                         gh_group_box(ui, "默认导出目录与全局交付规则", |ui| {
                             ui.label(
-                                RichText::new("设置新建或一键导出工程包、2D DXF、STEP 与工艺卡时的默认输出文件夹及公共预设。")
+                                RichText::new("设置新建或一键导出 12 合 1 全套交付包（含 DXF+DWG 施工图、独立部件图集、STEP、计算书、报价/BOM 与工艺卡）时的默认输出文件夹及公共预设。")
                                     .size(11.0)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -594,7 +658,19 @@ pub(super) fn try_show_export_and_file_io(
                                             });
                                         }
                                     }
-                                    if ui.button("导出环纵焊缝展开图").clicked() {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("导出原生 DWG").color(Color32::WHITE))
+                                                .fill(Color32::from_rgb(24, 128, 72)),
+                                        )
+                                        .clicked()
+                                    {
+                                        app_actions.push(PendingAppExport::NativeDwg);
+                                    }
+                                    if ui.button("导出部件图集(DXF+DWG)").clicked() {
+                                        app_actions.push(PendingAppExport::PartDrawings);
+                                    }
+                                    if ui.button("导出环纵焊缝展开图 DXF").clicked() {
                                         app_actions.push(PendingAppExport::FabDxf);
                                     }
                                 });
@@ -709,6 +785,37 @@ pub(super) fn try_show_export_and_file_io(
                         let path = app.export_file_path(&format!("{eq_tag}_配管提资精简.stp"));
                         cmds.push(EngineCommand::ExportStep { path, options: slim });
                     }
+                    PendingAppExport::NativeDwg => {
+                        let p = dxf_path.trim();
+                        let dwg_out = if p.is_empty() {
+                            app.export_file_path(&format!("{eq_tag}.dwg"))
+                        } else {
+                            let lower = p.to_ascii_lowercase();
+                            if lower.ends_with(".dxf") {
+                                format!("{}.dwg", &p[..p.len() - 4])
+                            } else if lower.ends_with(".dwg") {
+                                p.to_string()
+                            } else {
+                                format!("{p}.dwg")
+                            }
+                        };
+                        cmds.push(EngineCommand::ExportDwg {
+                            path: dwg_out,
+                            options: pv_engine::DwgExportOptions {
+                                dxf_options: dxf_opts.clone(),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                    PendingAppExport::PartDrawings => {
+                        let output_dir = app.export_file_path(&format!("{eq_tag}_部件图集"));
+                        cmds.push(EngineCommand::ExportPartDrawings {
+                            output_dir,
+                            encoding: dxf_opts.encoding,
+                            also_export_dwg: true,
+                            dwg_version: pv_engine::DwgVersion::R2018,
+                        });
+                    }
                     PendingAppExport::FabDxf => {
                         let path = app.export_file_path(&format!("{eq_tag}_环纵焊缝展开图.dxf"));
                         cmds.push(EngineCommand::ExportFabricationDxf {
@@ -743,11 +850,39 @@ pub(super) fn try_show_export_and_file_io(
                             options: pv_engine::FeaExportOptions::default(),
                         });
                     }
+                    PendingAppExport::HlrIsoDxf => {
+                        let path = app.export_file_path(&format!("{eq_tag}_HLR消隐轴测图.dxf"));
+                        cmds.push(EngineCommand::ExportHlrIsometricDxf {
+                            path,
+                            options: pv_engine::HlrDxfOptions {
+                                paper_size: dxf_opts.paper_size,
+                                encoding: dxf_opts.encoding,
+                                ..pv_engine::HlrDxfOptions::default()
+                            },
+                        });
+                    }
                     PendingAppExport::PdmsMac => {
                         let path = app.export_file_path(&format!("{eq_tag}_pdms.mac"));
                         cmds.push(EngineCommand::ExportPdmsMacro {
                             path,
                             options: pv_engine::PdmsExportOptions::default(),
+                        });
+                    }
+                    PendingAppExport::MeshExport(format, quality) => {
+                        let ext = match format {
+                            pv_engine::MeshExportFormat::StlBinary
+                            | pv_engine::MeshExportFormat::StlAscii => "stl",
+                            pv_engine::MeshExportFormat::ThreeMf => "3mf",
+                            pv_engine::MeshExportFormat::Glb => "glb",
+                        };
+                        let path = app.export_file_path(&format!("{eq_tag}.{ext}"));
+                        cmds.push(EngineCommand::ExportMesh {
+                            path,
+                            options: pv_engine::MeshExportOptions {
+                                format,
+                                quality,
+                                ..pv_engine::MeshExportOptions::default()
+                            },
                         });
                     }
                 }
