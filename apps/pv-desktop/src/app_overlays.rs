@@ -151,8 +151,12 @@ impl PvStudioApp {
                 });
             });
 
+        let allow_esc = self.pending_delete_action.is_none()
+            && self.pending_close_action.is_none()
+            && !self.show_about_dialog
+            && !self.show_palette;
         if ctx.input(|i| {
-            i.key_pressed(egui::Key::Escape)
+            (allow_esc && i.key_pressed(egui::Key::Escape))
                 || (i.pointer.primary_clicked()
                     && i.pointer
                         .interact_pos()
@@ -310,7 +314,9 @@ impl PvStudioApp {
                     }
                 }
             });
-        if !keep_dialog || clear_action || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        let esc_close = self.pending_delete_action.is_none()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if !keep_dialog || clear_action || esc_close {
             self.pending_close_action = None;
         }
     }
@@ -351,7 +357,7 @@ impl PvStudioApp {
                 ui.label(egui::RichText::new("一、核心功能模块").size(12.5).strong().color(theme::ACCENT_DARK));
                 for line in [
                     "• 三维参数化建模：筒体、封头、锥壳、设备法兰、接管人孔、鞍座/裙座/支腿、换热器管束（2 万管 GPU 实例化渲染）与梯子平台",
-                    "• 2D 工程图与制造排板：自动图幅/比例、主视图、管口方位图、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览及 AC1009 DXF 导出",
+                    "• 2D 工程图、独立部件图与制造排板：自动图幅/比例、主视图、17 类节点放大图、4 类独立部件图集（管板/支座裙座/法兰人孔/筒节封头）、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览，支持 DXF 及原生二进制 AutoCAD 2018 (.dwg) 导出",
                     "• 工程校核与特种防腐：GB/T 150-2024 强度初算、TSG 21 划类、开孔等面积补强与工业特种防腐内衬门禁",
                     "• 报价与制造协同：14 列精细报价、标准化三视图 BOM、CAPP 工艺过程卡、STEP AP214 / FEA / PDMS / 离线 HTML 交付包与双轨插件扩展",
                 ] {
@@ -384,7 +390,10 @@ impl PvStudioApp {
                         );
                     });
             });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if self.pending_delete_action.is_none()
+            && self.pending_close_action.is_none()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             open = false;
         }
         self.show_about_dialog = open;

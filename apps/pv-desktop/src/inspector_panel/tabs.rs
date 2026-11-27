@@ -38,11 +38,15 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 lining.thickness_mm = 0.0;
                                 lining.vent_hole = false;
                                 lining.extend_bolts = false;
-                            } else if lining.thickness_mm < 1.0 {
-                                lining.thickness_mm = 4.0;
-                                lining.spark_test_kv = 15.0;
-                                lining.vent_hole = k != LiningKind::GlassFlake;
-                                lining.extend_bolts = true;
+                            } else {
+                                if lining.thickness_mm < 1.0 {
+                                    lining.thickness_mm = 4.0;
+                                    lining.spark_test_kv = 15.0;
+                                    lining.extend_bolts = true;
+                                }
+                                if k == LiningKind::GlassFlake {
+                                    lining.vent_hole = false;
+                                }
                             }
                         }
                     }
@@ -66,7 +70,8 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         .color(Color32::from_rgb(198, 52, 52)),
                 );
             } else {
-                ui.checkbox(&mut lining.vent_hole, "开设 Φ6 检漏孔");
+                ui.checkbox(&mut lining.vent_hole, "开设 Φ6 通气/检漏孔（选配）")
+                    .on_hover_text("衬塑/衬氟管件按 HG/T 20538-2016 设置，设备壳体按设计条件或工艺要求选用");
             }
             ui.end_row();
 
@@ -80,13 +85,19 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         && let Some(vb) = pv_standards::StandardsCatalog::find_vent_hole_boss(code)
     {
         ui.add_space(3.0);
-        let tip_color = if vb.vent_hole_allowed {
-            theme::WORKSHOP_GREEN
+        let (tip_color, tip_text) = if vb.vent_hole_allowed {
+            (
+                theme::TEXT_SECONDARY,
+                format!("通气孔选配参考（管件见 HG/T 20538-2016）：{} | {}", vb.boss_spec, vb.spacing_rule),
+            )
         } else {
-            Color32::from_rgb(198, 52, 52)
+            (
+                Color32::from_rgb(198, 52, 52),
+                format!("通气孔红线：{} | {}", vb.boss_spec, vb.spacing_rule),
+            )
         };
         ui.label(
-            RichText::new(format!("检漏孔标准：{} | {}", vb.boss_spec, vb.spacing_rule))
+            RichText::new(tip_text)
                 .size(10.3)
                 .color(tip_color),
         );

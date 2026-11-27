@@ -134,6 +134,8 @@ pub(super) fn try_show_tech_quote_bom(
         ProjectDialog::TechSpecAndMaterial { meta, mat_query } => {
             egui::Window::new("技术特性表编辑 & GB/T 150 材料库选择器")
                 .open(keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
                 .default_size(clamp_sz(820.0, 520.0))
                 .show(ctx, |ui| {
@@ -325,7 +327,7 @@ pub(super) fn try_show_tech_quote_bom(
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("导出技术特性表 CSV").clicked() {
-                            let path = format!("output/{}_技术特性表.csv", meta.equipment_tag);
+                            let path = app.export_file_path(&format!("{}_技术特性表.csv", meta.equipment_tag));
                             let get_extra = |k: &str| {
                                 meta.extra_params.get(k).map(String::as_str).unwrap_or("")
                             };
@@ -367,7 +369,7 @@ pub(super) fn try_show_tech_quote_bom(
                             *toast_msg = Some(write_utf8_csv(&path, &csv));
                         }
                         if ui.button("导出采用标准清单 CSV").clicked() {
-                            let path = format!("output/{}_采用标准清单.csv", meta.equipment_tag);
+                            let path = app.export_file_path(&format!("{}_采用标准清单.csv", meta.equipment_tag));
                             let mut csv = String::from("序号,标准编号(含年号),完整标准名称,完整引用\n");
                             for (idx, s) in all_stds.iter().enumerate() {
                                 let _ = writeln!(
@@ -403,6 +405,8 @@ pub(super) fn try_show_tech_quote_bom(
         } => {
             egui::Window::new("压力容器 14 列设备报价单 & 单价配置表 (PricingProfile)")
                 .open(keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
                 .default_size(clamp_sz(840.0, 560.0))
                 .show(ctx, |ui| {
@@ -467,24 +471,25 @@ pub(super) fn try_show_tech_quote_bom(
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut profile.saddle_use_solid_weight_override, "鞍座改用 3D 实体重覆盖官标重（防偏轻校核）");
                                     if ui.small_button("保存单价表 JSON").clicked() {
-                                        let path = "output/pricing_profile.json";
+                                        let path = app.export_file_path("pricing_profile.json");
                                         match serde_json::to_string_pretty(profile) {
-                                            Ok(json) => *toast_msg = Some(write_utf8_csv(path, &json)),
+                                            Ok(json) => *toast_msg = Some(write_utf8_csv(&path, &json)),
                                             Err(e) => *toast_msg = Some(format!("序列化失败: {e}")),
                                         }
                                     }
                                     if ui.small_button("加载单价表 JSON").clicked() {
-                                        match std::fs::read_to_string("output/pricing_profile.json")
+                                        let path = app.export_file_path("pricing_profile.json");
+                                        match std::fs::read_to_string(&path)
                                             .and_then(|s| {
                                                 serde_json::from_str::<PricingProfile>(&s)
                                                     .map_err(std::io::Error::other)
                                             }) {
                                             Ok(loaded) => {
                                                 *profile = loaded;
-                                                *toast_msg = Some("已从 output/pricing_profile.json 加载单价配置表".to_string());
+                                                *toast_msg = Some(format!("已从 {path} 加载单价配置表"));
                                             }
                                             Err(e) => {
-                                                *toast_msg = Some(format!("加载 output/pricing_profile.json 失败: {e}"));
+                                                *toast_msg = Some(format!("加载 {path} 失败: {e}"));
                                             }
                                         }
                                     }
@@ -685,12 +690,12 @@ pub(super) fn try_show_tech_quote_bom(
                                         .current()
                                         .map(|t| (t.doc.meta.company_name.clone(), t.doc.meta.client.clone()))
                                         .unwrap_or_default();
-                                    let path = format!("output/{}_14列报价单_打印版.html", rep.equipment_tag);
+                                    let path = app.export_file_path(&format!("{}_14列报价单_打印版.html", rep.equipment_tag));
                                     let html = rep.to_printable_html(&company, &client);
                                     *toast_msg = Some(write_utf8_csv(&path, &html));
                                 }
                                 if ui.button("导出 14 列报价单 CSV").clicked() {
-                                    let path = format!("output/{}_14列报价单.csv", rep.equipment_tag);
+                                    let path = app.export_file_path(&format!("{}_14列报价单.csv", rep.equipment_tag));
                                     let mut csv = String::from("列号,费用项目,金额(元),单价状态\n");
                                     for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
                                         let col_idx = u8::try_from(idx + 1).unwrap_or(14);
@@ -722,6 +727,8 @@ pub(super) fn try_show_tech_quote_bom(
             let mut toggle_internals: Option<bool> = None;
             egui::Window::new("压力容器 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
                 .open(keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
                 .default_size(clamp_sz(1140.0, 580.0))
                 .show(ctx, |ui| {
@@ -1070,22 +1077,22 @@ pub(super) fn try_show_tech_quote_bom(
                                     .current()
                                     .map(|t| t.doc.meta.company_name.clone())
                                     .unwrap_or_default();
-                                let path = format!("output/{}_BOM明细表_打印版.html", rep.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_BOM明细表_打印版.html", rep.equipment_tag));
                                 let html = bom.to_gaohui_printable_html(&rep.equipment_tag, eq_name, &company);
                                 *toast_msg = Some(write_utf8_csv(&path, &html));
                             }
                             if ui.button("导出零部件明细表 CSV").clicked() {
-                                let path = format!("output/{}_BOM零部件明细表.csv", rep.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_BOM零部件明细表.csv", rep.equipment_tag));
                                 let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, eq_name);
                                 *toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
                             if ui.button("导出材料采购汇总表 CSV").clicked() {
-                                let path = format!("output/{}_材料采购汇总表.csv", rep.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_材料采购汇总表.csv", rep.equipment_tag));
                                 let csv = bom.to_gaohui_material_summary_csv(&rep.equipment_tag);
                                 *toast_msg = Some(write_utf8_csv(&path, &csv));
                             }
                             if ui.button("导出平铺 BOM 明细表 CSV").clicked() {
-                                let path = format!("output/{}_BOM明细表.csv", rep.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_BOM明细表.csv", rep.equipment_tag));
                                 let mut csv = String::from(
                                     "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源
 ",

@@ -618,6 +618,18 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 options: pv_engine::DxfExportOptions::default(),
             });
         }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "原生DWG", false, None)
+            .on_hover_text("直接导出原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图（零外部转换器依赖）")
+            .clicked()
+        {
+            app.trigger_registered_command("export.dwg");
+        }
+        if ribbon_large_btn(ui, CadIcon::ExportDxf, "部件图集", false, None)
+            .on_hover_text("一键批量导出管板、支座、法兰/人孔、筒节/封头独立部件图（自带A2/A3图框与标题栏，同步输出DXF+原生DWG）")
+            .clicked()
+        {
+            app.trigger_registered_command("export.part_drawings");
+        }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "土建基础提资", false, None)
             .on_hover_text("一键导出 1:1 地脚螺栓孔定位条件图 (DXF) + 基础载荷参数表 (CSV)")
             .clicked()

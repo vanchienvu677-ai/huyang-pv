@@ -12,8 +12,8 @@
 //! - `execute`：直接分派任意 `EngineCommand` JSON 至 `PvEngine`
 
 use pv_engine::{
-    DxfExportOptions, EngineCommand, FabricationDxfOptions, PvEngine, StepExportMode,
-    StepExportOptions,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand,
+    FabricationDxfOptions, PvEngine, StepExportMode, StepExportOptions,
 };
 use pv_fab_quote::PricingProfile;
 use pv_viewport::save_headless_png;
@@ -159,9 +159,9 @@ fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
     match cmd {
         // 落盘/读取路径字段（逐个点名，新增带路径的变体时必须在此登记）
         EngineCommand::SaveDocument { path } | EngineCommand::ExportGhpv { path } | EngineCommand::LoadDocument { path } | EngineCommand::ExportSw6Transfer { path } | EngineCommand::ExportNozzleDataCsv { path } => vec![path.as_str()],
-        EngineCommand::LoadReferenceMesh { path, .. } | EngineCommand::ExportStep { path, .. } | EngineCommand::ExportDxf { path, .. } | EngineCommand::ExportFabricationDxf { path, .. } | EngineCommand::ExportVisibleProjectionDxf { path, .. } | EngineCommand::ExportFeaInp { path, .. } | EngineCommand::ExportPdmsMacro { path, .. } | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
+        EngineCommand::LoadReferenceMesh { path, .. } | EngineCommand::ExportStep { path, .. } | EngineCommand::ExportDxf { path, .. } | EngineCommand::ExportDwg { path, .. } | EngineCommand::ExportFabricationDxf { path, .. } | EngineCommand::ExportVisibleProjectionDxf { path, .. } | EngineCommand::ExportFeaInp { path, .. } | EngineCommand::ExportPdmsMacro { path, .. } | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
         EngineCommand::ExportFoundationPackage { dxf_path, csv_path, .. } => vec![dxf_path.as_str(), csv_path.as_str()],
-        EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
+        EngineCommand::ExportDeliveryBundle { output_dir, .. } | EngineCommand::ExportPartDrawings { output_dir, .. } => vec![output_dir.as_str()],
         // 内嵌命令递归点名：BatchTransaction 的子命令可能携带路径字段
         EngineCommand::BatchTransaction { commands, .. } => commands
             .iter()
@@ -271,6 +271,29 @@ fn mcp_tool_definitions() -> Value {
                 "properties": {
                     "path": { "type": "string" },
                     "include_unfold": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "export_dwg",
+            "description": "导出原生二进制 AutoCAD 2018 (AC1032) .dwg 2D 工程施工图（零外部转换器依赖）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "export_part_drawings",
+            "description": "批量导出独立部件图集（管板/支座/裙座/法兰人孔/筒节封头，同步输出 DXF 与原生 DWG）",
+            "inputSchema": {
+                "type": "object",
+                "required": ["output_dir"],
+                "properties": {
+                    "output_dir": { "type": "string" },
+                    "also_export_dwg": { "type": "boolean" }
                 }
             }
         },
@@ -517,6 +540,39 @@ fn dispatch_tool_call(
                 },
             });
             json!({ "path": path, "status": engine.status_message })
+        }
+        "export_dwg" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?
+                .to_string();
+            let path = resolve_workspace_path(&path).map_err(|e| (-32002, e))?;
+            let path = path.to_string_lossy().into_owned();
+            engine.dispatch(EngineCommand::ExportDwg {
+                path: path.clone(),
+                options: DwgExportOptions::default(),
+            });
+            json!({ "path": path, "status": engine.status_message })
+        }
+        "export_part_drawings" => {
+            let raw_dir = args
+                .get("output_dir")
+                .and_then(Value::as_str)
+                .ok_or_else(|| (-32602, "缺少 output_dir 参数".to_string()))?;
+            let dir = resolve_workspace_path(raw_dir).map_err(|e| (-32002, e))?;
+            let dir_str = dir.to_string_lossy().into_owned();
+            let also_export_dwg = args
+                .get("also_export_dwg")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            engine.dispatch(EngineCommand::ExportPartDrawings {
+                output_dir: dir_str.clone(),
+                encoding: DxfTextEncoding::AutoCadUnicode,
+                also_export_dwg,
+                dwg_version: DwgVersion::R2018,
+            });
+            json!({ "output_dir": dir_str, "status": engine.status_message })
         }
         "export_fabrication_dxf" => {
             let path = args

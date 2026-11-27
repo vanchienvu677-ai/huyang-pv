@@ -23,9 +23,10 @@ use pv_calc::{
     WoundTubeInput,
 };
 use pv_export::{
-    DxfExportOptions, DxfTextEncoding, ExportBomTable, ExportTechSummary,
-    FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions, PdmsExportOptions,
-    StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
+    ExportTechSummary, FabricationDxfOptions, FeaExportOptions, HtmlDeliveryOptions,
+    PdmsExportOptions, StepExportOptions, export_all_part_drawings, export_dwg_native,
+    export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
     export_foundation_dxf_to_file, export_foundation_load_csv, export_html_delivery_to_file,
     export_pdms_macro_to_file, export_step_ap214, export_visible_projection_dxf_r12,
 };
@@ -141,6 +142,70 @@ impl PvEngine {
                 }
                 Err(err) => {
                     self.status_message = format!("DXF 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_dwg(&mut self, path: String, options: DwgExportOptions) {
+        if let Some(tab) = self.current() {
+            let tech = build_export_tech_summary(tab);
+            let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
+            match export_dwg_native(
+                &path,
+                &tab.doc,
+                &tab.scene,
+                Some(&bom),
+                Some(&tech),
+                &options,
+            ) {
+                Ok(report) => {
+                    let warn_suffix = if report.warnings.is_empty() {
+                        String::new()
+                    } else {
+                        format!("（含 {} 条提示）", report.warnings.len())
+                    };
+                    self.status_message = format!(
+                        "{} 已导出至 {}（{} 图元，{} 字节）{warn_suffix}",
+                        report.format, path, report.stats.entity_count, report.stats.byte_len,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("DWG 导出失败：{err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn handle_export_part_drawings(
+        &mut self,
+        output_dir: String,
+        encoding: DxfTextEncoding,
+        also_export_dwg: bool,
+        dwg_version: DwgVersion,
+    ) {
+        if let Some(tab) = self.current() {
+            match export_all_part_drawings(
+                &output_dir,
+                &tab.doc,
+                &tab.scene,
+                encoding,
+                also_export_dwg,
+                dwg_version,
+            ) {
+                Ok(report) => {
+                    let fmt_lbl = if also_export_dwg {
+                        "DXF + 原生 DWG"
+                    } else {
+                        "DXF"
+                    };
+                    self.status_message = format!(
+                        "独立部件图集已导出至 {}（共 {} 张独立零件/部件图，格式：{}）",
+                        report.output_dir, report.part_count, fmt_lbl,
+                    );
+                }
+                Err(err) => {
+                    self.status_message = format!("独立部件图集导出失败：{err}");
                 }
             }
         }

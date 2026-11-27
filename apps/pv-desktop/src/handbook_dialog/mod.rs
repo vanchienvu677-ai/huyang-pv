@@ -160,8 +160,8 @@ pub fn show_material_preset_window(
     preset: &mut MaterialPreset,
     cmds: &mut Vec<EngineCommand>,
 ) -> bool {
-    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Window::new("设备主材预设 — 借鉴 VCAD mainmt（新建元件自动向下继承）")
+    let mut close_clicked = false;
+    egui::Window::new("设备主材预设（新建元件自动向下继承）")
         .open(keep_open)
         .collapsible(false)
         .constrain(true)
@@ -282,9 +282,6 @@ pub fn show_code_handbook_window(
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
 ) {
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        *keep_open = false;
-    }
     egui::Window::new("工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线")
         .open(keep_open)
         .collapsible(false)
@@ -648,7 +645,7 @@ fn render_insulation_liquid_tab(
         return;
     };
     ui.label(
-        RichText::new("一、当前设备油漆与保温工程量估算（借鉴 VCAD baow，直接基于 3D 主壳体几何）")
+        RichText::new("一、当前设备油漆与保温工程量估算（直接基于 3D 主壳体几何）")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -713,7 +710,7 @@ fn render_insulation_liquid_tab(
 
     ui.add_space(10.0);
     ui.label(
-        RichText::new("二、当前设备任意液位充液体积与充装系数速算（借鉴 VCAD ywtj）")
+        RichText::new("二、当前设备任意液位充液体积与充装系数速算")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),

@@ -75,17 +75,6 @@ impl DocumentValidator {
                     message: "玻璃鳞片胶泥为原位整体抹涂体系，严禁在承压壳体开设通气排气孔 (Vent Hole)"
                         .to_string(),
                 });
-            } else if lining_sys.requires_vent_holes() && !doc.lining.vent_hole {
-                issues.push(ValidationIssue {
-                    node_id: None,
-                    severity: IssueSeverity::Warning,
-                    component_tag: doc.meta.equipment_tag.clone(),
-                    title: "未启用防腐通气孔 (Vent Hole)".to_string(),
-                    message: format!(
-                        "{} 承压壳体建议开设 Φ3~Φ6mm 通气小孔，用于贴衬施工排气及运行期渗漏探测",
-                        lining_sys.name()
-                    ),
-                });
             }
         }
 

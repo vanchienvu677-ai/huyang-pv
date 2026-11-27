@@ -200,7 +200,7 @@ pub(super) fn try_show_tool_dialog(
         } => {
             let preset = active_material_preset(app);
             let default_proj = (app.suggested_diameter_mm() * 0.5 + 320.0).max(650.0);
-            egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入（借鉴 VCAD batgbfl）")
+            egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
@@ -517,7 +517,7 @@ pub(super) fn try_show_tool_dialog(
         }
         ActiveDialog::ViewportConfig { scheme, scheme_path } => {
             // 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config`：背景色 + 管口字高 + 显示精度 + 配色方案持久化
-            egui::Window::new("Dlg_Config — 视口背景、字高与配色方案设置")
+            egui::Window::new("视口背景、字高与配色方案设置")
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)

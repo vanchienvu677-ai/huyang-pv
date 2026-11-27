@@ -29,6 +29,8 @@ pub(super) fn try_show_capp_strength(
         ProjectDialog::CappAndWelds { cache } => {
             egui::Window::new("规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总")
                 .open(keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
                 .default_size(clamp_sz(880.0, 520.0))
                 .show(ctx, |ui| {
@@ -135,20 +137,20 @@ pub(super) fn try_show_capp_strength(
                                     .current()
                                     .map(|t| t.doc.meta.company_name.clone())
                                     .unwrap_or_default();
-                                let path = format!(
-                                    "output/{}_CAPP工艺过程卡_打印版.html",
+                                let path = app.export_file_path(&format!(
+                                    "{}_CAPP工艺过程卡_打印版.html",
                                     card.equipment_tag
-                                );
+                                ));
                                 let html = CappEngine::to_printable_html(card.as_ref(), &company);
                                 *toast_msg = Some(write_utf8_csv(&path, &html));
                             }
                             if ui.button("导出 CAPP 工艺卡 Markdown").clicked() {
-                                let path = format!("output/{}_CAPP.md", card.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_CAPP.md", card.equipment_tag));
                                 let md = CappEngine::to_markdown(card.as_ref());
                                 *toast_msg = Some(write_utf8_csv(&path, &md));
                             }
                             if ui.button("导出 CAPP 工艺卡 CSV").clicked() {
-                                let path = format!("output/{}_CAPP.csv", card.equipment_tag);
+                                let path = app.export_file_path(&format!("{}_CAPP.csv", card.equipment_tag));
                                 let mut csv = String::from("工序号,工序名称,承制车间,质控点,依据标准,工艺要点\n");
                                 for s in &card.steps {
                                     let _ = writeln!(
@@ -175,6 +177,8 @@ pub(super) fn try_show_capp_strength(
         } => {
             egui::Window::new("GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书")
                 .open(keep_open)
+                .collapsible(false)
+                .constrain(true)
                 .resizable(true)
                 .default_size(clamp_sz(920.0, 560.0))
                 .show(ctx, |ui| {
@@ -195,6 +199,7 @@ pub(super) fn try_show_capp_strength(
                     });
                     ui.separator();
 
+                    let mut pending_export: Option<(String, String)> = None;
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
                             c.active_tab != app.engine.active_tab
@@ -470,26 +475,31 @@ pub(super) fn try_show_capp_strength(
                                 )
                                 .clicked()
                             {
-                                let path =
-                                    format!("output/{}_GB150强度计算书_打印版.html", rep.equipment_tag);
                                 let html = StrengthReportEngine::to_printable_html(
                                     rep.as_ref(),
                                     &tab.doc.meta.company_name,
                                 );
-                                *toast_msg = Some(write_utf8_csv(&path, &html));
+                                pending_export = Some((
+                                    format!("{}_GB150强度计算书_打印版.html", rep.equipment_tag),
+                                    html,
+                                ));
                             }
                             if ui.button("导出强度计算书 Markdown").clicked() {
-                                let path = format!("output/{}_GB150强度计算书.md", rep.equipment_tag);
                                 let md = StrengthReportEngine::to_markdown(rep.as_ref());
-                                *toast_msg = Some(write_utf8_csv(&path, &md));
+                                pending_export = Some((
+                                    format!("{}_GB150强度计算书.md", rep.equipment_tag),
+                                    md,
+                                ));
                             }
                             if ui.button("导出校核汇总 CSV").clicked() {
-                                let path = format!("output/{}_强度校核汇总.csv", rep.equipment_tag);
                                 let csv = StrengthReportEngine::to_csv(rep.as_ref());
-                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                                pending_export = Some((
+                                    format!("{}_强度校核汇总.csv", rep.equipment_tag),
+                                    csv,
+                                ));
                             }
                             if ui
-                                .button("📐 打开公式计算书 (CalculateView)")
+                                .button("📐 打开公式计算书")
                                 .on_hover_text("打开工程符号公式与带单位代入可视化计算书视图")
                                 .clicked()
                             {
@@ -498,6 +508,10 @@ pub(super) fn try_show_capp_strength(
                             }
                         });
                         }
+                    }
+                    if let Some((filename, content)) = pending_export {
+                        let path = app.export_file_path(&filename);
+                        *toast_msg = Some(write_utf8_csv(&path, &content));
                     }
                 });
         }

@@ -9,3 +9,4 @@ backups/
 
 .zcode-site/
 .zcode-site.json
+config/recent_files.json

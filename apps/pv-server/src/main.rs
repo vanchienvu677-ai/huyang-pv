@@ -119,6 +119,18 @@ fn main() -> ExitCode {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    // 审核 B2：非回环监听 + 未配置令牌 = 公网完全无鉴权暴露（含报工写端点），
+    // 必须在初始化存储目录与绑定监听端口之前即拒绝启动；回环地址无令牌放行（本地开发场景）。
+    if auth_token.is_none() && !is_loopback_bind(bind_addr) {
+        eprintln!(
+            "❌ 拒绝启动：正在非回环地址 {bind_addr} 监听且未配置 Bearer 令牌。\n\
+             该配置会将全部 API（含报工写端点）无鉴权暴露到公网。\n\
+             请通过 --auth-token 或环境变量 PVSTUDIO_SERVER_TOKEN 配置鉴权后重试；\n\
+             本地调试请改用回环地址（如 127.0.0.1:8080）。"
+        );
+        return ExitCode::FAILURE;
+    }
+
     let store = match WorkspaceStore::open(&data_dir) {
         Ok(s) => s,
         Err(e) => {
@@ -134,18 +146,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-
-    // 审核 B2：非回环监听 + 未配置令牌 = 公网完全无鉴权暴露（含报工写端点），
-    // 直接拒绝启动；回环地址无令牌放行（本地开发场景）。
-    if auth_token.is_none() && !is_loopback_bind(bind_addr) {
-        eprintln!(
-            "❌ 拒绝启动：正在非回环地址 {bind_addr} 监听且未配置 Bearer 令牌。\n\
-             该配置会将全部 API（含报工写端点）无鉴权暴露到公网。\n\
-             请通过 --auth-token 或环境变量 PVSTUDIO_SERVER_TOKEN 配置鉴权后重试；\n\
-             本地调试请改用回环地址（如 127.0.0.1:8080）。"
-        );
-        return ExitCode::FAILURE;
-    }
 
     let state = Arc::new(ServerState {
         store: Arc::new(store),

@@ -1444,13 +1444,21 @@ impl eframe::App for PvStudioApp {
             });
 
         // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S)、确认框 & 分级提示
-        self.show_viewport_context_menu(&ctx);
-        // Esc 单一消费点：业务弹窗（后绘制，位于上层）优先，参数弹窗不会被同帧连带关闭
+        // Esc 单一消费链（自顶向下，每帧至多关闭最顶层一个浮层，避免同帧连带关闭下层弹窗）：
+        // 删除确认 > 关闭确认 > 关于弹窗 > 命令面板 > 右键菜单 > 业务弹窗 > 参数弹窗
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let active_esc = esc_pressed && self.project_dialog.is_none();
+        let top_modal_open = self.pending_delete_action.is_some()
+            || self.pending_close_action.is_some()
+            || self.show_about_dialog
+            || self.show_palette
+            || self.viewport_context_menu.is_some();
+        let project_esc = esc_pressed && !top_modal_open;
+        let active_esc = project_esc && self.project_dialog.is_none();
+
+        self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx, active_esc);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
-        show_project_dialog(self, &ctx, esc_pressed);
+        show_project_dialog(self, &ctx, project_esc);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
         self.show_pending_close_modal(&ctx);

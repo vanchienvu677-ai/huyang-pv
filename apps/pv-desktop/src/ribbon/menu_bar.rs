@@ -219,7 +219,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 }
                 ui.separator();
                 if ui.button("清空最近打开记录").clicked() {
-                    app.recent_files.clear();
+                    crate::project_dialogs::clear_recent_files(&mut app.recent_files);
                     ui.close();
                 }
             }

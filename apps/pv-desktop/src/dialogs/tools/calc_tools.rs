@@ -302,7 +302,7 @@ pub(super) fn try_show_calc_tool_dialog(
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button("📐 打开公式计算书 (CalculateView)").clicked() {
+                        if ui.button("📐 打开公式计算书").clicked() {
                             open_formula_report = Some(res.formula_report.clone());
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -340,7 +340,7 @@ pub(super) fn try_show_calc_tool_dialog(
             decimals,
             export_hint,
         } => {
-            egui::Window::new(format!("CalculateView — {}", report.title))
+            egui::Window::new(format!("公式计算书 — {}", report.title))
                 .open(&mut keep_open)
                 .collapsible(false)
                 .constrain(true)
@@ -368,12 +368,10 @@ pub(super) fn try_show_calc_tool_dialog(
                             .clicked()
                         {
                             let html = report.to_html(*decimals);
-                            let out_dir = std::path::Path::new("output");
-                            let _ = std::fs::create_dir_all(out_dir);
-                            let out_path = out_dir.join(format!("{stem}.html"));
+                            let out_path = app.export_file_path(&format!("{stem}.html"));
                             match std::fs::write(&out_path, html) {
                                 Ok(()) => {
-                                    *export_hint = format!("已导出 HTML(可打印PDF): {}", out_path.display());
+                                    *export_hint = format!("已导出 HTML(可打印PDF): {out_path}");
                                 }
                                 Err(e) => {
                                     *export_hint = format!("导出失败: {e}");
@@ -386,12 +384,10 @@ pub(super) fn try_show_calc_tool_dialog(
                             .clicked()
                         {
                             let doc_html = report.to_word_doc(*decimals);
-                            let out_dir = std::path::Path::new("output");
-                            let _ = std::fs::create_dir_all(out_dir);
-                            let out_path = out_dir.join(format!("{stem}.doc"));
+                            let out_path = app.export_file_path(&format!("{stem}.doc"));
                             match std::fs::write(&out_path, doc_html) {
                                 Ok(()) => {
-                                    *export_hint = format!("已导出 Word: {}", out_path.display());
+                                    *export_hint = format!("已导出 Word: {out_path}");
                                 }
                                 Err(e) => {
                                     *export_hint = format!("导出失败: {e}");

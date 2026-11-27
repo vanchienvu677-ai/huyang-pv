@@ -102,7 +102,7 @@ pub fn show_enterprise_db_window(
     cmds: &mut Vec<EngineCommand>,
     toast_msg: &mut Option<String>,
 ) -> bool {
-    let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut close_clicked = false;
     egui::Window::new("企业数据库管理中心 (.pvedb) — 企业档案 · 焊评库 · 持证库 · 自定义元件复用")
         .open(keep_open)
         .collapsible(false)

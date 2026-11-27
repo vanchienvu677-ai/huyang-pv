@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use pv_cli::mcp;
 
 use pv_engine::{
-    DxfExportOptions, EngineCommand, FeaExportOptions, PdmsExportOptions, PvEngine,
-    StepExportMode, StepExportOptions,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand,
+    FeaExportOptions, PdmsExportOptions, PvEngine, StepExportMode, StepExportOptions,
 };
 use pv_storage::is_ghpv_file;
 use pv_viewport::save_headless_png;
@@ -28,10 +28,12 @@ fn print_usage() {
     println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
     println!("  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]");
     println!("  pv-cli export-dxf --out <out.dxf> [--preset ...]");
+    println!("  pv-cli export-dwg --out <out.dwg> [--preset ...]");
+    println!("  pv-cli export-part-drawings --out-dir <dir> [--no-dwg] [--preset ...]");
     println!("  pv-cli export-fea --out <out.inp> [--preset ...]");
     println!("  pv-cli export-pdms --out <out.mac> [--preset ...]");
     println!("  pv-cli screenshot --out <out.png> [--width 800] [--height 600] [--preset ...]");
-    println!("  pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-step]");
+    println!("  pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-dwg] [--export-step]");
     println!("  pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]");
     println!("  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]");
     println!("  pv-cli ai-bench promote --correction <id>");
@@ -191,6 +193,29 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", engine.status_message);
             Ok(())
         }
+        "export-dwg" => {
+            let out = flag_value(args, "--out").ok_or("缺少 --out <path.dwg>")?;
+            let mut engine = load_engine_from_args(args)?;
+            engine.dispatch(EngineCommand::ExportDwg {
+                path: out.to_string(),
+                options: DwgExportOptions::default(),
+            });
+            println!("{}", engine.status_message);
+            Ok(())
+        }
+        "export-part-drawings" => {
+            let out_dir = flag_value(args, "--out-dir").ok_or("缺少 --out-dir <dir>")?;
+            let also_export_dwg = !args.iter().any(|a| a == "--no-dwg");
+            let mut engine = load_engine_from_args(args)?;
+            engine.dispatch(EngineCommand::ExportPartDrawings {
+                output_dir: out_dir.to_string(),
+                encoding: DxfTextEncoding::AutoCadUnicode,
+                also_export_dwg,
+                dwg_version: DwgVersion::R2018,
+            });
+            println!("{}", engine.status_message);
+            Ok(())
+        }
         "export-fea" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.inp>")?;
             let mut engine = load_engine_from_args(args)?;
@@ -264,6 +289,7 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
         .ok_or("缺少 --input <list.xlsx|list.csv|dir>")?;
     let out_dir = PathBuf::from(flag_value(rest, "--out-dir").unwrap_or("output/batch_build"));
     let export_dxf = rest.iter().any(|a| a == "--export-dxf");
+    let export_dwg = rest.iter().any(|a| a == "--export-dwg");
     let export_step = rest.iter().any(|a| a == "--export-step");
 
     let input_path = Path::new(input);
@@ -316,6 +342,13 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
             engine.dispatch(EngineCommand::ExportDxf {
                 path: dxf_path.to_string_lossy().into_owned(),
                 options: DxfExportOptions::default(),
+            });
+        }
+        if export_dwg {
+            let dwg_path = out_dir.join(format!("{stem}.dwg"));
+            engine.dispatch(EngineCommand::ExportDwg {
+                path: dwg_path.to_string_lossy().into_owned(),
+                options: DwgExportOptions::default(),
             });
         }
         if export_step {

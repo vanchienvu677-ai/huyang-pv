@@ -6,8 +6,9 @@ use pv_calc::{
     Tsg21ClassificationResult,
 };
 use pv_export::{
-    DxfExportOptions, ExportBomRow, ExportBomTable, ExportTechSummary, FabricationDxfOptions,
-    HtmlDeliveryOptions, StepExportOptions, export_dxf_r12, export_fabrication_dxf_r12,
+    DwgExportOptions, DwgVersion, DxfExportOptions, ExportBomRow, ExportBomTable,
+    ExportTechSummary, FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions,
+    export_all_part_drawings, export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12,
     export_html_delivery_to_file, export_step_ap214,
 };
 use pv_fab_quote::{BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource};
@@ -93,29 +94,34 @@ impl DocumentTab {
                 .items
                 .iter()
                 .enumerate()
-                .map(|(idx, item)| ExportBomRow {
-                    item_no: (idx + 1) as u32,
-                    standard_or_drawing: match &item.weight_source {
-                        WeightSource::StandardTable { standard } => standard.clone(),
-                        WeightSource::GeometricFallback => item.spec.clone(),
-                        WeightSource::Estimated { basis } => basis.clone(),
-                    },
-                    name: item.name.clone(),
-                    quantity: item.quantity,
-                    material: item.material.clone(),
-                    unit_weight_kg: item.unit_weight_kg,
-                    total_weight_kg: item.total_weight_kg,
-                    remark: item.spec.clone(),
-                    is_nozzle_part: matches!(
+                .map(|(idx, item)| {
+                    let is_nozzle_part = matches!(
                         item.category,
                         BomCategory::NozzlePipe | BomCategory::StandardFlange
-                    ),
+                    );
+                    ExportBomRow {
+                        item_no: (idx + 1) as u32,
+                        standard_or_drawing: match &item.weight_source {
+                            WeightSource::StandardTable { standard } => standard.clone(),
+                            WeightSource::GeometricFallback => String::new(),
+                            WeightSource::Estimated { basis } => basis.clone(),
+                        },
+                        name: item.name.clone(),
+                        spec: item.spec.clone(),
+                        quantity: item.quantity,
+                        material: item.material.clone(),
+                        unit_weight_kg: item.unit_weight_kg,
+                        total_weight_kg: item.total_weight_kg,
+                        remark: String::new(),
+                        is_nozzle_part,
+                        nozzle_tag: is_nozzle_part.then(|| item.name.clone()),
+                    }
                 })
                 .collect(),
             total_weight_kg: quote_rep.bom.total_net_weight_kg,
         };
 
-        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> = Vec::with_capacity(9);
+        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> = Vec::with_capacity(12);
         let mut total_bytes = 0_usize;
 
         // 1. 2D DXF 工程施工图
@@ -140,7 +146,71 @@ impl DocumentTab {
             false,
         ));
 
-        // 1b. 独立车间制造排板与开孔下料图 (DXF R12)
+        // 1a. 原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图
+        let dwg_name = format!("{safe_tag}_施工图.dwg");
+        let dwg_path = dir.join(&dwg_name);
+        let dwg_str = dwg_path.to_string_lossy().to_string();
+        let dwg_opts = DwgExportOptions {
+            dxf_options: dxf_opts.clone(),
+            version: DwgVersion::R2018,
+            verify_roundtrip: true,
+        };
+        let dwg_rep = export_dwg_native(
+            &dwg_str,
+            &self.doc,
+            &self.scene,
+            Some(&export_bom),
+            Some(&tech),
+            &dwg_opts,
+        )
+        .map_err(|e| format!("导出原生 DWG 失败：{e}"))?;
+        total_bytes += dwg_rep.stats.byte_len;
+        entries.push((
+            "2D 工程施工图 (原生 AutoCAD 2018 DWG)",
+            "纯 Rust 生成 AC1032 原生二进制 DWG，含 I/II/III 节点放大圈联动与 9 列明细表",
+            dwg_name,
+            dwg_rep.stats.byte_len,
+            false,
+        ));
+
+        // 1b. 独立部件图集（管板/支座/裙座/法兰人孔/筒节封头，同步输出 DXF + 原生 DWG）
+        let parts_dir_name = format!("{safe_tag}_部件图集");
+        let parts_dir = dir.join(&parts_dir_name);
+        let parts_rep = export_all_part_drawings(
+            &parts_dir,
+            &self.doc,
+            &self.scene,
+            dxf_opts.encoding,
+            true,
+            DwgVersion::R2018,
+        )
+        .map_err(|e| format!("导出独立部件图集失败：{e}"))?;
+        let parts_bytes: usize = parts_rep
+            .files
+            .iter()
+            .map(|f| {
+                let dxf_b = std::fs::metadata(&f.dxf_path).map(|m| m.len() as usize).unwrap_or(0);
+                let dwg_b = f
+                    .dwg_path
+                    .as_deref()
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .map(|m| m.len() as usize)
+                    .unwrap_or(0);
+                dxf_b + dwg_b
+            })
+            .sum();
+        total_bytes += parts_bytes;
+        if parts_rep.part_count > 0 {
+            entries.push((
+                "独立部件图集 (DXF + 原生 DWG)",
+                "管板、支座/裙座、法兰/人孔、筒节/封头独立 A2/A3 零件图（含标题栏与公差粗糙度）",
+                parts_dir_name,
+                parts_bytes,
+                false,
+            ));
+        }
+
+        // 1c. 独立车间制造排板与开孔下料图 (DXF R12)
         let fab_dxf_name = format!("{safe_tag}_制造图.dxf");
         let fab_dxf_path = dir.join(&fab_dxf_name);
         let fab_dxf_str = fab_dxf_path.to_string_lossy().to_string();

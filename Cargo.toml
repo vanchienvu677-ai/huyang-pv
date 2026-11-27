@@ -22,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 license-file = "LICENSE-PROPRIETARY.txt"
 authors = ["PVStudio Team"]
@@ -67,6 +67,7 @@ thiserror = "2.0"
 bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
+acadrust = { version = "0.6.8", default-features = false }
 
 # L5 原生 GUI 与 GPU 渲染栈（仅允许 L5 引入）
 egui = "0.37"

@@ -7,8 +7,8 @@ mod file_io;
 mod tech_quote_bom;
 
 pub use file_io::{
-    AsyncNativePicker, NativePickTarget, is_reference_mesh_file, is_supported_model_file,
-    load_recent_files, open_or_route_local_file, scan_local_pvdoc_files,
+    AsyncNativePicker, NativePickTarget, clear_recent_files, is_reference_mesh_file,
+    is_supported_model_file, load_recent_files, open_or_route_local_file, scan_local_pvdoc_files,
     scan_model_files_in_dir, scan_reference_mesh_files_in_dir,
 };
 
