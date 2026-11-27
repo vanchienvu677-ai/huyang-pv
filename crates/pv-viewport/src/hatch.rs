@@ -11,6 +11,9 @@ pub const HATCH_COLOURS: usize = 3;
 /// 可分配剖面图案总数（3 色 × 45° / 135°）
 pub const HATCHES: usize = 2 * HATCH_COLOURS;
 
+/// 多剖切面独立基角（度），防止多平面相交时斜线方向撞车（对齐 SolidCraft `SECTION_HATCH_ANGLES`）
+pub const SECTION_HATCH_ANGLES: [f32; 6] = [45.0, 135.0, 30.0, 60.0, 120.0, 150.0];
+
 /// 与硬件渲染 Shader 共享的 3 组工程剖面辅助着色基调（中性蓝灰 / 暖铁灰 / 青铜灰）
 pub const HATCH_TINTS: [[f32; 4]; HATCH_COLOURS] = [
     [0.24, 0.31, 0.42, 1.0],
@@ -48,33 +51,38 @@ pub fn part_hatch_index(part_name: &str, node_id: u64, sub_part_key: Option<&str
     (((z >> 1) * 2 + ((z ^ semantic_turn) & 1)) % (HATCHES as u64)) as u8
 }
 
-/// 计算指定剖切平面在当前相机投影下的屏幕像素斜线频率向量 `[sx, sy]`
+/// 计算指定剖切平面与剖面索引在当前相机投影下的屏幕像素斜线频率向量 `[sx, sy]`
 ///
-/// Shader 中以 `fract(dot(frag_pos_px.xy, vec2(sx, sy)))` 绘制 45° 斜线（135° 时取 `(-sy, sx)`），
-/// 条纹周期约 9 像素，不随世界坐标尺度失真，并具备防退化回退。
+/// 按 `SECTION_HATCH_ANGLES[plane_index % 6]` 计算局部剖面线方向，
+/// 并根据 `pixels_per_point` 维持约 `10.5` 逻辑像素的恒定条纹间距（Mac 2× Retina 下约为 21 物理像素），
+/// 避免高分屏过密发毛。
 #[must_use]
-pub fn section_hatch_screen_vector(
+pub fn section_hatch_screen_vector_for_plane(
     view_proj: Mat4,
     plane_normal: Vec3,
+    plane_index: usize,
     width_px: f32,
     height_px: f32,
+    pixels_per_point: f32,
 ) -> [f32; 2] {
     let w = width_px.max(1.0);
     let h = height_px.max(1.0);
+    let pitch_px = 10.5 * pixels_per_point.clamp(1.0, 4.0);
+    let angle_rad = SECTION_HATCH_ANGLES[plane_index % SECTION_HATCH_ANGLES.len()].to_radians();
+    let (sa, ca) = angle_rad.sin_cos();
+
     let n = plane_normal.normalize_or_zero();
     if n.length_squared() < 0.5 {
-        return [1.0 / 9.0, 1.0 / 9.0];
+        return [-sa / pitch_px, ca / pitch_px];
     }
 
     // 构造稳健的平面切向正交基 (u, v)
     let ref_up = if n.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
     let u = ref_up.cross(n).normalize_or_zero();
     let v = n.cross(u).normalize_or_zero();
-    // 45° 主斜线单位方向：(u + v) / sqrt(2)
-    let diag = (u + v).normalize_or_zero();
-    let perp = (v - u).normalize_or_zero();
+    let line_dir = (u * ca + v * sa).normalize_or_zero();
 
-    // 在相机注视中心附近把单位方向投影到屏幕像素空间，获取条纹波矢
+    // 在相机注视中心附近把切面斜线方向投影到屏幕物理像素空间，获取垂直于斜线的条纹波矢
     let inv_vp = view_proj.inverse();
     let ndc_center = inv_vp * Vec4::new(0.0, 0.0, 0.5, 1.0);
     let anchor = if ndc_center.w.abs() > 1e-6 {
@@ -94,29 +102,29 @@ pub fn section_hatch_screen_vector(
     };
 
     let step = 100.0;
-    if let (Some(p0), Some(pu), Some(pv)) = (
-        project_px(anchor),
-        project_px(anchor + diag * step),
-        project_px(anchor + perp * step),
-    ) {
+    if let (Some(p0), Some(pu)) = (project_px(anchor), project_px(anchor + line_dir * step)) {
         let du = [pu[0] - p0[0], pu[1] - p0[1]];
-        let dv = [pv[0] - p0[0], pv[1] - p0[1]];
-        let len_v = (dv[0] * dv[0] + dv[1] * dv[1]).sqrt();
-        if len_v > 1e-3 && len_v.is_finite() {
-            // 让波矢垂直于投影后的 45° 斜线（即平行于 dv 或其屏幕正交方向），保持屏幕 9px 间距
-            let dir_x = -du[1];
-            let dir_y = du[0];
-            let len_d = (dir_x * dir_x + dir_y * dir_y).sqrt();
-            if len_d > 1e-3 && len_d.is_finite() {
-                let freq = 1.0 / 9.0;
-                return [(dir_x / len_d) * freq, (dir_y / len_d) * freq];
-            }
+        let dir_x = -du[1];
+        let dir_y = du[0];
+        let len_d = (dir_x * dir_x + dir_y * dir_y).sqrt();
+        if len_d > 1e-3 && len_d.is_finite() {
+            return [(dir_x / len_d) / pitch_px, (dir_y / len_d) / pitch_px];
         }
     }
 
-    // 退化兜底：固定 45° 屏幕条纹（约 9px 周期）
-    let freq = 1.0 / (9.0 * std::f32::consts::SQRT_2);
-    [freq, freq]
+    // 退化兜底：按指定基角与逻辑像素周期返回稳定波矢
+    [-sa / pitch_px, ca / pitch_px]
+}
+
+/// 计算指定剖切平面在当前相机投影下的屏幕像素斜线频率向量 `[sx, sy]`（向后兼容 1× DPI 接口）
+#[must_use]
+pub fn section_hatch_screen_vector(
+    view_proj: Mat4,
+    plane_normal: Vec3,
+    width_px: f32,
+    height_px: f32,
+) -> [f32; 2] {
+    section_hatch_screen_vector_for_plane(view_proj, plane_normal, 0, width_px, height_px, 1.0)
 }
 
 #[cfg(test)]
@@ -134,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn screen_hatch_vector_remains_finite_across_normals() {
+    fn screen_hatch_vector_remains_finite_across_normals_and_scales_with_hidpi() {
         let cam = crate::OrbitCamera::default();
         let vp = cam.view_proj(16.0 / 9.0);
         for n in [
@@ -144,9 +152,16 @@ mod tests {
             Vec3::new(1.0, 1.0, 0.5).normalize(),
             Vec3::new(-0.3, 0.8, -0.5).normalize(),
         ] {
-            let v = section_hatch_screen_vector(vp, n, 1280.0, 720.0);
-            assert!(v[0].is_finite() && v[1].is_finite());
-            assert!(v[0].hypot(v[1]) > 0.01);
+            let v1 = section_hatch_screen_vector_for_plane(vp, n, 0, 1280.0, 720.0, 1.0);
+            let v2 = section_hatch_screen_vector_for_plane(vp, n, 1, 1280.0, 720.0, 1.0);
+            let v_hi = section_hatch_screen_vector_for_plane(vp, n, 0, 2560.0, 1440.0, 2.0);
+            assert!(v1[0].is_finite() && v1[1].is_finite());
+            assert!(v1[0].hypot(v1[1]) > 0.01);
+            assert_ne!(v1, v2, "多剖切面应分配不同方向斜线");
+            assert!(
+                v_hi[0].hypot(v_hi[1]) < v1[0].hypot(v1[1]) * 0.65,
+                "HiDPI 下物理像素波矢频率应按倍率缩放以保持恒定逻辑间距"
+            );
         }
     }
 }

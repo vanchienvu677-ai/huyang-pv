@@ -162,7 +162,11 @@ impl PvStudioApp {
         theme::apply_ghpv_light_theme(&cc.egui_ctx);
 
         if let Some(render_state) = &cc.wgpu_render_state {
-            let gpu_res = GpuCadResources::new(&render_state.device, render_state.target_format);
+            let gpu_res = GpuCadResources::new_with_adapter(
+                &render_state.adapter,
+                &render_state.device,
+                render_state.target_format,
+            );
             render_state
                 .renderer
                 .write()

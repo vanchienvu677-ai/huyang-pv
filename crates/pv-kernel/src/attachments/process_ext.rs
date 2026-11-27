@@ -146,7 +146,7 @@ pub(super) fn build_process_attachment_ext(
                     let pitch_mm = sz.clamp(600.0, 4000.0);
                     let vane_sweep_deg = 120.0_f32;
                     let vane_sweep_rad = vane_sweep_deg.to_radians();
-                    let segs = 18_usize;
+                    let segs = crate::scale_meridional_segs(16).clamp(24, 48);
                     let seg_arc = (r_mid * vane_sweep_rad / (segs as f32)).max(25.0);
                     let vane_rise = pitch_mm * (vane_sweep_deg / 360.0);
                     let helix_tilt = (pitch_mm / (TAU * r_mid)).atan();

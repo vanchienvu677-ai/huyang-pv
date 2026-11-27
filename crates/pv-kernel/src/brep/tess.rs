@@ -37,17 +37,17 @@ pub fn record_to_cad_mesh(
     let dz = (hi[2] - lo[2]).abs();
     let diag = (dx * dx + dy * dy + dz * dz).sqrt().max(10.0);
 
-    let ratio = match precision.clamp(1, 5) {
-        1 => 3.5e-3,
-        2 => 2.0e-3,
-        3 => 1.1e-3,
-        4 => 6.0e-4,
-        _ => 3.0e-4,
+    let (ratio, angle) = match precision.clamp(1, 5) {
+        1 => (1.5e-3, DISPLAY_ANGLE),
+        2 => (7.0e-4, DISPLAY_ANGLE * 0.85),
+        3 => (3.0e-4, DISPLAY_ANGLE * 0.65),
+        4 => (1.2e-4, DISPLAY_ANGLE * 0.45),
+        _ => (5.0e-5, DISPLAY_ANGLE * 0.30),
     };
     let chord_tol = (diag * ratio).max(0.005);
     let tol = MeshTolerance {
         chord: chord_tol,
-        angle: Some(DISPLAY_ANGLE),
+        angle: Some(angle),
     };
 
     let (tess_plan, _stats) =

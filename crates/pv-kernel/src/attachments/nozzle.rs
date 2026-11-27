@@ -183,7 +183,7 @@ pub(super) fn build_nozzle_attachment(
             // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
             let l2_mm = flange_spec.internal_projection_mm.max(0.0);
             let pipe_len = pipe_len + l2_mm;
-            let segs = if *dn_mm >= 600.0 { 40 } else { 28 };
+            let segs = if *dn_mm >= 600.0 { 48 } else { 36 };
             let saddle_ecc = (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
             let saddle_tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
             let saddle_tilt_rad = if saddle_tilt_delta.abs() > 0.5 {

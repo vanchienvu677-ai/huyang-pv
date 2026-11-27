@@ -106,18 +106,18 @@ pub(crate) fn scale_radial_segs(base: usize) -> usize {
         // 螺栓杆与实例化换热管适度加密，兼顾万管实例化性能与圆柱圆滑度
         return match lvl {
             1 => base.max(8),
-            2 => (base * 3 / 2).max(12),
-            3 => (base * 2).max(16),
-            4 => (base * 5 / 2).max(20),
-            _ => (base * 3).max(24),
+            2 => (base * 3 / 2).max(14),
+            3 => (base * 2).max(20),
+            4 => (base * 5 / 2).max(24),
+            _ => (base * 3).max(32),
         };
     }
     let num = match lvl {
-        1 => base.max(32),
-        2 => (base * 3 / 2).max(48),
-        3 => (base * 5 / 2).max(96),    // 默认 3 档：base=48 -> 120 段；base=28 -> 72 段
-        4 => (base * 7 / 2).max(144),   // 4 档：base=48 -> 168 段；base=28 -> 100 段
-        _ => (base * 5).max(192),       // 5 档：base=48 -> 240 段；base=28 -> 140 段
+        1 => base.max(36),
+        2 => (base * 3 / 2).max(64),
+        3 => (base * 3).max(128),       // 默认 3 档：base=48 -> 144 段；base=36 -> 128 段
+        4 => (base * 4).max(176),       // 4 档：base=48 -> 192 段；base=36 -> 176 段
+        _ => (base * 5).max(240),       // 5 档：base=48 -> 240 段；base=36 -> 240 段
     };
     num.max(16).div_ceil(4) * 4
 }
@@ -127,10 +127,10 @@ pub(crate) fn scale_radial_segs(base: usize) -> usize {
 pub(crate) fn scale_meridional_segs(base: usize) -> usize {
     match mesh_precision() {
         1 => base.max(16),
-        2 => (base * 3 / 2).max(24),
-        3 => (base * 5 / 2).max(40),  // 默认 3 档：经向 40 段（消除封头弧度折角感）
-        4 => (base * 7 / 2).max(56),  // 4 档：56 段
-        _ => (base * 5).max(72),      // 5 档：72 段
+        2 => (base * 3 / 2).max(28),
+        3 => (base * 3).max(48),        // 默认 3 档：经向 48 段（消除封头弧度折角感）
+        4 => (base * 4).max(64),        // 4 档：64 段
+        _ => (base * 5).max(80),        // 5 档：80 段
     }
 }
 

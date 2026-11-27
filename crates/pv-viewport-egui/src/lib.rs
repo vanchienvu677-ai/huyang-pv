@@ -269,6 +269,7 @@ pub fn show_cad_viewport(
             work_mode,
             selected,
             pixel_size: [px_w, px_h],
+            pixels_per_point: ppp,
         },
     );
     ui.painter().add(cb);

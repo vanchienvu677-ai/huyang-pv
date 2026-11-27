@@ -9,8 +9,9 @@ pub mod hatch;
 mod overlays;
 
 pub use overlays::{
-    ClashHighlightSets, apply_clash_highlight, build_liquid_level_mesh, collect_clash_sets,
-    part_clash_edge_rgba,
+    ClashHighlightSets, apply_clash_highlight, apply_clash_highlight_level,
+    build_liquid_level_mesh, collect_clash_sets, part_clash_edge_rgba, part_clash_edge_rgba_level,
+    part_clash_level,
 };
 
 use glam::{Mat4, Vec3, Vec4};
