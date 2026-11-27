@@ -762,8 +762,13 @@ impl GpuCadResources {
                 contents: bytemuck::cast_slice(&batch.unit_mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
-            let (lod_vbuf, lod_ibuf, lod_index_count, unit_radius_mm) =
-                build_instanced_lod_buffers(device, &batch.unit_mesh.vertices, batch.unit_mesh.indices.len());
+            let (lod_vbuf, lod_ibuf, lod_index_count, unit_radius_mm) = build_instanced_lod_buffers(
+                device,
+                &batch.unit_mesh.vertices,
+                batch.unit_mesh.indices.len(),
+                Some(2),
+                batch.instances.first(),
+            );
             let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("inst_buf"),
                 contents: bytemuck::cast_slice(&batch.instances),
@@ -827,8 +832,13 @@ impl GpuCadResources {
                 contents: bytemuck::cast_slice(&batch.unit_mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
-            let (lod_vbuf, lod_ibuf, lod_index_count, unit_radius_mm) =
-                build_instanced_lod_buffers(device, &batch.unit_mesh.vertices, batch.unit_mesh.indices.len());
+            let (lod_vbuf, lod_ibuf, lod_index_count, unit_radius_mm) = build_instanced_lod_buffers(
+                device,
+                &batch.unit_mesh.vertices,
+                batch.unit_mesh.indices.len(),
+                None,
+                batch.instances.first(),
+            );
             let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("fastener_inst_buf"),
                 contents: bytemuck::cast_slice(&batch.instances),
@@ -1063,7 +1073,7 @@ impl GpuCadResources {
                 batch.visible = false;
                 continue;
             }
-            // 按屏幕像素直径动态切换高精模 / 6棱轻量化 LOD
+            // 按真实世界半径投影出的屏幕像素直径动态切换高精模 / 8边平滑轻量化 LOD
             batch.use_lod = batch.lod_vbuf.is_some()
                 && estimate_px_diameter(
                     &view_proj,
@@ -1071,7 +1081,7 @@ impl GpuCadResources {
                     cam_right,
                     batch.unit_radius_mm,
                     target.size,
-                ) < 7.0 * ppp;
+                ) < 5.0 * ppp;
 
             let base_tint = match work_mode {
                 WorkMode::Design => {
@@ -1487,14 +1497,16 @@ fn estimate_px_diameter(
     sx.hypot(sy)
 }
 
-/// 为高细分圆柱/螺栓单元网格生成 6 棱柱轻量化 LOD（36 顶点 / 60 索引）
-fn build_instanced_lod_buffers(
-    device: &wgpu::Device,
+/// 为高细分圆柱/螺栓单元网格生成 8 边平滑轻量化 LOD 几何数据及真实世界半径（mm）
+fn build_instanced_lod_mesh(
     verts: &[MeshVertex],
     orig_index_count: usize,
-) -> (Option<wgpu::Buffer>, Option<wgpu::Buffer>, u32, f32) {
-    if verts.is_empty() || orig_index_count <= 72 {
-        return (None, None, 0, 10.0);
+    forced_main_axis: Option<usize>,
+    sample_instance: Option<&InstanceRaw>,
+) -> Option<(Vec<MeshVertex>, Vec<u32>, f32)> {
+    const SEGMENTS: usize = 8;
+    if verts.is_empty() || orig_index_count <= 96 {
+        return None;
     }
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
@@ -1508,21 +1520,40 @@ fn build_instanced_lod_buffers(
         }
     }
     if !lo.iter().chain(hi.iter()).all(|v| v.is_finite()) {
-        return (None, None, 0, 10.0);
+        return None;
     }
     let spans = [
         (hi[0] - lo[0]).max(0.1),
         (hi[1] - lo[1]).max(0.1),
         (hi[2] - lo[2]).max(0.1),
     ];
-    let (main_axis, u_axis, v_axis) = if spans[0] >= spans[1] && spans[0] >= spans[2] {
-        (0, 1, 2)
-    } else if spans[1] >= spans[0] && spans[1] >= spans[2] {
-        (1, 2, 0)
-    } else {
-        (2, 0, 1)
+    let (main_axis, u_axis, v_axis) = match forced_main_axis {
+        Some(0) => (0, 1, 2),
+        Some(1) => (1, 2, 0),
+        Some(2) => (2, 0, 1),
+        _ => {
+            if spans[0] >= spans[1] && spans[0] >= spans[2] {
+                (0, 1, 2)
+            } else if spans[1] >= spans[0] && spans[1] >= spans[2] {
+                (1, 2, 0)
+            } else {
+                (2, 0, 1)
+            }
+        }
     };
-    let r = ((spans[u_axis] + spans[v_axis]) * 0.25).max(0.5);
+    let local_r = ((spans[u_axis] + spans[v_axis]) * 0.25).max(0.5);
+    let radial_scale = sample_instance
+        .map(|inst| {
+            let col_len = |axis: usize| -> f32 {
+                let c = inst.model[axis];
+                Vec3::new(c[0], c[1], c[2]).length()
+            };
+            let s = 0.5 * (col_len(u_axis) + col_len(v_axis));
+            if s.is_finite() && s > 1e-3 { s } else { 1.0 }
+        })
+        .unwrap_or(1.0);
+    let world_radius_mm = local_r * radial_scale;
+
     let cu = (lo[u_axis] + hi[u_axis]) * 0.5;
     let cv = (lo[v_axis] + hi[v_axis]) * 0.5;
     let z0 = lo[main_axis];
@@ -1535,37 +1566,41 @@ fn build_instanced_lod_buffers(
         p[v_axis] = a_v;
         p
     };
-    let mut lod_verts = Vec::with_capacity(36);
-    let mut lod_indices = Vec::with_capacity(60);
-    let mut ring_lo = Vec::with_capacity(6);
-    let mut ring_hi = Vec::with_capacity(6);
-    for k in 0..6 {
-        let a = (k as f32 / 6.0) * std::f32::consts::TAU;
+    let mut lod_verts = Vec::with_capacity(SEGMENTS * 6);
+    let mut lod_indices = Vec::with_capacity(SEGMENTS * 6 + (SEGMENTS - 2) * 6);
+    let mut ring_lo = Vec::with_capacity(SEGMENTS);
+    let mut ring_hi = Vec::with_capacity(SEGMENTS);
+    let mut ring_nrm = Vec::with_capacity(SEGMENTS);
+    for k in 0..SEGMENTS {
+        let a = (k as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
         let (sa, ca) = a.sin_cos();
-        ring_lo.push(make_pt(z0, cu + r * ca, cv + r * sa));
-        ring_hi.push(make_pt(z1, cu + r * ca, cv + r * sa));
+        ring_lo.push(make_pt(z0, cu + local_r * ca, cv + local_r * sa));
+        ring_hi.push(make_pt(z1, cu + local_r * ca, cv + local_r * sa));
+        ring_nrm.push(make_pt(0.0, ca, sa));
     }
-    // 侧面 6 个四边形
-    for k in 0..6 {
-        let kn = (k + 1) % 6;
-        let p00 = ring_lo[k];
-        let p01 = ring_lo[kn];
-        let p11 = ring_hi[kn];
-        let p10 = ring_hi[k];
-        let n = (Vec3::from(p01) - Vec3::from(p00))
-            .cross(Vec3::from(p10) - Vec3::from(p00))
-            .normalize_or_zero()
-            .to_array();
+    // 侧面 8 个四边形（采用平滑径向法线，远景依然保持圆管光影过渡）
+    for k in 0..SEGMENTS {
+        let kn = (k + 1) % SEGMENTS;
         let base = lod_verts.len() as u32;
-        for pos in [p00, p01, p11, p10] {
-            lod_verts.push(MeshVertex {
-                position: pos,
-                normal: n,
-            });
-        }
+        lod_verts.push(MeshVertex {
+            position: ring_lo[k],
+            normal: ring_nrm[k],
+        });
+        lod_verts.push(MeshVertex {
+            position: ring_lo[kn],
+            normal: ring_nrm[kn],
+        });
+        lod_verts.push(MeshVertex {
+            position: ring_hi[kn],
+            normal: ring_nrm[kn],
+        });
+        lod_verts.push(MeshVertex {
+            position: ring_hi[k],
+            normal: ring_nrm[k],
+        });
         lod_indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
-    // 两端封口 6 边形
+    // 两端封口 8 边形
     let n_lo = make_pt(-1.0, 0.0, 0.0);
     let base_lo = lod_verts.len() as u32;
     for &pos in &ring_lo {
@@ -1574,7 +1609,7 @@ fn build_instanced_lod_buffers(
             normal: n_lo,
         });
     }
-    for k in 1..5_u32 {
+    for k in 1..(SEGMENTS - 1) as u32 {
         lod_indices.extend_from_slice(&[base_lo, base_lo + k + 1, base_lo + k]);
     }
     let n_hi = make_pt(1.0, 0.0, 0.0);
@@ -1585,10 +1620,26 @@ fn build_instanced_lod_buffers(
             normal: n_hi,
         });
     }
-    for k in 1..5_u32 {
+    for k in 1..(SEGMENTS - 1) as u32 {
         lod_indices.extend_from_slice(&[base_hi, base_hi + k, base_hi + k + 1]);
     }
 
+    Some((lod_verts, lod_indices, world_radius_mm))
+}
+
+/// 为高细分圆柱/螺栓单元网格创建轻量化 LOD GPU 缓冲
+fn build_instanced_lod_buffers(
+    device: &wgpu::Device,
+    verts: &[MeshVertex],
+    orig_index_count: usize,
+    forced_main_axis: Option<usize>,
+    sample_instance: Option<&InstanceRaw>,
+) -> (Option<wgpu::Buffer>, Option<wgpu::Buffer>, u32, f32) {
+    let Some((lod_verts, lod_indices, world_radius_mm)) =
+        build_instanced_lod_mesh(verts, orig_index_count, forced_main_axis, sample_instance)
+    else {
+        return (None, None, 0, 10.0);
+    };
     let lv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("inst_lod_vbuf"),
         contents: bytemuck::cast_slice(&lod_verts),
@@ -1599,7 +1650,7 @@ fn build_instanced_lod_buffers(
         contents: bytemuck::cast_slice(&lod_indices),
         usage: wgpu::BufferUsages::INDEX,
     });
-    (Some(lv), Some(li), lod_indices.len() as u32, r)
+    (Some(lv), Some(li), lod_indices.len() as u32, world_radius_mm)
 }
 
 /// 计算 3D 离屏帧渲染指纹（对标 SolidCraft `frame_key`）：状态未变时直接复用缓存纹理（0 DrawCall）
@@ -2529,6 +2580,40 @@ mod tests {
             timeout: None,
         });
         assert!(res.last_frame_stats().draw_calls > 0);
+    }
+
+    #[test]
+    fn instanced_tube_lod_keeps_z_axis_and_world_radius() {
+        // 模拟换热管单位网格：直径 2.0（x/y ∈ [-1, 1]）> 单位长度 1.0（z ∈ [0, 1]）
+        let mut unit_verts = Vec::new();
+        for k in 0..24 {
+            let a = (k as f32 / 24.0) * std::f32::consts::TAU;
+            let (sa, ca) = a.sin_cos();
+            unit_verts.push(MeshVertex {
+                position: [ca, sa, 0.0],
+                normal: [ca, sa, 0.0],
+            });
+            unit_verts.push(MeshVertex {
+                position: [ca, sa, 1.0],
+                normal: [ca, sa, 0.0],
+            });
+        }
+        let sample_inst = InstanceRaw {
+            model: Mat4::from_scale(Vec3::new(12.5, 12.5, 4500.0)).to_cols_array_2d(),
+            color: [1.0; 4],
+        };
+        let built = build_instanced_lod_mesh(&unit_verts, 24 * 6, Some(2), Some(&sample_inst));
+        assert!(built.is_some());
+        if let Some((lod_verts, lod_indices, world_radius_mm)) = built {
+            assert!(!lod_verts.is_empty());
+            assert!(!lod_indices.is_empty());
+            assert!((world_radius_mm - 12.5).abs() < 1e-3);
+            for v in &lod_verts {
+                assert!(v.position[0].abs() <= 1.01);
+                assert!(v.position[1].abs() <= 1.01);
+                assert!(v.position[2] >= -1e-4 && v.position[2] <= 1.0001);
+            }
+        }
     }
 
     fn pollster_block_on<F: Future>(fut: F) -> F::Output {
