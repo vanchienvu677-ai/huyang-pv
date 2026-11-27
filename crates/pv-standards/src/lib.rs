@@ -36,7 +36,8 @@ pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
     BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS,
     ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange,
-    find_bracket_support, find_gasket_standard, find_manhole_handhole, find_reinforcing_pad,
+    find_bracket_support, find_gasket_standard, find_manhole_handhole,
+    find_manhole_handhole_exact, find_reinforcing_pad,
 };
 pub use davit::{
     DAVIT_HG21639_2005, DAVIT_STANDARD, DAVIT_TRANSCRIPTION_REVIEWED, DavitRecord, DavitService,
@@ -53,9 +54,12 @@ pub use fasteners::{
     find_hex_nut_washer, stud_length_for_facing_mm,
 };
 pub use flange::{
-    FlangeCatalog, FlangeRecord, FlangeSpec, FlangeStandard, FlangeType, UnifiedFlangeRecord,
+    FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard,
+    FlangeStudLengths, FlangeType, UnifiedFlangeRecord,
 };
-pub use flange_compat::{AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias};
+pub use flange_compat::{
+    AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
+};
 pub use forging::types::ForgingNeckSpec;
 pub use handbook_tables::{
     DESIGN_QA_TABLE, DesignQaRecord, GASKET_MY_TABLE, GasketMyRecord, HX_TOLERANCE_TABLE,

@@ -32,11 +32,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
             d2_mm,
             thickness_mm,
             length_mm,
+            cone_kind,
+            r1_mm,
+            r2_mm,
+            h1_mm,
+            h2_mm,
         } => {
             let cone_ui_id = egui::Id::NULL.with("pv_cone_gh_ui");
             let mut cone_tab = ctx.data_mut(|d| d.get_temp::<usize>(cone_ui_id)).unwrap_or(0);
-            let cone_kind_id = egui::Id::NULL.with("pv_cone_kind_ui");
-            let mut cone_kind = ctx.data_mut(|d| d.get_temp::<u8>(cone_kind_id)).unwrap_or(0);
             let cone_mode_id = egui::Id::NULL.with("pv_cone_calc_mode_ui");
             // 0 = 已知总长 H 求半顶角 α；1 = 已知半顶角 α 求总长 H
             let mut cone_calc_mode = ctx.data_mut(|d| d.get_temp::<u8>(cone_mode_id)).unwrap_or(0);
@@ -49,34 +52,36 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         .to_degrees()
                         .clamp(5.0, 60.0)
                 });
-            egui::Window::new("锥壳变径段 — GB/T 150.3-2024（双页签与总长/角度双向互算）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 645.0, 455.0))
-                .show(ctx, |ui| {
+            let dr_now = 0.5 * (*d1_mm - *d2_mm).abs();
+            if cone_calc_mode == 1 && dr_now > 1.0 {
+                let tan_a = locked_alpha_deg.clamp(5.0, 60.0).to_radians().tan();
+                if tan_a > 1e-6 {
+                    *length_mm = (dr_now / tan_a).clamp(100.0, 6000.0);
+                }
+            }
+            let (sv, iv, oa, _) = formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
+            let mut half_apex_deg = if cone_calc_mode == 1 && dr_now > 1.0 {
+                locked_alpha_deg.clamp(5.0, 60.0)
+            } else {
+                dr_now.atan2((*length_mm).max(1.0)).to_degrees()
+            };
+            let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+            let cone_d_max = d1_mm.max(*d2_mm);
+            let cos_a = half_apex_deg.to_radians().cos().max(0.25);
+            let cone_calc_t = (design_p * cone_d_max)
+                / ((2.0 * mat_q.sigma_t_mpa * weld_phi - design_p).max(1.0) * cos_a);
+            let cone_design_t = cone_calc_t + corr_a + mat_q.mill_tolerance_mm;
+            let cone_ok = *thickness_mm >= cone_design_t;
+
+            let is_edit = edit_id.is_some();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_cone",
+                "锥壳变径段 (GB/T 150.3-2024)",
+                [670.0, 485.0],
+                &mut keep_open,
+                |ui| {
                     gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
-                    let dr_now = 0.5 * (*d1_mm - *d2_mm).abs();
-                    if cone_calc_mode == 1 && dr_now > 1.0 {
-                        let tan_a = locked_alpha_deg.clamp(5.0, 60.0).to_radians().tan();
-                        if tan_a > 1e-6 {
-                            *length_mm = (dr_now / tan_a).clamp(100.0, 6000.0);
-                        }
-                    }
-                    let (sv, iv, oa, _) = formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
-                    let mut half_apex_deg = if cone_calc_mode == 1 && dr_now > 1.0 {
-                        locked_alpha_deg.clamp(5.0, 60.0)
-                    } else {
-                        dr_now.atan2((*length_mm).max(1.0)).to_degrees()
-                    };
-                    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
-                    let cone_d_max = d1_mm.max(*d2_mm);
-                    let cos_a = half_apex_deg.to_radians().cos().max(0.25);
-                    let cone_calc_t = (design_p * cone_d_max)
-                        / ((2.0 * mat_q.sigma_t_mpa * weld_phi - design_p).max(1.0) * cos_a);
-                    let cone_design_t = cone_calc_t + corr_a + mat_q.mill_tolerance_mm;
-                    let cone_ok = *thickness_mm >= cone_design_t;
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -84,8 +89,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             if cone_tab == 0 {
                                 gh_group_box(ui, "锥壳类型与几何尺寸", |ui| {
                                     ui.horizontal_wrapped(|ui| {
-                                        for (idx, lbl) in [(0_u8, "正锥"), (1, "偏心锥"), (2, "单折边"), (3, "双折边")] {
-                                            ui.radio_value(&mut cone_kind, idx, lbl);
+                                        for lbl in ["正锥", "偏心锥", "单折边", "双折边"] {
+                                            ui.radio_value(cone_kind, lbl.to_string(), lbl);
                                         }
                                     });
                                     ui.horizontal(|ui| {
@@ -162,21 +167,31 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     });
                                 });
                             } else {
-                                gh_group_box(ui, "材料信息与折边过渡推荐（GB/T 150.3）", |ui| {
+                                gh_group_box(ui, "材料信息与折边过渡（GB/T 150.3）", |ui| {
                                     Grid::new("cone_mat_tab").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                         ui.label("材料牌号:");
                                         material_picker_ui(ui, "cone_mat", material, shell_mat.as_deref(), 135.0);
                                         ui.end_row();
-                                        ui.label("力学性能联动:");
-                                        render_material_mech_card(ui, material, *thickness_mm, design_t);
+                                        ui.label("小端/大端折边 r1/r2:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(r1_mm).range(0.0..=500.0).speed(5.0).suffix("mm"));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(r2_mm).range(0.0..=500.0).speed(5.0).suffix("mm"));
+                                        });
                                         ui.end_row();
-                                        ui.label("推荐大端折边 R1:");
+                                        ui.label("直边高 h1 / h2:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(h1_mm).range(0.0..=200.0).speed(5.0).suffix("mm"));
+                                            ui.label("/");
+                                            ui.add(egui::DragValue::new(h2_mm).range(0.0..=200.0).speed(5.0).suffix("mm"));
+                                        });
+                                        ui.end_row();
+                                        ui.label("推荐大端折边 R:");
                                         ui.label(format!("{:.0} mm (≥0.1D 且 ≥3δn)", (cone_d_max * 0.1).max(3.0 * *thickness_mm)));
                                         ui.end_row();
-                                        ui.label("推荐直边高 h1/h2:");
-                                        ui.label("40 mm (GB/T 25198 常规)");
-                                        ui.end_row();
                                     });
+                                    ui.add_space(4.0);
+                                    render_material_mech_card(ui, material, *thickness_mm, design_t);
                                 });
                             }
                         });
@@ -191,80 +206,86 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(6))
-                        .show(ui, |ui| {
-                            let cone_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
-                            let cone_cg_z = if *d1_mm + *d2_mm > 1e-6 {
-                                *length_mm * (*d1_mm + 2.0 * *d2_mm) / (3.0 * (*d1_mm + *d2_mm))
-                            } else {
-                                *length_mm * 0.5
-                            };
-                            ui.label(format!(
-                                "查询结果：净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 质心距起始焊缝 {:.1} mm | α={half_apex_deg:.1}°",
-                                sv * cone_rho, iv, oa, cone_cg_z
-                            ));
-                            let status_color = if cone_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(198, 46, 46) };
-                            let status_txt = if cone_ok { "✓ 满足" } else { "⚠ 偏薄" };
+                    let cone_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
+                    let cone_cg_z = if *d1_mm + *d2_mm > 1e-6 {
+                        *length_mm * (*d1_mm + 2.0 * *d2_mm) / (3.0 * (*d1_mm + *d2_mm))
+                    } else {
+                        *length_mm * 0.5
+                    };
+                    crate::dialog_helpers::cad_result_card(ui, "查询结果 (GB/T 150.3)", |ui| {
+                        ui.label(format!(
+                            "类型：{cone_kind} | 净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 质心 {:.1} mm | α={half_apex_deg:.1}°",
+                            sv * cone_rho, iv, oa, cone_cg_z
+                        ));
+                        let status_color = if cone_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(198, 46, 46) };
+                        let status_txt = if cone_ok { "✓ 满足" } else { "⚠ 偏薄" };
+                        ui.label(
+                            RichText::new(format!(
+                                "GB/T 150.3 ({} [σ]t={:.0}MPa, P={design_p:.2}MPa): 计厚 {cone_calc_t:.2}mm | 最小设计厚 {cone_design_t:.2}mm — {status_txt}",
+                                mat_q.grade, mat_q.sigma_t_mpa
+                            ))
+                            .size(10.5)
+                            .color(status_color),
+                        );
+                        if half_apex_deg > 30.0 {
                             ui.label(
-                                RichText::new(format!(
-                                    "GB/T 150.3 ({} [σ]t={:.0}MPa, P={design_p:.2}MPa): 计厚 {cone_calc_t:.2}mm | 最小设计厚 {cone_design_t:.2}mm — {status_txt}",
-                                    mat_q.grade, mat_q.sigma_t_mpa
-                                ))
-                                .size(10.5)
-                                .color(status_color),
+                                RichText::new("⚠ 半顶角 α > 30°（GB/T 150.3 建议大端加折边过渡段或加强段）")
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(186, 102, 16)),
                             );
-                            if half_apex_deg > 30.0 {
-                                ui.label(
-                                    RichText::new("⚠ 半顶角 α > 30°（GB/T 150.3 建议大端加折边过渡段或加强段）")
-                                        .size(10.5)
-                                        .color(Color32::from_rgb(186, 102, 16)),
-                                );
-                            }
-                        });
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::Cone {
-                            d1_mm: *d1_mm,
-                            d2_mm: *d2_mm,
-                            thickness_mm: *thickness_mm,
-                            length_mm: *length_mm,
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgba(198, 92, 205, 175),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
                         }
+                    });
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::Cone {
+                    d1_mm: *d1_mm,
+                    d2_mm: *d2_mm,
+                    thickness_mm: *thickness_mm,
+                    length_mm: *length_mm,
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgba(198, 92, 205, 175),
                     }
                 });
+                extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
+                    node_id: edit_id.unwrap_or(0),
+                    meta: pv_model::MainPartExtraMeta {
+                        cone_kind: cone_kind.clone(),
+                        cone_r1_mm: *r1_mm,
+                        cone_r2_mm: *r2_mm,
+                        cone_h1_mm: *h1_mm,
+                        cone_h2_mm: *h2_mm,
+                        ..Default::default()
+                    },
+                });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
             ctx.data_mut(|d| {
                 if !state.keep_open || state.close_clicked {
                     d.remove_temp::<usize>(cone_ui_id);
-                    d.remove_temp::<u8>(cone_kind_id);
                     d.remove_temp::<u8>(cone_mode_id);
                     d.remove_temp::<f64>(cone_alpha_id);
                 } else {
                     d.insert_temp(cone_ui_id, cone_tab);
-                    d.insert_temp(cone_kind_id, cone_kind);
                     d.insert_temp(cone_mode_id, cone_calc_mode);
                     d.insert_temp(cone_alpha_id, locked_alpha_deg);
                 }
@@ -297,13 +318,19 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     }
                 })
                 .unwrap_or(0.0);
-            egui::Window::new("设备法兰与配对螺柱算长 — NB/T 47021~47023-2012 《压力容器法兰》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 650.0, 495.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let btn_text = if !is_edit && *paired_with_gasket {
+                "生成配对法兰+垫片组合"
+            } else {
+                "确定"
+            };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_eq_flange",
+                "设备法兰与配对螺柱 (NB/T 47021~47023)",
+                [680.0, 520.0],
+                &mut keep_open,
+                |ui| {
                     let mut std_key_changed = false;
 
                     ui.horizontal(|ui| {
@@ -423,9 +450,6 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」");
                                 ui.end_row();
                             }
-                            ui.label("安装朝向:");
-                            ui.checkbox(flipped, "反向翻转 (翻转安装朝向)");
-                            ui.end_row();
                         });
 
                         let pn_bar_preview = (*pn_mpa * 10.0).round() as u32;
@@ -446,21 +470,40 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         let ring_t_preview = std_vf_preview
                             .map(|vf| vf.thickness_c)
                             .unwrap_or((*height_mm * 0.45).max(24.0));
-                        let stud_preview = StandardsCatalog::calc_nbt47027_stud(
-                            *bolt_dia_mm,
-                            ring_t_preview,
-                            *gasket_thickness_mm,
-                            lining_extra,
-                        );
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(210.0, 210.0), egui::Sense::hover());
-                        diagrams::draw_flange_diagram(
+                        let stud_preview = std_vf_preview
+                            .map(|vf| vf.recommended_stud(facing, *gasket_thickness_mm))
+                            .unwrap_or_else(|| {
+                                StandardsCatalog::calc_nbt47027_stud(
+                                    *bolt_dia_mm,
+                                    ring_t_preview,
+                                    *gasket_thickness_mm,
+                                    lining_extra,
+                                )
+                            });
+                        let vf_kind_code = match *flange_type {
+                            VesselFlangeType::TypeAFlatWeld => "A",
+                            VesselFlangeType::TypeBFlatWeld => "B",
+                            VesselFlangeType::LongWeldNeck => "WN",
+                        };
+                        let vf_bcd_preview = std_vf_preview
+                            .map(|vf| vf.bolt_circle)
+                            .unwrap_or((*di_mm + *do_mm) * 0.5);
+                        let vf_bolt_lbl = std_vf_preview
+                            .map(|vf| vf.bolt_spec_label().to_string())
+                            .unwrap_or_else(|| format!("M{:.0}", *bolt_dia_mm));
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 225.0), egui::Sense::hover());
+                        diagrams::draw_vessel_flange_detail_diagram(
                             ui.painter(),
                             rect,
+                            vf_kind_code,
+                            facing,
                             *di_mm,
                             *do_mm,
+                            vf_bcd_preview,
+                            ring_t_preview,
                             *height_mm,
                             *bolt_count,
-                            *bolt_dia_mm,
+                            &vf_bolt_lbl,
                             stud_preview.standard_length_mm,
                         );
                     });
@@ -497,13 +540,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "✓ 匹配 {} ({}): D={:.0} K={:.0} {}-Φ{:.0} C={:.0} H={:.0} 密封面d={:.0}×{:.0} | 理论单重≈{:.1}kg",
+                                    "✓ 匹配 {} ({}): D={:.0} K={:.0} {}-Φ{:.0} ({}) C={:.0} H={:.0} 突面d={:.0}×{:.0} | 理论单重≈{:.1}kg",
                                     vf.full_standard(),
                                     vf.pn_label(),
                                     vf.flange_od,
                                     vf.bolt_circle,
                                     vf.bolt_count,
                                     vf.bolt_hole_dia,
+                                    vf.bolt_spec_label(),
                                     vf.thickness_c,
                                     vf.total_height_h,
                                     vf.rf_dia_d,
@@ -513,13 +557,43 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 .size(11.0)
                                 .color(theme::ACCENT_DARK),
                             );
-                            if ui.small_button("按国标同步尺寸").clicked() {
+                            if ui.small_button("按国标同步尺寸与螺柱").clicked() {
                                 *do_mm = vf.flange_od;
                                 *height_mm = vf.total_height_h;
                                 *bolt_count = vf.bolt_count;
-                                *bolt_dia_mm = vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia);
+                                *bolt_dia_mm = vf.bolt_diameter_mm();
                             }
                         });
+                        if matches!(facing.as_str(), "MFM" | "FM" | "M" | "TG") {
+                            let (d1, d2, d3, d4, f2, f3) = vf.mfm_tg_interface_dims();
+                            ui.label(
+                                RichText::new(format!(
+                                    "  NB/T 47020 {facing} 密封面台阶：凸/榫外径 d1={d1:.1} 内径 d2={d2:.1} | 凹/槽外径 d3={d3:.1} 内径 d4={d4:.1} | 高 f2={f2:.1} 深 f3={f3:.1} mm"
+                                ))
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                            );
+                        }
+                        let gasket_kind = if pn_bar <= 16 {
+                            pv_standards::VesselGasketKind::NonMetallicSoft
+                        } else {
+                            pv_standards::VesselGasketKind::SpiralWound
+                        };
+                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32) {
+                            let kind_name = match vg.kind {
+                                pv_standards::VesselGasketKind::NonMetallicSoft => "非金属软垫片",
+                                pv_standards::VesselGasketKind::SpiralWound => "缠绕垫片",
+                                pv_standards::VesselGasketKind::MetalJacketed => "金属包垫片",
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "  推荐配对垫片 ({})：内径 {:.0} / 外径 {:.0} / 厚 {:.1} mm ({kind_name})",
+                                    vg.standard, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm
+                                ))
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                            );
+                        }
                     } else if let Some(vf) = fallback_vf {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
@@ -552,7 +626,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
                         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
+                        .corner_radius(CornerRadius::same(2))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
                             ui.label(RichText::new(format!("{} — {}（自动联动内衬翻边）", stud.full_standard(), stud.designation)).size(11.0).strong());
@@ -579,88 +653,104 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 }
                             }
                         });
-                    let btn_text = if edit_id.is_none() && *paired_with_gasket {
-                        "生成配对法兰+垫片组合"
-                    } else {
-                        "确定"
-                    };
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, btn_text);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::EquipmentFlange {
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, btn_text),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let dn_u32 = di_mm.round() as u32;
+                let pn_bar = (*pn_mpa * 10.0).round() as u32;
+                let exact_vf = StandardsCatalog::find_vessel_flange(*flange_type, pn_bar, dn_u32);
+                let kind = MainComponentKind::EquipmentFlange {
+                    inner_diameter_mm: *di_mm,
+                    outer_diameter_mm: *do_mm,
+                    height_mm: *height_mm,
+                    bolt_count: *bolt_count,
+                    facing: facing.clone(),
+                    pn_mpa: *pn_mpa,
+                    flipped: *flipped,
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else {
+                    submit_cmd = Some(EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: kind.clone(),
+                        visual: PartVisual::rgb(132, 66, 206),
+                    });
+                    if *paired_with_gasket {
+                        let (g_id, g_od) = if dn_u32 >= 300
+                            && let Some(vg) = StandardsCatalog::find_vessel_gasket(
+                                pv_standards::VesselGasketKind::SpiralWound,
+                                dn_u32,
+                            )
+                            && vg.outer_dia_mm < *do_mm - 10.0
+                        {
+                            (vg.inner_dia_mm, vg.outer_dia_mm)
+                        } else {
+                            (
+                                *di_mm,
+                                (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                            )
+                        };
+                        extra_cmds.push(EngineCommand::AppendMainComponent {
+                            assembly_index: active_ap_idx,
+                            name: format!("{name}-垫片"),
+                            material: "金属缠绕垫".to_string(),
+                            kind: MainComponentKind::Gasket {
+                                inner_diameter_mm: g_id,
+                                outer_diameter_mm: g_od,
+                                thickness_mm: *gasket_thickness_mm,
+                            },
+                            visual: PartVisual::rgb(228, 76, 112),
+                        });
+                        let paired_kind = MainComponentKind::EquipmentFlange {
                             inner_diameter_mm: *di_mm,
                             outer_diameter_mm: *do_mm,
                             height_mm: *height_mm,
                             bolt_count: *bolt_count,
                             facing: facing.clone(),
                             pn_mpa: *pn_mpa,
-                            flipped: *flipped,
+                            flipped: !*flipped,
                         };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else {
-                            submit_cmd = Some(EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind: kind.clone(),
-                                visual: PartVisual::rgb(132, 66, 206),
-                            });
-                            if *paired_with_gasket {
-                                let (g_id, g_od) = if dn_u32 >= 300
-                                    && let Some(vg) = StandardsCatalog::find_vessel_gasket(
-                                        pv_standards::VesselGasketKind::SpiralWound,
-                                        dn_u32,
-                                    )
-                                    && vg.outer_dia_mm < *do_mm - 10.0
-                                {
-                                    (vg.inner_dia_mm, vg.outer_dia_mm)
-                                } else {
-                                    (
-                                        *di_mm,
-                                        (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
-                                    )
-                                };
-                                extra_cmds.push(EngineCommand::AppendMainComponent {
-                                    assembly_index: active_ap_idx,
-                                    name: format!("{name}-垫片"),
-                                    material: "金属缠绕垫".to_string(),
-                                    kind: MainComponentKind::Gasket {
-                                        inner_diameter_mm: g_id,
-                                        outer_diameter_mm: g_od,
-                                        thickness_mm: *gasket_thickness_mm,
-                                    },
-                                    visual: PartVisual::rgb(228, 76, 112),
-                                });
-                                let paired_kind = MainComponentKind::EquipmentFlange {
-                                    inner_diameter_mm: *di_mm,
-                                    outer_diameter_mm: *do_mm,
-                                    height_mm: *height_mm,
-                                    bolt_count: *bolt_count,
-                                    facing: facing.clone(),
-                                    pn_mpa: *pn_mpa,
-                                    flipped: !*flipped,
-                                };
-                                extra_cmds.push(EngineCommand::AppendMainComponent {
-                                    assembly_index: active_ap_idx,
-                                    name: format!("{name}-配对"),
-                                    material: material.clone(),
-                                    kind: paired_kind,
-                                    visual: PartVisual::rgb(112, 82, 214),
-                                });
-                            }
-                        }
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                        extra_cmds.push(EngineCommand::AppendMainComponent {
+                            assembly_index: active_ap_idx,
+                            name: format!("{name}-配对"),
+                            material: material.clone(),
+                            kind: paired_kind,
+                            visual: PartVisual::rgb(112, 82, 214),
+                        });
                     }
+                }
+                let flange_std_code = match flange_type {
+                    VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
+                    VesselFlangeType::TypeBFlatWeld => "NB/T 47022-2012",
+                    VesselFlangeType::LongWeldNeck => "NB/T 47023-2012",
+                };
+                let flange_bcd = exact_vf.map(|vf| vf.bolt_circle).unwrap_or((*di_mm + *do_mm) * 0.5);
+                extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
+                    node_id: edit_id.unwrap_or(0),
+                    meta: pv_model::MainPartExtraMeta {
+                        flange_type_label: vessel_flange_type_label(*flange_type).to_string(),
+                        flange_bcd_mm: flange_bcd,
+                        flange_bolt_spec: format!("M{bolt_dia_mm:.0}"),
+                        flange_standard: flange_std_code.to_string(),
+                        ..Default::default()
+                    },
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         _ => {
             handled = false;

@@ -35,7 +35,7 @@ impl StepGeometryBackend for BuiltinStepBackend {
     }
 }
 
-/// 预留 `solidcore-brep` 外部内核适配桩（需通过斜接管布尔、CAD 打开与中文树三项门禁后启用）
+/// SolidCore 纯 Rust B-Rep 布尔几何内核后端（通过真布尔裁剪开孔并输出 AP242 产品装配树）
 #[cfg(feature = "solidcore-brep")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SolidcoreBrepBackend;
@@ -49,7 +49,6 @@ impl StepGeometryBackend for SolidcoreBrepBackend {
         tech: Option<&ExportTechSummary>,
         options: &StepExportOptions,
     ) -> Result<(String, ExportStats, Vec<String>), ExportError> {
-        // 当前回退至 BuiltinStepBackend，待 solidcore-step 实证门禁通过后接入
-        BuiltinStepBackend.export_step(doc, scene, tech, options)
+        crate::step::solidcore_brep::export_step_with_solidcore(doc, scene, tech, options)
     }
 }

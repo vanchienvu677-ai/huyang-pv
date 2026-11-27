@@ -60,13 +60,13 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
     };
     let mut open = app.show_palette;
 
-    egui::Window::new("快捷命令面板 (S 呼出 / ↑↓选择 / Enter 执行 / Esc 关闭)")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 110.0])
-        .fixed_size([510.0, 380.0])
-        .show(ctx, |ui| {
+    if crate::dialog_helpers::cad_command_palette_window(
+        ctx,
+        "pv_command_palette",
+        "快捷命令面板 (S 呼出 / ↑↓选择 / Enter 执行 / Esc 关闭)",
+        [510.0, 380.0],
+        [0.0, 110.0],
+        |ui| {
             let te = ui.add(
                 egui::TextEdit::singleline(&mut app.palette_query)
                     .hint_text("输入中文关键词或命令 ID，例如：筒体、封头、接管、球壳、强度、报价、导出...")
@@ -87,7 +87,7 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
             });
             ui.separator();
 
-            egui::ScrollArea::vertical().max_height(290.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                 if matched.is_empty() {
                     ui.label(
                         RichText::new("未找到匹配命令，请尝试更换关键词")
@@ -136,10 +136,16 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
                     }
                 }
             });
-        });
+        },
+    ) {
+        open = false;
+    }
 
     if esc_pressed {
         open = false;
+        ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+        });
     }
     app.show_palette = open;
 
@@ -150,6 +156,6 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
 
     if let Some(id) = triggered {
         app.show_palette = false;
-        app.trigger_registered_command(id);
+        app.trigger_registered_command(ctx, id);
     }
 }

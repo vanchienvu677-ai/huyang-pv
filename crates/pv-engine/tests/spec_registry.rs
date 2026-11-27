@@ -31,6 +31,7 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
         EngineCommand::ApplyMaterialToNode { .. } => "model.apply_material_node",
         EngineCommand::ApplyMaterialToAllShells { .. } => "model.apply_material_all",
         EngineCommand::SetNodeCladAndDesignCond { .. } => "model.set_clad_cond",
+        EngineCommand::SetMainPartExtraMeta { .. } => "model.set_main_extra_meta",
         EngineCommand::GenerateFromWizard { .. } => "model.wizard",
         EngineCommand::UpdateProjectMeta { .. } => "project.edit_meta",
         EngineCommand::UpdateMaterialPreset { .. } => "project.material_preset",
@@ -136,7 +137,7 @@ const ALL_MAPPED_IDS: &[&str] = &[
     "edit.delete_node", "edit.duplicate_node", "attach.attach_to_main", "attach.update",
     "attach.batch_nozzles", "attach.nozzle_schedule", "attach.batch_platforms",
     "attach.platform_detail", "model.insert_reusable", "model.apply_material_node",
-    "model.apply_material_all", "model.set_clad_cond", "model.wizard", "project.edit_meta",
+    "model.apply_material_all", "model.set_clad_cond", "model.set_main_extra_meta", "model.wizard", "project.edit_meta",
     "project.material_preset", "project.enterprise_profile", "lining.configure",
     "mode.toggle_workshop", "view.set_visual", "view.show_all", "view.isolate_part",
     "view.toggle_subpart", "view.isolate_subpart", "model.set_standard",
@@ -156,7 +157,7 @@ const API_ONLY_IDS: &[&str] = &[
     "file.open_preset", "assembly.add", "assembly.update", "assembly.delete",
     "assembly.toggle_orientation", "model.append_main", "model.insert_main", "model.move_main",
     "model.update_main", "model.flip_head", "model.insert_reusable", "model.apply_material_node",
-    "model.apply_material_all", "model.set_clad_cond", "edit.delete_node", "edit.duplicate_node",
+    "model.apply_material_all", "model.set_clad_cond", "model.set_main_extra_meta", "edit.delete_node", "edit.duplicate_node",
     "edit.restore_checkpoint", "attach.attach_to_main", "attach.update", "attach.batch_platforms",
     "attach.platform_detail", "view.set_visual", "view.show_all", "view.isolate_part",
     "view.toggle_subpart", "view.isolate_subpart", "model.set_standard",
@@ -179,13 +180,24 @@ fn api_only_entries_are_hidden_from_palette() {
 }
 
 /// 名称红线：面板悬浮提示会显示 `description (id)`，注册表又经服务端/MCP 对外输出——
-/// 任何条目文字都不得出现供应商或本公司名称
+/// 任何条目文字都不得出现供应商、本公司或外部参考/内部开发代号名称
 #[test]
 fn registry_text_has_no_vendor_or_company_names() {
     for c in PvEngine::registered_commands() {
         let text = format!("{} {} {} {}", c.id, c.title, c.category, c.description).to_lowercase();
-        for banned in ["高惠", "ghpv", "湖阳"] {
-            assert!(!text.contains(banned), "注册表条目 {} 含禁用名称 {banned}", c.id);
+        for banned in [
+            "高惠",
+            "ghpv",
+            "湖阳",
+            "vcad",
+            "solidcraft",
+            "dlg_config",
+            "calculateview",
+            "sec-21",
+            "pricingprofile",
+            "mainmt",
+        ] {
+            assert!(!text.contains(banned), "注册表条目 {} 含禁用或非规范名称 {banned}", c.id);
         }
     }
 }

@@ -21,16 +21,19 @@ struct LastNozzleRecall {
     internal_projection_mm: f64,
     eccentricity_mm: f64,
     has_blind_flange: bool,
+    has_mating_fasteners: bool,
     has_elbow: bool,
 }
 
 static LAST_NOZZLE_RECALL: Mutex<Option<LastNozzleRecall>> = Mutex::new(None);
 
-/// 高惠管法兰/人孔 4 页签弹窗的瞬态 UI 状态（仅保留页签索引与 H1↔L1 临时换算值，其余业务字段已全部持久化至 pv-model::NozzleFlangeSpec）
+/// 管法兰/人孔 4 页签弹窗的瞬态 UI 状态（仅保留页签索引、图元预览模式与 H1↔L1 临时换算值，其余业务字段已持久化至 pv-model::NozzleFlangeSpec）
 #[derive(Debug, Clone)]
 struct NozzleDialogUiState {
     /// 0=法兰和接管, 1=几何定位/弯头, 2=配对法兰盖, 3=人孔/手孔
     tab: usize,
+    /// 预览模式：0=随页签智能切换, 1=接管装配图, 2=管法兰剖面, 3=人孔双视图
+    preview_mode: u8,
     manhole_h1_mm: f64,
 }
 
@@ -38,6 +41,7 @@ impl Default for NozzleDialogUiState {
     fn default() -> Self {
         Self {
             tab: 0,
+            preview_mode: 0,
             manhole_h1_mm: 250.0,
         }
     }
@@ -76,6 +80,7 @@ pub(super) fn try_show_nozzle_dialog(
             pn_mpa,
             is_manhole,
             flange_standard,
+            flange_standard_code,
             flange_type,
             class_rating,
             facing,
@@ -84,6 +89,7 @@ pub(super) fn try_show_nozzle_dialog(
             internal_projection_mm,
             eccentricity_mm,
             has_blind_flange,
+            has_mating_fasteners,
             has_elbow,
             service_purpose,
             reinforce_type,
@@ -91,17 +97,34 @@ pub(super) fn try_show_nozzle_dialog(
             elbow_radius_kind,
             elbow_orient_deg,
             manhole_open_dir,
+            manhole_standard,
+            manhole_facing,
         } => {
             #[allow(deprecated)]
             let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
             let mut noz_ui: NozzleDialogUiState =
                 ctx.data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id)).unwrap_or_default();
             let title = if *is_manhole {
-                "法兰人孔 — HG/T 21515~21528（4 页签参数设置）"
+                "法兰人孔与开孔 (HG/T 21515~21526 / 21596)"
             } else {
-                "工艺接管 / 管法兰 — HG/T 20592 / 20615 / 20623（4 页签配置）"
+                "管法兰 / 工艺接管 (HG/T · GB/T 9124 · SH/T 3406)"
             };
             let pctx = resolve_parent_context(app, *edit_id);
+            let host_kind_label: &'static str = pctx
+                .as_ref()
+                .and_then(|p| {
+                    app.engine
+                        .current()
+                        .and_then(|t| t.doc.find_main(p.parent_id))
+                        .map(|m| match m.kind {
+                            MainComponentKind::EllipticalHead { .. }
+                            | MainComponentKind::SphericalDishedHead { .. }
+                            | MainComponentKind::SphereShell { .. } => "EllipticalHead",
+                            MainComponentKind::Cone { .. } => "Cone",
+                            _ => "Cylinder",
+                        })
+                })
+                .unwrap_or("Cylinder");
             let parent_r_out = pctx
                 .as_ref()
                 .map(|p| {
@@ -121,15 +144,15 @@ pub(super) fn try_show_nozzle_dialog(
                     p.parent_di_mm * 0.5 + thk
                 })
                 .unwrap_or(0.0);
-            let is_class_std = !matches!(flange_standard, FlangeStandard::Hgt20592_2009);
+            let is_class_std = is_class_flange_standard_code(flange_standard_code, *flange_standard);
             let query_pressure = if is_class_std {
                 *class_rating as f64
             } else {
                 *pn_mpa * 10.0
             };
-            let std_flg = if *pn_mpa > 0.0 || is_class_std {
-                StandardsCatalog::find_flange(
-                    *flange_standard,
+            let std_flg_lookup = if *pn_mpa > 0.0 || is_class_std {
+                StandardsCatalog::find_flange_by_standard_name(
+                    flange_standard_code,
                     *flange_type,
                     query_pressure,
                     *dn_mm,
@@ -137,24 +160,45 @@ pub(super) fn try_show_nozzle_dialog(
             } else {
                 None
             };
+            let std_flg = std_flg_lookup.as_ref().map(|x| x.record);
             let blind_flg = if *has_blind_flange && (*pn_mpa > 0.0 || is_class_std) {
-                StandardsCatalog::find_flange(
-                    *flange_standard,
+                StandardsCatalog::find_flange_by_standard_name(
+                    flange_standard_code,
                     FlangeType::Blind,
                     query_pressure,
                     *dn_mm,
                 )
+                .map(|x| x.record)
             } else {
                 None
             };
+            let active_mh_std = if manhole_standard.trim().is_empty() {
+                None
+            } else {
+                Some(manhole_standard.as_str())
+            };
+            let active_mh_face = if manhole_facing.trim().is_empty() {
+                None
+            } else {
+                Some(manhole_facing.as_str())
+            };
+            let matched_mh = StandardsCatalog::find_manhole_handhole_exact(
+                false,
+                active_mh_std,
+                active_mh_face,
+                dn_mm.round() as u32,
+                *pn_mpa,
+            );
 
-            egui::Window::new(title)
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 775.0, 580.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let btn_lbl = if is_edit { "保存修改" } else { "确定挂载" };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_nozzle",
+                title,
+                [790.0, 585.0],
+                &mut keep_open,
+                |ui| {
                     // 顶部母壳上下文 + 无法兰一键切换 + 沿用上次数据
                     ui.horizontal_wrapped(|ui| {
                         render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -168,6 +212,7 @@ pub(super) fn try_show_nozzle_dialog(
                                 *flange_standard = FlangeStandard::Hgt20592_2009;
                                 *pn_mpa = 0.0;
                                 *has_blind_flange = false;
+                                *has_mating_fasteners = false;
                             } else {
                                 *pn_mpa = 1.6;
                             }
@@ -194,6 +239,7 @@ pub(super) fn try_show_nozzle_dialog(
                             *internal_projection_mm = last.internal_projection_mm;
                             *eccentricity_mm = last.eccentricity_mm;
                             *has_blind_flange = last.has_blind_flange;
+                            *has_mating_fasteners = last.has_mating_fasteners;
                             *has_elbow = last.has_elbow;
                         }
                     });
@@ -306,28 +352,22 @@ pub(super) fn try_show_nozzle_dialog(
                                             ui.label("法兰标准 / 型式:");
                                             ui.horizontal(|ui| {
                                                 egui::ComboBox::from_id_salt("noz_flange_std_cb")
-                                                    .selected_text(flange_standard_label(*flange_standard))
-                                                    .width(170.0)
+                                                    .selected_text(flange_standard_label_by_code(
+                                                        flange_standard_code,
+                                                        *flange_standard,
+                                                    ))
+                                                    .width(178.0)
                                                     .show_ui(ui, |ui| {
-                                                        for std in [
-                                                            FlangeStandard::Hgt20592_2009,
-                                                            FlangeStandard::Hgt20615_2009,
-                                                            FlangeStandard::Hgt20623A_2009,
-                                                            FlangeStandard::Hgt20623B_2009,
-                                                        ] {
-                                                            if ui
-                                                                .selectable_value(
-                                                                    flange_standard,
-                                                                    std,
-                                                                    flange_standard_label(std),
-                                                                )
-                                                                .changed()
-                                                            {
-                                                                let allowed = flange_types_for_standard(std);
+                                                        for (code, lbl, raw_std, is_cls) in PIPE_FLANGE_STANDARD_OPTIONS {
+                                                            let sel = flange_standard_code.eq_ignore_ascii_case(code);
+                                                            if ui.selectable_label(sel, lbl).clicked() {
+                                                                *flange_standard_code = code.to_string();
+                                                                *flange_standard = raw_std;
+                                                                let allowed = flange_types_for_standard(raw_std);
                                                                 if !allowed.contains(flange_type) {
                                                                     *flange_type = FlangeType::WeldNeck;
                                                                 }
-                                                                if !matches!(std, FlangeStandard::Hgt20592_2009) {
+                                                                if is_cls {
                                                                     *pn_mpa = class_to_pn_mpa(*class_rating);
                                                                 }
                                                             }
@@ -604,7 +644,7 @@ pub(super) fn try_show_nozzle_dialog(
                                                     .map_or_else(|| "—".to_string(), |v| format!("{v:.0}mm"));
                                                 ui.label(
                                                     RichText::new(format!(
-                                                        "湖阳衬里弯头企标 DN{}：90° A={:.0}mm | 45° B={:.0}mm | PO厚{:.0}mm / 衬氟端面{ptfe_face}",
+                                                        "衬里弯头企标 DN{}：90° A={:.0}mm | 45° B={:.0}mm | PO厚{:.0}mm / 衬氟端面{ptfe_face}",
                                                         lf.dn_mm,
                                                         lf.elbow90_center_to_face_a_mm,
                                                         lf.elbow45_center_to_face_b_mm,
@@ -632,10 +672,37 @@ pub(super) fn try_show_nozzle_dialog(
                                     });
                                 }
                                 2 => {
-                                    gh_group_box(ui, "配对法兰盖（盲板 BL + 垫片 + 螺柱成套）", |ui| {
-                                        ui.checkbox(has_blind_flange, "成套配置配对法兰盖 (BL) 含紧固件与垫片");
+                                    gh_group_box(ui, "配对法兰盖与紧固件（盲板 BL / 垫片 / 螺柱）", |ui| {
+                                        if *has_elbow {
+                                            ui.label(
+                                                RichText::new("⚠ 当前接管已启用「90° 对焊弯头」，弯头端直连外部管路，不生成配对盲板、垫片与紧固件。")
+                                                    .size(10.8)
+                                                    .color(Color32::from_rgb(217, 119, 6)),
+                                            );
+                                            ui.add_space(4.0);
+                                        }
+                                        ui.add_enabled_ui(!*has_elbow, |ui| {
+                                            ui.checkbox(
+                                                has_blind_flange,
+                                                "成套配置配对法兰盖 (BL) 含紧固件与垫片",
+                                            );
+                                            if !*has_blind_flange && !*is_manhole {
+                                                ui.checkbox(
+                                                    has_mating_fasteners,
+                                                    "单配密封垫片与双头螺柱/螺母（无盲板，仅随设备供货紧固件）",
+                                                );
+                                            } else if *is_manhole && !*has_blind_flange {
+                                                ui.label(
+                                                    RichText::new("✓ 人孔按成套人孔盖组件输出（含盲板盖、密封垫片与双头螺柱）")
+                                                        .size(10.5)
+                                                        .color(theme::WORKSHOP_GREEN),
+                                                );
+                                            }
+                                        });
                                         ui.add_space(4.0);
-                                        if *has_blind_flange {
+                                        let effective_blind = !*has_elbow && (*has_blind_flange || *is_manhole);
+                                        let effective_fasteners = !*has_elbow && (*has_blind_flange || *is_manhole || *has_mating_fasteners);
+                                        if effective_blind {
                                             if let Some(bl) = blind_flg {
                                                 let stud = StandardsCatalog::calc_nbt47027_stud(
                                                     bl.bolt_spec
@@ -663,9 +730,15 @@ pub(super) fn try_show_nozzle_dialog(
                                                         .color(theme::TEXT_SECONDARY),
                                                 );
                                             }
-                                        } else {
+                                        } else if effective_fasteners {
                                             ui.label(
-                                                RichText::new("未勾选配对法兰盖（工艺接管外接工艺管道时保持不勾选；备用口/盲口/人孔请勾选）")
+                                                RichText::new("✓ 已开启单配紧固件：将随管口法兰配发密封垫片与双头螺柱/螺母（无盲板法兰盖）")
+                                                    .size(10.6)
+                                                    .color(theme::WORKSHOP_GREEN),
+                                            );
+                                        } else if !*has_elbow {
+                                            ui.label(
+                                                RichText::new("敞口工艺接管（外接工艺管道时保持不勾选；需随设备供货紧固件时请勾选上方单配选项）")
                                                     .size(10.6)
                                                     .color(theme::TEXT_MUTED),
                                             );
@@ -673,7 +746,7 @@ pub(super) fn try_show_nozzle_dialog(
                                     });
                                 }
                                 _ => {
-                                    gh_group_box(ui, "人孔 / 手孔成套配置（HG/T 21515~21528）", |ui| {
+                                    gh_group_box(ui, "人孔 / 手孔成套配置（HG/T 21515~21526 · 21596~21599）", |ui| {
                                         ui.horizontal(|ui| {
                                             ui.checkbox(is_manhole, "按人孔/手孔成套标准件输出");
                                             if ui.small_button("自动带盲板与补强圈").clicked() {
@@ -687,20 +760,73 @@ pub(super) fn try_show_nozzle_dialog(
                                         });
                                         ui.add_space(4.0);
                                         Grid::new("noz_tab3_mh").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                            ui.label("国标人孔快选:");
-                                            let cur_mh = find_manhole_handhole(false, dn_mm.round() as u32, *pn_mpa);
+                                            ui.label("执行标准系列:");
+                                            egui::ComboBox::from_id_salt("noz_mh_series_cb")
+                                                .selected_text(if manhole_standard.trim().is_empty() {
+                                                    "不限标准系列 (自动)"
+                                                } else {
+                                                    manhole_standard.as_str()
+                                                })
+                                                .width(265.0)
+                                                .show_ui(ui, |ui| {
+                                                    for (code, lbl) in [
+                                                        ("", "全部系列自动匹配"),
+                                                        ("21515", "HG/T 21515-2014 常压人孔"),
+                                                        ("21516", "HG/T 21516-2014 回转盖板式平焊"),
+                                                        ("21518", "HG/T 21518-2014 回转盖带颈平焊"),
+                                                        ("21519", "HG/T 21519-2014 回转盖带颈对焊"),
+                                                        ("21520", "HG/T 21520-2014 垂直吊盖带颈平焊"),
+                                                        ("21521", "HG/T 21521-2014 水平吊盖带颈对焊"),
+                                                        ("21522", "HG/T 21522-2014 垂直吊盖带颈对焊"),
+                                                        ("21525", "HG/T 21525-2014 常压快开手轮"),
+                                                        ("21526", "HG/T 21526-2014 长圆形快开人孔"),
+                                                        ("21596", "HG/T 21596-2014 回转盖衬不锈钢"),
+                                                        ("21599", "HG/T 21599-2014 垂直吊盖衬不锈钢"),
+                                                    ] {
+                                                        if ui.selectable_label(manhole_standard == code, lbl).clicked() {
+                                                            *manhole_standard = code.to_string();
+                                                        }
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label("人孔密封面:");
+                                            ui.horizontal(|ui| {
+                                                for (fc, fl) in [
+                                                    ("RF", "RF突面"),
+                                                    ("MFM", "MFM凹凸"),
+                                                    ("TG", "TG榫槽"),
+                                                    ("FF", "FF全平"),
+                                                    ("GF", "GF快开"),
+                                                ] {
+                                                    ui.selectable_value(manhole_facing, fc.to_string(), fl);
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("标准规格快选:");
                                             egui::ComboBox::from_id_salt("noz_mh_std_cb")
                                                 .selected_text(
-                                                    cur_mh
-                                                        .map(|m| format!("{} DN{} PN{:.1} (H={:.0})", m.standard, m.dn_mm, m.pn_mpa, m.total_height_mm))
-                                                        .unwrap_or_else(|| "选择 HG/T 21515 人孔规格".to_string()),
+                                                    matched_mh
+                                                        .map(|m| {
+                                                            format!(
+                                                                "{} {} DN{} PN{:.1} (H1={:.0})",
+                                                                m.standard, m.facing, m.dn_mm, m.pn_mpa, m.total_height_mm
+                                                            )
+                                                        })
+                                                        .unwrap_or_else(|| "选择人孔全规格明细".to_string()),
                                                 )
                                                 .width(265.0)
                                                 .show_ui(ui, |ui| {
                                                     for mh in MANHOLE_HANDHOLE_STANDARDS.iter().filter(|r| !r.is_handhole) {
                                                         let lbl = format!(
-                                                            "{} {} DN{} PN{:.1} | 筒节Φ{:.0}×{:.0} | H={:.0} ({:.0}kg)",
-                                                            mh.standard, mh.kind_label, mh.dn_mm, mh.pn_mpa, mh.neck_od_mm, mh.neck_thk_mm, mh.total_height_mm, mh.mass_kg
+                                                            "{} [{}] {} DN{} PN{:.1} | D={:.0} H1={:.0} ({:.0}kg)",
+                                                            mh.standard,
+                                                            mh.facing,
+                                                            mh.open_mechanism,
+                                                            mh.dn_mm,
+                                                            mh.pn_mpa,
+                                                            mh.flange_od_mm,
+                                                            mh.total_height_mm,
+                                                            mh.mass_kg
                                                         );
                                                         if ui.selectable_label(false, lbl).clicked() {
                                                             *is_manhole = true;
@@ -709,13 +835,16 @@ pub(super) fn try_show_nozzle_dialog(
                                                             if mh.pn_mpa > 0.0 {
                                                                 *pn_mpa = mh.pn_mpa;
                                                             }
+                                                            *manhole_standard = mh.series_code.to_string();
+                                                            *manhole_facing = mh.facing.to_string();
+                                                            *facing = mh.facing.to_string();
                                                             noz_ui.manhole_h1_mm = mh.total_height_mm;
                                                             *projection_mm = if parent_r_out > 10.0 {
                                                                 parent_r_out + mh.total_height_mm
                                                             } else {
                                                                 mh.total_height_mm
                                                             };
-                                                            *has_repad = true;
+                                                            *has_repad = mh.repad_od_mm > 1.0;
                                                             *has_blind_flange = true;
                                                         }
                                                     }
@@ -742,41 +871,247 @@ pub(super) fn try_show_nozzle_dialog(
                                             });
                                             ui.end_row();
                                         });
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            RichText::new("成套附件清单参考：回转盖吊环、转臂组件、定位销、垫圈、六角螺母、吊钩与支撑板")
-                                                .size(10.4)
-                                                .color(theme::TEXT_SECONDARY),
-                                        );
+                                        if let Some(mh) = matched_mh {
+                                            ui.add_space(4.0);
+                                            gh_kv_chip(
+                                                ui,
+                                                "标准号 / 型式",
+                                                &format!("{} ({}) [{}]", mh.standard, mh.kind_label, mh.open_mechanism),
+                                                true,
+                                            );
+                                            gh_kv_chip(
+                                                ui,
+                                                "法兰 / 螺柱圆",
+                                                &format!(
+                                                    "D={:.0} / K={:.0} / {}-Φ{:.0} ({} L={:.0})",
+                                                    mh.flange_od_mm,
+                                                    mh.bolt_circle_mm,
+                                                    mh.bolt_count,
+                                                    mh.bolt_hole_dia_mm,
+                                                    mh.bolt_spec,
+                                                    mh.bolt_length_mm
+                                                ),
+                                                false,
+                                            );
+                                            gh_kv_chip(
+                                                ui,
+                                                "总高 / 臂轮廓",
+                                                &format!(
+                                                    "H1={:.0} | H3臂={:.0} | H4={:.0} | 法兰厚C={:.0} / 盖δc={:.0}",
+                                                    mh.total_height_mm,
+                                                    mh.h3_arm_mm,
+                                                    mh.h4_face_mm,
+                                                    mh.flange_thk_mm,
+                                                    mh.cover_thk_mm
+                                                ),
+                                                false,
+                                            );
+                                            gh_kv_chip(
+                                                ui,
+                                                "补强圈 / 垫片",
+                                                &format!(
+                                                    "D2={:.0}×{:.0} | 垫片 {} | 总重≈{:.1}kg",
+                                                    mh.repad_od_mm, mh.repad_thk_mm, mh.gasket_std, mh.mass_kg
+                                                ),
+                                                false,
+                                            );
+                                        }
                                     });
                                 }
                             }
                         });
 
-                        // 右侧固定列：高惠蓝色矢量尺寸图 + 标准法兰明细数据卡片
+                        // 右侧固定列：VCAD 蓝图矢量预览窗 + 全密封面标准法兰明细卡片
                         ui.vertical(|ui| {
-                            ui.set_width(250.0);
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(248.0, 200.0), egui::Sense::hover());
-                            diagrams::draw_nozzle_diagram(
-                                ui.painter(),
-                                rect,
-                                name,
-                                *dn_mm,
-                                *projection_mm,
-                                *angle_deg,
-                                *has_repad,
-                                *is_manhole,
-                            );
+                            ui.set_width(254.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (pm, lbl) in [(0_u8, "智能"), (2_u8, "法兰剖面"), (1_u8, "接管装配"), (3_u8, "人孔图")] {
+                                    ui.selectable_value(&mut noz_ui.preview_mode, pm, RichText::new(lbl).size(10.0));
+                                }
+                            });
+                            let effective_mode = match noz_ui.preview_mode {
+                                1..=3 => noz_ui.preview_mode,
+                                _ => match noz_ui.tab {
+                                    3 => 3,
+                                    1 => 1,
+                                    _ if std_flg.is_some() => 2,
+                                    _ => 1,
+                                },
+                            };
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(252.0, 205.0), egui::Sense::hover());
+                            match effective_mode {
+                                2 => {
+                                    if let Some(flg) = std_flg {
+                                        let fd = &flg.facing_dims;
+                                        let ft_code = flange_type_code(*flange_type);
+                                        let std_lbl = flange_standard_label_by_code(flange_standard_code, *flange_standard);
+                                        diagrams::draw_pipe_flange_detail_diagram(
+                                            ui.painter(),
+                                            rect,
+                                            &diagrams::PipeFlangeDiagramInput {
+                                                standard: std_lbl,
+                                                flange_type: ft_code,
+                                                facing,
+                                                dn_mm: flg.dn_mm,
+                                                pressure_label: &flg.pressure_str,
+                                                flange_od_mm: flg.flange_od,
+                                                bolt_circle_k_mm: flg.bolt_circle,
+                                                bolt_hole_l_mm: flg.bolt_hole_dia,
+                                                bolt_count: flg.bolt_count,
+                                                bolt_spec: &flg.bolt_spec,
+                                                thickness_c_mm: flg.flange_thickness,
+                                                total_height_h_mm: flg.total_height,
+                                                rf_dia_d_mm: fd.mfmtg_dia_d.or(flg.rf_diameter).unwrap_or(flg.dn_mm + 30.0),
+                                                w_mm: fd.w,
+                                                x_mm: fd.x,
+                                                y_mm: fd.y,
+                                                z_mm: fd.z,
+                                                f1_mm: flg.rf_height,
+                                                f2_mm: fd.f2,
+                                                rj_ring_no: fd.rj_ring_no.as_deref(),
+                                                rj_p_mm: fd.rj_p,
+                                            },
+                                        );
+                                    } else {
+                                        diagrams::draw_nozzle_detail_diagram(
+                                            ui.painter(),
+                                            rect,
+                                            &diagrams::NozzleDetailInput {
+                                                name,
+                                                host_kind: host_kind_label,
+                                                dn_mm: *dn_mm,
+                                                proj_mm: *projection_mm,
+                                                internal_proj_mm: *internal_projection_mm,
+                                                eccentricity_mm: *eccentricity_mm,
+                                                tilt_angle_deg: *tilt_angle_deg,
+                                                angle_deg: *angle_deg,
+                                                has_repad: *has_repad,
+                                                has_blind: *has_blind_flange,
+                                                has_elbow: *has_elbow,
+                                                flange_type: flange_type_code(*flange_type),
+                                                facing,
+                                            },
+                                        );
+                                    }
+                                }
+                                3 => {
+                                    let mh_std_str = matched_mh
+                                        .map(|m| m.standard)
+                                        .unwrap_or(if manhole_standard.is_empty() { "HG/T 21518-2014" } else { manhole_standard.as_str() });
+                                    let mh_face_str = matched_mh.map(|m| m.facing).unwrap_or(manhole_facing.as_str());
+                                    let mh_h1 = matched_mh.map(|m| m.total_height_mm).unwrap_or(noz_ui.manhole_h1_mm);
+                                    let mh_od = matched_mh.map(|m| m.flange_od_mm).unwrap_or(*dn_mm + 160.0);
+                                    diagrams::draw_manhole_handhole_diagram(
+                                        ui.painter(),
+                                        rect,
+                                        false,
+                                        mh_std_str,
+                                        mh_face_str,
+                                        *dn_mm,
+                                        *pn_mpa,
+                                        mh_h1,
+                                        mh_od,
+                                        manhole_open_dir,
+                                        *has_repad,
+                                    );
+                                }
+                                _ => {
+                                    diagrams::draw_nozzle_detail_diagram(
+                                        ui.painter(),
+                                        rect,
+                                        &diagrams::NozzleDetailInput {
+                                            name,
+                                            host_kind: host_kind_label,
+                                            dn_mm: *dn_mm,
+                                            proj_mm: *projection_mm,
+                                            internal_proj_mm: *internal_projection_mm,
+                                            eccentricity_mm: *eccentricity_mm,
+                                            tilt_angle_deg: *tilt_angle_deg,
+                                            angle_deg: *angle_deg,
+                                            has_repad: *has_repad,
+                                            has_blind: *has_blind_flange,
+                                            has_elbow: *has_elbow,
+                                            flange_type: flange_type_code(*flange_type),
+                                            facing,
+                                        },
+                                    );
+                                }
+                            }
                             ui.add_space(4.0);
-                            gh_group_box(ui, "标准法兰明细数据", |ui| {
+                            gh_group_box(ui, "标准法兰明细与全密封面数据", |ui| {
                                 if let Some(flg) = std_flg {
-                                    gh_kv_chip(ui, "标准/压力", &format!("{} {}", flg.pressure_str, facing), true);
+                                    let std_cit = std_flg_lookup
+                                        .as_ref()
+                                        .map(|l| l.target_standard)
+                                        .unwrap_or(flange_standard_code.as_str());
+                                    gh_kv_chip(ui, "标准/压力", &format!("{std_cit} {} {}", flg.pressure_str, facing), true);
                                     gh_kv_chip(ui, "外径 D / 孔圆 K", &format!("{:.0} / {:.0} mm", flg.flange_od, flg.bolt_circle), false);
-                                    gh_kv_chip(ui, "螺栓孔 n-ΦL", &format!("{}-Φ{:.0} ({})", flg.bolt_count, flg.bolt_hole_dia, flg.bolt_spec), false);
-                                    gh_kv_chip(ui, "厚 C / 总高 H", &format!("{:.0} / {:.0} mm", flg.flange_thickness, flg.total_height), false);
-                                    gh_kv_chip(ui, "管外径 Ia", &format!("Φ{:.1} mm", flg.pipe_od), false);
-                                    if let Some(rf_d) = flg.rf_diameter {
-                                        gh_kv_chip(ui, "突面 d×f", &format!("Φ{rf_d:.0}×{:.0} mm", flg.rf_height.unwrap_or(2.0)), false);
+                                    gh_kv_chip(ui, "孔数 n-ΦL", &format!("{}-Φ{:.0} ({})", flg.bolt_count, flg.bolt_hole_dia, flg.bolt_spec), false);
+                                    gh_kv_chip(ui, "厚 C / 总高 H", &format!("{:.1} / {:.1} mm", flg.flange_thickness, flg.total_height), false);
+                                    let pipe_b_s = flg.pipe_od_b.map(|b| format!("/B:{b:.1}")).unwrap_or_default();
+                                    gh_kv_chip(ui, "管径 Ia / 通孔", &format!("Φ{:.1}{pipe_b_s} / 孔Φ{:.1}", flg.pipe_od, flg.effective_bore()), false);
+                                    let fd = &flg.facing_dims;
+                                    match facing.trim().to_ascii_uppercase().as_str() {
+                                        "MFM" | "M" | "FM" | "TG" | "T" | "G" => {
+                                            if fd.w.is_some() || fd.x.is_some() || fd.y.is_some() || fd.z.is_some() {
+                                                gh_kv_chip(
+                                                    ui,
+                                                    "凹凸/榫槽 W·X·Y·Z",
+                                                    &format!(
+                                                        "{} / {} / {} / {}",
+                                                        fd.w.map_or("—".into(), |v| format!("{v:.1}")),
+                                                        fd.x.map_or("—".into(), |v| format!("{v:.1}")),
+                                                        fd.y.map_or("—".into(), |v| format!("{v:.1}")),
+                                                        fd.z.map_or("—".into(), |v| format!("{v:.1}")),
+                                                    ),
+                                                    false,
+                                                );
+                                                gh_kv_chip(
+                                                    ui,
+                                                    "凹凸高 / 槽深",
+                                                    &format!(
+                                                        "f2={} / f3={}",
+                                                        fd.f2.map_or("—".into(), |v| format!("{v:.1}")),
+                                                        fd.f3.map_or("—".into(), |v| format!("{v:.1}")),
+                                                    ),
+                                                    false,
+                                                );
+                                            }
+                                        }
+                                        "RJ" | "RTJ" => {
+                                            gh_kv_chip(
+                                                ui,
+                                                "RJ环号 / 节径P",
+                                                &format!(
+                                                    "{} | P={} | dmin={}",
+                                                    fd.rj_ring_no.as_deref().unwrap_or("—"),
+                                                    fd.rj_p.map_or("—".into(), |v| format!("{v:.1}")),
+                                                    fd.rj_dmin.map_or("—".into(), |v| format!("{v:.1}")),
+                                                ),
+                                                false,
+                                            );
+                                            gh_kv_chip(
+                                                ui,
+                                                "RJ槽 E×F / Rmax",
+                                                &format!(
+                                                    "{}×{} (R≤{})",
+                                                    fd.rj_e.map_or("—".into(), |v| format!("{v:.2}")),
+                                                    fd.rj_f.map_or("—".into(), |v| format!("{v:.2}")),
+                                                    fd.rj_rmax.map_or("—".into(), |v| format!("{v:.1}")),
+                                                ),
+                                                false,
+                                            );
+                                        }
+                                        _ => {
+                                            if let Some(rf_d) = flg.rf_diameter {
+                                                gh_kv_chip(ui, "突面 d×f1", &format!("Φ{rf_d:.1}×{:.1} mm", flg.rf_height.unwrap_or(2.0)), false);
+                                            }
+                                        }
+                                    }
+                                    if let Some(stud_l) = flg.stud_length_for_facing(facing) {
+                                        let lsr = flg.stud_lengths.lsr_mm.map_or("—".into(), |v| format!("{v:.0}"));
+                                        gh_kv_chip(ui, "推荐螺柱长", &format!("{stud_l:.0} mm (全螺纹LSR={lsr})"), false);
                                     }
                                     if let Some(m) = flg.mass_kg {
                                         gh_kv_chip(ui, "法兰单重", &format!("{m:.1} kg"), true);
@@ -825,7 +1160,7 @@ pub(super) fn try_show_nozzle_dialog(
                                 || hy_pl_wt.is_some()
                             {
                                 ui.add_space(4.0);
-                                gh_group_box(ui, "湖阳企标防腐/活套参考", |ui| {
+                                gh_group_box(ui, "企标防腐/活套参考", |ui| {
                                     if let Some(lin) = hy_lin {
                                         gh_kv_chip(
                                             ui,
@@ -910,88 +1245,94 @@ pub(super) fn try_show_nozzle_dialog(
                             }
                         });
                     });
-
-                    let btn_lbl = if edit_id.is_some() { "保存修改" } else { "确定挂载" };
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), true, btn_lbl);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(
-                        act,
-                        DialogAction::ApplyKeepOpen
-                            | DialogAction::ConfirmAndContinue
-                            | DialogAction::ConfirmClose
-                    ) {
-                        if let Ok(mut guard) = LAST_NOZZLE_RECALL.lock() {
-                            *guard = Some(LastNozzleRecall {
-                                material: material.clone(),
-                                dn_mm: *dn_mm,
-                                wall_thickness_mm: *wall_thickness_mm,
-                                pn_mpa: *pn_mpa,
-                                has_repad: *has_repad,
-                                flange_standard: *flange_standard,
-                                flange_type: *flange_type,
-                                class_rating: *class_rating,
-                                facing: facing.clone(),
-                                flange_material: flange_material.clone(),
-                                repad_material: repad_material.clone(),
-                                internal_projection_mm: *internal_projection_mm,
-                                eccentricity_mm: *eccentricity_mm,
-                                has_blind_flange: *has_blind_flange,
-                                has_elbow: *has_elbow,
-                            });
-                        }
-                        let kind = AttachmentKind::Nozzle {
-                            dn_mm: *dn_mm,
-                            projection_mm: *projection_mm,
-                            wall_thickness_mm: *wall_thickness_mm,
-                            axial_offset_mm: *axial_offset_mm,
-                            angle_deg: *angle_deg,
-                            has_repad: *has_repad,
-                            pn_mpa: *pn_mpa,
-                            is_manhole: *is_manhole,
-                            flange_spec: flange_spec_from_dialog(
-                                *flange_standard,
-                                *flange_type,
-                                *class_rating,
-                                facing,
-                                flange_material,
-                                repad_material,
-                                *internal_projection_mm,
-                                *eccentricity_mm,
-                                *has_blind_flange,
-                                *has_elbow,
-                                service_purpose,
-                                reinforce_type,
-                                *tilt_angle_deg,
-                                elbow_radius_kind,
-                                *elbow_orient_deg,
-                                manhole_open_dir,
-                            ),
-                        };
-                        if let Some(id) = *edit_id {
-                            submit_cmd = Some(EngineCommand::UpdateAttachment {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            });
-                        } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
-                            submit_cmd = Some(EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(46, 198, 92),
-                            });
-                        }
-                        if act == DialogAction::ConfirmAndContinue {
-                            *name = next_incremented_tag(name);
-                            *axial_offset_mm += 400.0;
-                        } else if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
-                    }
-                });
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, true, btn_lbl),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen
+                    | DialogAction::ConfirmAndContinue
+                    | DialogAction::ConfirmClose
+            ) {
+                if let Ok(mut guard) = LAST_NOZZLE_RECALL.lock() {
+                    *guard = Some(LastNozzleRecall {
+                        material: material.clone(),
+                        dn_mm: *dn_mm,
+                        wall_thickness_mm: *wall_thickness_mm,
+                        pn_mpa: *pn_mpa,
+                        has_repad: *has_repad,
+                        flange_standard: *flange_standard,
+                        flange_type: *flange_type,
+                        class_rating: *class_rating,
+                        facing: facing.clone(),
+                        flange_material: flange_material.clone(),
+                        repad_material: repad_material.clone(),
+                        internal_projection_mm: *internal_projection_mm,
+                        eccentricity_mm: *eccentricity_mm,
+                        has_blind_flange: *has_blind_flange,
+                        has_mating_fasteners: *has_mating_fasteners,
+                        has_elbow: *has_elbow,
+                    });
+                }
+                let kind = AttachmentKind::Nozzle {
+                    dn_mm: *dn_mm,
+                    projection_mm: *projection_mm,
+                    wall_thickness_mm: *wall_thickness_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    has_repad: *has_repad,
+                    pn_mpa: *pn_mpa,
+                    is_manhole: *is_manhole,
+                    flange_spec: flange_spec_from_dialog(
+                        *flange_standard,
+                        flange_standard_code,
+                        *flange_type,
+                        *class_rating,
+                        facing,
+                        flange_material,
+                        repad_material,
+                        *internal_projection_mm,
+                        *eccentricity_mm,
+                        *has_blind_flange,
+                        *has_mating_fasteners,
+                        *has_elbow,
+                        service_purpose,
+                        reinforce_type,
+                        *tilt_angle_deg,
+                        elbow_radius_kind,
+                        *elbow_orient_deg,
+                        manhole_open_dir,
+                        manhole_standard,
+                        manhole_facing,
+                        is_manhole.then_some(noz_ui.manhole_h1_mm),
+                    ),
+                };
+                if let Some(id) = *edit_id {
+                    submit_cmd = Some(EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    });
+                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                    submit_cmd = Some(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(46, 198, 92),
+                    });
+                }
+                if act == DialogAction::ConfirmAndContinue {
+                    *name = next_incremented_tag(name);
+                    *axial_offset_mm += 400.0;
+                } else if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
             ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
         }
         _ => {

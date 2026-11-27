@@ -27,6 +27,7 @@
 | [变更日志](../CHANGELOG.md) | 按版本记录架构重构、功能演进与缺陷修复 |
 | [evolution/PLAYBOOK.md](./evolution/PLAYBOOK.md) | 仓库常规作业手册与维护流程 |
 | [TASK_BOARD.md](./TASK_BOARD.md) | 并行任务认领与合入看板 |
+| [GAOHUI_PV_RESEARCH_MATRIX.md](./GAOHUI_PV_RESEARCH_MATRIX.md) | 高惠PV（GHPV）全量技术调研与 1:1 功能对标矩阵（2026-11-27 复核更新版） |
 | [evolution/LEDGER.md](./evolution/LEDGER.md) | 架构与评测演进账本（含基准数据与勘误证据链） |
 
 ## 四、历史调研与阶段归档（`archive/`）
@@ -35,5 +36,5 @@
 
 - [archive/SOLIDCRAFT_BENCHMARK_AND_SOLIDCORE_EVAL.md](./archive/SOLIDCRAFT_BENCHMARK_AND_SOLIDCORE_EVAL.md) — 命令注册表与可选 B-Rep 后端评估报告
 - [archive/P0_HARDENING_REVIEW.md](./archive/P0_HARDENING_REVIEW.md) — 已合入分支 `feat/p0-hardening` 的安全加固与模块化验收记录
-- [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md) — 早期行业桌面软件能力调研矩阵
+- [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md) — 早期行业桌面软件能力调研矩阵（2026-11-23 历史归档）
 - [archive/gaohui_dialogs/GAOHUI_DIALOG_RESEARCH.md](./archive/gaohui_dialogs/GAOHUI_DIALOG_RESEARCH.md) 与 [GAOHUI_DIALOG_SPEC.md](./archive/gaohui_dialogs/GAOHUI_DIALOG_SPEC.md) — 早期参数弹窗布局调研记录

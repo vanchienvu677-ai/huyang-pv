@@ -331,12 +331,85 @@ fn bom_nozzle_with_elbow_does_not_double_count_weight() {
             "启用弯头的管口应生成独立 90°弯头 BOM 行"
         );
         assert!(
-            bom.items.iter().any(|it| it.node_id == nid && it.name.contains("垫片")),
-            "法兰管口应生成配对 HG/T 20633-2009 垫片 BOM 行"
+            !bom.items.iter().any(|it| it.node_id == nid && (it.name.contains("垫片") || it.name.contains("螺柱"))),
+            "启用 90°弯头的管口应互斥跳过垫片与螺柱 BOM 行"
         );
         assert!(
             (bom_nozzle_sum - att_geom_wt).abs() < 1e-6,
             "管口+法兰+弯头 BOM 重量存在双计：bom={bom_nozzle_sum}, geom={att_geom_wt}"
         );
+    }
+}
+
+#[test]
+fn bom_nozzle_fasteners_follow_blind_manhole_mating_and_asme_class() {
+    let mut doc = pv_model::presets::preset_y101_spray_tower();
+    let mut open_id = None;
+    let mut mating_id = None;
+    let mut blind_asme_id = None;
+    for ap in &mut doc.assemblies {
+        for mc in &mut ap.main_chain {
+            for att in &mut mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    pn_mpa,
+                    is_manhole,
+                    flange_spec,
+                    ..
+                } = &mut att.kind
+                    && *pn_mpa > 0.0
+                    && !*is_manhole
+                {
+                    if open_id.is_none() {
+                        flange_spec.has_blind_flange = false;
+                        flange_spec.has_mating_fasteners = false;
+                        flange_spec.has_elbow = false;
+                        open_id = Some(att.id);
+                    } else if mating_id.is_none() {
+                        flange_spec.has_blind_flange = false;
+                        flange_spec.has_mating_fasteners = true;
+                        flange_spec.has_elbow = false;
+                        mating_id = Some(att.id);
+                    } else if blind_asme_id.is_none() {
+                        flange_spec.standard = "ASME B16.5".to_string();
+                        flange_spec.class_rating = Some(300);
+                        flange_spec.has_blind_flange = true;
+                        flange_spec.has_elbow = false;
+                        blind_asme_id = Some(att.id);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let scene = evaluate_document(&doc);
+    let res = BomBuilder::build(&doc, &scene, false);
+    assert!(res.is_ok(), "BOM 构建应成功");
+    if let Ok(bom) = res {
+        if let Some(oid) = open_id {
+            assert!(
+                !bom.items.iter().any(|it| it.node_id == oid && (it.name.contains("垫片") || it.name.contains("螺柱"))),
+                "普通敞口接管不应生成垫片或螺柱 BOM 行"
+            );
+        }
+        if let Some(mid) = mating_id {
+            assert!(
+                bom.items.iter().any(|it| it.node_id == mid && it.name.contains("垫片"))
+                    && bom.items.iter().any(|it| it.node_id == mid && it.name.contains("螺柱"))
+                    && !bom.items.iter().any(|it| it.node_id == mid && it.name.contains("法兰盖(BL)")),
+                "单配紧固件接管应生成垫片和螺柱行但不含盲板"
+            );
+        }
+        if let Some(bid) = blind_asme_id {
+            let has_class_gasket = bom.items.iter().any(|it| {
+                it.node_id == bid
+                    && it.name.contains("垫片")
+                    && matches!(&it.weight_source, WeightSource::Estimated { basis } if basis.contains("HG/T 20633-2009"))
+            });
+            assert!(has_class_gasket, "ASME B16.5 Class 300 法兰应识别为 Class 垫片标准");
+            assert!(
+                bom.items.iter().any(|it| it.node_id == bid && it.name.contains("法兰盖(BL)")),
+                "带盲板接管应生成法兰盖(BL) BOM 行"
+            );
+        }
     }
 }

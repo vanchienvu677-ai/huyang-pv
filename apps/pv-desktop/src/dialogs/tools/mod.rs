@@ -56,13 +56,20 @@ pub(super) fn try_show_tool_dialog(
             is_vertical,
             dup_offset_mm,
         } => {
-            egui::Window::new("装配点坐标定位与组合件复制（汽包/重叠换热器）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 450.0, 290.0))
-                .show(ctx, |ui| {
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum ApFooterAct {
+                None,
+                Duplicate,
+                Cancel,
+                Save,
+            }
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_mod_1",
+                "装配点坐标定位与组合件复制（汽包/重叠换热器）",
+                [465.0, 325.0],
+                &mut keep_open,
+                |ui| {
                     Grid::new("ap_edit_form").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         ui.label("装配点名称:");
                         ui.text_edit_singleline(name);
@@ -94,47 +101,64 @@ pub(super) fn try_show_tool_dialog(
                             .size(11.0)
                             .color(theme::TEXT_MUTED),
                     );
-                    ui.add_space(8.0);
+                },
+                |ui| {
+                    let mut res = ApFooterAct::None;
                     ui.horizontal(|ui| {
                         if ui.button("复制为新装配点").clicked() {
-                            submit_cmd = Some(EngineCommand::DuplicateAssemblyPoint {
-                                assembly_index: *assembly_index,
-                                offset_mm: *dup_offset_mm,
-                            });
-                            close_clicked = true;
+                            res = ApFooterAct::Duplicate;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("取消").clicked() {
-                                close_clicked = true;
+                                res = ApFooterAct::Cancel;
                             }
                             if ui
                                 .add(egui::Button::new(RichText::new("保存定位").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                 .clicked()
                             {
-                                submit_cmd = Some(EngineCommand::UpdateAssemblyPoint {
-                                    assembly_index: *assembly_index,
-                                    name: name.clone(),
-                                    origin_mm: *origin_mm,
-                                    orientation: if *is_vertical {
-                                        Orientation::Vertical
-                                    } else {
-                                        Orientation::Horizontal
-                                    },
-                                });
-                                close_clicked = true;
+                                res = ApFooterAct::Save;
                             }
                         });
                     });
-                });
+                    res
+                },
+            )
+            .unwrap_or(ApFooterAct::None);
+            match act {
+                ApFooterAct::None => {}
+                ApFooterAct::Cancel => {
+                    close_clicked = true;
+                }
+                ApFooterAct::Duplicate => {
+                    submit_cmd = Some(EngineCommand::DuplicateAssemblyPoint {
+                        assembly_index: *assembly_index,
+                        offset_mm: *dup_offset_mm,
+                    });
+                    close_clicked = true;
+                }
+                ApFooterAct::Save => {
+                    submit_cmd = Some(EngineCommand::UpdateAssemblyPoint {
+                        assembly_index: *assembly_index,
+                        name: name.clone(),
+                        origin_mm: *origin_mm,
+                        orientation: if *is_vertical {
+                            Orientation::Vertical
+                        } else {
+                            Orientation::Horizontal
+                        },
+                    });
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::EquipmentWizard(spec) => {
-            egui::Window::new("设备向导式建模（立/卧容器 · 塔器 · 换热器）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 480.0, 340.0))
-                .show(ctx, |ui| {
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_mod_2",
+                "设备建模向导（立/卧容器 · 塔器 · 换热器）",
+                [490.0, 390.0],
+                &mut keep_open,
+                |ui| {
                     Grid::new("wiz_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                         ui.label("设备型式:");
                         egui::ComboBox::from_id_salt("wizard_eq_type")
@@ -176,22 +200,18 @@ pub(super) fn try_show_tool_dialog(
                         ui.checkbox(&mut spec.include_supports, "自动生成鞍座 / 耳座 / 裙座");
                         ui.end_row();
                     });
-                    ui.add_space(10.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("取消").clicked() {
-                            close_clicked = true;
-                        }
-                        if ui
-                            .add(egui::Button::new(RichText::new("一键生成设备模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                            .clicked()
-                        {
-                            submit_cmd = Some(EngineCommand::GenerateFromWizard {
-                                spec: spec.clone(),
-                            });
-                            close_clicked = true;
-                        }
-                    });
+                },
+                |ui| dialog_footer_buttons_ui(ui, false, false, "一键生成设备模型"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ConfirmClose | DialogAction::ApplyKeepOpen) {
+                submit_cmd = Some(EngineCommand::GenerateFromWizard {
+                    spec: spec.clone(),
                 });
+                close_clicked = true;
+            }
         }
         ActiveDialog::BatchNozzles {
             rows,
@@ -200,13 +220,13 @@ pub(super) fn try_show_tool_dialog(
         } => {
             let preset = active_material_preset(app);
             let default_proj = (app.suggested_diameter_mm() * 0.5 + 320.0).max(650.0);
-            egui::Window::new("批量管口表编辑与 CSV/Excel 文件导入（借鉴 VCAD batgbfl）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 960.0, 490.0))
-                .show(ctx, |ui| {
+            crate::dialog_helpers::cad_modal_window_canvas(
+                ctx,
+                "pv_dlg_tools_mod_3",
+                "批量管口导入与表编辑（支持 CSV / Excel）",
+                [960.0, 495.0],
+                &mut keep_open,
+                |ui| {
                     ui.label(
                         RichText::new("表格行编辑（支持直接修改材料与管法兰标准/型式/密封面，点击确定一次性挂载至当前主构件）：")
                             .size(11.5)
@@ -362,19 +382,20 @@ pub(super) fn try_show_tool_dialog(
                             }
                         });
                     });
-                });
+                },
+            );
         }
         ActiveDialog::NozzleScheduleEditor { rows, last_outcome } => {
             // SEC-21：管口表 ↔ 模型双向驱动。
             // 行数据直接来自 extract_nozzle_schedule，编辑后经
             // EngineCommand::ApplyNozzleSchedule 按位号回写（单事务撤销）。
-            egui::Window::new("管口表双向驱动（SEC-21：模型 ↔ 图表联动）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 1080.0, 540.0))
-                .show(ctx, |ui| {
+            crate::dialog_helpers::cad_modal_window_canvas(
+                ctx,
+                "pv_dlg_tools_mod_4",
+                "管口表双向联动（模型 ↔ 图表实时编辑）",
+                [1080.0, 545.0],
+                &mut keep_open,
+                |ui| {
                     ui.label(
                         RichText::new(
                             "下表由当前工程模型实时提取。修改任一单元格后点击「回写并驱动图纸」，"
@@ -513,17 +534,25 @@ pub(super) fn try_show_tool_dialog(
                             },
                         );
                     });
-                });
+                },
+            );
         }
         ActiveDialog::ViewportConfig { scheme, scheme_path } => {
-            // 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config`：背景色 + 管口字高 + 显示精度 + 配色方案持久化
-            egui::Window::new("Dlg_Config — 视口背景、字高与配色方案设置")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 430.0, 385.0))
-                .show(ctx, |ui| {
+            // `Dlg_Config`：视口背景 + 管口字高 + 显示精度 + 工程图底色 + 配色方案持久化
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum CfgFooterAct {
+                None,
+                ResetDefault,
+                Cancel,
+                Apply,
+            }
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_mod_5",
+                "视口与显示设置 · 背景、字高与配色方案",
+                [465.0, 455.0],
+                &mut keep_open,
+                |ui| {
                     ui.label(RichText::new("1. 视口背景模式（线框模式下建议切换纯色）").strong());
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut scheme.background.gradient, false, "纯色");
@@ -562,7 +591,7 @@ pub(super) fn try_show_tool_dialog(
                     });
 
                     ui.separator();
-                    ui.label(RichText::new("2. 3D 管口符号与模型显示精度").strong());
+                    ui.label(RichText::new("2. 3D 管口符号、模型显示精度与工程预览底色").strong());
                     Grid::new("dlg_cfg_display_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                         ui.label("3D 管口符号字高 (px):");
                         ui.add(egui::Slider::new(&mut scheme.nozzle_label_font_size, 8.0..=24.0).step_by(0.5));
@@ -581,6 +610,15 @@ pub(super) fn try_show_tool_dialog(
                             && let Some(tab) = app.engine.current_mut()
                         {
                             tab.rebuild_scene();
+                        }
+                        ui.end_row();
+                        ui.label("预览工程图配色:");
+                        let mut dark_cad = diagrams::is_dark_cad_diagram_mode();
+                        if ui
+                            .checkbox(&mut dark_cad, "经典 CAD 黑底 (不选为默认蓝图白底)")
+                            .changed()
+                        {
+                            diagrams::set_dark_cad_diagram_mode(dark_cad);
                         }
                         ui.end_row();
                     });
@@ -658,37 +696,65 @@ pub(super) fn try_show_tool_dialog(
                             }
                         }
                     });
-
-                    ui.add_space(6.0);
+                },
+                |ui| {
+                    let mut res = CfgFooterAct::None;
                     ui.horizontal(|ui| {
-                        if ui.button("恢复原版默认").clicked() {
-                            *scheme = ViewportColorScheme::default();
-                            if pv_engine::set_mesh_precision(scheme.display_precision)
-                                && let Some(tab) = app.engine.current_mut()
+                        if ui.button("恢复默认").clicked() {
+                            res = CfgFooterAct::ResetDefault;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("取消").clicked() {
+                                res = CfgFooterAct::Cancel;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("确定并应用").color(Color32::WHITE))
+                                        .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
                             {
-                                tab.rebuild_scene();
+                                res = CfgFooterAct::Apply;
                             }
-                        }
-                        // 复用三段式标准底栏：右起「取消 / 确定并应用」，⌘/Ctrl+Enter 提交
-                        match dialog_footer_ui(ui, false, false, "确定并应用") {
-                            DialogAction::ConfirmClose => {
-                                apply_scheme = Some(scheme.clone());
-                                close_clicked = true;
-                            }
-                            DialogAction::Cancel => close_clicked = true,
-                            _ => {}
-                        }
+                        });
                     });
-                });
+                    if res == CfgFooterAct::None
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+                    {
+                        res = CfgFooterAct::Apply;
+                    }
+                    res
+                },
+            )
+            .unwrap_or(CfgFooterAct::None);
+            match act {
+                CfgFooterAct::None => {}
+                CfgFooterAct::ResetDefault => {
+                    *scheme = ViewportColorScheme::default();
+                    diagrams::set_dark_cad_diagram_mode(false);
+                    if pv_engine::set_mesh_precision(scheme.display_precision)
+                        && let Some(tab) = app.engine.current_mut()
+                    {
+                        tab.rebuild_scene();
+                    }
+                }
+                CfgFooterAct::Cancel => {
+                    close_clicked = true;
+                }
+                CfgFooterAct::Apply => {
+                    apply_scheme = Some(scheme.clone());
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::TriClip => {
-            egui::Window::new("剖视图 — X/Y/Z 独立三向正反向剖切")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 430.0, 260.0))
-                .show(ctx, |ui| {
+            let close_now = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_mod_6",
+                "剖视图 · X/Y/Z 独立三向正反向剖切",
+                [460.0, 315.0],
+                &mut keep_open,
+                |ui| {
                     if let Some(tab) = app.engine.current_mut() {
                         let aabb = tab.scene.total_aabb;
                         let tri = &mut tab.viewport.tri_clip;
@@ -759,7 +825,32 @@ pub(super) fn try_show_tool_dialog(
                             }
                         });
                     }
-                });
+                },
+                |ui| {
+                    let mut clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("参数已实时作用于三维视口").size(11.0).color(theme::TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
+                                        .fill(theme::SURFACE_WHITE)
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                        .min_size(egui::vec2(66.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                clicked = true;
+                            }
+                        });
+                    });
+                    clicked
+                },
+            )
+            .unwrap_or(false);
+            if close_now {
+                close_clicked = true;
+            }
         }
         ActiveDialog::TubeLayout(state) => {
             let (still_open, cmd) = show_tube_layout_window(app, ctx, state);
@@ -770,13 +861,13 @@ pub(super) fn try_show_tool_dialog(
         }
         ActiveDialog::ClashReport => {
             let mut locate_node: Option<NodeId> = None;
-            egui::Window::new("3D 干涉与 50mm 安全净距检查报告")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(true)
-                .default_size(gh_window_clamp_size(ctx, 640.0, 420.0))
-                .show(ctx, |ui| {
+            let close_now = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_mod_7",
+                "3D 干涉与 50mm 安全净距检查报告",
+                [650.0, 465.0],
+                &mut keep_open,
+                |ui| {
                     if let Some(tab) = app.engine.current() {
                         let total_alerts = tab.scene.clash_alerts.len();
                         let hard_count = tab
@@ -787,12 +878,12 @@ pub(super) fn try_show_tool_dialog(
                             .count();
                         let soft_count = total_alerts.saturating_sub(hard_count);
 
-                        // 顶部 3 格 KPI 摘要卡片（对标高惠 V2.1 干涉检查看板）
+                        // 顶部 3 格 KPI 摘要卡片（干涉检查看板）
                         ui.columns(3, |cols| {
                             Frame::new()
                                 .fill(theme::SURFACE_WHITE)
                                 .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
-                                .corner_radius(CornerRadius::same(4))
+                                .corner_radius(CornerRadius::same(2))
                                 .inner_margin(Margin::symmetric(10, 6))
                                 .show(&mut cols[0], |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -825,7 +916,7 @@ pub(super) fn try_show_tool_dialog(
                             Frame::new()
                                 .fill(hard_bg)
                                 .stroke(Stroke::new(0.9, hard_border))
-                                .corner_radius(CornerRadius::same(4))
+                                .corner_radius(CornerRadius::same(2))
                                 .inner_margin(Margin::symmetric(10, 6))
                                 .show(&mut cols[1], |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -858,7 +949,7 @@ pub(super) fn try_show_tool_dialog(
                             Frame::new()
                                 .fill(soft_bg)
                                 .stroke(Stroke::new(0.9, soft_border))
-                                .corner_radius(CornerRadius::same(4))
+                                .corner_radius(CornerRadius::same(2))
                                 .inner_margin(Margin::symmetric(10, 6))
                                 .show(&mut cols[2], |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -882,7 +973,7 @@ pub(super) fn try_show_tool_dialog(
                             Frame::new()
                                 .fill(Color32::from_rgb(236, 253, 245))
                                 .stroke(Stroke::new(1.0, Color32::from_rgb(134, 239, 172)))
-                                .corner_radius(CornerRadius::same(4))
+                                .corner_radius(CornerRadius::same(2))
                                 .inner_margin(Margin::symmetric(12, 10))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -941,7 +1032,7 @@ pub(super) fn try_show_tool_dialog(
                                         Frame::new()
                                             .fill(theme::SURFACE_WHITE)
                                             .stroke(Stroke::new(0.8, border_col))
-                                            .corner_radius(CornerRadius::same(4))
+                                            .corner_radius(CornerRadius::same(2))
                                             .inner_margin(Margin::symmetric(8, 6))
                                             .show(ui, |ui| {
                                                 ui.set_min_width(ui.available_width());
@@ -1012,7 +1103,32 @@ pub(super) fn try_show_tool_dialog(
                                 });
                         }
                     }
-                });
+                },
+                |ui| {
+                    let mut clicked = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("点击「定位」可在三维视口聚焦对应构件").size(11.0).color(theme::TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
+                                        .fill(theme::SURFACE_WHITE)
+                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                        .min_size(egui::vec2(66.0, 24.0)),
+                                )
+                                .clicked()
+                            {
+                                clicked = true;
+                            }
+                        });
+                    });
+                    clicked
+                },
+            )
+            .unwrap_or(false);
+            if close_now {
+                close_clicked = true;
+            }
             if let Some(nid) = locate_node {
                 if let Some(tab) = app.engine.current_mut() {
                     tab.selected_node = Some(nid);

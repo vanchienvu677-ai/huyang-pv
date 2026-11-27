@@ -402,6 +402,27 @@ pub struct PlatformDetailSpec {
     /// 槽钢开口方向序列（`*` 分隔，如 `顺*逆*逆*逆*逆*逆*逆`）
     #[serde(default)]
     pub channel_open_dirs: String,
+    /// 是否为塔顶圆形环台（对应高惠 `3260`，依据 `top_inner_radius_mm` 确定内环边而非直接套紧封头）
+    #[serde(default)]
+    pub is_top_platform: bool,
+    /// 塔顶平台内圈半径 R1（mm，`<= 0` 时退回紧邻壳体外侧常规偏移）
+    #[serde(default)]
+    pub top_inner_radius_mm: f64,
+    /// 卧式平台是否携带精确三维轮廓包络（对应高惠 `3520` `HCP_platformInformation`）
+    #[serde(default)]
+    pub horiz_has_bounds: bool,
+    /// 卧式平台轴向起点（mm，相对父壳体起点焊缝）
+    #[serde(default)]
+    pub horiz_axial_start_mm: f64,
+    /// 卧式平台轴向终点（mm，相对父壳体起点焊缝）
+    #[serde(default)]
+    pub horiz_axial_end_mm: f64,
+    /// 卧式平台横向 Y 最小偏移（mm）
+    #[serde(default)]
+    pub horiz_y_min_mm: f64,
+    /// 卧式平台横向 Y 最大偏移（mm）
+    #[serde(default)]
+    pub horiz_y_max_mm: f64,
 }
 
 const fn default_plat_load() -> f64 {
@@ -436,6 +457,13 @@ impl Default for PlatformDetailSpec {
             ladder_bracket_deg: default_ladder_bracket_step(),
             bracket_angles: String::new(),
             channel_open_dirs: String::new(),
+            is_top_platform: false,
+            top_inner_radius_mm: 0.0,
+            horiz_has_bounds: false,
+            horiz_axial_start_mm: 0.0,
+            horiz_axial_end_mm: 0.0,
+            horiz_y_min_mm: 0.0,
+            horiz_y_max_mm: 0.0,
         }
     }
 }
@@ -541,9 +569,9 @@ const fn default_ent_phi() -> f64 {
 impl Default for EnterpriseProfile {
     fn default() -> Self {
         Self {
-            company_name: "新疆湖阳工业设备有限公司".to_string(),
-            design_unit: "新疆湖阳工业设备有限公司压力容器技术部".to_string(),
-            license_no: "TS2265000-2028 (D类压力容器)".to_string(),
+            company_name: String::new(),
+            design_unit: String::new(),
+            license_no: String::new(),
             project_name: String::new(),
             unit_name: String::new(),
             contract_no: String::new(),
@@ -754,6 +782,9 @@ pub struct NozzleFlangeSpec {
     /// 是否配对法兰盖（盲板 BL）
     #[serde(default)]
     pub has_blind_flange: bool,
+    /// 是否单配密封垫片与螺柱/螺母（无盲板但需随设备供货配对紧固件/垫片时启用）
+    #[serde(default)]
+    pub has_mating_fasteners: bool,
     /// 是否配对 90° 弯头（GB/T 12459-2017）
     #[serde(default)]
     pub has_elbow: bool,
@@ -775,6 +806,15 @@ pub struct NozzleFlangeSpec {
     /// 人孔回转盖开盖方向（"垂直左开" / "垂直右开" / "水平转臂"）
     #[serde(default)]
     pub manhole_open_dir: String,
+    /// 人孔选用具体行业标准号（如 `HG/T 21515-2014` / `HG/T 21518-2014` / `HG/T 21596-2014`）
+    #[serde(default)]
+    pub manhole_standard: String,
+    /// 人孔密封面型式（`FF` / `RF` / `MFM` / `TG` / `GF`）
+    #[serde(default)]
+    pub manhole_facing: String,
+    /// 人孔公称外伸高度 H1（mm，0 表示采用标准默认高度）
+    #[serde(default)]
+    pub manhole_h1_mm: f64,
 }
 
 impl Default for NozzleFlangeSpec {
@@ -789,6 +829,7 @@ impl Default for NozzleFlangeSpec {
             internal_projection_mm: 0.0,
             eccentricity_mm: 0.0,
             has_blind_flange: false,
+            has_mating_fasteners: false,
             has_elbow: false,
             service_purpose: String::new(),
             reinforce_type: String::new(),
@@ -796,15 +837,42 @@ impl Default for NozzleFlangeSpec {
             elbow_radius_kind: default_elbow_radius_kind(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: String::new(),
+            manhole_standard: String::new(),
+            manhole_facing: String::new(),
+            manhole_h1_mm: 0.0,
         }
     }
 }
 
 impl NozzleFlangeSpec {
-    /// 是否为 Class 美标系列管法兰（HG/T 20615 / 20623）
+    /// 是否为 Class 美标系列管法兰（HG/T 20615 / 20623 / GB/T 9124.2 / ASME B16.5 / B16.47 / SH/T 3406 Class）
     #[must_use]
     pub fn is_class_series(&self) -> bool {
-        self.standard.contains("20615") || self.standard.contains("20623")
+        self.standard.contains("20615")
+            || self.standard.contains("20623")
+            || self.standard.contains("9124.2")
+            || self.standard.contains("B16.5")
+            || self.standard.contains("B16.47")
+            || ((self.standard.contains("3406") || self.standard.contains("ASME"))
+                && self.class_rating.is_some())
+    }
+
+    /// 接管实际上是否应装配配对法兰盖（盲板 BL）
+    ///
+    /// 启用 90° 弯头时与盲板互斥；否则取决于显式勾选盲板或人孔默认带盲板。
+    #[must_use]
+    pub const fn has_effective_blind_flange(&self, is_manhole: bool) -> bool {
+        !self.has_elbow && (self.has_blind_flange || is_manhole)
+    }
+
+    /// 接管实际上是否应装配配对密封垫片与螺柱/螺母组
+    ///
+    /// - 启用 90° 弯头时直接对接管道，不生成悬空垫片和单端锁死螺柱；
+    /// - 普通敞口工艺接管仅随设备供货管口法兰，不配垫片与螺柱；
+    /// - 仅在带盲板、人孔或显式勾选单配垫片螺柱时成套输出。
+    #[must_use]
+    pub const fn has_effective_gasket_and_bolts(&self, is_manhole: bool) -> bool {
+        !self.has_elbow && (self.has_blind_flange || is_manhole || self.has_mating_fasteners)
     }
 
     /// 实际生效的管法兰材料（未单独指定时回落至接管材料）
@@ -821,7 +889,7 @@ impl NozzleFlangeSpec {
         if m.is_empty() { fallback } else { m }
     }
 
-    /// 2D 管口表用精简标准 + 型式标签（如 `HG/T20592 WN` / `HG/T20615 WN`）
+    /// 2D 管口表用精简标准 + 型式标签（如 `HG/T20592 WN` / `GB/T9124.1 WN` / `SH/T3406 WN`）
     #[must_use]
     pub fn short_standard_label(&self) -> String {
         let short_std = if self.standard.contains("20623A") {
@@ -830,6 +898,12 @@ impl NozzleFlangeSpec {
             "HG/T20623B"
         } else if self.standard.contains("20615") {
             "HG/T20615"
+        } else if self.standard.contains("9124.1") {
+            "GB/T9124.1"
+        } else if self.standard.contains("9124.2") {
+            "GB/T9124.2"
+        } else if self.standard.contains("3406") {
+            "SH/T3406"
         } else {
             "HG/T20592"
         };
@@ -848,6 +922,12 @@ impl NozzleFlangeSpec {
             "HG/T 20623-2009 《大直径钢制管法兰（Class系列）》"
         } else if self.standard.contains("20615") {
             "HG/T 20615-2009 《钢制管法兰（Class系列）》"
+        } else if self.standard.contains("9124.1") {
+            "GB/T 9124.1-2019 《钢制管法兰 第1部分：PN系列》"
+        } else if self.standard.contains("9124.2") {
+            "GB/T 9124.2-2019 《钢制管法兰 第2部分：Class系列》"
+        } else if self.standard.contains("3406") {
+            "SH/T 3406-2022 《石油化工钢制管法兰》"
         } else {
             "HG/T 20592-2009 《钢制管法兰（PN系列）》"
         }
@@ -866,6 +946,216 @@ impl NozzleFlangeSpec {
         } else {
             "常压".to_string()
         }
+    }
+}
+
+/// 主构件工艺扩展元数据（持久化存储于文档侧表 `__main_extra.{node_id}`，保持枚举零破坏向后兼容）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct MainPartExtraMeta {
+    /// 封头型式（"EHA" / "EHB"）
+    #[serde(default)]
+    pub head_type: String,
+    /// 封头成形方法（"冷冲压法" / "热冲压法" / "冷旋压法"）
+    #[serde(default)]
+    pub forming_method: String,
+    /// 封头成形减薄率（%，0 表示沿用默认值）
+    #[serde(default)]
+    pub thinning_pct: f64,
+    /// 筒体制造类型（"卷制筒体" / "无缝钢管" / "锻焊筒体"）
+    #[serde(default)]
+    pub shell_kind: String,
+    /// 锥壳型式与折边型式（"正锥" / "偏心锥" / "单折边" / "双折边"）
+    #[serde(default)]
+    pub cone_kind: String,
+    /// 锥壳小端折边半径 r1（mm）
+    #[serde(default)]
+    pub cone_r1_mm: f64,
+    /// 锥壳大端折边半径 r2（mm）
+    #[serde(default)]
+    pub cone_r2_mm: f64,
+    /// 锥壳小端直边高度 h1（mm）
+    #[serde(default)]
+    pub cone_h1_mm: f64,
+    /// 锥壳大端直边高度 h2（mm）
+    #[serde(default)]
+    pub cone_h2_mm: f64,
+    /// 设备法兰型式标签（"长颈对焊(WN)" / "乙型平焊" / "甲型平焊"）
+    #[serde(default)]
+    pub flange_type_label: String,
+    /// 设备法兰螺栓孔中心圆 BCD（mm）
+    #[serde(default)]
+    pub flange_bcd_mm: f64,
+    /// 设备法兰配对螺柱规格（如 "M24"）
+    #[serde(default)]
+    pub flange_bolt_spec: String,
+    /// 设备法兰执行标准（如 "NB/T 47023-2012"）
+    #[serde(default)]
+    pub flange_standard: String,
+}
+
+impl MainPartExtraMeta {
+    /// 判断所有扩展字段是否均为空/零值（全空时从侧表移除键以保持文档精简）
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.head_type.trim().is_empty()
+            && self.forming_method.trim().is_empty()
+            && self.thinning_pct <= 0.0
+            && self.shell_kind.trim().is_empty()
+            && self.cone_kind.trim().is_empty()
+            && self.cone_r1_mm <= 0.0
+            && self.cone_r2_mm <= 0.0
+            && self.cone_h1_mm <= 0.0
+            && self.cone_h2_mm <= 0.0
+            && self.flange_type_label.trim().is_empty()
+            && self.flange_bcd_mm <= 0.0
+            && self.flange_bolt_spec.trim().is_empty()
+            && self.flange_standard.trim().is_empty()
+    }
+}
+
+/// 主构件三维偏心与轴向跳变定位覆写（持久化于文档侧表 `__mc_place.{node_id}`）
+///
+/// - `radial_offset_mm`: 起始横截面相对装配点中心线的局部径向偏心 `[du, dv]`（mm）
+/// - `axial_gap_mm`: 起点相对连续游标 `seg_cursor_mm` 的轴向偏差/伸出增量（mm，用于液包跨越母壳半径或偏置段对齐）
+/// - `end_radial_offset_mm`: 变径锥壳终点截面的附加局部径向偏心 `[du_end, dv_end]`（mm），构造斜圆台光滑衔接
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct MainPlacementOverride {
+    #[serde(default)]
+    pub radial_offset_mm: [f64; 2],
+    #[serde(default)]
+    pub axial_gap_mm: f64,
+    #[serde(default)]
+    pub end_radial_offset_mm: [f64; 2],
+}
+
+impl MainPlacementOverride {
+    /// 判断所有三维偏置量是否均在零容差以内
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.radial_offset_mm[0].abs() <= 1e-4
+            && self.radial_offset_mm[1].abs() <= 1e-4
+            && self.axial_gap_mm.abs() <= 1e-4
+            && self.end_radial_offset_mm[0].abs() <= 1e-4
+            && self.end_radial_offset_mm[1].abs() <= 1e-4
+    }
+}
+
+/// 梯子三维几何增强细部规格（持久化于文档侧表 `__ladder.{node_id}`，兼容立/卧/变径直梯与储罐盘梯）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct LadderDetailSpec {
+    /// 是否为卧式容器独立直梯（GHPV `3270`，沿世界竖直方向/+X_local 爬升）
+    #[serde(default)]
+    pub is_horizontal_vessel: bool,
+    /// 卧式直梯沿容器轴向位置 Xp（mm，相对父主构件起点）
+    #[serde(default)]
+    pub horiz_z_mm: f64,
+    /// 卧式直梯横向侧偏位置 Yp（mm，相对容器中心轴）
+    #[serde(default)]
+    pub horiz_y_mm: f64,
+    /// 卧式直梯朝向标识（`1` = 正向背离筒体，`-1` = 反向）
+    #[serde(default)]
+    pub horiz_dir: i32,
+    /// 起爬端所在壳体外径半径（mm，`<= 0` 时沿用父构件半径；用于跨变径段/锥壳直梯）
+    #[serde(default)]
+    pub start_shell_radius_mm: f64,
+    /// 终爬端所在壳体外径半径（mm，`<= 0` 时同起爬端半径）
+    #[serde(default)]
+    pub end_shell_radius_mm: f64,
+    /// 储罐盘梯终点方位角（度，仅 `has_custom_end_angle=true` 时生效）
+    #[serde(default)]
+    pub end_angle_deg: f64,
+    /// 是否显式指定盘梯终点方位角（高惠 `3401` `stairEndAngle`）
+    #[serde(default)]
+    pub has_custom_end_angle: bool,
+    /// 盘梯旋向是否为逆时针上升（`false`=顺时针，`true`=逆时针）
+    #[serde(default)]
+    pub ccw_spiral: bool,
+    /// 盘梯坡度角或附加跨度提示（度 / mm）
+    #[serde(default)]
+    pub slope_or_span_hint: f64,
+}
+
+impl LadderDetailSpec {
+    /// 判断细部配置是否全为默认值
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.is_horizontal_vessel
+            && self.horiz_z_mm.abs() <= 1e-4
+            && self.horiz_y_mm.abs() <= 1e-4
+            && self.horiz_dir == 0
+            && self.start_shell_radius_mm <= 0.0
+            && self.end_shell_radius_mm <= 0.0
+            && !self.has_custom_end_angle
+            && !self.ccw_spiral
+            && self.slope_or_span_hint.abs() <= 1e-4
+    }
+}
+
+/// 附属件/内件/外盘管精细三维参数（持久化于文档侧表 `__att_extra.{node_id}`）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
+pub struct AttachmentExtraSpec {
+    /// 盘管是否布置于容器内腔（`true`=内盘管，`false`=外贴合盘管/半管）
+    #[serde(default)]
+    pub coil_inside: bool,
+    /// 盘管截面是否为半圆弧贴壳半管（`true`=半圆半管，`false`=完整圆管）
+    #[serde(default)]
+    pub coil_half_pipe: bool,
+    /// 盘管中心轨迹半径 R（mm，`<= 0` 时自动贴合父壳体）
+    #[serde(default)]
+    pub coil_radius_mm: f64,
+    /// 盘管进口方位角（度）
+    #[serde(default)]
+    pub coil_inlet_angle_deg: f64,
+    /// 盘管出口方位角（度）
+    #[serde(default)]
+    pub coil_outlet_angle_deg: f64,
+    /// 内部斜梯倾斜角 α（度）
+    #[serde(default)]
+    pub slope_deg: f64,
+    /// 踏步数量 / 分程隔板数 / 螺旋头数提示
+    #[serde(default)]
+    pub count_hint: u32,
+    /// 流道宽度 B（mm，外夹套螺旋导流板等）
+    #[serde(default)]
+    pub channel_width_mm: f64,
+    /// 螺距或间距 p（mm）
+    #[serde(default)]
+    pub pitch_mm: f64,
+    /// 次级曲面半径（mm，如浮头盖球冠半径 SR）
+    #[serde(default)]
+    pub secondary_radius_mm: f64,
+    /// 次级外径（mm，如浮头法兰外径 / 夹套螺旋外径）
+    #[serde(default)]
+    pub secondary_od_mm: f64,
+    /// 分程/结构细分代号（如 `"2"` 四管程、`"1"` 两管程）
+    #[serde(default)]
+    pub sub_mode: String,
+    /// 卧式托架梁/支耳横向偏移（mm）
+    #[serde(default)]
+    pub bracket_y_mm: f64,
+    /// 卧式托架梁/支耳顶面标高（mm）
+    #[serde(default)]
+    pub bracket_height_mm: f64,
+}
+
+impl AttachmentExtraSpec {
+    /// 判断细部配置是否全为默认值
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.coil_inside
+            && !self.coil_half_pipe
+            && self.coil_radius_mm <= 0.0
+            && self.coil_inlet_angle_deg.abs() <= 1e-4
+            && self.coil_outlet_angle_deg.abs() <= 1e-4
+            && self.slope_deg.abs() <= 1e-4
+            && self.count_hint == 0
+            && self.channel_width_mm <= 0.0
+            && self.pitch_mm <= 0.0
+            && self.secondary_radius_mm <= 0.0
+            && self.secondary_od_mm <= 0.0
+            && self.sub_mode.trim().is_empty()
+            && self.bracket_y_mm.abs() <= 1e-4
+            && self.bracket_height_mm.abs() <= 1e-4
     }
 }
 

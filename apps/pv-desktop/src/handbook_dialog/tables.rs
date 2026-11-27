@@ -466,7 +466,7 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
 
 pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查（借鉴 VCAD httol）")
+        RichText::new("GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -496,7 +496,7 @@ pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
 
 pub(super) fn render_gasket_my_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("GB/T 150.3-2024 法兰垫片系数 m 与最小设计压紧比压 y 速查（借鉴 VCAD gasketmy）")
+        RichText::new("GB/T 150.3-2024 法兰垫片系数 m 与最小设计压紧比压 y 速查")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -528,7 +528,7 @@ pub(super) fn render_gasket_my_tab(ui: &mut egui::Ui) {
 
 pub(super) fn render_wrench_clearance_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("HG/T 20583-2020 螺栓扳手操作空间与最小螺栓中心距速查（借鉴 VCAD bskj）")
+        RichText::new("HG/T 20583-2020 螺栓扳手操作空间与最小螺栓中心距速查")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -670,7 +670,7 @@ pub(super) fn render_nelson_and_hazard_tab(ui: &mut egui::Ui, state: &mut CodeHa
 
 pub(super) fn render_weld_and_ral_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("一、NB/T 47018 常用压力容器焊材推荐（借鉴 VCAD hjcl）")
+        RichText::new("一、NB/T 47018 常用压力容器焊材推荐")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -699,7 +699,7 @@ pub(super) fn render_weld_and_ral_tab(ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
     ui.label(
-        RichText::new("二、石化压力容器常用 RAL 油漆色卡（借鉴 VCAD ral）")
+        RichText::new("二、石化压力容器常用 RAL 油漆色卡")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),

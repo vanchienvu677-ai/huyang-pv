@@ -1,4 +1,4 @@
-//! 1:1 GHPV V2.1 顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 完整 9 大 Ribbon 页签 + 纯图标视口快捷工具条
+//! 桌面顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 9 大 Ribbon 页签 + 纯图标视口快捷工具条
 
 pub(crate) mod menu_bar;
 mod tabs;
@@ -10,14 +10,26 @@ use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::icons::CadIcon;
-use pv_ui_kit::{theme, toolbar_icon_btn};
+use pv_ui_kit::{theme, toolbar_icon_btn, toolbar_icon_btn_enabled};
 use tabs::{
     render_tab_attachments, render_tab_export, render_tab_heat_exchanger, render_tab_ladder,
     render_tab_main_parts, render_tab_silo, render_tab_spherical_tank, render_tab_start,
     render_tab_storage_tank,
 };
 
-/// 9 大 GHPV V2.1 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
+/// 全局共享内置示例设备预设清单（供菜单与开始功能区复用）
+pub const DEMO_EQUIPMENT_PRESETS: [(&str, &str); 8] = [
+    ("3e128", "3E-128 卧式扩径换热器"),
+    ("v1101", "V-1101 立式衬氟储罐"),
+    ("sphere", "T-201 400m³ 球形储罐"),
+    ("aes", "E-208 AES 浮头式换热器"),
+    ("y101", "Y-101 干熄焦喷淋塔"),
+    ("ydt10", "压送桶 VN=10m³"),
+    ("silo", "200m³ 工业散料料仓"),
+    ("tank", "500m³ 立式常压储罐"),
+];
+
+/// 9 大工程建模 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RibbonTab {
     /// 开始
@@ -111,17 +123,36 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn(ui, CadIcon::OpenDoc, "打开本地项目 (.pvdoc / .ghpv, Ctrl+O)", false)
                     .clicked()
                 {
-                    app.open_project_file_io_dialog();
+                    app.trigger_native_open_project(ui.ctx());
                 }
                 if toolbar_icon_btn(ui, CadIcon::SaveDoc, "保存本地项目 (.pvdoc, Ctrl+S)", false)
                     .clicked()
                 {
-                    let _ = app.quick_save_current_document();
+                    let _ = app.quick_save_current_document(ui.ctx());
                 }
-                if toolbar_icon_btn(ui, CadIcon::Undo, "撤销 (Ctrl+Z)", false).clicked() {
+                let (undo_depth, redo_depth) = app
+                    .engine
+                    .current()
+                    .map(|t| (t.undo_depth(), t.redo_depth()))
+                    .unwrap_or((0, 0));
+                let undo_tip = if undo_depth > 0 {
+                    format!("撤销 (Ctrl+Z，可撤销 {undo_depth} 步)")
+                } else {
+                    "撤销 (Ctrl+Z，暂无可撤销步骤)".to_string()
+                };
+                if toolbar_icon_btn_enabled(ui, CadIcon::Undo, &undo_tip, false, undo_depth > 0)
+                    .clicked()
+                {
                     app.engine.dispatch(EngineCommand::Undo);
                 }
-                if toolbar_icon_btn(ui, CadIcon::Redo, "重做 (Ctrl+Y)", false).clicked() {
+                let redo_tip = if redo_depth > 0 {
+                    format!("重做 (Ctrl+Y，可重做 {redo_depth} 步)")
+                } else {
+                    "重做 (Ctrl+Y，暂无可重做步骤)".to_string()
+                };
+                if toolbar_icon_btn_enabled(ui, CadIcon::Redo, &redo_tip, false, redo_depth > 0)
+                    .clicked()
+                {
                     app.engine.dispatch(EngineCommand::Redo);
                 }
                 if toolbar_icon_btn(
@@ -272,14 +303,18 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for tab in RibbonTab::ALL {
                     let active = app.active_ribbon == tab;
+                    let tab_text = if active {
+                        RichText::new(tab.label())
+                            .size(11.5)
+                            .family(theme::semibold_family())
+                            .color(theme::ACCENT_DARK)
+                    } else {
+                        RichText::new(tab.label())
+                            .size(11.5)
+                            .color(theme::TEXT_PRIMARY)
+                    };
                     let resp = ui.add(
-                        egui::Button::new(
-                            RichText::new(tab.label()).size(11.5).color(if active {
-                                theme::ACCENT_DARK
-                            } else {
-                                theme::TEXT_PRIMARY
-                            }),
-                        )
+                        egui::Button::new(tab_text)
                         .min_size(egui::vec2(52.0, 23.0))
                         .fill(if active {
                             theme::SURFACE_WHITE
@@ -292,8 +327,8 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             Stroke::NONE
                         })
                         .corner_radius(CornerRadius {
-                            nw: 4,
-                            ne: 4,
+                            nw: 2,
+                            ne: 2,
                             sw: 0,
                             se: 0,
                         }),
@@ -313,7 +348,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                     }
                 }
-                // 右侧：Ribbon 折叠开关 + 轻量「示例设备」快捷切换下拉
+                // 右侧：Ribbon 折叠开关
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let toggle_txt = if app.ribbon_collapsed { "▾ 展开" } else { "▴ 折叠" };
@@ -331,29 +366,6 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     {
                         app.ribbon_collapsed = !app.ribbon_collapsed;
                     }
-                    ui.separator();
-                    egui::ComboBox::from_id_salt("ribbon_preset_quick_pick")
-                        .width(142.0)
-                        .selected_text(RichText::new("切换内置示例...").size(10.8).color(theme::TEXT_SECONDARY))
-                        .show_ui(ui, |ui| {
-                            for (key, lbl) in [
-                                ("3e128", "3E-128 卧式扩径换热器"),
-                                ("v1101", "V-1101 立式衬氟储罐"),
-                                ("sphere", "T-201 400m³ 球形储罐"),
-                                ("aes", "E-208 AES 浮头换热器"),
-                                ("y101", "Y-101 干熄焦喷淋塔"),
-                                ("ydt10", "压送桶 VN=10m³"),
-                                ("silo", "200m³ 工业散料料仓"),
-                                ("tank", "500m³ 立式常压储罐"),
-                            ] {
-                                if ui.button(lbl).clicked() {
-                                    app.engine.dispatch(EngineCommand::OpenPreset {
-                                        key: key.to_string(),
-                                    });
-                                }
-                            }
-                        });
-                    ui.label(RichText::new("示例:").size(10.8).color(theme::TEXT_MUTED));
                 });
             });
         });
@@ -362,7 +374,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
         let y = row3.response.rect.bottom();
         ui.painter().line_segment(
             [egui::pos2(r.left() + 1.0, y), egui::pos2(r.right() - 1.0, y)],
-            Stroke::new(2.0, theme::SURFACE_WHITE),
+            Stroke::new(2.0, theme::ACCENT_BLUE),
         );
     }
 

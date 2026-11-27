@@ -163,16 +163,19 @@ pub fn draw_saddle_diagram(
     let y_arc = cy + r * half_ang.cos();
     let base_half = (r * 0.92).max(x_r - cx);
 
-    // 鞍座腹板填充与轮廓
+    // 鞍座腹板剖面斜线填充与轮廓
     let web_poly = vec![
         pos2(x_l, y_arc),
         pos2(x_r, y_arc),
         pos2(cx + base_half, base_y - 5.0),
         pos2(cx - base_half, base_y - 5.0),
     ];
-    painter.add(Shape::convex_polygon(web_poly, WALL_FILL, Stroke::NONE));
+    let pal = super::DiagramPalette::current();
+    super::primitives::draw_section_hatch_polygon(painter, &web_poly, 6.0, false, &pal);
     painter.line_segment([pos2(x_l, y_arc), pos2(cx - base_half + 4.0, base_y - 5.0)], steel_st);
     painter.line_segment([pos2(x_r, y_arc), pos2(cx + base_half - 4.0, base_y - 5.0)], steel_st);
+    super::primitives::draw_weld_fillet(painter, pos2(x_l, y_arc), -4.0, 4.0, &pal);
+    super::primitives::draw_weld_fillet(painter, pos2(x_r, y_arc), 4.0, 4.0, &pal);
 
     // 筋板竖线
     for fx in [-0.45_f32, 0.0, 0.45] {
@@ -706,34 +709,5 @@ pub fn draw_tower_internal_diagram(
         FontId::proportional(10.5),
         theme::ACCENT_DARK,
     );
-}
-
-/// 绘制通用接管/锥壳/法兰工程示意图（备用兜底）
-pub fn draw_generic_part_diagram(painter: &Painter, rect: Rect, title: &str, lines: &[String]) {
-    draw_canvas(painter, rect);
-
-    let cx = rect.center().x;
-    let cy = rect.center().y - 12.0;
-    let r = (rect.width().min(rect.height()) * 0.28).min(56.0);
-    painter.circle_stroke(pos2(cx, cy), r, Stroke::new(2.0, theme::GH_TEAL));
-    painter.circle_stroke(pos2(cx, cy), r * 0.65, Stroke::new(1.4, theme::ACCENT_BLUE));
-    draw_centerline(painter, pos2(cx - r - 14.0, cy), pos2(cx + r + 14.0, cy));
-    draw_centerline(painter, pos2(cx, cy - r - 14.0), pos2(cx, cy + r + 14.0));
-    painter.text(
-        pos2(rect.left() + 10.0, rect.top() + 12.0),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(12.0),
-        theme::ACCENT_DARK,
-    );
-    for (i, line) in lines.iter().enumerate() {
-        painter.text(
-            pos2(cx, rect.bottom() - 34.0 + i as f32 * 14.0),
-            Align2::CENTER_CENTER,
-            line,
-            FontId::proportional(11.0),
-            theme::TEXT_SECONDARY,
-        );
-    }
 }
 

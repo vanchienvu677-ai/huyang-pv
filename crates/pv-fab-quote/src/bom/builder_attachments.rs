@@ -304,78 +304,46 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         remarks: String::new(),
                     });
                 }
-                // 管口配对密封垫片与双头螺柱/螺母成套明细行（严格区分 PN 欧标体系与 Class 美标体系）
-                let is_class_series = flange_spec.is_class_series();
-                let gasket_std_str = if is_class_series {
-                    "HG/T 20633-2009 《钢制管法兰用缠绕式垫片》"
-                } else {
-                    "HG/T 20610-2009 《钢制管法兰用缠绕式垫片(PN系列)》"
-                };
-                let fastener_std_code = if is_class_series {
-                    "HG/T 20634-2009"
-                } else {
-                    "HG/T 20613-2009"
-                };
-                let fastener_std_str = if is_class_series {
-                    "HG/T 20634-2009 《钢制管法兰用紧固件》"
-                } else {
-                    "HG/T 20613-2009 《钢制管法兰用紧固件(PN系列)》"
-                };
-                let gasket_wt = ((*dn_mm / 100.0) * 0.18).clamp(0.05, 4.5);
-                let gasket_mat = if doc.meta.material_preset.gasket.trim().is_empty() {
-                    "304缠绕垫".to_string()
-                } else {
-                    doc.meta.material_preset.gasket.trim().to_string()
-                };
-                ctx.items.push(BomItem {
-                    node_id: att.id,
-                    name: format!("{} 垫片", att.name),
-                    category: BomCategory::Gasket,
-                    material: gasket_mat,
-                    material_group: MaterialGroup::NonWeldable,
-                    spec: format!("DN{dn_mm:.0} {p_disp} {}", flange_spec.facing),
-                    cutting_size: format!("DN{dn_mm:.0}-{p_disp} 外购标准件"),
-                    quantity: 1,
-                    spare_quantity: 0,
-                    unit_weight_kg: gasket_wt,
-                    total_weight_kg: gasket_wt,
-                    weight_source: WeightSource::Estimated {
-                        basis: format!("{gasket_std_str}（标准规定结构型式，未给单重，按 DN 经验公式估算）"),
-                    },
-                    outer_area_m2: 0.0,
-                    inner_area_m2: 0.0,
-                    internal_volume_m3: 0.0,
-                    process_route: "外购入库→复验".to_string(),
-                    nozzle_group: grp_tag.clone(),
-                    is_standard_purchased: true,
-                    bolt_count: None,
-                    extended_bolt_length_mm: None,
-                    remarks: String::new(),
-                });
-                if let Some(nb) = n_bolts && nb > 0 {
-                    let stud_mat = if doc.meta.material_preset.fastener_bolt.trim().is_empty() {
-                        "35CrMoA".to_string()
+                // 管口配对密封垫片与双头螺柱/螺母成套明细行（仅带盲板/人孔/显式单配紧固件且无90°弯头时生成）
+                let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
+                let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
+                if has_mating {
+                    let is_class_series = flange_spec.is_class_series();
+                    let gasket_std_str = if is_class_series {
+                        "HG/T 20633-2009 《钢制管法兰用缠绕式垫片》"
                     } else {
-                        doc.meta.material_preset.fastener_bolt.trim().to_string()
+                        "HG/T 20610-2009 《钢制管法兰用缠绕式垫片(PN系列)》"
                     };
-                    let stud_unit_wt = ((*dn_mm / 150.0) * 0.45).clamp(0.15, 3.2);
+                    let fastener_std_code = if is_class_series {
+                        "HG/T 20634-2009"
+                    } else {
+                        "HG/T 20613-2009"
+                    };
+                    let fastener_std_str = if is_class_series {
+                        "HG/T 20634-2009 《钢制管法兰用紧固件》"
+                    } else {
+                        "HG/T 20613-2009 《钢制管法兰用紧固件(PN系列)》"
+                    };
+                    let gasket_wt = ((*dn_mm / 100.0) * 0.18).clamp(0.05, 4.5);
+                    let gasket_mat = if doc.meta.material_preset.gasket.trim().is_empty() {
+                        "304缠绕垫".to_string()
+                    } else {
+                        doc.meta.material_preset.gasket.trim().to_string()
+                    };
                     ctx.items.push(BomItem {
                         node_id: att.id,
-                        name: format!("{} 螺柱/螺母", att.name),
-                        category: BomCategory::StandardFlange,
-                        material: stud_mat,
-                        material_group: MaterialGroup::CarbonSteel,
-                        spec: format!("DN{dn_mm:.0} {p_disp} 全螺纹螺柱配双螺母 ×{nb}"),
-                        cutting_size: ext_len.map_or_else(
-                            || format!("{fastener_std_code} 成套紧固件 ×{nb}"),
-                            |l| format!("内衬加长 L={l:.0}mm ×{nb}"),
-                        ),
-                        quantity: nb,
+                        name: format!("{} 垫片", att.name),
+                        category: BomCategory::Gasket,
+                        material: gasket_mat,
+                        material_group: MaterialGroup::NonWeldable,
+                        spec: format!("DN{dn_mm:.0} {p_disp} {}", flange_spec.facing),
+                        cutting_size: format!("DN{dn_mm:.0}-{p_disp} 外购标准件"),
+                        quantity: 1,
                         spare_quantity: 0,
-                        unit_weight_kg: stud_unit_wt,
-                        total_weight_kg: stud_unit_wt * f64::from(nb),
+                        unit_weight_kg: gasket_wt,
+                        total_weight_kg: gasket_wt,
                         weight_source: WeightSource::Estimated {
-                            basis: format!("{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"),
+                            basis: format!("{gasket_std_str}（标准规定结构型式，未给单重，按 DN 经验公式估算）"),
                         },
                         outer_area_m2: 0.0,
                         inner_area_m2: 0.0,
@@ -384,12 +352,48 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         nozzle_group: grp_tag.clone(),
                         is_standard_purchased: true,
                         bolt_count: None,
-                        extended_bolt_length_mm: ext_len,
+                        extended_bolt_length_mm: None,
                         remarks: String::new(),
                     });
+                    if let Some(nb) = n_bolts && nb > 0 {
+                        let stud_mat = if doc.meta.material_preset.fastener_bolt.trim().is_empty() {
+                            "35CrMoA".to_string()
+                        } else {
+                            doc.meta.material_preset.fastener_bolt.trim().to_string()
+                        };
+                        let stud_unit_wt = ((*dn_mm / 150.0) * 0.45).clamp(0.15, 3.2);
+                        ctx.items.push(BomItem {
+                            node_id: att.id,
+                            name: format!("{} 螺柱/螺母", att.name),
+                            category: BomCategory::StandardFlange,
+                            material: stud_mat,
+                            material_group: MaterialGroup::CarbonSteel,
+                            spec: format!("DN{dn_mm:.0} {p_disp} 全螺纹螺柱配双螺母 ×{nb}"),
+                            cutting_size: ext_len.map_or_else(
+                                || format!("{fastener_std_code} 成套紧固件 ×{nb}"),
+                                |l| format!("内衬加长 L={l:.0}mm ×{nb}"),
+                            ),
+                            quantity: nb,
+                            spare_quantity: 0,
+                            unit_weight_kg: stud_unit_wt,
+                            total_weight_kg: stud_unit_wt * f64::from(nb),
+                            weight_source: WeightSource::Estimated {
+                                basis: format!("{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"),
+                            },
+                            outer_area_m2: 0.0,
+                            inner_area_m2: 0.0,
+                            internal_volume_m3: 0.0,
+                            process_route: "外购入库→复验".to_string(),
+                            nozzle_group: grp_tag.clone(),
+                            is_standard_purchased: true,
+                            bolt_count: None,
+                            extended_bolt_length_mm: ext_len,
+                            remarks: String::new(),
+                        });
+                    }
                 }
                 // 配对盲板法兰盖 (BL) 独立 BOM 行
-                if flange_spec.has_blind_flange {
+                if has_blind {
                     let bl_rec = StandardsCatalog::find_flange(
                         flg_std,
                         FlangeType::Blind,

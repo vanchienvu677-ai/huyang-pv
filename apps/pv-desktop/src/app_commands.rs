@@ -10,7 +10,7 @@ use pv_model::WorkMode;
 
 impl PvStudioApp {
     /// 供命令面板和 Ribbon 共用的命令 ID 触发分发
-    pub fn trigger_registered_command(&mut self, id: &str) {
+    pub fn trigger_registered_command(&mut self, ctx: &egui::Context, id: &str) {
         let di = self.suggested_diameter_mm();
         match id {
             "file.new" => self.engine.dispatch(EngineCommand::NewEmptyDocument),
@@ -177,7 +177,7 @@ impl PvStudioApp {
                         )
                     })
                     .unwrap_or_else(|| ("vessel".to_string(), false));
-                let path = self.export_file_path(&format!("{tag}_View.html"));
+                let path = self.export_file_path(&format!("{tag}_离线3D看图包.html"));
                 self.engine.dispatch(EngineCommand::ExportHtmlDelivery {
                     path,
                     options: pv_engine::HtmlDeliveryOptions {
@@ -260,12 +260,18 @@ impl PvStudioApp {
                 self.engine.dispatch(EngineCommand::ExportNozzleDataCsv { path });
             }
             "file.save" => {
-                let _ = self.quick_save_current_document();
+                let _ = self.quick_save_current_document(ctx);
             }
-            "file.open" => self.open_project_file_io_dialog(),
+            "file.save_as" => {
+                self.trigger_native_save_pvdoc(ctx);
+            }
+            "file.open" => self.trigger_native_open_project(ctx),
             "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             }),
+            "hx.tube_layout" => {
+                self.open_new_dialog(ActiveDialog::new_tube_layout(di));
+            }
             "model.add_skirt" => {
                 self.open_new_dialog(ActiveDialog::new_skirt(di));
             }
@@ -357,6 +363,7 @@ impl PvStudioApp {
             press_redo,
             press_new,
             press_save,
+            press_save_as,
             press_open,
             press_close_tab,
             press_dup,
@@ -401,6 +408,7 @@ impl PvStudioApp {
                 (cmd_shift && i.key_pressed(egui::Key::Z)) || (cmd_only && i.key_pressed(egui::Key::Y)),
                 cmd_only && i.key_pressed(egui::Key::N),
                 cmd_only && i.key_pressed(egui::Key::S),
+                cmd_shift && i.key_pressed(egui::Key::S),
                 cmd_only && i.key_pressed(egui::Key::O),
                 cmd_only && i.key_pressed(egui::Key::W),
                 cmd_only && i.key_pressed(egui::Key::D),
@@ -408,8 +416,9 @@ impl PvStudioApp {
                 sv,
             )
         });
-        // 单层 Esc 状态机：测距起点 → 退出测距模式 → 取消构件选中（顶层弹窗与右键菜单已提前拦截）
+        // 单层 Esc 状态机：测距起点 → 退出测距模式 → 取消构件/子零件/装配点选中（顶层弹窗与右键菜单已提前拦截）
         if press_esc {
+            let mut cleared_sel = false;
             if let Some(tab) = self.engine.current_mut() {
                 if tab.viewport.measure_mode {
                     if tab.viewport.pending_measure_start.take().is_some() {
@@ -418,9 +427,22 @@ impl PvStudioApp {
                         tab.viewport.measure_mode = false;
                         self.engine.status_message = "已退出两点测距模式".to_string();
                     }
-                } else if tab.selected_node.take().is_some() {
-                    self.engine.status_message = "已取消构件选中".to_string();
+                    return;
                 }
+                if tab.selected_node.take().is_some() {
+                    cleared_sel = true;
+                }
+            }
+            if self.selected_sub_part.take().is_some() {
+                cleared_sel = true;
+            }
+            if self.selected_assembly_idx.take().is_some() {
+                cleared_sel = true;
+            }
+            self.inspector_assembly_draft = None;
+            self.active_field_hint = None;
+            if cleared_sel {
+                self.engine.status_message = "已取消选中".to_string();
             }
             return;
         }
@@ -483,10 +505,13 @@ impl PvStudioApp {
             self.engine.dispatch(EngineCommand::NewEmptyDocument);
         }
         if press_save {
-            let _ = self.quick_save_current_document();
+            let _ = self.quick_save_current_document(ctx);
+        }
+        if press_save_as {
+            self.trigger_native_save_pvdoc(ctx);
         }
         if press_open {
-            self.open_project_file_io_dialog();
+            self.trigger_native_open_project(ctx);
         }
         if press_close_tab && self.engine.tabs.len() > 1 {
             self.request_close_tab(self.engine.active_tab);

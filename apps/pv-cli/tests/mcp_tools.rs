@@ -121,3 +121,173 @@ fn inspect_tree_lists_node_ids() -> Result<(), String> {
     assert!(nodes[0].get("id").is_some(), "节点必须带 id");
     Ok(())
 }
+
+/// skill_reference / list_commands / describe_command 自发现与 Schema 提取
+#[test]
+fn discovery_tools_skill_list_describe_work() -> Result<(), String> {
+    let mut engine = pv_engine::PvEngine::new();
+    let skill = call(&mut engine, "skill_reference", json!({"topic": "all"}))?;
+    let overview = skill["overview"]
+        .as_str()
+        .ok_or("skill_reference 应包含 overview")?;
+    assert!(overview.contains("HuyangPV"), "参考手册应包含 HuyangPV 说明: {overview}");
+    assert!(skill.get("modeling").is_some(), "topic=all 应包含 modeling 章节");
+
+    let cmds = call(
+        &mut engine,
+        "list_commands",
+        json!({"compact": true, "limit": 6, "filter": "model"}),
+    )?;
+    let list = cmds["commands"].as_array().ok_or("list_commands 应输出 commands")?;
+    assert!(!list.is_empty() && list.len() <= 6, "应返回受限数量的 model 命令: {cmds}");
+
+    let desc = call(&mut engine, "describe_command", json!({"command": "UpdateProjectMeta"}))?;
+    assert_eq!(desc["query"], json!("UpdateProjectMeta"));
+    assert!(
+        desc["engine_command_variant_schema"].is_object(),
+        "应返回 EngineCommand Variant Schema: {desc}"
+    );
+    Ok(())
+}
+
+/// inspect_design / measure 双管口三维净距 / check_parameters 无痕试算
+#[test]
+fn inspect_measure_and_check_parameters_work() -> Result<(), String> {
+    let mut engine = pv_engine::PvEngine::new();
+    let mut spec = valid_spec_json();
+    spec["nozzles"] = json!([
+        {
+            "name": "N1",
+            "dn_mm": {"value": 100.0, "provenance": {"kind":"UserGiven"}},
+            "projection_mm": {"value": 150.0, "provenance": {"kind":"UserGiven"}},
+            "wall_thickness_mm": {"value": 4.0, "provenance": {"kind":"UserGiven"}},
+            "axial_offset_mm": {"value": 800.0, "provenance": {"kind":"UserGiven"}},
+            "angle_deg": {"value": 90.0, "provenance": {"kind":"UserGiven"}},
+            "pn_mpa": {"value": 1.0, "provenance": {"kind":"UserGiven"}},
+            "material": {"value": "20#", "provenance": {"kind":"UserGiven"}}
+        },
+        {
+            "name": "N2",
+            "dn_mm": {"value": 150.0, "provenance": {"kind":"UserGiven"}},
+            "projection_mm": {"value": 160.0, "provenance": {"kind":"UserGiven"}},
+            "wall_thickness_mm": {"value": 6.0, "provenance": {"kind":"UserGiven"}},
+            "axial_offset_mm": {"value": 2400.0, "provenance": {"kind":"UserGiven"}},
+            "angle_deg": {"value": 90.0, "provenance": {"kind":"UserGiven"}},
+            "pn_mpa": {"value": 1.6, "provenance": {"kind":"UserGiven"}},
+            "material": {"value": "20#", "provenance": {"kind":"UserGiven"}}
+        }
+    ]);
+    call(&mut engine, "build_from_spec", json!({"spec_json": spec}))?;
+
+    let design = call(&mut engine, "inspect_design", json!({}))?;
+    assert!(design.get("undo_depth").is_some(), "inspect_design 应返回 undo_depth");
+    assert!(design.get("redo_depth").is_some(), "inspect_design 应返回 redo_depth");
+    assert!(design.get("selection").is_some(), "inspect_design 应返回 selection");
+
+    let m = call(&mut engine, "measure", json!({"items": ["N1", "N2"]}))?;
+    let center_d = m["center_distance_mm"]
+        .as_f64()
+        .ok_or("measure 应返回 center_distance_mm")?;
+    let min_d = m["min_surface_distance_mm"]
+        .as_f64()
+        .ok_or("measure 应返回 min_surface_distance_mm")?;
+    assert!(center_d.is_finite() && center_d > 500.0, "中心距异常: {m}");
+    assert!(min_d.is_finite() && min_d >= 0.0, "表面净距异常: {m}");
+
+    // 试算高压条件后必须精确无痕还原
+    let before_p = design["meta"]["design_pressure_a_mpa"]
+        .as_f64()
+        .ok_or("设计压力缺失")?;
+    let trial = call(
+        &mut engine,
+        "check_parameters",
+        json!({"changes": {"design_pressure_a_mpa": 6.5}}),
+    )?;
+    assert_eq!(trial["restored"], json!(true), "试算必须还原: {trial}");
+
+    let after_design = call(&mut engine, "inspect_design", json!({}))?;
+    assert_eq!(
+        after_design["meta"]["design_pressure_a_mpa"].as_f64(),
+        Some(before_p),
+        "试算后原模型参数不可被永久修改"
+    );
+    Ok(())
+}
+
+/// batch 事务回滚、内嵌命令路径逃逸拦截、undo/redo 闭环
+#[test]
+fn batch_rollback_security_and_undo_redo_work() -> Result<(), String> {
+    let mut engine = pv_engine::PvEngine::new();
+    call(&mut engine, "build_from_spec", json!({"spec_json": valid_spec_json()}))?;
+    let base_meta = engine
+        .current()
+        .ok_or("build_from_spec 后应存在当前标签页")?
+        .doc
+        .meta
+        .clone();
+    let mut temp_meta = base_meta.clone();
+    temp_meta.equipment_tag = "V-BATCH-TMP".to_string();
+
+    // 1. batch 中第 2 步失败时应自动回滚第 1 步
+    let rollback_err = call(
+        &mut engine,
+        "batch",
+        json!({
+            "rollback": true,
+            "commands": [
+                {"command": "UpdateProjectMeta", "params": {"meta": temp_meta}},
+                {"command": "LoadDocument", "params": {"path": "nonexistent_rollback_trigger.pvdoc"}}
+            ]
+        }),
+    );
+    assert!(rollback_err.is_err(), "batch 中存在失败命令时应返回错误");
+    let after_rb = call(&mut engine, "inspect_design", json!({}))?;
+    assert_eq!(
+        after_rb["meta"]["equipment_tag"],
+        json!("V-921"),
+        "失败 batch 的第 1 步修改必须已被精确回滚"
+    );
+
+    // 2. batch 内嵌磁盘路径逃逸命令必须被白名单拦截
+    let escape_err = call(
+        &mut engine,
+        "batch",
+        json!({
+            "rollback": true,
+            "commands": [
+                {"command": "SaveDocument", "params": {"path": "/etc/passwd_escape.pvdoc"}}
+            ]
+        }),
+    );
+    assert!(escape_err.is_err(), "batch 内嵌路径越界写入必须被拦截");
+
+    // 3. 正常 execute 修改后可通过 undo / redo 恢复
+    let mut next_meta = base_meta;
+    next_meta.equipment_tag = "V-922".to_string();
+    call(
+        &mut engine,
+        "execute",
+        json!({
+            "command": {
+                "UpdateProjectMeta": {
+                    "meta": next_meta
+                }
+            }
+        }),
+    )?;
+    assert_eq!(
+        call(&mut engine, "inspect_design", json!({}))?["meta"]["equipment_tag"],
+        json!("V-922")
+    );
+    call(&mut engine, "undo", json!({}))?;
+    assert_eq!(
+        call(&mut engine, "inspect_design", json!({}))?["meta"]["equipment_tag"],
+        json!("V-921")
+    );
+    call(&mut engine, "redo", json!({}))?;
+    assert_eq!(
+        call(&mut engine, "inspect_design", json!({}))?["meta"]["equipment_tag"],
+        json!("V-922")
+    );
+    Ok(())
+}

@@ -4,11 +4,11 @@ use crate::bolt_hole_angle_deg;
 use crate::mesh_builders::{
     collect_disc_openings, collect_head_radial_openings, collect_polar_head_opening_radius,
     collect_shell_openings, collect_sphere_openings, equipment_flange_bolt_layout,
-    infer_standard_metric_dia_from_hole_mm, make_box, make_elliptical_head,
-    make_expansion_joint_mesh, make_hollow_frustum, make_hollow_frustum_with_openings,
-    make_perforated_disc_with_openings, make_perforated_flange_ring, make_solid_cylinder,
-    make_spherical_dished_head, make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings,
-    parse_metric_bolt_dia_mm,
+    infer_standard_metric_dia_from_hole_mm, make_box, make_eccentric_hollow_frustum,
+    make_elliptical_head, make_expansion_joint_mesh, make_hollow_frustum,
+    make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
+    make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
+    make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings, parse_metric_bolt_dia_mm,
 };
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
@@ -130,6 +130,52 @@ pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Opt
         }
         _ => None,
     }
+}
+
+/// 生成主构件网格与精确物理属性（支持斜接偏心锥壳的终点偏心 `[du, dv]`）
+pub(crate) fn build_main_component_with_placement(
+    mc: &MainComponent,
+    end_radial_offset_mm: [f64; 2],
+) -> (CadMesh, PhysicalProps, bool) {
+    if let MainComponentKind::Cone {
+        d1_mm,
+        d2_mm,
+        thickness_mm,
+        length_mm,
+    } = &mc.kind
+        && (end_radial_offset_mm[0].abs() > 0.5 || end_radial_offset_mm[1].abs() > 0.5)
+    {
+        let rho = mc.density_kg_m3;
+        let r1i = (*d1_mm * 0.5) as f32;
+        let r2i = (*d2_mm * 0.5) as f32;
+        let t = *thickness_mm as f32;
+        let mesh = make_eccentric_hollow_frustum(
+            r1i,
+            r1i + t,
+            r2i,
+            r2i + t,
+            0.0,
+            *length_mm as f32,
+            end_radial_offset_mm[0] as f32,
+            end_radial_offset_mm[1] as f32,
+            48,
+            true,
+        );
+        let (solid_vol, inner_vol, outer_area, inner_area) =
+            formulas::cone_props(*d1_mm, *d2_mm, *thickness_mm, *length_mm);
+        let props = PhysicalProps {
+            weight_kg: solid_vol * rho,
+            solid_volume_m3: solid_vol,
+            internal_volume_m3: inner_vol,
+            outer_area_m2: outer_area,
+            inner_area_m2: inner_area,
+            cg_offset_mm: *length_mm * 0.5,
+            cg_world_mm: [0.0; 3],
+            unfold_length_mm: (*d1_mm + *d2_mm) * 0.5 * PI,
+        };
+        return (mesh, props, true);
+    }
+    build_main_component(mc)
 }
 
 /// 生成主构件网格与精确物理属性

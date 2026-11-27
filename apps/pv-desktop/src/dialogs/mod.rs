@@ -1,12 +1,12 @@
-//! 高惠三段式参数对话框（左表单 + 右蓝色矢量尺寸示意图 + 底部实时计算查询）
-//! 以及 SolidCraft 风格快捷命令面板（按 S 呼出）
+//! 三段式参数对话框（左表单 + 右蓝色矢量尺寸示意图 + 底部实时计算查询）
+//! 以及交互式快捷命令面板（按 S 呼出）
 
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
-    DialogAction, StandardDrivenHeaderState, active_material_preset, dialog_footer_checked_ui,
-    dialog_footer_ui, exact_gb150_material, gh_bottom_summary_bar, gh_group_box, gh_kv_chip,
-    gh_tab_bar, gh_validation_banner, gh_window_clamp_size, material_picker_ui,
-    next_incremented_tag, primary_shell_material, render_parent_el_banner,
+    DialogAction, StandardDrivenHeaderState, active_material_preset,
+    dialog_footer_buttons_ui, dialog_footer_checked_buttons_ui, exact_gb150_material,
+    gh_bottom_summary_bar, gh_group_box, gh_kv_chip, gh_tab_bar, gh_validation_banner,
+    material_picker_ui, next_incremented_tag, primary_shell_material, render_parent_el_banner,
     render_standard_driven_header, resolve_parent_context, show_flat_cover_dialog,
     show_gasket_dialog, show_ladder_dialog, show_platform_dialog, show_skirt_dialog,
     show_stiffening_ring_dialog, show_support_lug_dialog, show_tubesheet_dialog,
@@ -30,7 +30,7 @@ use pv_model::{
 use pv_standards::{
     BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
     LIFTING_LUG_STANDARDS, MANHOLE_HANDHOLE_STANDARDS, SIGHT_GLASS_STANDARDS, StandardsCatalog,
-    VesselFlangeType, find_manhole_handhole, find_reinforcing_pad,
+    VesselFlangeType, find_reinforcing_pad,
 };
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::{BackgroundConfig, ViewportColorScheme};
@@ -53,7 +53,7 @@ pub use command_palette::show_command_palette;
 /// 当前激活弹窗类型
 #[derive(Debug, Clone)]
 pub enum ActiveDialog {
-    /// 1:1 复刻高惠官方手册第 9 页：椭圆封头三段式参数对话框（含复层与设计条件）
+    /// 1:1 复刻标准手册：椭圆封头三段式参数对话框（含复层、设计条件与成形工艺扩展）
     EllipticalHead {
         edit_id: Option<NodeId>,
         name: String,
@@ -65,6 +65,8 @@ pub enum ActiveDialog {
         thinning_pct: f64,
         flipped: bool,
         standard: String,
+        head_type: String,
+        forming_method: String,
         clad: CladSpec,
         design_cond: ComponentDesignCondition,
     },
@@ -77,6 +79,7 @@ pub enum ActiveDialog {
         di_mm: f64,
         thickness_mm: f64,
         length_mm: f64,
+        shell_kind: String,
         clad: CladSpec,
         design_cond: ComponentDesignCondition,
     },
@@ -89,6 +92,11 @@ pub enum ActiveDialog {
         d2_mm: f64,
         thickness_mm: f64,
         length_mm: f64,
+        cone_kind: String,
+        r1_mm: f64,
+        r2_mm: f64,
+        h1_mm: f64,
+        h2_mm: f64,
     },
     /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 配对法兰与螺柱自动算长）
     EquipmentFlange {
@@ -376,6 +384,8 @@ pub enum ActiveDialog {
         pn_mpa: f64,
         is_manhole: bool,
         flange_standard: FlangeStandard,
+        /// 完整管法兰标准代号（含 GB/T 9124.1/.2-2019 与 SH/T 3406-2022 等兼容标准）
+        flange_standard_code: String,
         flange_type: FlangeType,
         class_rating: u32,
         facing: String,
@@ -384,6 +394,7 @@ pub enum ActiveDialog {
         internal_projection_mm: f64,
         eccentricity_mm: f64,
         has_blind_flange: bool,
+        has_mating_fasteners: bool,
         has_elbow: bool,
         service_purpose: String,
         reinforce_type: String,
@@ -391,6 +402,8 @@ pub enum ActiveDialog {
         elbow_radius_kind: String,
         elbow_orient_deg: f64,
         manhole_open_dir: String,
+        manhole_standard: String,
+        manhole_facing: String,
     },
     /// 卧式鞍座对话框（支持新建挂载与二次编辑，持久化 NB/T 47065.1 细部）
     Saddle {
@@ -433,7 +446,7 @@ pub enum ActiveDialog {
     },
     /// 1:1 复刻高惠手册第 8 页：X/Y/Z 独立三向正反向剖视图控制弹窗
     TriClip,
-    /// 1:1 复刻高惠手册第 25 页：换热器 2D 交互式布管画布弹窗
+    /// 换热器 2D 交互式布管画布弹窗
     TubeLayout(Box<TubeLayoutDialogState>),
     /// 塔器裙座参数对话框（NB/T 47041，支持圆筒/圆锥、搭接下封头与螺栓座细部）
     Skirt {
@@ -831,6 +844,54 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
     }
 }
 
+/// 全套 8 种管法兰标准清单 `(持久化代号, 显示标签, 底层真源枚举, 是否 Class 体系)`
+pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] = [
+    ("HG/T 20592-2009", "HG/T 20592-2009 (PN)", FlangeStandard::Hgt20592_2009, false),
+    ("HG/T 20615-2009", "HG/T 20615-2009 (Class)", FlangeStandard::Hgt20615_2009, true),
+    ("HG/T 20623A-2009", "HG/T 20623A (大口径A)", FlangeStandard::Hgt20623A_2009, true),
+    ("HG/T 20623B-2009", "HG/T 20623B (大口径B)", FlangeStandard::Hgt20623B_2009, true),
+    ("GB/T 9124.1-2019", "GB/T 9124.1-2019 (PN)", FlangeStandard::Hgt20592_2009, false),
+    ("GB/T 9124.2-2019", "GB/T 9124.2-2019 (Class)", FlangeStandard::Hgt20615_2009, true),
+    ("SH/T 3406-2022 (PN)", "SH/T 3406-2022 (PN)", FlangeStandard::Hgt20592_2009, false),
+    ("SH/T 3406-2022 (Class)", "SH/T 3406-2022 (Class)", FlangeStandard::Hgt20615_2009, true),
+];
+
+pub(super) fn is_class_flange_standard_code(code: &str, fallback: FlangeStandard) -> bool {
+    let trimmed = code.trim();
+    if let Some((_, _, _, is_class)) = PIPE_FLANGE_STANDARD_OPTIONS
+        .iter()
+        .find(|(c, _, _, _)| c.eq_ignore_ascii_case(trimmed))
+    {
+        return *is_class;
+    }
+    let up = trimmed.to_ascii_uppercase();
+    if up.contains("9124.2") || up.contains("CLASS") || up.contains("20615") || up.contains("20623") {
+        true
+    } else if up.contains("9124.1") || up.contains("20592") || up.contains("3406") {
+        false
+    } else {
+        !matches!(fallback, FlangeStandard::Hgt20592_2009)
+    }
+}
+
+pub(super) fn flange_standard_label_by_code(code: &str, fallback: FlangeStandard) -> &str {
+    let trimmed = code.trim();
+    for (c, lbl, _, _) in PIPE_FLANGE_STANDARD_OPTIONS {
+        if c.eq_ignore_ascii_case(trimmed) {
+            return lbl;
+        }
+    }
+    if trimmed.contains("3406") {
+        if trimmed.to_ascii_lowercase().contains("class") {
+            "SH/T 3406-2022 (Class)"
+        } else {
+            "SH/T 3406-2022 (PN)"
+        }
+    } else {
+        flange_standard_label(fallback)
+    }
+}
+
 pub(super) fn flange_standard_label(std: FlangeStandard) -> &'static str {
     match std {
         FlangeStandard::Hgt20592_2009 => "HG/T 20592-2009 (PN)",
@@ -948,7 +1009,10 @@ pub(super) fn flange_standard_from_code(code: &str) -> FlangeStandard {
         FlangeStandard::Hgt20623A_2009
     } else if code.contains("20623B") {
         FlangeStandard::Hgt20623B_2009
-    } else if code.contains("20615") {
+    } else if code.contains("20615")
+        || code.contains("9124.2")
+        || (code.contains("3406") && code.to_ascii_lowercase().contains("class"))
+    {
         FlangeStandard::Hgt20615_2009
     } else {
         FlangeStandard::Hgt20592_2009
@@ -988,6 +1052,7 @@ pub(super) fn flange_type_from_code(code: &str) -> FlangeType {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn flange_spec_from_dialog(
     std: FlangeStandard,
+    std_code: &str,
     ft: FlangeType,
     class_rating: u32,
     facing: &str,
@@ -996,6 +1061,7 @@ pub(super) fn flange_spec_from_dialog(
     internal_projection_mm: f64,
     eccentricity_mm: f64,
     has_blind_flange: bool,
+    has_mating_fasteners: bool,
     has_elbow: bool,
     service_purpose: &str,
     reinforce_type: &str,
@@ -1003,10 +1069,18 @@ pub(super) fn flange_spec_from_dialog(
     elbow_radius_kind: &str,
     elbow_orient_deg: f64,
     manhole_open_dir: &str,
+    manhole_standard: &str,
+    manhole_facing: &str,
+    manhole_h1_mm: Option<f64>,
 ) -> NozzleFlangeSpec {
-    let is_class = !matches!(std, FlangeStandard::Hgt20592_2009);
+    let is_class = is_class_flange_standard_code(std_code, std);
+    let persisted_std = if std_code.trim().is_empty() {
+        flange_standard_code(std).to_string()
+    } else {
+        std_code.trim().to_string()
+    };
     NozzleFlangeSpec {
-        standard: flange_standard_code(std).to_string(),
+        standard: persisted_std,
         flange_type: flange_type_code(ft).to_string(),
         facing: if facing.trim().is_empty() {
             "RF".to_string()
@@ -1019,6 +1093,7 @@ pub(super) fn flange_spec_from_dialog(
         internal_projection_mm: internal_projection_mm.max(0.0),
         eccentricity_mm,
         has_blind_flange,
+        has_mating_fasteners,
         has_elbow,
         service_purpose: service_purpose.trim().to_string(),
         reinforce_type: reinforce_type.trim().to_string(),
@@ -1030,6 +1105,9 @@ pub(super) fn flange_spec_from_dialog(
         },
         elbow_orient_deg,
         manhole_open_dir: manhole_open_dir.trim().to_string(),
+        manhole_standard: manhole_standard.trim().to_string(),
+        manhole_facing: manhole_facing.trim().to_string(),
+        manhole_h1_mm: manhole_h1_mm.filter(|v| *v > 0.0).unwrap_or(0.0),
     }
 }
 
@@ -1039,7 +1117,10 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
         return 0;
     };
     let Some(sel) = tab.selected_node else {
-        return 0;
+        return app
+            .selected_assembly_idx
+            .filter(|&idx| idx < tab.doc.assemblies.len())
+            .unwrap_or(0);
     };
     for (ap_idx, ap) in tab.doc.assemblies.iter().enumerate() {
         if ap.id == sel
@@ -1051,5 +1132,7 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
             return ap_idx;
         }
     }
-    0
+    app.selected_assembly_idx
+        .filter(|&idx| idx < tab.doc.assemblies.len())
+        .unwrap_or(0)
 }

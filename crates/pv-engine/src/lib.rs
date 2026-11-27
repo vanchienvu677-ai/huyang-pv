@@ -5,6 +5,7 @@
 
 #![allow(clippy::collapsible_if)]
 
+pub mod ai_tools;
 pub mod batch_build;
 pub mod nozzle_schedule;
 pub mod spec_builder;
@@ -38,7 +39,10 @@ pub use pv_fab_quote::{
     WeldClass, WeightSource, compute_groove_area, round_cent,
 };
 use pv_storage::save_pvdoc;
-pub use pv_kernel::{mesh_precision, set_mesh_precision};
+pub use pv_kernel::{
+    brep_viewport_mode, mesh_precision, set_brep_viewport_mode, set_mesh_precision,
+    set_smart_brep_auto_upgrade, smart_brep_auto_upgrade,
+};
 pub use pv_storage::{
     XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
     format_xlsx_sheets_as_text,
@@ -61,6 +65,7 @@ mod document_tab;
 mod registry;
 mod wizard;
 
+pub use ai_tools::command_path_fields;
 pub use commands::EngineCommand;
 pub use delivery_bundle::DeliveryBundleSummary;
 pub use document_tab::{DocumentTab, ReferenceMeshLayer};
@@ -211,6 +216,15 @@ impl PvEngine {
                 }
             }
         }
+        for batch in &tab.scene.instanced_fasteners {
+            if batch.node_id == target_id && batch.aabb.is_valid() {
+                if let Some(acc) = &mut combined {
+                    acc.union(&batch.aabb);
+                } else {
+                    combined = Some(batch.aabb);
+                }
+            }
+        }
         let Some(aabb) = combined else {
             self.status_message = "当前选中构件无可聚焦的三维几何，请先确认其未被隐藏".to_string();
             return false;
@@ -273,6 +287,23 @@ impl PvEngine {
             }
             tab.undo_stack = saved_undo;
         }
+    }
+
+    /// 回滚原子撤销事务：恢复文档至事务开启前快照并重建场景（供 `batch` 回滚与 `check_parameters` 试算使用）
+    pub fn rollback_undo_transaction(&mut self, token: UndoTransactionToken) -> bool {
+        let UndoTransactionToken {
+            tab_index,
+            pre_doc,
+            saved_undo,
+        } = token;
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return false;
+        };
+        tab.doc = (*pre_doc).clone();
+        tab.undo_stack = saved_undo;
+        tab.rebuild_scene();
+        self.status_message = "已回滚事务，模型已恢复至操作前状态".to_string();
+        true
     }
 
     /// 执行命令并返回结构化结果（供 CLI / MCP / Server 消费，替代对 `status_message` 的文本猜测）
@@ -623,7 +654,7 @@ impl PvEngine {
                         label: label.clone(),
                         assemblies_json: json,
                     });
-                    self.status_message = format!("已保存命名检查点「{label}」");
+                    self.status_message = format!("已保存方案快照「{label}」");
                 }
             }
             EngineCommand::RestoreCheckpoint { index } => {
@@ -635,7 +666,7 @@ impl PvEngine {
                     tab.doc.assemblies = restored;
                     tab.doc.dirty = true;
                     tab.rebuild_scene();
-                    self.status_message = format!("已恢复至检查点「{}」", cp.label);
+                    self.status_message = format!("已恢复至方案快照「{}」", cp.label);
                 }
             }
             EngineCommand::ShowAllParts => {
@@ -1096,6 +1127,20 @@ impl PvEngine {
                                 clad.clad_material, clad.process_kind, clad.clad_thickness_mm
                             );
                         }
+                    }
+                }
+            }
+            EngineCommand::SetMainPartExtraMeta { node_id, meta } => {
+                if let Some(tab) = self.current_mut() {
+                    let target_id = if node_id == 0 {
+                        tab.selected_node
+                    } else {
+                        Some(node_id)
+                    };
+                    if let Some(nid) = target_id {
+                        tab.push_undo();
+                        tab.doc.set_main_extra_meta(nid, &meta);
+                        self.status_message = "已保存主构件工艺扩展参数".to_string();
                     }
                 }
             }

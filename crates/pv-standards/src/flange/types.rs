@@ -16,16 +16,18 @@ pub struct FlangeSpec {
 }
 
 #[allow(non_camel_case_types)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum FlangeStandard {
+    #[default]
     Hgt20592_2009,   // 欧标/公制 (PN 体系)
     Hgt20615_2009,   // 美标/英制 (Class 体系)
     Hgt20623A_2009,  // 大直径 A 系列 (ASME B16.47 Series A)
     Hgt20623B_2009,  // 大直径 B 系列 (ASME B16.47 Series B)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum FlangeType {
+    #[default]
     WeldNeck,        // WN 带颈对焊
     SlipOn,          // SO 带颈平焊
     PlateWeld,       // PL 板式平焊
@@ -38,8 +40,52 @@ pub enum FlangeType {
     LongWeldNeck,    // LWN 长高颈法兰 (HG/T 20615 特有)
 }
 
+/// 管法兰全密封面特征尺寸（RF / MFM / TG / RJ）
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct FlangeFacingDims {
+    /// MFM / TG 密封面过渡外径 d（mm，未提供时回落 RF 外径）
+    pub mfmtg_dia_d: Option<f64>,
+    /// 凹面/榫面尺寸 W（mm，榫面内径）
+    pub w: Option<f64>,
+    /// 凸面/榫面尺寸 X（mm，凸台或榫外径）
+    pub x: Option<f64>,
+    /// 凹面/槽面尺寸 Y（mm，凹槽外径）
+    pub y: Option<f64>,
+    /// 槽面内径尺寸 Z（mm）
+    pub z: Option<f64>,
+    /// 凸凹/榫槽凸高 f2（mm）
+    pub f2: Option<f64>,
+    /// 凹槽深度 f3（mm）
+    pub f3: Option<f64>,
+    /// RJ 环连接面八角/椭圆环号（如 `"R37"`）
+    pub rj_ring_no: Option<String>,
+    /// RJ 环槽最小基面外径 dmin / d（mm）
+    pub rj_dmin: Option<f64>,
+    /// RJ 环槽节径 P（mm）
+    pub rj_p: Option<f64>,
+    /// RJ 环槽深度 E（mm）
+    pub rj_e: Option<f64>,
+    /// RJ 环槽宽度 F（mm）
+    pub rj_f: Option<f64>,
+    /// RJ 环槽底角最大圆弧 Rmax（mm）
+    pub rj_rmax: Option<f64>,
+}
+
+/// 不同密封面配置对应的标准螺柱/全螺纹螺柱长度（mm）
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct FlangeStudLengths {
+    /// RF 全螺纹双头螺柱标准长度 LSR（mm）
+    pub lsr_mm: Option<f64>,
+    /// RF 等长双头螺柱标准长度 LZR（mm）
+    pub lzr_mm: Option<f64>,
+    /// MFM 凹凸面对应标准螺柱长度 LZM（mm）
+    pub lzm_mm: Option<f64>,
+    /// TG / RJ 对应标准螺柱长度 LZJ（mm）
+    pub lzj_mm: Option<f64>,
+}
+
 /// 全量统一法兰数据模型
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct UnifiedFlangeRecord {
     pub standard: FlangeStandard,
     pub flange_type: FlangeType,
@@ -60,6 +106,23 @@ pub struct UnifiedFlangeRecord {
     pub rf_diameter: Option<f64>,   // 突面密封面外径 d (mm)
     pub rf_height: Option<f64>,     // 突面高度 (mm)
     pub mass_kg: Option<f64>,       // 单件理论质量 (kg)
+    /// 法兰内径 A 系列（英制，mm）
+    pub bore_a: Option<f64>,
+    /// 法兰内径 B 系列（公制/承插内径，mm）
+    pub bore_b: Option<f64>,
+    /// 颈部/焊环壁厚 S（mm）
+    pub neck_wall_s: Option<f64>,
+    /// 坡口宽度 b（mm）
+    pub bevel_b: Option<f64>,
+    /// 法兰颈倒圆弧 R（mm）
+    pub neck_radius_r: Option<f64>,
+    /// 配对金属缠绕垫片适用内/外径 D2/D3（mm）
+    pub spiral_d2: Option<f64>,
+    pub spiral_d3: Option<f64>,
+    /// MFM / TG / RJ 密封面完整细部尺寸
+    pub facing_dims: FlangeFacingDims,
+    /// 各密封面下对应的标准螺柱长度（mm）
+    pub stud_lengths: FlangeStudLengths,
 }
 
 impl UnifiedFlangeRecord {
@@ -105,6 +168,30 @@ impl UnifiedFlangeRecord {
     pub fn thickness_c(&self) -> f64 { self.flange_thickness }
     pub fn total_height_h(&self) -> f64 { self.total_height }
     pub fn rf_dia_d(&self) -> f64 { self.rf_diameter.unwrap_or(0.0) }
+
+    /// 优先返回标准法兰有效内径（bore_a -> bore_b -> dn_mm）
+    #[must_use]
+    pub fn effective_bore(&self) -> f64 {
+        self.bore_a.or(self.bore_b).unwrap_or(self.dn_mm)
+    }
+
+    /// 按密封面代号（RF/FF/MFM/TG/RJ）直接从 JSON 真源查询对应标准螺柱长度（mm）
+    #[must_use]
+    pub fn stud_length_for_facing(&self, facing: &str) -> Option<f64> {
+        match facing.trim().to_ascii_uppercase().as_str() {
+            "MFM" | "FM" | "M" => self
+                .stud_lengths
+                .lzm_mm
+                .or(self.stud_lengths.lzr_mm)
+                .or(self.stud_lengths.lsr_mm),
+            "TG" | "T" | "G" | "RJ" | "RTJ" => self
+                .stud_lengths
+                .lzj_mm
+                .or(self.stud_lengths.lzr_mm)
+                .or(self.stud_lengths.lsr_mm),
+            _ => self.stud_lengths.lzr_mm.or(self.stud_lengths.lsr_mm),
+        }
+    }
 }
 
 /// 定点哈希索引键

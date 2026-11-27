@@ -9,12 +9,12 @@ use crate::mesh_builders::{
     make_perforated_flange_ring,
     make_saddle_cut_nozzle_pipe,
     make_saddle_cut_repad,
-    make_standard_stud_bolt_assembly,
+    make_standard_stud_bolt_assembly_with_len,
     parse_metric_bolt_dia_mm,
 };
-use crate::{EvaluatedScene, RenderPart, bolt_hole_angle_deg};
+use crate::{EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb};
 use glam::{Mat4, Vec3};
-use pv_geom::{CadMesh, PhysicalProps, formulas};
+use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps, formulas};
 use pv_model::{Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual, PvDocument};
 use std::f64::consts::PI;
 
@@ -26,6 +26,7 @@ pub(super) fn build_nozzle_attachment(
     parent_to_world: Mat4,
     parent_radius_mm: f64,
     parent_explode: Vec3,
+    use_brep: bool,
     scene: &mut EvaluatedScene,
     dry_weight: &mut f64,
     total_outer: &mut f64,
@@ -276,7 +277,9 @@ pub(super) fn build_nozzle_attachment(
                     true,
                 );
                 // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
-                let blind_opt = if flange_spec.has_blind_flange {
+                let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
+                let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
+                let blind_opt = if has_blind {
                     Some(make_perforated_blind_flange(
                         flg_ro,
                         proj + 3.0,
@@ -289,58 +292,69 @@ pub(super) fn build_nozzle_attachment(
                 } else {
                     None
                 };
-                let series = if flange_spec.is_class_series() { "Class" } else { "PN" };
-                let p_rating = if flange_spec.is_class_series() {
-                    flange_spec.class_rating.unwrap_or(150)
-                } else {
-                    (*pn_mpa * 10.0).round().max(6.0) as u32
-                };
-                let dn_u32 = dn_mm.round().max(15.0) as u32;
-                let std_bolt_set =
-                    pv_standards::StandardsCatalog::find_flange_bolt_set(series, p_rating, dn_u32);
-                let bolt_dia_mm = std_flange
-                    .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
-                    .or_else(|| std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size)))
-                    .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
-                let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
-                let base_stud_len = std_bolt_set
-                    .map(|s| s.stud_length_for_facing(&flange_spec.facing))
-                    .unwrap_or_else(|| {
-                        pv_standards::StandardsCatalog::calc_nbt47027_stud(
-                            f64::from(bolt_dia_mm),
-                            f64::from(flg_thk),
-                            3.0,
-                            0.0,
-                        )
-                        .standard_length_mm
-                    });
-                let std_stud_len =
-                    if doc.lining.extend_bolts && doc.lining.kind != pv_model::LiningKind::None {
-                        pv_standards::StandardsCatalog::calc_lined_bolt_length_mm(
-                            base_stud_len,
-                            dn_u32,
-                        )
+                let (gasket_opt, bolts_opt) = if has_mating {
+                    let series = if flange_spec.is_class_series() { "Class" } else { "PN" };
+                    let p_rating = if flange_spec.is_class_series() {
+                        flange_spec.class_rating.unwrap_or(150)
                     } else {
-                        base_stud_len
+                        (*pn_mpa * 10.0).round().max(6.0) as u32
                     };
-                let bolts_spec_str = format!(
-                    "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
-                );
-                let grip_z0 = pipe_end;
-                let grip_z1 = if flange_spec.has_blind_flange {
-                    proj + 3.0 + flg_thk
+                    let dn_u32 = dn_mm.round().max(15.0) as u32;
+                    let std_bolt_set = pv_standards::StandardsCatalog::find_flange_bolt_set(
+                        series, p_rating, dn_u32,
+                    );
+                    let bolt_dia_mm = std_flange
+                        .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
+                        .or_else(|| {
+                            std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size))
+                        })
+                        .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
+                    let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
+                    let base_stud_len = std_bolt_set
+                        .map(|s| s.stud_length_for_facing(&flange_spec.facing))
+                        .unwrap_or_else(|| {
+                            pv_standards::StandardsCatalog::calc_nbt47027_stud(
+                                f64::from(bolt_dia_mm),
+                                f64::from(flg_thk),
+                                3.0,
+                                0.0,
+                            )
+                            .standard_length_mm
+                        });
+                    let std_stud_len =
+                        if doc.lining.extend_bolts && doc.lining.kind != pv_model::LiningKind::None {
+                            pv_standards::StandardsCatalog::calc_lined_bolt_length_mm(
+                                base_stud_len,
+                                dn_u32,
+                            )
+                        } else {
+                            base_stud_len
+                        };
+                    let bolts_spec_str = format!(
+                        "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
+                    );
+                    let grip_z0 = pipe_end;
+                    let grip_z1 = if has_blind {
+                        proj + 3.0 + flg_thk
+                    } else {
+                        proj
+                    };
+                    let bolt_unit = make_standard_stud_bolt_assembly_with_len(
+                        bolt_dia_mm,
+                        grip_z0,
+                        grip_z1,
+                        true,
+                        false,
+                        Some(std_stud_len as f32),
+                    );
+                    (
+                        Some(gasket_mesh),
+                        Some((bolt_unit, n_bolts, bcd, bolts_spec_str)),
+                    )
                 } else {
-                    proj
+                    (None, None)
                 };
-                let bolt_unit =
-                    make_standard_stud_bolt_assembly(bolt_dia_mm, grip_z0, grip_z1, true, false);
-                let mut bolts = CadMesh::default();
-                for i in 0..n_bolts {
-                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                    let bxform = Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
-                    bolts.append_transformed(&bolt_unit, bxform);
-                }
-                (Some(flg), Some(gasket_mesh), blind_opt, Some((bolts, bolts_spec_str)))
+                (Some(flg), gasket_opt, blind_opt, bolts_opt)
             } else {
                 (None, None, None, None)
             };
@@ -420,8 +434,24 @@ pub(super) fn build_nozzle_attachment(
             };
 
             let xform = parent_to_world * local_xform;
+            #[cfg(feature = "solidcore-brep")]
+            let (brep_pipe_parent, brep_repad_parent) = if use_brep {
+                crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision())
+            } else {
+                (None, None)
+            };
+            #[cfg(not(feature = "solidcore-brep"))]
+            let (brep_pipe_parent, brep_repad_parent): (Option<CadMesh>, Option<CadMesh>) = {
+                let _ = use_brep;
+                (None, None)
+            };
+
             let mut world_mesh = CadMesh::default();
-            world_mesh.append_transformed(&pipe_local, xform);
+            if let Some(ref bp) = brep_pipe_parent {
+                world_mesh.append_transformed(bp, parent_to_world);
+            } else {
+                world_mesh.append_transformed(&pipe_local, xform);
+            }
             let mut aabb = world_mesh.compute_aabb();
             let radial_unit = xform.transform_vector3(Vec3::Z).normalize_or_zero();
             let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 85.0));
@@ -550,34 +580,41 @@ pub(super) fn build_nozzle_attachment(
                 });
             }
 
-            if let Some((bolts, bolts_spec_str)) = bolts_local {
-                let mut bolts_world = CadMesh::default();
-                bolts_world.append_transformed(&bolts, xform);
-                let bolts_aabb = bolts_world.compute_aabb();
+            if let Some((bolt_unit, n_bolts, bcd, bolts_spec_str)) = bolts_local {
+                let unit_aabb = bolt_unit.compute_aabb();
+                let mut bolts_aabb = Aabb::empty();
+                let mut instances = Vec::with_capacity(n_bolts as usize);
+                let rgba = [
+                    224.0 / 255.0,
+                    196.0 / 255.0,
+                    66.0 / 255.0,
+                    f32::from(att.visual.alpha) / 255.0,
+                ];
+                for i in 0..n_bolts {
+                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+                    let bxform = xform * Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
+                    bolts_aabb.union(&transform_aabb(&unit_aabb, bxform));
+                    instances.push(InstanceRaw {
+                        model: bxform.to_cols_array_2d(),
+                        color: rgba,
+                    });
+                }
                 aabb.union(&bolts_aabb);
-                scene.summary.triangle_count += bolts_world.indices.len() / 3;
+                scene.summary.instance_count += instances.len();
                 let sk = "螺柱/螺母组";
-                scene.parts.push(RenderPart {
+                scene.instanced_fasteners.push(InstancedFastenerBatch {
                     node_id: att.id,
                     sub_part_key: Some(sk.to_string()),
                     name: format!("{}-螺柱/螺母组", att.name),
                     type_label: "紧固件".to_string(),
                     spec: bolts_spec_str,
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: 224,
-                        g: 196,
-                        b: 66,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
+                    assembly_stage: 3,
+                    unit_mesh: bolt_unit,
+                    instances,
                     explode_offset_mm: parent_explode + radial_unit * 595.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: bolts_world,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                    mfg_stage: att.mfg.stage,
                     aabb: bolts_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
                 });
             }
 
@@ -614,7 +651,11 @@ pub(super) fn build_nozzle_attachment(
 
             if let Some(repad) = repad_local {
                 let mut repad_world = CadMesh::default();
-                repad_world.append_transformed(&repad, xform);
+                if let Some(ref br) = brep_repad_parent {
+                    repad_world.append_transformed(br, parent_to_world);
+                } else {
+                    repad_world.append_transformed(&repad, xform);
+                }
                 let repad_aabb = repad_world.compute_aabb();
                 aabb.union(&repad_aabb);
                 scene.summary.triangle_count += repad_world.indices.len() / 3;

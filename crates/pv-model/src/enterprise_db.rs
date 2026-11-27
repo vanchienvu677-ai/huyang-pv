@@ -585,7 +585,7 @@ const fn default_pvedb_version() -> u32 {
 }
 
 fn default_db_name() -> String {
-    "新疆湖阳工业企业工程数据库".to_string()
+    "企业工程数据库".to_string()
 }
 
 impl Default for EnterpriseDatabase {

@@ -14,8 +14,16 @@ where
             let trimmed = s.trim();
             if trimmed.is_empty() || trimmed == "-" || trimmed.eq_ignore_ascii_case("none") {
                 Ok(None)
+            } else if let Ok(v) = trimmed.parse::<f64>() {
+                Ok(Some(v))
+            } else if trimmed.matches(',').count() == 1 && !trimmed.contains('.') {
+                trimmed
+                    .replace(',', ".")
+                    .parse::<f64>()
+                    .map(Some)
+                    .map_err(serde::de::Error::custom)
             } else {
-                trimmed.parse::<f64>().map(Some).map_err(serde::de::Error::custom)
+                Err(serde::de::Error::custom(format!("invalid float literal: {trimmed}")))
             }
         }
         _ => Ok(None),
@@ -46,16 +54,31 @@ where
     de_lenient_opt_u32(deserializer).map(|opt| opt.unwrap_or(0))
 }
 
-/// 宽松解析 String：null 或缺失时返回空字符串
-pub fn de_lenient_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+/// 宽松解析 Option<String>：null、空字符串、"-"、"None" 均解析为 None
+pub fn de_lenient_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
     let opt = Option::<Value>::deserialize(deserializer)?;
     match opt {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(s)) => Ok(s),
-        Some(Value::Number(n)) => Ok(n.to_string()),
-        _ => Ok(String::new()),
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed == "-" || trimmed.eq_ignore_ascii_case("none") {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+        Some(Value::Number(n)) => Ok(Some(n.to_string())),
+        _ => Ok(None),
     }
+}
+
+/// 宽松解析 String：null 或缺失时返回空字符串
+pub fn de_lenient_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(de_lenient_opt_string(deserializer)?.unwrap_or_default())
 }

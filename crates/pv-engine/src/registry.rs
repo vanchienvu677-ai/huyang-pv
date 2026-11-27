@@ -120,10 +120,10 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "view.config_bg",
-            title: "设置：视口背景渐变色 (Dlg_Config)",
+            title: "设置：视口与显示设置（背景/字高/配色）",
             category: "设置",
             shortcut: "",
-            description: "调整原版青蓝渐变或纯色背景",
+            description: "调整视口背景、3D 管口字高、显示精度与预览工程图底色",
             palette_visible: true,
         },
         RegisteredCommand {
@@ -136,10 +136,10 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "edit.checkpoint",
-            title: "检查点：保存当前模型命名快照",
+            title: "快照：保存当前模型命名方案快照",
             category: "版本",
             shortcut: "",
-            description: "借鉴 SolidCraft Checkpoint，随时一键回退对比方案",
+            description: "保存当前模型命名快照，随时一键回退对比方案",
             palette_visible: true,
         },
         RegisteredCommand {
@@ -179,7 +179,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             title: "报价：更新厂内单价与焊材定额配置表",
             category: "内衬/报价",
             shortcut: "",
-            description: "更新 PricingProfile（支持 JSON 导入厂内单价与熔敷定额）",
+            description: "支持 JSON 导入并更新厂内单价与焊接熔敷定额配置",
             palette_visible: true,
         },
         RegisteredCommand {
@@ -272,10 +272,10 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "export.delivery_bundle",
-            title: "导出：一键打包全套工程与商务交付包 (8合1 + index.html)",
+            title: "导出：一键打包全套工程与商务交付包 (8 合 1 + index.html)",
             category: "输出",
             shortcut: "",
-            description: "单次导出 DXF、STEP、强度计算书、14列报价、BOM明细表、CAPP工艺卡、离线3D看图包与 .pvdoc",
+            description: "单次导出 DXF、STEP、强度计算书、14 列报价、BOM 明细表、CAPP 工艺卡、离线 3D 看图包与 .pvdoc",
             palette_visible: true,
         },
         RegisteredCommand {
@@ -296,7 +296,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "model.wizard",
-            title: "向导式建模：立/卧容器、塔器、换热器一键生成",
+            title: "设备建模向导：立/卧容器、塔器、换热器一键生成",
             category: "开始/向导",
             shortcut: "",
             description: "输入直径/筒长/温压一键生成完整带支座设备模型",
@@ -304,7 +304,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "attach.batch_nozzles",
-            title: "附属件：批量管口表编辑与 CSV 一键导入",
+            title: "附属件：批量管口导入与 CSV 一键导入",
             category: "附属件",
             shortcut: "",
             description: "批量编辑或粘贴管口表一次性挂载全部工艺管口",
@@ -320,7 +320,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "project.edit_meta",
-            title: "项目：编辑技术特性表 & GB/T 150 材料库",
+            title: "项目：编辑技术特性表与 GB/T 150 材料库",
             category: "项目/规范",
             shortcut: "",
             description: "在线修改温压/腐蚀裕量/介质并从 GB/T 150 材料库一键换材",
@@ -328,7 +328,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "project.material_preset",
-            title: "主材预设：配置壳体/接管/锻件/垫片/支座默认材质 (VCAD mainmt)",
+            title: "主材预设：配置壳体/接管/锻件/垫片/支座默认材质",
             category: "项目/规范",
             shortcut: "",
             description: "预先设定设备主材体系，后续新建元件弹窗自动向下继承",
@@ -344,7 +344,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "calc.code_handbook",
-            title: "规范速查：GB/T 150.2 许用应力/弹模、SCH壁厚、法兰MAWP与保温油漆",
+            title: "规范速查：GB/T 150.2 许用应力/弹模、SCH 壁厚、法兰 MAWP 与保温油漆",
             category: "项目/规范",
             shortcut: "",
             description: "一键查询按厚度分组的 GB/T 150.2 材料特性、管子壁厚、管法兰 MAWP 与保温油漆工程量",
@@ -352,7 +352,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "quote.open_dialog",
-            title: "报价：打开 14 列报价单与单价配置表 (PricingProfile)",
+            title: "报价：打开 14 列设备报价单与单价配置",
             category: "内衬/报价",
             shortcut: "",
             description: "可视化查看 14 列成本明细、在线配置厂内单价并导出 CSV",
@@ -384,7 +384,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "export.config_dialog",
-            title: "导出：2D DXF 工程图 & STEP AP214 导出配置弹窗",
+            title: "导出：2D DXF 工程图与 STEP AP214 导出配置弹窗",
             category: "输出",
             shortcut: "",
             description: "在线配置图幅/比例/展开排板/配管提资精简模式并导出文件",
@@ -407,8 +407,16 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: true,
         },
         RegisteredCommand {
+            id: "hx.tube_layout",
+            title: "换热器：打开 2D 交互式布管画布 (GB/T 151)",
+            category: "换热器",
+            shortcut: "",
+            description: "打开可交互删孔与布置拉杆的 2D 管束布管画布并生成 3D 换热管束",
+            palette_visible: true,
+        },
+        RegisteredCommand {
             id: "model.add_skirt",
-            title: "添加主构件：塔器裙座 (NB/T 47041 5页签)",
+            title: "添加主构件：塔器裙座 (NB/T 47041 5 页签)",
             category: "主构件",
             shortcut: "",
             description: "打开 5 页签裙座参数弹窗（含螺栓座查表、检查孔、引出管与排气孔）",
@@ -416,7 +424,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "attach.nozzle_schedule",
-            title: "管口表：既有管口表双向驱动编辑弹窗",
+            title: "管口表：管口表双向联动编辑弹窗",
             category: "附属件",
             shortcut: "",
             description: "从当前 3D 模型提取全部管口在线批量修改并按位号回写模型",
@@ -567,6 +575,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
         RegisteredCommand {
+            id: "model.set_main_extra_meta",
+            title: "设置主构件工艺扩展参数",
+            category: "主构件",
+            shortcut: "",
+            description: "保存封头型式成形方式、筒体类型、锥壳型式及法兰细部",
+            palette_visible: false,
+        },
+        RegisteredCommand {
             id: "edit.delete_node",
             title: "删除节点",
             category: "编辑",
@@ -584,10 +600,10 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "edit.restore_checkpoint",
-            title: "恢复检查点",
+            title: "恢复方案快照",
             category: "编辑",
             shortcut: "",
-            description: "回滚到已保存检查点",
+            description: "回滚到已保存方案快照",
             palette_visible: false,
         },
         RegisteredCommand {
@@ -640,7 +656,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "view.isolate_part",
-            title: "隔离选中构件",
+            title: "隔离显示选中构件",
             category: "视图",
             shortcut: "",
             description: "仅显示选中构件",
@@ -656,7 +672,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "view.isolate_subpart",
-            title: "单独显示子零件",
+            title: "隔离显示子零件",
             category: "视图",
             shortcut: "",
             description: "仅显示选中的单个子零件",
@@ -680,15 +696,15 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "reference.load_mesh",
-            title: "加载参考网格",
+            title: "加载参考底模",
             category: "视图",
             shortcut: "",
-            description: "载入 STEP/STL 参考底模比对",
+            description: "载入 STL/OBJ 参考底模比对",
             palette_visible: false,
         },
         RegisteredCommand {
             id: "reference.toggle_visible",
-            title: "切换参考网格可见性",
+            title: "切换参考底模可见性",
             category: "视图",
             shortcut: "",
             description: "显隐参考底模",
@@ -696,7 +712,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "reference.clear",
-            title: "清空参考网格",
+            title: "清空参考底模",
             category: "视图",
             shortcut: "",
             description: "移除全部参考底模",

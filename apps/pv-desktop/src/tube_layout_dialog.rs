@@ -365,17 +365,16 @@ pub fn show_tube_layout_window(
         TubeBundleKind::UTube => state.length_mm + state.outer_limit_dia_mm * 0.5 + 150.0,
     };
 
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         keep_open = false;
     }
-    egui::Window::new("换热器 2D 交互式布管画布 — GB/T 151-2014 《热交换器》")
-        .open(&mut keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(true)
-        .default_size(crate::dialog_helpers::gh_window_clamp_size(ctx, 1060.0, 650.0))
-        .min_size([840.0, 500.0])
-        .show(ctx, |ui| {
+    crate::dialog_helpers::cad_modal_window_canvas(
+        ctx,
+        "pv_dlg_tube_layout",
+        "换热器 2D 交互式布管画布 — GB/T 151-2014 《热交换器》",
+        [1060.0, 650.0],
+        &mut keep_open,
+        |ui| {
             ui.horizontal(|ui| {
                 // 1. 左栏：参数表单 + 实时校核摘要
                 ui.vertical(|ui| {

@@ -38,22 +38,23 @@ pub(super) fn try_show_main_part_ext_dialog(
             flipped,
             standard,
         } => {
-            egui::Window::new("球形 / 碟形 / 球冠形封头 — GB/T 25198-2023 《压力容器封头》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 640.0, 465.0))
-                .show(ctx, |ui| {
-                    let mut std_key_changed = false;
-                    let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
-                    let r_m = *di_mm / 2000.0;
-                    let h_m = dome_h / 1000.0;
-                    let sf_m = *straight_flange_mm / 1000.0;
-                    let inner_area = std::f64::consts::PI * (r_m * r_m + h_m * h_m) + 2.0 * std::f64::consts::PI * r_m * sf_m;
-                    let vol_m3 = (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m) + std::f64::consts::PI * r_m * r_m * sf_m;
-                    let sdh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
-                    let mass_kg = inner_area * (*thickness_mm / 1000.0) * sdh_rho;
+            let is_edit = edit_id.is_some();
+            let mut std_key_changed = false;
+            let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
+            let r_m = *di_mm / 2000.0;
+            let h_m = dome_h / 1000.0;
+            let sf_m = *straight_flange_mm / 1000.0;
+            let inner_area = std::f64::consts::PI * (r_m * r_m + h_m * h_m) + 2.0 * std::f64::consts::PI * r_m * sf_m;
+            let vol_m3 = (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m) + std::f64::consts::PI * r_m * r_m * sf_m;
+            let sdh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
+            let mass_kg = inner_area * (*thickness_mm / 1000.0) * sdh_rho;
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_main_ext_1",
+                "球形 / 碟形 / 球冠形封头 · GB/T 25198-2023",
+                [640.0, 485.0],
+                &mut keep_open,
+                |ui| {
                     ui.horizontal(|ui| {
                         Grid::new("sdh_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("封头型式:");
@@ -195,11 +196,10 @@ pub(super) fn try_show_main_part_ext_dialog(
                             }
                         });
                     }
-
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
                         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
+                        .corner_radius(CornerRadius::same(2))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -212,42 +212,44 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 ui.label(format!("估算单重: {mass_kg:.1} kg"));
                             });
                         });
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::SphericalDishedHead {
-                            head_kind: *head_kind,
-                            inner_diameter_mm: *di_mm,
-                            thickness_mm: *thickness_mm,
-                            crown_radius_mm: *crown_radius_mm,
-                            knuckle_radius_mm: *knuckle_radius_mm,
-                            straight_flange_mm: *straight_flange_mm,
-                            flipped: *flipped,
-                            standard: standard.clone(),
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(78, 158, 224),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::SphericalDishedHead {
+                    head_kind: *head_kind,
+                    inner_diameter_mm: *di_mm,
+                    thickness_mm: *thickness_mm,
+                    crown_radius_mm: *crown_radius_mm,
+                    knuckle_radius_mm: *knuckle_radius_mm,
+                    straight_flange_mm: *straight_flange_mm,
+                    flipped: *flipped,
+                    standard: standard.clone(),
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(78, 158, 224),
                     }
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::ExpansionJoint {
             edit_id,
@@ -262,13 +264,14 @@ pub(super) fn try_show_main_part_ext_dialog(
             ply_count,
             standard,
         } => {
-            egui::Window::new("金属波纹膨胀节 — GB/T 16749-2018 《压力容器波形膨胀节》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 605.0, 415.0))
-                .show(ctx, |ui| {
+            let is_edit = edit_id.is_some();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_main_ext_2",
+                "金属波纹膨胀节 · GB/T 16749-2018",
+                [605.0, 465.0],
+                &mut keep_open,
+                |ui| {
                     let std_ej = StandardsCatalog::find_expansion_joint(di_mm.round() as u32);
                     let bellows_len = f64::from(*wave_count) * *wave_pitch_mm;
                     let developed_len = f64::from(*wave_count) * (std::f64::consts::PI * *wave_height_mm + *wave_pitch_mm * 0.5);
@@ -357,41 +360,43 @@ pub(super) fn try_show_main_part_ext_dialog(
                         );
                     });
                     ui.label(RichText::new(format!("依据 {standard}：波段总长 {bellows_len:.0} mm | 波纹展开长 {developed_len:.0} mm | 参考轴向补偿 ±{est_axial_comp_mm:.1} mm")).size(11.0).color(theme::ACCENT_DARK));
-                    let act = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::ExpansionJoint {
-                            inner_diameter_mm: *di_mm,
-                            thickness_mm: *thickness_mm,
-                            length_mm: *length_mm,
-                            wave_count: *wave_count,
-                            wave_height_mm: *wave_height_mm,
-                            wave_pitch_mm: *wave_pitch_mm,
-                            ply_count: *ply_count,
-                            standard: standard.clone(),
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(228, 138, 42),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                },
+                |ui| dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::ExpansionJoint {
+                    inner_diameter_mm: *di_mm,
+                    thickness_mm: *thickness_mm,
+                    length_mm: *length_mm,
+                    wave_count: *wave_count,
+                    wave_height_mm: *wave_height_mm,
+                    wave_pitch_mm: *wave_pitch_mm,
+                    ply_count: *ply_count,
+                    standard: standard.clone(),
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(228, 138, 42),
                     }
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::Skirt {
             edit_id,
@@ -523,24 +528,26 @@ pub(super) fn try_show_main_part_ext_dialog(
             thickness_mm,
             petal_bands,
         } => {
-            egui::Window::new("球形储罐球壳 — GB/T 12337-2014 《钢制球形储罐》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 645.0, 390.0))
-                .show(ctx, |ui| {
-                    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
-                    let r_m = *inner_diameter_mm / 2000.0;
-                    let vol_m3 = (4.0 / 3.0) * std::f64::consts::PI * r_m.powi(3);
-                    let area_m2 = 4.0 * std::f64::consts::PI * r_m * r_m;
-                    let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
-                    let denom = (4.0 * mat_q.sigma_t_mpa * weld_phi - design_p).max(1.0);
-                    let calc_t = design_p * *inner_diameter_mm / denom;
-                    let design_t_mm = calc_t + corr_a + mat_q.mill_tolerance_mm;
-                    let rec_nom = design_t_mm.ceil().max(12.0);
-                    let thk_ok = *thickness_mm >= design_t_mm;
+            let is_edit = edit_id.is_some();
+            let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+            let r_m = *inner_diameter_mm / 2000.0;
+            let vol_m3 = (4.0 / 3.0) * std::f64::consts::PI * r_m.powi(3);
+            let area_m2 = 4.0 * std::f64::consts::PI * r_m * r_m;
+            let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
+            let denom = (4.0 * mat_q.sigma_t_mpa * weld_phi - design_p).max(1.0);
+            let calc_t = design_p * *inner_diameter_mm / denom;
+            let design_t_mm = calc_t + corr_a + mat_q.mill_tolerance_mm;
+            let rec_nom = design_t_mm.ceil().max(12.0);
+            let thk_ok = *thickness_mm >= design_t_mm;
+            let can_confirm_cell = std::cell::Cell::new(true);
 
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_main_ext_3",
+                "球形储罐球壳 · GB/T 12337-2014",
+                [645.0, 415.0],
+                &mut keep_open,
+                |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(380.0);
@@ -613,38 +620,40 @@ pub(super) fn try_show_main_part_ext_dialog(
                     if !thk_ok {
                         warnings.push(format!("名义壁厚 {thickness_mm:.1}mm 低于 GB/T 12337 初步设计厚度 {design_t_mm:.1}mm"));
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::SphereShell {
-                            inner_diameter_mm: *inner_diameter_mm,
-                            thickness_mm: *thickness_mm,
-                            petal_bands: *petal_bands,
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(78, 168, 224),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::SphereShell {
+                    inner_diameter_mm: *inner_diameter_mm,
+                    thickness_mm: *thickness_mm,
+                    petal_bands: *petal_bands,
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(78, 168, 224),
                     }
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::TankBottom {
             edit_id,
@@ -655,25 +664,27 @@ pub(super) fn try_show_main_part_ext_dialog(
             annular_ring_thickness_mm,
             slope_ratio,
         } => {
-            egui::Window::new("立式常压储罐底板 — GB 50341-2014 《立式圆筒形钢制焊接油罐设计规范》")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 640.0, 355.0))
-                .show(ctx, |ui| {
-                    let rho = exact_gb150_material(material, *plate_thickness_mm, 20.0).density_kg_m3;
-                    let r_m = *diameter_mm / 2000.0;
-                    let total_area = std::f64::consts::PI * r_m * r_m;
-                    let annular_w_m = 1.2_f64.min(r_m * 0.45);
-                    let inner_r_m = (r_m - annular_w_m).max(0.0);
-                    let center_area = std::f64::consts::PI * inner_r_m * inner_r_m;
-                    let annular_area = (total_area - center_area).max(0.0);
-                    let mass_kg = (center_area * (*plate_thickness_mm / 1000.0)
-                        + annular_area * (*annular_ring_thickness_mm / 1000.0))
-                        * rho;
-                    let center_rise_mm = (*diameter_mm * 0.5) * *slope_ratio;
+            let is_edit = edit_id.is_some();
+            let rho = exact_gb150_material(material, *plate_thickness_mm, 20.0).density_kg_m3;
+            let r_m = *diameter_mm / 2000.0;
+            let total_area = std::f64::consts::PI * r_m * r_m;
+            let annular_w_m = 1.2_f64.min(r_m * 0.45);
+            let inner_r_m = (r_m - annular_w_m).max(0.0);
+            let center_area = std::f64::consts::PI * inner_r_m * inner_r_m;
+            let annular_area = (total_area - center_area).max(0.0);
+            let mass_kg = (center_area * (*plate_thickness_mm / 1000.0)
+                + annular_area * (*annular_ring_thickness_mm / 1000.0))
+                * rho;
+            let center_rise_mm = (*diameter_mm * 0.5) * *slope_ratio;
+            let can_confirm_cell = std::cell::Cell::new(true);
 
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_main_ext_4",
+                "立式常压储罐底板 · GB 50341-2014",
+                [640.0, 385.0],
+                &mut keep_open,
+                |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(375.0);
@@ -735,38 +746,40 @@ pub(super) fn try_show_main_part_ext_dialog(
                     if *annular_ring_thickness_mm < *plate_thickness_mm {
                         warnings.push("边缘板厚度通常应不小于中幅板厚度（GB 50341）".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::TankBottom {
-                            diameter_mm: *diameter_mm,
-                            plate_thickness_mm: *plate_thickness_mm,
-                            annular_ring_thickness_mm: *annular_ring_thickness_mm,
-                            slope_ratio: *slope_ratio,
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(112, 134, 158),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::TankBottom {
+                    diameter_mm: *diameter_mm,
+                    plate_thickness_mm: *plate_thickness_mm,
+                    annular_ring_thickness_mm: *annular_ring_thickness_mm,
+                    slope_ratio: *slope_ratio,
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(112, 134, 158),
                     }
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         ActiveDialog::TankRoof {
             edit_id,
@@ -777,31 +790,34 @@ pub(super) fn try_show_main_part_ext_dialog(
             roof_kind,
             rise_height_mm,
         } => {
-            egui::Window::new("立式常压储罐顶盖 — GB 50341-2014（自支撑拱顶 / 锥顶）")
-                .open(&mut keep_open)
-                .collapsible(false)
-                .constrain(true)
-                .resizable(false)
-                .fixed_size(gh_window_clamp_size(ctx, 640.0, 355.0))
-                .show(ctx, |ui| {
-                    let rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
-                    let r_m = *diameter_mm / 2000.0;
-                    let h_m = *rise_height_mm / 1000.0;
-                    let (area_m2, vol_m3) = match *roof_kind {
-                        TankRoofKind::Dome => (
-                            std::f64::consts::PI * (r_m * r_m + h_m * h_m),
-                            (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m),
-                        ),
-                        TankRoofKind::Cone => (
-                            std::f64::consts::PI * r_m * r_m.hypot(h_m),
-                            (std::f64::consts::PI / 3.0) * r_m * r_m * h_m,
-                        ),
-                    };
-                    let mass_kg = area_m2 * (*thickness_mm / 1000.0) * rho;
-                    let rec_rise = match *roof_kind {
-                        TankRoofKind::Dome => (*diameter_mm * 0.13).round().max(300.0),
-                        TankRoofKind::Cone => (*diameter_mm * 0.10).round().max(250.0),
-                    };
+            let is_edit = edit_id.is_some();
+            let rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
+            let r_m = *diameter_mm / 2000.0;
+            let h_m = *rise_height_mm / 1000.0;
+            let (area_m2, vol_m3) = match *roof_kind {
+                TankRoofKind::Dome => (
+                    std::f64::consts::PI * (r_m * r_m + h_m * h_m),
+                    (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m),
+                ),
+                TankRoofKind::Cone => (
+                    std::f64::consts::PI * r_m * r_m.hypot(h_m),
+                    (std::f64::consts::PI / 3.0) * r_m * r_m * h_m,
+                ),
+            };
+            let mass_kg = area_m2 * (*thickness_mm / 1000.0) * rho;
+            let rec_rise = match *roof_kind {
+                TankRoofKind::Dome => (*diameter_mm * 0.13).round().max(300.0),
+                TankRoofKind::Cone => (*diameter_mm * 0.10).round().max(250.0),
+            };
+            let can_confirm_cell = std::cell::Cell::new(true);
+
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_main_ext_5",
+                "立式常压储罐顶盖 · GB 50341-2014（自支撑拱顶 / 锥顶）",
+                [640.0, 385.0],
+                &mut keep_open,
+                |ui| {
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -864,38 +880,40 @@ pub(super) fn try_show_main_part_ext_dialog(
                     if *thickness_mm < 5.0 {
                         warnings.push("GB 50341 常规自支撑罐顶板厚一般不小于 5mm".to_string());
                     }
-                    let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-                    let act = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
-                    if act == DialogAction::Cancel {
-                        close_clicked = true;
-                    } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
-                        let kind = MainComponentKind::TankRoof {
-                            diameter_mm: *diameter_mm,
-                            thickness_mm: *thickness_mm,
-                            roof_kind: *roof_kind,
-                            rise_height_mm: *rise_height_mm,
-                        };
-                        submit_cmd = Some(if let Some(id) = *edit_id {
-                            EngineCommand::UpdateMainComponent {
-                                node_id: id,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                            }
-                        } else {
-                            EngineCommand::AppendMainComponent {
-                                assembly_index: active_ap_idx,
-                                name: name.clone(),
-                                material: material.clone(),
-                                kind,
-                                visual: PartVisual::rgb(198, 212, 226),
-                            }
-                        });
-                        if act == DialogAction::ConfirmClose {
-                            close_clicked = true;
-                        }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
+                },
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm_cell.get()),
+            )
+            .unwrap_or(DialogAction::None);
+            if act == DialogAction::Cancel {
+                close_clicked = true;
+            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+                let kind = MainComponentKind::TankRoof {
+                    diameter_mm: *diameter_mm,
+                    thickness_mm: *thickness_mm,
+                    roof_kind: *roof_kind,
+                    rise_height_mm: *rise_height_mm,
+                };
+                submit_cmd = Some(if let Some(id) = *edit_id {
+                    EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                    }
+                } else {
+                    EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind,
+                        visual: PartVisual::rgb(198, 212, 226),
                     }
                 });
+                if act == DialogAction::ConfirmClose {
+                    close_clicked = true;
+                }
+            }
         }
         _ => {
             handled = false;

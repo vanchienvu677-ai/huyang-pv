@@ -105,19 +105,35 @@ pub fn toolbar_icon_btn(
     tooltip: &str,
     active: bool,
 ) -> Response {
+    toolbar_icon_btn_enabled(ui, icon, tooltip, active, true)
+}
+
+/// 在视口工具条或快速访问栏渲染紧凑 25×25 SVG 图标按钮（支持显式禁用态灰显）
+pub fn toolbar_icon_btn_enabled(
+    ui: &mut Ui,
+    icon: CadIcon,
+    tooltip: &str,
+    active: bool,
+    enabled: bool,
+) -> Response {
     let desired = Vec2::splat(25.0);
-    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
 
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let bg = if active {
+        let hovered = enabled && response.hovered();
+        let bg = if !enabled {
+            Color32::TRANSPARENT
+        } else if active {
             theme::ACCENT_FILL
         } else if hovered {
             theme::HOVER_FILL
         } else {
             Color32::TRANSPARENT
         };
-        let border = if active {
+        let border = if !enabled {
+            Stroke::NONE
+        } else if active {
             Stroke::new(1.0, theme::ACCENT_BLUE)
         } else if hovered {
             Stroke::new(1.0, theme::HOVER_BORDER)
@@ -126,7 +142,7 @@ pub fn toolbar_icon_btn(
         };
         let painter = ui.painter();
         painter.rect(rect, CornerRadius::same(3), bg, border, egui::StrokeKind::Inside);
-        icons::paint_icon(painter, rect.shrink(3.0), icon, false);
+        icons::paint_icon(painter, rect.shrink(3.0), icon, !enabled);
     }
 
     response.on_hover_text(tooltip)

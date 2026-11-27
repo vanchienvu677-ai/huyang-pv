@@ -1,9 +1,9 @@
 //! 高惠风格主构件三段式弹窗：裙座（5 页签）、垫片、固定管板、平盖封头
 
 use super::{
-    DialogAction, StandardDrivenHeaderState, dialog_footer_checked_ui, dialog_footer_ui,
-    exact_gb150_material, gh_bottom_summary_bar, gh_group_box, gh_tab_bar, gh_validation_banner,
-    gh_window_clamp_size, material_picker_ui, render_standard_driven_header,
+    DialogAction, StandardDrivenHeaderState, exact_gb150_material, gh_bottom_summary_bar,
+    gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
+    render_standard_driven_header,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::EngineCommand;
@@ -90,15 +90,14 @@ pub fn show_skirt_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47041-2014"));
-    let mut action = DialogAction::None;
-
-    egui::Window::new("塔器裙座 — NB/T 47041-2014 《塔式容器》（5页签完整配置）")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 690.0, 520.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_skirt_parts_1",
+        "塔器裙座 · NB/T 47041-2014（5 页签完整配置）",
+        [700.0, 535.0],
+        keep_open,
+        |ui| {
             let _ = render_standard_driven_header(ui, "skirt_std_hdr_cb", "裙座", &mut std_hdr);
             ui.add_space(3.0);
             gh_tab_bar(
@@ -232,7 +231,7 @@ pub fn show_skirt_dialog(
                         }
                         1 => {
                             let vcad_chair = crate::dialogs::vcad_tables::find_skirt_bolt_chair(anchor_bolt_size);
-                            gh_group_box(ui, "螺栓座型式与 VCAD (NB/T 47041) 查表选型", |ui| {
+                            gh_group_box(ui, "螺栓座型式与 NB/T 47041 查表选型", |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for (code, lbl) in [("圈座", "圈座(双环)"), ("单环板", "单环板"), ("加筋座", "加筋座")] {
                                         if ui.radio(chair_spec.chair_type == code, lbl).clicked() {
@@ -243,7 +242,7 @@ pub fn show_skirt_dialog(
                                         .selected_text(
                                             vcad_chair
                                                 .map(|c| format!("{} (A={:.0} D={:.0})", c.spec, c.a_height_mm, c.d_ring_w_mm))
-                                                .unwrap_or_else(|| "VCAD 螺栓座表...".to_string()),
+                                                .unwrap_or_else(|| "选择 NB/T 47041 螺栓座...".to_string()),
                                         )
                                         .width(142.0)
                                         .show_ui(ui, |ui| {
@@ -264,7 +263,7 @@ pub fn show_skirt_dialog(
                                                 }
                                             }
                                         });
-                                    if ui.small_button("★ 推荐").on_hover_text("按裙座底径与 VCAD skirt/qzlsz.dat 自动推荐螺栓座全套尺寸").clicked() {
+                                    if ui.small_button("★ 推荐").on_hover_text("按裙座底径与 NB/T 47041 自动推荐螺栓座全套尺寸").clicked() {
                                         let rec_sz = if *bottom_diameter_mm >= 2000.0 {
                                             "M36"
                                         } else if *bottom_diameter_mm >= 1200.0 {
@@ -340,7 +339,7 @@ pub fn show_skirt_dialog(
                                 }
                             });
                             ui.add_space(4.0);
-                            gh_group_box(ui, "筋板 / 盖板 / 垫板细部（VCAD qzlsz.dat）", |ui| {
+                            gh_group_box(ui, "筋板 / 盖板 / 垫板细部（NB/T 47041）", |ui| {
                                 Grid::new("skirt_chair_rib")
                                     .num_columns(2)
                                     .spacing([8.0, 5.0])
@@ -365,7 +364,7 @@ pub fn show_skirt_dialog(
                                 if let Some(c) = vcad_chair {
                                     ui.label(
                                         RichText::new(format!(
-                                            "✓ VCAD {}：B={:.0} C={:.0} L1={:.0} L3={:.0} | 垫板 δz={:.0} ({:.0}×{:.0}) | 孔 d2={:.0}/d3={:.0}/d4={:.0}",
+                                            "✓ NB/T 47041 {}：B={:.0} C={:.0} L1={:.0} L3={:.0} | 垫板 δz={:.0} ({:.0}×{:.0}) | 孔 d2={:.0}/d3={:.0}/d4={:.0}",
                                             c.spec, c.b_outer_mm, c.c_inner_mm, c.l1_cap_len_mm, c.l3_rib_span_mm,
                                             c.detz_pad_thk_mm, c.l5_pad_len_mm, c.l4_pad_w_mm,
                                             c.d2_pad_hole_mm, c.d3_cap_hole_mm, c.d4_base_hole_mm,
@@ -381,8 +380,8 @@ pub fn show_skirt_dialog(
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut ui_st.add_inspect_hole, "提交时在裙座上自动挂载检查孔");
                                     if ui
-                                        .small_button("★ 按直径推荐 (VCAD)")
-                                        .on_hover_text("按 VCAD skirt/jcka.dat 依裙座底径自动推荐检查孔数量、通径与中心高")
+                                        .small_button("★ 按直径推荐")
+                                        .on_hover_text("按 NB/T 47041 依裙座底径自动推荐检查孔数量、通径与中心高")
                                         .clicked()
                                     {
                                         let (rec_n, rec_dn, rec_h) =
@@ -528,7 +527,7 @@ pub fn show_skirt_dialog(
             Frame::new()
                 .fill(theme::SURFACE_TOP)
                 .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                .corner_radius(CornerRadius::same(4))
+                .corner_radius(CornerRadius::same(2))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -545,9 +544,10 @@ pub fn show_skirt_dialog(
                         );
                     });
                 });
-
-            action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-        });
+        },
+        |ui| super::dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+    )
+    .unwrap_or(DialogAction::None);
 
     let submitted = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose);
     if submitted
@@ -683,14 +683,14 @@ pub fn show_gasket_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 20610-2009"));
-    let mut action = DialogAction::None;
-    egui::Window::new("法兰垫片 — HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 605.0, 415.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_skirt_parts_2",
+        "法兰垫片 · HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）",
+        [620.0, 440.0],
+        keep_open,
+        |ui| {
             let hdr_out = render_standard_driven_header(ui, "gasket_std_hdr_cb", "垫片", &mut std_hdr);
             ui.add_space(3.0);
             let dn_u = inner_diameter_mm.round().max(0.0) as u32;
@@ -826,16 +826,16 @@ pub fn show_gasket_dialog(
                                     }
                                 }
                                 ui.separator();
-                                ui.label(RichText::new("— 湖阳企标衬氟垫片 (PN1.0/1.6) —").size(10.5).strong());
+                                ui.label(RichText::new("— 企标衬氟垫片 (PN1.0/1.6) —").size(10.5).strong());
                                 for hy in HUYANG_PTFE_GASKET_SPECS {
                                     let lbl = format!(
-                                        "湖阳企标 DN{} PN1.0/1.6 衬氟垫 ({:.0}/{:.0})",
+                                        "企标 DN{} PN1.0/1.6 衬氟垫 ({:.0}/{:.0})",
                                         hy.dn_mm, hy.id_mm, hy.od_mm
                                     );
                                     if ui.selectable_label(false, lbl).clicked() {
                                         *inner_diameter_mm = hy.id_mm;
                                         *outer_diameter_mm = hy.od_mm;
-                                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                                        *material = "PTFE衬氟垫片(企标)".to_string();
                                     }
                                 }
                             });
@@ -928,7 +928,7 @@ pub fn show_gasket_dialog(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "湖阳企标衬氟垫 DN{} (PN1.0/1.6): d={:.0} / D={:.0} mm",
+                            "企标衬氟垫 DN{} (PN1.0/1.6): d={:.0} / D={:.0} mm",
                             hy.dn_mm, hy.id_mm, hy.od_mm
                         ))
                         .size(10.5)
@@ -937,7 +937,7 @@ pub fn show_gasket_dialog(
                     if ui.small_button("套用衬氟垫").clicked() {
                         *inner_diameter_mm = hy.id_mm;
                         *outer_diameter_mm = hy.od_mm;
-                        *material = "PTFE衬氟垫片(湖阳企标)".to_string();
+                        *material = "PTFE衬氟垫片(企标)".to_string();
                     }
                 });
             }
@@ -948,8 +948,10 @@ pub fn show_gasket_dialog(
                 .size(11.0)
                 .color(theme::ACCENT_DARK),
             );
-            action = dialog_footer_ui(ui, edit_id.is_some(), false, "确定");
-        });
+        },
+        |ui| super::dialog_footer_buttons_ui(ui, is_edit, false, "确定"),
+    )
+    .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {
@@ -1002,14 +1004,14 @@ pub fn show_tubesheet_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 151-2014"));
-    let mut action = DialogAction::None;
-    egui::Window::new("固定管板 — GB/T 151-2014 《热交换器》")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 640.0, 425.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_skirt_parts_3",
+        "固定管板 · GB/T 151-2014",
+        [650.0, 445.0],
+        keep_open,
+        |ui| {
             let _ = render_standard_driven_header(ui, "ts_std_hdr_cb", "管板", &mut std_hdr);
             ui.add_space(3.0);
             let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
@@ -1084,8 +1086,16 @@ pub fn show_tubesheet_dialog(
                 warnings.push(format!("管桥宽 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"));
             }
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-            action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
-        });
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("pv_ts_can_confirm"), can_confirm));
+        },
+        |ui| {
+            let can_confirm = ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::NULL.with("pv_ts_can_confirm")))
+                .unwrap_or(true);
+            super::dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm)
+        },
+    )
+    .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {
@@ -1139,14 +1149,14 @@ pub fn show_flat_cover_dialog(
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
-    let mut action = DialogAction::None;
-    egui::Window::new("平盖封头 — GB/T 150.3-2024")
-        .open(keep_open)
-        .collapsible(false)
-        .constrain(true)
-        .resizable(false)
-        .fixed_size(gh_window_clamp_size(ctx, 645.0, 400.0))
-        .show(ctx, |ui| {
+    let is_edit = edit_id.is_some();
+    let action = crate::dialog_helpers::cad_modal_dialog(
+        ctx,
+        "pv_dlg_skirt_parts_4",
+        "平盖封头 · GB/T 150.3-2024",
+        [655.0, 425.0],
+        keep_open,
+        |ui| {
             let _ = render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr);
             ui.add_space(3.0);
             let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
@@ -1221,8 +1231,16 @@ pub fn show_flat_cover_dialog(
                 warnings.push(format!("当前厚度 {thickness_mm:.1}mm 低于焊接平盖参考计算厚度 {ref_t_weld:.1}mm"));
             }
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
-            action = dialog_footer_checked_ui(ui, edit_id.is_some(), false, "确定", can_confirm);
-        });
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("pv_fc_can_confirm"), can_confirm));
+        },
+        |ui| {
+            let can_confirm = ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::NULL.with("pv_fc_can_confirm")))
+                .unwrap_or(true);
+            super::dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm)
+        },
+    )
+    .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
     } else {

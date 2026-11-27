@@ -11,7 +11,10 @@ use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::dxf::{DxfTextEncoding, atomic_write_bytes};
 use crate::error::ExportError;
 use pv_kernel::EvaluatedScene;
-use pv_model::{AttachmentKind, MainComponentKind, PvDocument};
+use pv_model::policy::csv_escape;
+use pv_model::{AttachmentKind, LegType, MainComponentKind, PvDocument};
+use pv_standards::saddle::{SADDLE_STANDARDS, SaddleStandardRecord};
+use pv_standards::{StandardsCatalog, find_anchor_bolt, find_bracket_support};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -42,6 +45,54 @@ impl FoundationSupportKind {
     }
 }
 
+fn default_bolts_per_saddle() -> u32 {
+    2
+}
+
+/// 解析 NB/T 47065.1-2018 螺栓规格字符串（如 `"M24"` → (2, "M24")，`"4-M36"` → (4, "M36")）
+fn parse_saddle_bolt_spec(spec: &str) -> (u32, String) {
+    let trimmed = spec.trim();
+    if let Some((cnt_str, size)) = trimmed.split_once('-')
+        && let Ok(cnt) = cnt_str.trim().parse::<u32>()
+        && cnt >= 2
+        && !size.trim().is_empty()
+    {
+        return (cnt, size.trim().to_string());
+    }
+    (2, trimmed.to_string())
+}
+
+/// 按 NB/T 47065.1-2018 精确或向上一档（≤100mm）匹配标准鞍座记录（超表返回 `None`）
+fn lookup_saddle_standard(
+    saddle_type: &str,
+    wrap_angle_deg: f64,
+    shell_dn_mm: f64,
+) -> Option<&'static SaddleStandardRecord> {
+    if !shell_dn_mm.is_finite() || shell_dn_mm <= 0.0 {
+        return None;
+    }
+    let dn_target = shell_dn_mm.round() as u32;
+    let wrap = if wrap_angle_deg >= 135.0 { 150 } else { 120 };
+    let typ = if saddle_type.trim().is_empty() {
+        if wrap == 150 { "BII" } else { "BI" }
+    } else {
+        saddle_type.trim()
+    };
+    if let Some(exact) = StandardsCatalog::find_saddle(typ, wrap, dn_target) {
+        return Some(exact);
+    }
+    let typ_upper = typ.to_ascii_uppercase();
+    SADDLE_STANDARDS
+        .iter()
+        .filter(|r| {
+            r.saddle_type.as_str().eq_ignore_ascii_case(&typ_upper)
+                && (r.wrap_angle_deg.round() as u32) == wrap
+                && r.dn_mm >= dn_target
+                && r.dn_mm.saturating_sub(dn_target) <= 100
+        })
+        .min_by_key(|r| r.dn_mm)
+}
+
 /// 单个鞍座基础定位记录
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaddleFoundationPoint {
@@ -51,6 +102,18 @@ pub struct SaddleFoundationPoint {
     pub base_length_mm: f64,
     pub bolt_spacing_l_mm: f64,
     pub is_sliding: bool,
+    /// 单副鞍座地脚螺栓孔数（按 NB/T 47065.1-2018，一般为 2 孔，DN≥2900 为 4 孔）
+    #[serde(default = "default_bolts_per_saddle")]
+    pub bolts_per_saddle: u32,
+    /// 地脚螺栓孔直径 d（mm，0 表示表外待核定）
+    #[serde(default)]
+    pub bolt_hole_dia_mm: f64,
+    /// 滑动端长圆孔长度 l（mm，0 表示表外待核定）
+    #[serde(default)]
+    pub slot_length_mm: f64,
+    /// 地脚螺栓规格（如 `M24`/`M36`，表外记 `TBD`）
+    #[serde(default)]
+    pub bolt_size: String,
 }
 
 /// 土建基础载荷与地脚螺栓定位汇总
@@ -144,47 +207,64 @@ pub fn extract_foundation_load_summary(
         }
     }
 
-    // 2. 识别卧式鞍式支座（排除临时运输鞍座）
+    // 2. 识别卧式鞍式支座（排除临时运输鞍座；尺寸与地脚螺栓均查 NB/T 47065.1-2018 原表）
     let mut saddles = Vec::new();
-    let mut max_saddle_shell_d = 0.0_f64;
     for ap in &doc.assemblies {
         let mut cursor_mm = 0.0_f64;
         for mc in &ap.main_chain {
-            let parent_d = mc.kind.end_diameter_mm().max(600.0);
+            let parent_d = mc.kind.end_diameter_mm();
             for att in &mc.attachments {
                 if let AttachmentKind::Saddle {
                     axial_offset_mm,
+                    wrap_angle_deg,
                     width_mm,
                     spec,
                     ..
                 } = &att.kind
                     && !spec.is_transport_saddle
                 {
-                    max_saddle_shell_d = max_saddle_shell_d.max(parent_d);
-                    let base_len = (parent_d * 0.85).max(400.0);
-                    let bolt_span = (base_len - 120.0).max(240.0);
+                    let std_rec = lookup_saddle_standard(&spec.saddle_type, *wrap_angle_deg, parent_d);
+                    let (base_w, base_len, bolt_span, bolts_per, hole_dia, slot_l, bolt_size) =
+                        if let Some(rec) = std_rec {
+                            let (cnt, sz) = parse_saddle_bolt_spec(rec.bolt_spec);
+                            (
+                                rec.base_plate_len_b1,
+                                rec.base_plate_width_b2,
+                                rec.bolt_spacing_b,
+                                cnt,
+                                rec.bolt_hole_dia,
+                                rec.slot_length_l,
+                                sz,
+                            )
+                        } else {
+                            let fallback_len = (parent_d.max(600.0) * 0.85).max(400.0);
+                            (
+                                (*width_mm).max(160.0),
+                                fallback_len,
+                                (fallback_len - 120.0).max(240.0),
+                                2,
+                                0.0,
+                                0.0,
+                                "TBD".to_string(),
+                            )
+                        };
                     saddles.push(SaddleFoundationPoint {
                         name: att.name.clone(),
                         axial_x_mm: cursor_mm + *axial_offset_mm,
-                        width_mm: (*width_mm).max(160.0),
+                        width_mm: base_w,
                         base_length_mm: base_len,
                         bolt_spacing_l_mm: bolt_span,
                         is_sliding: spec.is_sliding,
+                        bolts_per_saddle: bolts_per,
+                        bolt_hole_dia_mm: hole_dia,
+                        slot_length_mm: slot_l,
+                        bolt_size,
                     });
                 }
             }
             cursor_mm += mc.kind.axial_advance_mm();
         }
     }
-    let saddle_bolt_size = if max_saddle_shell_d >= 2600.0 {
-        "M36".to_string()
-    } else if max_saddle_shell_d >= 1600.0 {
-        "M30".to_string()
-    } else if max_saddle_shell_d >= 900.0 {
-        "M24".to_string()
-    } else {
-        "M20".to_string()
-    };
     if !saddles.is_empty() {
         saddles.sort_by(|a, b| a.axial_x_mm.total_cmp(&b.axial_x_mm));
         // 若全部未显式指定滑动端，默认最后一个鞍座为滑动端（NB/T 47065.1 常规配置）
@@ -194,12 +274,21 @@ pub fn extract_foundation_load_summary(
             last.is_sliding = true;
         }
         let n_sup = saddles.len() as u32;
+        let total_bolts: u32 = saddles.iter().map(|s| s.bolts_per_saddle).sum();
+        let saddle_bolt_size = if saddles.iter().any(|s| s.bolt_size == "TBD") {
+            "TBD".to_string()
+        } else {
+            saddles
+                .first()
+                .map(|s| s.bolt_size.clone())
+                .unwrap_or_else(|| "TBD".to_string())
+        };
         return FoundationLoadSummary {
             equipment_tag: doc.meta.equipment_tag.clone(),
             equipment_name: doc.meta.equipment_name.clone(),
             support_kind: FoundationSupportKind::Saddle,
             support_count: n_sup,
-            anchor_bolt_count: n_sup * 4,
+            anchor_bolt_count: total_bolts,
             anchor_bolt_size: saddle_bolt_size,
             bcd_mm: 0.0,
             base_outer_dia_mm: 0.0,
@@ -216,39 +305,67 @@ pub fn extract_foundation_load_summary(
         };
     }
 
-    // 3. 识别立式支腿 / 耳座 / 支承式支座
+    // 3. 识别立式支腿 / 耳座 / 支承式支座（按 NB/T 47065.2~4-2018 标准表选型，超表标 TBD）
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             let shell_d = mc.kind.end_diameter_mm().max(600.0);
             for att in &mc.attachments {
-                match &att.kind {
-                    AttachmentKind::SupportLeg { count, .. }
-                    | AttachmentKind::SupportLug { count, .. }
-                    | AttachmentKind::BracketSupport { count, .. } => {
+                let matched = match &att.kind {
+                    AttachmentKind::SupportLeg {
+                        leg_type,
+                        count,
+                        section_size_mm,
+                        ..
+                    } => {
                         let n_sup = (*count).max(3);
-                        let bcd = shell_d + 160.0;
-                        return FoundationLoadSummary {
-                            equipment_tag: doc.meta.equipment_tag.clone(),
-                            equipment_name: doc.meta.equipment_name.clone(),
-                            support_kind: FoundationSupportKind::LegsOrLugs,
-                            support_count: n_sup,
-                            anchor_bolt_count: n_sup * 2,
-                            anchor_bolt_size: "M20".to_string(),
-                            bcd_mm: bcd,
-                            base_outer_dia_mm: bcd + 120.0,
-                            saddles: Vec::new(),
-                            dry_weight_kg: dry_kg,
-                            operating_weight_kg: oper_kg,
-                            hydro_test_weight_kg: hydro_kg,
-                            dry_load_kn: dry_kn,
-                            operating_load_kn: oper_kn,
-                            hydro_test_load_kn: hydro_kn,
-                            per_support_operating_kn: oper_kn / f64::from(n_sup),
-                            per_support_hydro_kn: hydro_kn / f64::from(n_sup),
-                            center_of_gravity_mm: cg,
+                        let per_hydro = hydro_kn / f64::from(n_sup);
+                        let grp = match leg_type {
+                            LegType::TypeA => "A",
+                            LegType::TypeC => "C",
                         };
+                        let bolt = StandardsCatalog::find_leg_support(grp, *section_size_mm)
+                            .filter(|r| r.max_load_kn >= per_hydro)
+                            .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
+                        Some((n_sup, bolt))
                     }
-                    _ => {}
+                    AttachmentKind::SupportLug { count, .. } => {
+                        let n_sup = (*count).max(2);
+                        let per_hydro = hydro_kn / f64::from(n_sup);
+                        let bolt = StandardsCatalog::find_ear_lug_support(per_hydro)
+                            .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
+                        Some((n_sup, bolt))
+                    }
+                    AttachmentKind::BracketSupport { count, .. } => {
+                        let n_sup = (*count).max(2);
+                        let per_hydro = hydro_kn / f64::from(n_sup);
+                        let bolt = find_bracket_support("A", per_hydro)
+                            .map_or_else(|| "TBD".to_string(), |r| r.anchor_bolt.to_string());
+                        Some((n_sup, bolt))
+                    }
+                    _ => None,
+                };
+                if let Some((n_sup, bolt_size)) = matched {
+                    let bcd = shell_d + 160.0;
+                    return FoundationLoadSummary {
+                        equipment_tag: doc.meta.equipment_tag.clone(),
+                        equipment_name: doc.meta.equipment_name.clone(),
+                        support_kind: FoundationSupportKind::LegsOrLugs,
+                        support_count: n_sup,
+                        anchor_bolt_count: n_sup * 2,
+                        anchor_bolt_size: bolt_size,
+                        bcd_mm: bcd,
+                        base_outer_dia_mm: bcd + 120.0,
+                        saddles: Vec::new(),
+                        dry_weight_kg: dry_kg,
+                        operating_weight_kg: oper_kg,
+                        hydro_test_weight_kg: hydro_kg,
+                        dry_load_kn: dry_kn,
+                        operating_load_kn: oper_kn,
+                        hydro_test_load_kn: hydro_kn,
+                        per_support_operating_kn: oper_kn / f64::from(n_sup),
+                        per_support_hydro_kn: hydro_kn / f64::from(n_sup),
+                        center_of_gravity_mm: cg,
+                    };
                 }
             }
         }
@@ -276,16 +393,25 @@ pub fn extract_foundation_load_summary(
     }
 }
 
-/// 生成土建基础载荷参数表（UTF-8 BOM CSV，可直接用 Excel 打开）
+/// 生成土建基础载荷参数表（UTF-8 BOM CSV，全字段经 `csv_escape` 转义防列错位与公式注入）
 #[must_use]
 pub fn export_foundation_load_csv(doc: &PvDocument, scene: &EvaluatedScene) -> String {
     let s = extract_foundation_load_summary(doc, scene);
     let mut out = String::from("\u{FEFF}项目,数值,单位,备注\r\n");
-    out.push_str(&format!("设备位号,{},-,{}\r\n", s.equipment_tag, s.equipment_name));
-    out.push_str(&format!("支承型式,{},-,支座数 {}\r\n", s.support_kind.label(), s.support_count));
+    out.push_str(&format!(
+        "设备位号,{},-,{}\r\n",
+        csv_escape(&s.equipment_tag),
+        csv_escape(&s.equipment_name)
+    ));
+    out.push_str(&format!(
+        "支承型式,{},-,支座数 {}\r\n",
+        csv_escape(s.support_kind.label()),
+        s.support_count
+    ));
     out.push_str(&format!(
         "地脚螺栓规格,{},个/组,总数 {} 根\r\n",
-        s.anchor_bolt_size, s.anchor_bolt_count
+        csv_escape(&s.anchor_bolt_size),
+        s.anchor_bolt_count
     ));
     if s.bcd_mm > 1.0 {
         out.push_str(&format!(
@@ -297,14 +423,21 @@ pub fn export_foundation_load_csv(doc: &PvDocument, scene: &EvaluatedScene) -> S
         let span = (s.saddles[s.saddles.len() - 1].axial_x_mm - s.saddles[0].axial_x_mm).abs();
         out.push_str(&format!("鞍座中心距,{span:.1},mm,共 {} 副鞍座\r\n", s.saddles.len()));
         for sad in &s.saddles {
-            out.push_str(&format!(
-                "鞍座定位({}),{:.1},mm,{} | 底板 {:.0}×{:.0} | 孔距 {:.0}\r\n",
-                sad.name,
-                sad.axial_x_mm,
+            let label = format!("鞍座定位({})", sad.name);
+            let note = format!(
+                "{} | 底板 {:.0}×{:.0} | 孔距 {:.0} | {}-{}",
                 if sad.is_sliding { "滑动端(长圆孔)" } else { "固定端(圆孔)" },
                 sad.base_length_mm,
                 sad.width_mm,
-                sad.bolt_spacing_l_mm
+                sad.bolt_spacing_l_mm,
+                sad.bolts_per_saddle,
+                sad.bolt_size
+            );
+            out.push_str(&format!(
+                "{},{:.1},mm,{}\r\n",
+                csv_escape(&label),
+                sad.axial_x_mm,
+                csv_escape(&note)
             ));
         }
     }
@@ -354,7 +487,9 @@ pub fn build_foundation_layout_sheet(
             sheet.add_line("PV_CENTER", cx, cy - r_outer * 1.18, cx, cy + r_outer * 1.18);
 
             let n = summary.anchor_bolt_count.max(4);
-            let hole_r = 22.0_f64;
+            // 优先查 GB/T 799-2020 地脚螺栓表取标准基础孔径
+            let hole_r = find_anchor_bolt(&summary.anchor_bolt_size)
+                .map_or(18.0_f64, |b| b.base_hole_dia_mm * 0.5);
             let start_ang = std::f64::consts::PI / f64::from(n);
             for idx in 0..n {
                 let ang = start_ang + f64::from(idx) * (std::f64::consts::TAU / f64::from(n));
@@ -400,14 +535,37 @@ pub fn build_foundation_layout_sheet(
                 sheet.add_rect("PV_OUTLINE", cx - hw, -hl, sad.width_mm, sad.base_length_mm);
                 sheet.add_line("PV_CENTER", cx, -hl - 80.0, cx, hl + 80.0);
                 let hb = sad.bolt_spacing_l_mm * 0.5;
-                for sy in [-hb, hb] {
-                    if sad.is_sliding {
-                        // 滑动端长圆孔示意
-                        sheet.add_rect("PV_OUTLINE", cx - 35.0, sy - 16.0, 70.0, 32.0);
-                    } else {
-                        sheet.add_circle("PV_OUTLINE", cx, sy, 18.0);
+                let hole_d = if sad.bolt_hole_dia_mm > 1.0 { sad.bolt_hole_dia_mm } else { 32.0 };
+                let hole_r = hole_d * 0.5;
+                let slot_l = if sad.slot_length_mm > 1.0 { sad.slot_length_mm } else { 60.0 };
+                // 按 NB/T 47065.1-2018 实际孔数绘制（2 孔居中单排，4 孔轴向双排，确保图与提资表一致）
+                let dx_list: &[f64] = if sad.bolts_per_saddle >= 4 {
+                    &[-hw * 0.45, hw * 0.45]
+                } else {
+                    &[0.0]
+                };
+                for &dx in dx_list {
+                    let bx = cx + dx;
+                    for sy in [-hb, hb] {
+                        if sad.is_sliding {
+                            sheet.add_rect(
+                                "PV_OUTLINE",
+                                bx - slot_l * 0.5,
+                                sy - hole_r,
+                                slot_l,
+                                hole_d,
+                            );
+                        } else {
+                            sheet.add_circle("PV_OUTLINE", bx, sy, hole_r);
+                        }
+                        sheet.add_line(
+                            "PV_CENTER",
+                            bx - slot_l.max(hole_d) * 0.7,
+                            sy,
+                            bx + slot_l.max(hole_d) * 0.7,
+                            sy,
+                        );
                     }
-                    sheet.add_line("PV_CENTER", cx - 50.0, sy, cx + 50.0, sy);
                 }
                 sheet.add_text(
                     "PV_TEXT",

@@ -1,11 +1,60 @@
-//! 工程交付包 / DXF / STEP 导出配置、本地项目文件 IO 与原生目录/底模扫描
+//! 工程交付包 / DXF / STEP 导出默认偏好、工作区目录扫描与系统原生文件交互
 
-use super::{ProjectDialog, ProjectDialogFrameState, clamp_dialog_size};
+use super::{ProjectDialog, ProjectDialogFrameState};
 use crate::PvStudioApp;
-use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
-use pv_engine::{DxfTextEncoding, EngineCommand, PaperSize, StepExportMode, StepUpAxis};
+use crate::dialog_helpers::{cad_modal_dialog, gh_group_box};
+use egui::{Color32, Context, Grid, RichText, ScrollArea, Stroke};
+use pv_engine::{DxfExportOptions, DxfTextEncoding, EngineCommand, PaperSize, StepExportMode, StepExportOptions, StepUpAxis};
 use pv_ui_kit::theme;
 use std::sync::Arc;
+
+/// 全局持久化的导出默认目录与预设（保存于 `config/export_prefs.json`）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ExportPreferences {
+    /// 默认导出根目录（例如 `output` 或用户选择的工程交付目录）
+    pub output_dir: String,
+    /// 默认按第一组高危介质处理（可在弹窗中按设备临时覆写）
+    pub high_hazard_medium: bool,
+    /// 是否默认按全真空工况附加外压校核
+    pub check_full_vacuum: bool,
+    /// 默认 2D DXF 出图选项
+    pub dxf_opts: DxfExportOptions,
+    /// 默认 STEP AP214 装配选项
+    pub step_opts: StepExportOptions,
+}
+
+impl Default for ExportPreferences {
+    fn default() -> Self {
+        let env_dir = std::env::var("PVSTUDIO_EXPORT_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            output_dir: env_dir.unwrap_or_else(|| "output".to_string()),
+            high_hazard_medium: false,
+            check_full_vacuum: false,
+            dxf_opts: DxfExportOptions::default(),
+            step_opts: StepExportOptions::default(),
+        }
+    }
+}
+
+/// 从 `config/export_prefs.json` 读取全局导出默认设置
+pub fn load_export_preferences() -> ExportPreferences {
+    std::fs::read_to_string("config/export_prefs.json")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ExportPreferences>(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// 保存全局导出默认设置到 `config/export_prefs.json`
+pub fn save_export_preferences(prefs: &ExportPreferences) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(prefs).map_err(|e| format!("序列化导出预设失败: {e}"))?;
+    std::fs::create_dir_all("config").map_err(|e| format!("创建 config 目录失败: {e}"))?;
+    std::fs::write("config/export_prefs.json", json.as_bytes())
+        .map_err(|e| format!("写入 export_prefs.json 失败: {e}"))
+}
 
 pub(super) fn try_show_export_and_file_io(
     dlg: &mut ProjectDialog,
@@ -13,7 +62,6 @@ pub(super) fn try_show_export_and_file_io(
     ctx: &Context,
     frame: &mut ProjectDialogFrameState,
 ) -> bool {
-    let clamp_sz = |w: f32, h: f32| clamp_dialog_size(ctx, w, h);
     let keep_open = &mut frame.keep_open;
     let close_clicked = &mut frame.close_clicked;
     let cmds = &mut frame.cmds;
@@ -23,579 +71,538 @@ pub(super) fn try_show_export_and_file_io(
     match dlg {
         ProjectDialog::ExportConfig {
             bundle_dir,
+            output_dir,
             high_hazard_medium,
+            check_full_vacuum,
             dxf_path,
             dxf_opts,
             step_path,
             step_opts,
         } => {
-            egui::Window::new("全套工程交付包 & 2D DXF / STEP AP214 导出配置")
-                .open(keep_open)
-                .resizable(true)
-                .default_size(clamp_sz(720.0, 540.0))
-                .show(ctx, |ui| {
-                    // 零、一键全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）
-                    Frame::new()
-                        .fill(Color32::from_rgb(238, 245, 254))
-                        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("零、一键导出全套工程与商务交付包（8 合 1 归档 + 离线目录索引 index.html）")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.label(
-                                RichText::new("自动同步输出：2D DXF 施工图、STEP 三维装配、GB/T 150 强度计算书、14 列报价单、BOM 明细表、CAPP 工艺卡、离线 3D 看图包与 .pvdoc 源文档。")
-                                    .size(11.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                            ui.add_space(4.0);
+            #[derive(Clone, Copy)]
+            enum ExportFooterAction {
+                None,
+                Close,
+                SavePrefs,
+                ExportBundle,
+            }
+            let picker_busy = app.native_picker.is_busy();
+            let footer_action = cad_modal_dialog(
+                ctx,
+                "pv_dlg_file_io_1",
+                "导出默认参数选项与工程交付输出配置",
+                [740.0, 560.0],
+                keep_open,
+                |ui| {
+                    gh_group_box(ui, "默认导出目录与全局交付规则", |ui| {
+                        ui.label(
+                            RichText::new("设置新建或一键导出工程包、2D DXF、STEP 与工艺卡时的默认输出文件夹及公共预设。")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label("默认导出目录:");
+                            ui.add(egui::TextEdit::singleline(output_dir).desired_width(380.0));
+                            let pick_lbl = if picker_busy { "选择中…" } else { "浏览目录…" };
+                            if ui.add_enabled(!picker_busy, egui::Button::new(pick_lbl)).clicked() {
+                                app.trigger_native_pick_export_dir(ctx);
+                            }
+                            if ui.button("打开目录").clicked() {
+                                let p = std::path::PathBuf::from(output_dir.trim());
+                                PvStudioApp::open_directory_in_os(&p);
+                            }
+                        });
+                        ui.add_space(3.0);
+                        ui.horizontal_wrapped(|ui| {
                             ui.checkbox(
                                 high_hazard_medium,
-                                "第一组高危介质（剧毒/高度危害/易爆，已按当前文档介质自动推断，可人工覆写）",
+                                "第一组高危介质（剧毒/高度危害/易爆，已按当前设备自动推断，可人工覆写）",
                             );
-                            ui.horizontal(|ui| {
-                                ui.label("交付目录:");
-                                ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(390.0));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("一键导出全套工程交付包").color(Color32::WHITE),
-                                            )
-                                            .fill(theme::ACCENT_BLUE),
-                                        )
-                                        .clicked()
-                                    {
-                                        let dir = bundle_dir.trim();
-                                        if dir.is_empty() {
-                                            *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportDeliveryBundle {
-                                                output_dir: dir.to_string(),
-                                                dxf_opts: dxf_opts.clone(),
-                                                step_opts: step_opts.clone(),
-                                                high_hazard_medium: *high_hazard_medium,
-                                                check_full_vacuum: false,
-                                            });
-                                        }
-                                    }
-                                });
-                            });
+                            ui.checkbox(check_full_vacuum, "附加全真空工况校核");
                         });
+                        ui.horizontal(|ui| {
+                            ui.label("本次交付包目录:");
+                            ui.add(egui::TextEdit::singleline(bundle_dir).desired_width(470.0));
+                        });
+                    });
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
-                    // 一、2D DXF 配置
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("一、AutoCAD R12 (AC1009) 2D DXF 施工图导出（GB/T 14689-2008）")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.add_space(4.0);
-                            Grid::new("dxf_cfg_grid")
-                                .num_columns(2)
-                                .spacing([10.0, 5.0])
-                                .show(ui, |ui| {
-                                    ui.label("输出文件路径:");
-                                    ui.add(egui::TextEdit::singleline(dxf_path).desired_width(420.0));
-                                    ui.end_row();
+                    gh_group_box(ui, "一、AutoCAD R12 (AC1009) 2D DXF 施工图默认配置（GB/T 14689-2008）", |ui| {
+                        Grid::new("dxf_cfg_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("输出文件路径:");
+                                ui.add(egui::TextEdit::singleline(dxf_path).desired_width(460.0));
+                                ui.end_row();
 
-                                    ui.label("标准图幅:");
-                                    ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut dxf_opts.paper_size, None, "自动匹配");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A0), "A0");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A1), "A1");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A2), "A2");
-                                        ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A3), "A3");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("出图比例:");
-                                    ui.horizontal(|ui| {
-                                        ui.selectable_value(&mut dxf_opts.forced_scale, None, "自动匹配");
-                                        for s in [10.0, 20.0, 25.0, 50.0] {
-                                            ui.selectable_value(&mut dxf_opts.forced_scale, Some(s), format!("1:{s:.0}"));
-                                        }
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("字符编码:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
-                                        ui.radio_value(
-                                            &mut dxf_opts.encoding,
-                                            DxfTextEncoding::AutoCadUnicode,
-                                            "AutoCAD/中望/浩辰 无乱码 (\\U+XXXX)",
-                                        );
-                                        ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 安全回退");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("图纸语言:");
-                                    ui.horizontal(|ui| {
-                                        for lang in pv_engine::DrawingLanguage::ALL {
-                                            ui.selectable_value(&mut dxf_opts.language, lang, lang.label());
-                                        }
-                                    });
-                                    ui.end_row();
+                                ui.label("标准图幅:");
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut dxf_opts.paper_size, None, "自动匹配");
+                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A0), "A0");
+                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A1), "A1");
+                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A2), "A2");
+                                    ui.selectable_value(&mut dxf_opts.paper_size, Some(PaperSize::A3), "A3");
                                 });
-                            ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
-                                ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
-                                ui.checkbox(&mut dxf_opts.separate_nozzle_bom, "主体/管口明细表分离");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 2D DXF 施工图").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = dxf_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 DXF 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportDxf {
-                                                path: p.to_string(),
-                                                options: dxf_opts.clone(),
-                                            });
-                                        }
+                                ui.end_row();
+
+                                ui.label("出图比例:");
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut dxf_opts.forced_scale, None, "自动匹配");
+                                    for s in [10.0, 20.0, 25.0, 50.0] {
+                                        ui.selectable_value(&mut dxf_opts.forced_scale, Some(s), format!("1:{s:.0}"));
                                     }
-                                    if ui.button("导出环纵焊缝展开图 DXF").clicked() {
-                                        let tag = app
-                                            .engine
-                                            .current()
-                                            .map(|t| t.doc.meta.equipment_tag.clone())
-                                            .unwrap_or_else(|| "vessel".to_string());
-                                        let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
-                                        cmds.push(EngineCommand::ExportFabricationDxf {
-                                            path,
-                                            options: pv_engine::FabricationDxfOptions {
-                                                paper_size: dxf_opts.paper_size,
-                                                forced_scale: dxf_opts.forced_scale,
-                                                encoding: dxf_opts.encoding,
-                                                ..pv_engine::FabricationDxfOptions::default()
-                                            },
+                                });
+                                ui.end_row();
+
+                                ui.label("字符编码:");
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::Utf8, "UTF-8 中文工程字符");
+                                    ui.radio_value(
+                                        &mut dxf_opts.encoding,
+                                        DxfTextEncoding::AutoCadUnicode,
+                                        "AutoCAD/中望/浩辰 (\\U+XXXX)",
+                                    );
+                                    ui.radio_value(&mut dxf_opts.encoding, DxfTextEncoding::AsciiSafe, "纯 ASCII 回退");
+                                });
+                                ui.end_row();
+
+                                ui.label("图纸语言:");
+                                ui.horizontal(|ui| {
+                                    for lang in pv_engine::DrawingLanguage::ALL {
+                                        ui.selectable_value(&mut dxf_opts.language, lang, lang.label());
+                                    }
+                                });
+                                ui.end_row();
+                            });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut dxf_opts.include_nozzle_orientation_view, "输出管口方位图");
+                            ui.checkbox(&mut dxf_opts.include_unfold_sheet, "附加筒节展开排板与封头下料圆");
+                            ui.checkbox(&mut dxf_opts.separate_nozzle_bom, "主体/管口明细表分离");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("导出 2D DXF").clicked() {
+                                    let p = dxf_path.trim();
+                                    if p.is_empty() {
+                                        *toast_msg = Some("请先输入有效的 DXF 输出文件路径。".to_string());
+                                    } else {
+                                        cmds.push(EngineCommand::ExportDxf {
+                                            path: p.to_string(),
+                                            options: dxf_opts.clone(),
                                         });
                                     }
-                                });
+                                }
+                                if ui.button("导出环纵焊缝展开图").clicked() {
+                                    let tag = app
+                                        .engine
+                                        .current()
+                                        .map(|t| t.doc.meta.equipment_tag.clone())
+                                        .unwrap_or_else(|| "vessel".to_string());
+                                    let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
+                                    cmds.push(EngineCommand::ExportFabricationDxf {
+                                        path,
+                                        options: pv_engine::FabricationDxfOptions {
+                                            paper_size: dxf_opts.paper_size,
+                                            forced_scale: dxf_opts.forced_scale,
+                                            encoding: dxf_opts.encoding,
+                                            ..pv_engine::FabricationDxfOptions::default()
+                                        },
+                                    });
+                                }
                             });
                         });
+                    });
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
-                    // 二、STEP AP214 配置
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("二、ISO 10303-21 STEP AP214 三维装配模型导出")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.add_space(4.0);
-                            Grid::new("step_cfg_grid")
-                                .num_columns(2)
-                                .spacing([10.0, 5.0])
-                                .show(ui, |ui| {
-                                    ui.label("输出文件路径:");
-                                    ui.add(egui::TextEdit::singleline(step_path).desired_width(420.0));
-                                    ui.end_row();
+                    gh_group_box(ui, "二、ISO 10303-21 STEP AP214 三维装配默认配置", |ui| {
+                        Grid::new("step_cfg_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("输出文件路径:");
+                                ui.add(egui::TextEdit::singleline(step_path).desired_width(460.0));
+                                ui.end_row();
 
-                                    ui.label("万管导出策略:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
-                                        ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("向上坐标轴:");
-                                    ui.horizontal(|ui| {
-                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::ZUp, "Z 轴向上 (PDMS/AutoCAD)");
-                                        ui.radio_value(&mut step_opts.up_axis, StepUpAxis::YUp, "Y 轴向上 (SolidWorks/Inventor)");
-                                    });
-                                    ui.end_row();
-
-                                    ui.label("构件过滤选项:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.checkbox(&mut step_opts.main_components_only, "仅导出主体壳体");
-                                        ui.checkbox(&mut step_opts.hide_bolts_gaskets, "省略垫片细节");
-                                        ui.checkbox(&mut step_opts.hide_internals, "省略内部件(管束/塔盘/搅拌)");
-                                    });
-                                    ui.end_row();
+                                ui.label("管束导出策略:");
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut step_opts.mode, StepExportMode::AssemblyInstanced, "装配引用复用（推荐）");
+                                    ui.radio_value(&mut step_opts.mode, StepExportMode::PipingSimplified, "配管提资精简 (<2MB)");
+                                    ui.radio_value(&mut step_opts.mode, StepExportMode::FullExpanded, "全量展开");
                                 });
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut step_opts.prefer_analytic_brep, "优先解析回转体精确 B-Rep");
-                                ui.checkbox(&mut step_opts.use_workshop_colors, "导出车间报工配色");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 STEP AP214 模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = step_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportStep {
-                                                path: p.to_string(),
-                                                options: step_opts.clone(),
-                                            });
-                                        }
+                                ui.end_row();
+
+                                ui.label("向上坐标轴:");
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut step_opts.up_axis, StepUpAxis::ZUp, "Z 轴向上 (PDMS/AutoCAD)");
+                                    ui.radio_value(&mut step_opts.up_axis, StepUpAxis::YUp, "Y 轴向上 (SolidWorks/Inventor)");
+                                });
+                                ui.end_row();
+
+                                ui.label("构件过滤选项:");
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(&mut step_opts.main_components_only, "仅导出主体壳体");
+                                    ui.checkbox(&mut step_opts.hide_bolts_gaskets, "省略垫片细节");
+                                    ui.checkbox(&mut step_opts.hide_internals, "省略内部件(管束/塔盘/搅拌)");
+                                });
+                                ui.end_row();
+                            });
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut step_opts.prefer_analytic_brep, "优先解析回转体精确 B-Rep");
+                            ui.checkbox(&mut step_opts.use_workshop_colors, "导出车间报工配色");
+                            ui.checkbox(&mut step_opts.use_solidcore_brep, "启用 SolidCore 真 B-Rep 布尔裁剪 (AP242)")
+                                .on_hover_text("调用 SolidCore 纯 Rust B-Rep 内核对壳体与接管执行真三维开孔布尔并导出 AP242 装配体（需 solidcore-brep 编译特性）");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("导出 STEP AP214").clicked() {
+                                    let p = step_path.trim();
+                                    if p.is_empty() {
+                                        *toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
+                                    } else {
+                                        cmds.push(EngineCommand::ExportStep {
+                                            path: p.to_string(),
+                                            options: step_opts.clone(),
+                                        });
                                     }
-                                });
+                                }
                             });
                         });
-
-                    ui.add_space(8.0);
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("三、第三方兼容工程模型导出 (.ghpv)")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(theme::ACCENT_DARK),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("导出 .ghpv 兼容模型").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                        .clicked()
-                                    {
-                                        let p = step_path.trim();
-                                        if p.is_empty() {
-                                            *toast_msg = Some("请先输入有效的 .ghpv 输出文件路径。".to_string());
-                                        } else {
-                                            cmds.push(EngineCommand::ExportGhpv {
-                                                path: derive_ghpv_path(p),
-                                            });
-                                        }
-                                    }
-                                });
-                            });
-                            ui.label(
-                                RichText::new("导出标准 ZIP 归档结构的 .ghpv 兼容工程包（含整机技术特性表、装配点、主构件与附属件全量参数）。")
-                                    .size(11.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
+                    });
+                },
+                |ui| {
+                    let mut action = ExportFooterAction::None;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("注：兼容归档包 (.ghpv) 请从「文件」菜单或「输出」功能区直接按系统保存框导出。")
+                                .size(10.8)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("关闭").clicked() {
+                                action = ExportFooterAction::Close;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("一键导出全套工程交付包").color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                action = ExportFooterAction::ExportBundle;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("保存为默认导出预设")
+                                        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE)),
+                                )
+                                .clicked()
+                            {
+                                action = ExportFooterAction::SavePrefs;
+                            }
                         });
-                });
+                    });
+                    action
+                },
+            );
+            match footer_action.unwrap_or(ExportFooterAction::None) {
+                ExportFooterAction::Close => *close_clicked = true,
+                ExportFooterAction::ExportBundle => {
+                    let dir = bundle_dir.trim();
+                    if dir.is_empty() {
+                        *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
+                    } else {
+                        cmds.push(EngineCommand::ExportDeliveryBundle {
+                            output_dir: dir.to_string(),
+                            dxf_opts: dxf_opts.clone(),
+                            step_opts: step_opts.clone(),
+                            high_hazard_medium: *high_hazard_medium,
+                            check_full_vacuum: *check_full_vacuum,
+                        });
+                    }
+                }
+                ExportFooterAction::SavePrefs => {
+                    let out = output_dir.trim();
+                    let new_prefs = ExportPreferences {
+                        output_dir: if out.is_empty() {
+                            "output".to_string()
+                        } else {
+                            out.to_string()
+                        },
+                        high_hazard_medium: *high_hazard_medium,
+                        check_full_vacuum: *check_full_vacuum,
+                        dxf_opts: dxf_opts.clone(),
+                        step_opts: step_opts.clone(),
+                    };
+                    app.export_prefs = new_prefs.clone();
+                    match save_export_preferences(&new_prefs) {
+                        Ok(()) => {
+                            *toast_msg = Some(format!(
+                                "已保存默认导出预设（默认输出目录：{}）",
+                                new_prefs.output_dir
+                            ));
+                        }
+                        Err(err) => *toast_msg = Some(err),
+                    }
+                }
+                ExportFooterAction::None => {}
+            }
         }
         ProjectDialog::ProjectFileIo {
-            save_path,
-            load_path,
             scanned_files,
             folder_path,
             folder_scanned_files,
             folder_ref_meshes,
             ref_mesh_scale,
-            picker,
         } => {
-            if let Some((target, picked)) = picker.poll() {
-                match (target, picked) {
-                    (NativePickTarget::ModelFile, Some(chosen)) => {
-                        *load_path = chosen.clone();
-                        if open_or_route_local_file(app, &chosen) {
-                            *close_clicked = true;
-                        }
-                    }
-                    (NativePickTarget::ModelFile, None) => {
-                        *toast_msg = Some("已取消文件选择。".to_string());
-                    }
-                    (NativePickTarget::Folder, Some(chosen)) => {
-                        *folder_path = chosen;
-                        let p = std::path::Path::new(folder_path.trim());
-                        if p.is_dir() {
-                            *folder_scanned_files = scan_model_files_in_dir(p, 6);
-                            *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
-                            *toast_msg = Some(format!(
-                                "已扫描目录：{} 个参数化模型（.pvdoc/.ghpv），{} 个参考底模（.stl/.obj）",
-                                folder_scanned_files.len(),
-                                folder_ref_meshes.len()
-                            ));
-                        }
-                    }
-                    (NativePickTarget::Folder, None) => {
-                        *toast_msg = Some("已取消文件夹选择。".to_string());
-                    }
-                    (NativePickTarget::AiConditionFile, _) => {}
-                }
-            }
-            let picker_busy = picker.is_busy();
-            if picker_busy {
-                ctx.request_repaint_after(std::time::Duration::from_millis(120));
-            }
-            egui::Window::new("本地项目文件管理、文件夹浏览与参考底模导入 (.pvdoc / .ghpv / .stl / .obj)")
-                .open(keep_open)
-                .resizable(true)
-                .default_size(clamp_sz(720.0, 620.0))
-                .show(ctx, |ui| {
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("一、保存 / 导出当前激活设备文档 (.pvdoc / .ghpv)")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label("保存路径:");
-                                ui.add(egui::TextEdit::singleline(save_path).desired_width(340.0));
-                                if ui
-                                    .add(egui::Button::new(RichText::new("保存文档").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                    .clicked()
-                                {
-                                    let p = save_path.trim();
-                                    if p.is_empty() {
-                                        *toast_msg = Some("请先输入有效的文档保存路径。".to_string());
-                                    } else {
-                                        cmds.push(EngineCommand::SaveDocument {
-                                            path: p.to_string(),
-                                        });
-                                        *rescan_local_files = true;
-                                    }
-                                }
-                                if ui.button("导出 .ghpv").clicked() {
-                                    let p = save_path.trim();
-                                    if p.is_empty() {
-                                        *toast_msg = Some("请先输入有效的 .ghpv 导出路径。".to_string());
-                                    } else {
-                                        cmds.push(EngineCommand::ExportGhpv {
-                                            path: derive_ghpv_path(p),
-                                        });
-                                        *rescan_local_files = true;
-                                    }
-                                }
-                            });
+            let picker_busy = app.native_picker.is_busy();
+            let footer_close = cad_modal_dialog(
+                ctx,
+                "pv_dlg_file_io_2",
+                "工作区目录扫描、最近项目与只读参考底模管理器",
+                [720.0, 560.0],
+                keep_open,
+                |ui| {
+                    gh_group_box(ui, "一、系统原生直通与最近打开", |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !picker_busy,
+                                    egui::Button::new(
+                                        RichText::new("打开项目文件 (Ctrl+O)…").color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                app.trigger_native_open_project(ctx);
+                                *close_clicked = true;
+                            }
+                            if ui
+                                .add_enabled(!picker_busy, egui::Button::new("另存为 (.pvdoc)…"))
+                                .clicked()
+                            {
+                                app.trigger_native_save_pvdoc(ctx);
+                            }
+                            if ui
+                                .add_enabled(
+                                    !picker_busy,
+                                    egui::Button::new("导入单个参考底模 (.stl/.obj)…"),
+                                )
+                                .clicked()
+                            {
+                                app.trigger_native_import_reference_mesh(ctx);
+                            }
+                            if ui.small_button("刷新本地工作区").clicked() {
+                                *scanned_files = scan_local_pvdoc_files();
+                            }
                         });
-
-                    ui.add_space(6.0);
-
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
+                        if !app.recent_files.is_empty() {
+                            ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("二、打开单个项目文件 (.pvdoc / .ghpv)")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(theme::ACCENT_DARK),
-                                );
-                                if ui.small_button("刷新默认目录").clicked() {
-                                    *scanned_files = scan_local_pvdoc_files();
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("文件路径:");
-                                ui.add(egui::TextEdit::singleline(load_path).desired_width(340.0));
-                                let pick_lbl = if picker_busy { "选择中…" } else { "浏览文件…" };
-                                if ui.add_enabled(!picker_busy, egui::Button::new(pick_lbl)).clicked() {
-                                    picker.start(NativePickTarget::ModelFile, ctx.clone());
-                                }
-                                if ui.button("直接打开").clicked() && !load_path.trim().is_empty() {
-                                    let target = load_path.trim().to_string();
-                                    if open_or_route_local_file(app, &target) {
-                                        *close_clicked = true;
-                                    }
-                                }
-                            });
-                            if !app.recent_files.is_empty() {
-                                ui.add_space(3.0);
                                 ui.label(
                                     RichText::new(format!("最近打开（{} 条）：", app.recent_files.len()))
                                         .size(11.0)
                                         .strong()
                                         .color(theme::ACCENT_DARK),
                                 );
-                                let recents = app.recent_files.clone();
-                                for rpath in recents.iter().take(5) {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(rpath).size(10.8).color(theme::TEXT_SECONDARY));
-                                        if ui.small_button("打开").clicked()
-                                            && open_or_route_local_file(app, rpath)
-                                        {
-                                            *close_clicked = true;
-                                        }
-                                    });
+                                if ui.small_button("清空").clicked() {
+                                    app.recent_files.clear();
+                                    let _ = std::fs::remove_file("config/recent_files.json");
                                 }
-                            }
-                            ui.add_space(3.0);
-                            ui.label(
-                                RichText::new(format!("已发现默认目录 (projects/、output/、backups/) 下的模型（{} 个）：", scanned_files.len()))
-                                    .size(11.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                            ScrollArea::vertical()
-                                .id_salt("pvdoc_files_scroll")
-                                .max_height(110.0)
-                                .show(ui, |ui| {
-                                    if scanned_files.is_empty() {
-                                        ui.label(RichText::new("暂无已保存的 .pvdoc 或 .ghpv 文件，可直接将模型文件或文件夹拖入窗口导入。").size(11.0).color(theme::TEXT_MUTED));
-                                    } else {
-                                        for fpath in scanned_files.iter() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new(fpath).size(11.2));
-                                                if ui.small_button("打开").clicked() {
-                                                    if open_or_route_local_file(app, fpath) {
-                                                        *close_clicked = true;
-                                                    }
-                                                }
-                                            });
-                                        }
+                            });
+                            let recents = app.recent_files.clone();
+                            for rpath in recents.iter().take(5) {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(rpath)
+                                            .size(10.8)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    if ui.small_button("打开").clicked()
+                                        && open_or_route_local_file(app, rpath)
+                                    {
+                                        *close_clicked = true;
                                     }
                                 });
-                        });
+                            }
+                        }
+                    });
 
                     ui.add_space(6.0);
 
-                    Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("三、从任意文件夹递归扫描并导入模型 / 只读参考底模（支持直接拖入主窗口）")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::ACCENT_DARK),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label("目录路径:");
-                                ui.add(
-                                    egui::TextEdit::singleline(folder_path)
-                                        .hint_text("点击「浏览文件夹…」选择目录，或粘贴本地路径")
-                                        .desired_width(290.0),
-                                );
-                                let pick_folder_lbl = if picker_busy { "选择中…" } else { "浏览文件夹…" };
-                                if ui.add_enabled(!picker_busy, egui::Button::new(pick_folder_lbl)).clicked() {
-                                    picker.start(NativePickTarget::Folder, ctx.clone());
-                                }
-                                if ui.button("递归扫描").clicked() {
-                                    let p = std::path::Path::new(folder_path.trim());
-                                    if p.is_dir() {
-                                        *folder_scanned_files = scan_model_files_in_dir(p, 6);
-                                        *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
-                                        *toast_msg = Some(format!(
-                                            "目录扫描完成：{} 个 .pvdoc/.ghpv，{} 个 .stl/.obj",
-                                            folder_scanned_files.len(),
-                                            folder_ref_meshes.len()
-                                        ));
-                                    } else {
-                                        folder_scanned_files.clear();
-                                        folder_ref_meshes.clear();
-                                        *toast_msg = Some(format!("目录不存在或不是文件夹：{}", folder_path.trim()));
-                                    }
-                                }
-                                if !folder_scanned_files.is_empty()
-                                    && ui
-                                        .add(
-                                            egui::Button::new(RichText::new("批量导入(≤12)").color(Color32::WHITE))
-                                                .fill(theme::ACCENT_BLUE),
-                                        )
-                                        .clicked()
-                                {
-                                    for fpath in folder_scanned_files.iter().take(12) {
-                                        cmds.push(EngineCommand::LoadDocument {
-                                            path: fpath.clone(),
+                    gh_group_box(ui, "二、本地工作区默认目录 (projects/ · output/ · backups/)", |ui| {
+                        ui.label(
+                            RichText::new(format!("共发现 {} 个三维模型 (.pvdoc / .ghpv / .sc)：", scanned_files.len()))
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ScrollArea::vertical()
+                            .id_salt("pvdoc_files_scroll")
+                            .max_height(105.0)
+                            .show(ui, |ui| {
+                                if scanned_files.is_empty() {
+                                    ui.label(
+                                        RichText::new("工作区暂无已保存模型，可直接拖入文件或使用上方系统打开框选取。")
+                                            .size(11.0)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                } else {
+                                    for fpath in scanned_files.iter() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(fpath).size(11.2));
+                                            if ui.small_button("打开").clicked()
+                                                && open_or_route_local_file(app, fpath)
+                                            {
+                                                *close_clicked = true;
+                                            }
                                         });
                                     }
-                                    *close_clicked = true;
                                 }
                             });
-                            ui.label(
-                                RichText::new(
-                                    "说明：.pvdoc / .ghpv 作为可编辑参数化文档打开；.stl / .obj 作为只读半透明参考底模叠加至当前视口（不计入设备重量/BOM）。",
-                                )
-                                .size(10.8)
-                                .color(theme::TEXT_MUTED),
+                    });
+
+                    ui.add_space(6.0);
+
+                    gh_group_box(ui, "三、任意文件夹递归扫描 & 参考底模批量叠加（亦支持直接拖入主窗口）", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("目录路径:");
+                            ui.add(
+                                egui::TextEdit::singleline(folder_path)
+                                    .hint_text("点击「浏览文件夹…」选择目录，或粘贴本地路径")
+                                    .desired_width(270.0),
                             );
-                            ScrollArea::vertical()
-                                .id_salt("folder_models_scroll")
-                                .max_height(110.0)
-                                .show(ui, |ui| {
-                                    if folder_scanned_files.is_empty() {
-                                        ui.label(
-                                            RichText::new("点击「浏览文件夹…」选择本地目录，或直接将文件夹拖入主窗口。")
-                                                .size(11.0)
-                                                .color(theme::TEXT_MUTED),
-                                        );
-                                    } else {
-                                        for fpath in folder_scanned_files.iter() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new(fpath).size(11.2));
-                                                if ui.small_button("打开").clicked() {
-                                                    if open_or_route_local_file(app, fpath) {
-                                                        *close_clicked = true;
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    }
-                                });
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("参考底模 (.stl / .obj，发现 {} 个)  单位比例:", folder_ref_meshes.len()))
-                                        .size(11.2)
-                                        .strong(),
-                                );
-                                ui.selectable_value(ref_mesh_scale, 1.0_f32, "1× (mm)");
-                                ui.selectable_value(ref_mesh_scale, 1000.0_f32, "1000× (m→mm)");
-                                if !folder_ref_meshes.is_empty() && ui.small_button("全部叠加(≤6)").clicked() {
-                                    for mpath in folder_ref_meshes.iter().take(6) {
-                                        cmds.push(EngineCommand::LoadReferenceMesh {
-                                            path: mpath.clone(),
-                                            scale: *ref_mesh_scale,
-                                        });
-                                    }
-                                    *close_clicked = true;
+                            let pick_folder_lbl = if picker_busy { "选择中…" } else { "浏览文件夹…" };
+                            if ui
+                                .add_enabled(!picker_busy, egui::Button::new(pick_folder_lbl))
+                                .clicked()
+                            {
+                                app.native_picker.start(NativePickTarget::Folder, ctx.clone());
+                            }
+                            if ui.button("递归扫描").clicked() {
+                                let p = std::path::Path::new(folder_path.trim());
+                                if p.is_dir() {
+                                    *folder_scanned_files = scan_model_files_in_dir(p, 6);
+                                    *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                                    *rescan_local_files = true;
+                                    *toast_msg = Some(format!(
+                                        "目录扫描完成：{} 个模型，{} 个 .stl/.obj 底模",
+                                        folder_scanned_files.len(),
+                                        folder_ref_meshes.len()
+                                    ));
+                                } else {
+                                    folder_scanned_files.clear();
+                                    folder_ref_meshes.clear();
+                                    *toast_msg = Some(format!("目录不存在或不是文件夹：{}", folder_path.trim()));
                                 }
-                            });
-                            if !folder_ref_meshes.is_empty() {
-                                ScrollArea::vertical()
-                                    .id_salt("folder_ref_meshes_scroll")
-                                    .max_height(88.0)
-                                    .show(ui, |ui| {
-                                        for mpath in folder_ref_meshes.iter() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new(mpath).size(11.0).color(theme::TEXT_SECONDARY));
-                                                if ui.small_button("叠加底模").clicked() {
-                                                    cmds.push(EngineCommand::LoadReferenceMesh {
-                                                        path: mpath.clone(),
-                                                        scale: *ref_mesh_scale,
-                                                    });
-                                                    *close_clicked = true;
-                                                }
-                                            });
-                                        }
+                            }
+                            if !folder_scanned_files.is_empty()
+                                && ui
+                                    .add(
+                                        egui::Button::new(RichText::new("批量打开(≤12)").color(Color32::WHITE))
+                                            .fill(theme::ACCENT_BLUE),
+                                    )
+                                    .clicked()
+                            {
+                                for fpath in folder_scanned_files.iter().take(12) {
+                                    cmds.push(EngineCommand::LoadDocument {
+                                        path: fpath.clone(),
                                     });
+                                }
+                                *close_clicked = true;
                             }
                         });
-                });
+                        ScrollArea::vertical()
+                            .id_salt("folder_models_scroll")
+                            .max_height(96.0)
+                            .show(ui, |ui| {
+                                if folder_scanned_files.is_empty() {
+                                    ui.label(
+                                        RichText::new("点击「浏览文件夹…」选择本地目录即可发现该目录及子目录下的全部模型。")
+                                            .size(11.0)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                } else {
+                                    for fpath in folder_scanned_files.iter() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(fpath).size(11.2));
+                                            if ui.small_button("打开").clicked()
+                                                && open_or_route_local_file(app, fpath)
+                                            {
+                                                *close_clicked = true;
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "参考底模 (.stl / .obj，发现 {} 个)  导入尺度:",
+                                    folder_ref_meshes.len()
+                                ))
+                                .size(11.2)
+                                .strong(),
+                            );
+                            ui.selectable_value(ref_mesh_scale, 1.0_f32, "1× (mm)");
+                            ui.selectable_value(ref_mesh_scale, 1000.0_f32, "1000× (m→mm)");
+                            if !folder_ref_meshes.is_empty() && ui.small_button("全部叠加(≤6)").clicked() {
+                                for mpath in folder_ref_meshes.iter().take(6) {
+                                    cmds.push(EngineCommand::LoadReferenceMesh {
+                                        path: mpath.clone(),
+                                        scale: *ref_mesh_scale,
+                                    });
+                                }
+                                *close_clicked = true;
+                            }
+                        });
+                        if !folder_ref_meshes.is_empty() {
+                            ScrollArea::vertical()
+                                .id_salt("folder_ref_meshes_scroll")
+                                .max_height(84.0)
+                                .show(ui, |ui| {
+                                    for mpath in folder_ref_meshes.iter() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(mpath)
+                                                    .size(11.0)
+                                                    .color(theme::TEXT_SECONDARY),
+                                            );
+                                            if ui.small_button("叠加底模").clicked() {
+                                                cmds.push(EngineCommand::LoadReferenceMesh {
+                                                    path: mpath.clone(),
+                                                    scale: *ref_mesh_scale,
+                                                });
+                                                *close_clicked = true;
+                                            }
+                                        });
+                                    }
+                                });
+                        }
+                    });
+                },
+                |ui| {
+                    let mut should_close = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("参考底模以半透明只读体叠加至当前视口，不计入设备净重、焊接与 BOM。")
+                                .size(10.8)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("关闭").clicked() {
+                                should_close = true;
+                            }
+                        });
+                    });
+                    should_close
+                },
+            );
+            if footer_close == Some(true) {
+                *close_clicked = true;
+            }
         }
         _ => return false,
     }
@@ -608,6 +615,10 @@ pub enum NativePickTarget {
     ModelFile,
     Folder,
     AiConditionFile,
+    ReferenceMesh,
+    SavePvdoc,
+    SaveGhpv,
+    ExportDir,
 }
 
 #[derive(Debug)]
@@ -631,13 +642,37 @@ impl AsyncNativePicker {
             .unwrap_or(false)
     }
 
-    /// 在后台线程拉起系统原生选择框并在完成后通知 egui 刷新
+    /// 在后台线程拉起系统原生打开/目录选择框并在完成后通知 egui 刷新
     pub fn start(&self, target: NativePickTarget, ctx: Context) {
+        self.start_with_default(target, None, "vessel", ctx);
+    }
+
+    /// 在后台线程拉起系统原生文件框（对保存类目标自动预填默认目录与建议文件名）
+    pub fn start_with_default(
+        &self,
+        target: NativePickTarget,
+        default_dir: Option<String>,
+        default_stem: &str,
+        ctx: Context,
+    ) {
+        let stem = if default_stem.trim().is_empty() {
+            "vessel".to_string()
+        } else {
+            default_stem.trim().to_string()
+        };
         self.start_with_runner(target, move || {
             let res = match target {
                 NativePickTarget::ModelFile => pick_model_file_native(),
                 NativePickTarget::Folder => pick_folder_native(),
                 NativePickTarget::AiConditionFile => pick_ai_condition_file_native(),
+                NativePickTarget::ReferenceMesh => pick_reference_mesh_native(),
+                NativePickTarget::SavePvdoc => {
+                    save_pvdoc_file_native(default_dir.as_deref(), &stem)
+                }
+                NativePickTarget::SaveGhpv => {
+                    save_ghpv_file_native(default_dir.as_deref(), &stem)
+                }
+                NativePickTarget::ExportDir => pick_export_dir_native(),
             };
             ctx.request_repaint();
             res
@@ -679,6 +714,34 @@ impl AsyncNativePicker {
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
         }
     }
+}
+
+/// 对 macOS AppleScript 字符串字面量转义反斜杠与双引号
+#[cfg(target_os = "macos")]
+fn escape_applescript_str(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// 保证单机项目文件具有 `.pvdoc` 后缀（若原后缀误选为 `.ghpv` 则改写为 `.pvdoc` 防止覆盖兼容导出包）
+pub fn ensure_pvdoc_extension(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+    if trimmed.is_empty() {
+        return "projects/vessel.pvdoc".to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".pvdoc") {
+        trimmed.to_string()
+    } else if lower.ends_with(".ghpv") {
+        let cut = trimmed.len().saturating_sub(5);
+        format!("{}.pvdoc", &trimmed[..cut])
+    } else {
+        format!("{trimmed}.pvdoc")
+    }
+}
+
+/// 保证兼容归档文件具有 `.ghpv` 后缀
+pub fn ensure_ghpv_extension(raw: &str) -> String {
+    derive_ghpv_path(raw)
 }
 
 /// 调用系统原生文件选择对话框选择 AI 工艺条件或参考模型文件
@@ -733,7 +796,7 @@ pub fn pick_model_file_native() -> Option<String> {
     {
         let out = std::process::Command::new("osascript")
             .arg("-e")
-            .arg("POSIX path of (choose file with prompt \"选择压力容器模型文件 (.pvdoc / .ghpv)\")")
+            .arg("POSIX path of (choose file with prompt \"选择压力容器项目文件 (.pvdoc / .ghpv / .sc)\")")
             .output()
             .ok()?;
         if !out.status.success() {
@@ -744,7 +807,7 @@ pub fn pick_model_file_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv)|*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv;*.sc)|*.pvdoc;*.ghpv;*.sc|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", script])
             .output()
@@ -760,8 +823,54 @@ pub fn pick_model_file_native() -> Option<String> {
         let out = std::process::Command::new("zenity")
             .args([
                 "--file-selection",
-                "--title=选择压力容器模型文件",
-                "--file-filter=模型文件 | *.pvdoc *.ghpv",
+                "--title=选择压力容器项目文件",
+                "--file-filter=模型文件 | *.pvdoc *.ghpv *.sc",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+}
+
+/// 调用系统原生文件选择对话框选择外部 `.stl` / `.obj` 参考底模文件
+pub fn pick_reference_mesh_native() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("POSIX path of (choose file with prompt \"选择只读三维参考底模 (.stl / .obj)\")")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '三维参考底模 (*.stl;*.obj)|*.stl;*.obj|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let out = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--title=选择只读三维参考底模 (.stl / .obj)",
+                "--file-filter=三维网格 | *.stl *.obj",
             ])
             .output()
             .ok()?;
@@ -814,13 +923,138 @@ pub fn pick_folder_native() -> Option<String> {
     }
 }
 
-/// 判断路径是否为本系统可导入的参数化模型文件（`.pvdoc` 或 `.ghpv`）
+/// 调用系统原生目录框选择默认工程导出文件夹
+pub fn pick_export_dir_native() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("POSIX path of (choose folder with prompt \"选择默认工程导出目录\")")
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        pick_folder_native()
+    }
+}
+
+/// 调用系统原生保存框保存 `.pvdoc` 参数化项目文档
+pub fn save_pvdoc_file_native(default_dir: Option<&str>, default_stem: &str) -> Option<String> {
+    let default_name = format!("{}.pvdoc", default_stem.trim());
+    save_file_native_impl(
+        default_dir,
+        &default_name,
+        "保存压力容器项目 (.pvdoc)",
+        "压力容器项目 (*.pvdoc)|*.pvdoc|所有文件 (*.*)|*.*",
+    )
+}
+
+/// 调用系统原生保存框导出 `.ghpv` 兼容归档包
+pub fn save_ghpv_file_native(default_dir: Option<&str>, default_stem: &str) -> Option<String> {
+    let default_name = format!("{}.ghpv", default_stem.trim());
+    save_file_native_impl(
+        default_dir,
+        &default_name,
+        "导出兼容归档包 (.ghpv)",
+        "兼容归档包 (*.ghpv)|*.ghpv|所有文件 (*.*)|*.*",
+    )
+}
+
+fn save_file_native_impl(
+    default_dir: Option<&str>,
+    default_name: &str,
+    prompt_title: &str,
+    #[allow(unused_variables)] win_filter: &str,
+) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let prompt = escape_applescript_str(prompt_title);
+        let name = escape_applescript_str(default_name);
+        let loc_clause = default_dir
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+            .map(|d| format!(" default location POSIX file \"{}\"", escape_applescript_str(d)))
+            .unwrap_or_default();
+        let script = format!(
+            "POSIX path of (choose file name with prompt \"{prompt}\" default name \"{name}\"{loc_clause})"
+        );
+        let out = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let dir_clause = default_dir
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+            .map(|d| format!("$d.InitialDirectory = '{}'; ", d.replace('\'', "''")))
+            .unwrap_or_default();
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.FileName = '{}'; {dir_clause}if($d.ShowDialog() -eq 'OK'){{ Write-Output $d.FileName }}",
+            prompt_title.replace('\'', "''"),
+            win_filter.replace('\'', "''"),
+            default_name.replace('\'', "''")
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = win_filter;
+        let suggested = default_dir
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(|d| std::path::Path::new(d).join(default_name).to_string_lossy().into_owned())
+            .unwrap_or_else(|| default_name.to_string());
+        let out = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                &format!("--title={prompt_title}"),
+                &format!("--filename={suggested}"),
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!path.is_empty()).then_some(path)
+    }
+}
+
+/// 判断路径是否为本系统可导入的模型文件（`.pvdoc`、`.ghpv` 或 SolidCraft `.sc`）
 pub fn is_supported_model_file(path: &std::path::Path) -> bool {
     path.is_file()
         && path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pvdoc") || ext.eq_ignore_ascii_case("ghpv"))
+            .is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("pvdoc")
+                    || ext.eq_ignore_ascii_case("ghpv")
+                    || ext.eq_ignore_ascii_case("sc")
+            })
 }
 
 /// 判断路径是否为支持的外部只读参考底模文件（`.stl` 或 `.obj`）
@@ -916,18 +1150,85 @@ fn derive_ghpv_path(path: &str) -> String {
     format!("{trimmed}.ghpv")
 }
 
-/// 加载持久化的最近打开文件历史（`config/recent_files.json`，最多 10 条）
+/// 解析用户级最近文件记录路径（避免污染仓库 `config/` 目录）
+fn recent_files_path() -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("PVStudio")
+                .join("recent_files.json");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA")
+            && !appdata.trim().is_empty()
+        {
+            return std::path::PathBuf::from(appdata)
+                .join("PVStudio")
+                .join("recent_files.json");
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return std::path::PathBuf::from(xdg)
+                .join("pvstudio")
+                .join("recent_files.json");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return std::path::PathBuf::from(home)
+                .join(".config")
+                .join("pvstudio")
+                .join("recent_files.json");
+        }
+    }
+    std::path::PathBuf::from("config/recent_files.json")
+}
+
+/// 原子写盘最近打开文件列表（同目录临时文件 + rename，避免中途断电写坏）
+fn write_recent_files_atomic(recent: &[String]) {
+    let Ok(json) = serde_json::to_string_pretty(recent) else {
+        return;
+    };
+    let target = recent_files_path();
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = target.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, json.as_bytes()).is_ok() {
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::write(&target, json.as_bytes());
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// 加载持久化的最近打开文件历史（优先读取用户配置目录，兼容旧版 `config/recent_files.json`，最多 10 条）
 pub fn load_recent_files() -> Vec<String> {
-    std::fs::read_to_string("config/recent_files.json")
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+    let primary = recent_files_path();
+    let raw = std::fs::read_to_string(&primary)
+        .or_else(|_| std::fs::read_to_string("config/recent_files.json"))
+        .ok();
+    raw.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
         .unwrap_or_default()
         .into_iter()
         .take(10)
         .collect()
 }
 
-/// 记录最近打开的文件路径并原子落盘至 `config/recent_files.json`
+/// 记录最近打开的文件路径并原子落盘至用户配置目录
 pub fn record_recent_file(recent: &mut Vec<String>, path: &str) {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -936,10 +1237,13 @@ pub fn record_recent_file(recent: &mut Vec<String>, path: &str) {
     recent.retain(|p| p != trimmed);
     recent.insert(0, trimmed.to_string());
     recent.truncate(10);
-    if let Ok(json) = serde_json::to_string_pretty(recent) {
-        let _ = std::fs::create_dir_all("config");
-        let _ = std::fs::write("config/recent_files.json", json.as_bytes());
-    }
+    write_recent_files_atomic(recent);
+}
+
+/// 清空最近打开的文件历史并同步落盘
+pub fn clear_recent_files(recent: &mut Vec<String>) {
+    recent.clear();
+    write_recent_files_atomic(recent);
 }
 
 /// 统一桌面端文件打开路由：按后缀自动分流参数化模型、参考底模或 AI 工艺条件/批量设备表
@@ -957,23 +1261,14 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         let models = scan_model_files_in_dir(p, 6);
         let ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
         if !models.is_empty() || !ref_meshes.is_empty() {
-            let (tag, existing_path) = app
-                .engine
-                .current()
-                .map(|t| (t.doc.meta.equipment_tag.clone(), t.source_path.clone()))
-                .unwrap_or_else(|| ("vessel".to_string(), None));
-            let default_path = existing_path.unwrap_or_else(|| format!("projects/{tag}.pvdoc"));
             let model_cnt = models.len();
             let mesh_cnt = ref_meshes.len();
             app.project_dialog = Some(ProjectDialog::ProjectFileIo {
-                save_path: default_path.clone(),
-                load_path: default_path,
                 scanned_files: scan_local_pvdoc_files(),
                 folder_path: trimmed.to_string(),
                 folder_scanned_files: models,
                 folder_ref_meshes: ref_meshes,
                 ref_mesh_scale: 1.0,
-                picker: AsyncNativePicker::default(),
             });
             app.engine.status_message = format!(
                 "已扫描目录「{trimmed}」：发现 {model_cnt} 个参数化模型、{mesh_cnt} 个参考底模，请在列表中选择打开"
@@ -1037,7 +1332,31 @@ pub fn scan_local_pvdoc_files() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AsyncNativePicker, NativePickTarget, derive_ghpv_path};
+    use super::{
+        AsyncNativePicker, ExportPreferences, NativePickTarget, derive_ghpv_path,
+        ensure_pvdoc_extension,
+    };
+
+    #[test]
+    fn ensure_pvdoc_extension_appends_and_guards_ghpv() {
+        assert_eq!(ensure_pvdoc_extension("projects/V101"), "projects/V101.pvdoc");
+        assert_eq!(ensure_pvdoc_extension("projects/V101.pvdoc"), "projects/V101.pvdoc");
+        assert_eq!(ensure_pvdoc_extension("projects/V101.GHPV"), "projects/V101.pvdoc");
+    }
+
+    #[test]
+    fn export_preferences_roundtrip_serde() -> Result<(), String> {
+        let prefs = ExportPreferences {
+            output_dir: "custom_out".to_string(),
+            check_full_vacuum: true,
+            ..Default::default()
+        };
+        let raw = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+        let parsed: ExportPreferences = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        assert_eq!(parsed.output_dir, "custom_out");
+        assert!(parsed.check_full_vacuum);
+        Ok(())
+    }
 
     #[test]
     fn derive_ghpv_path_handles_case_insensitive_extensions() {

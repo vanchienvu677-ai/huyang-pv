@@ -205,10 +205,10 @@ fn split_deepest_existing(p: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     (ancestor, rest)
 }
 
-/// 校验插件返回命令中的路径是否落在工作区白名单根内（防 `..`、根外绝对路径与符号链接逃逸）
+/// 校验插件返回命令中的路径是否落在工作区白名单根内（防空路径、`..`、根外绝对路径与符号链接逃逸）
 fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
-        return Ok(root.to_path_buf());
+        return Err("插件路径不能为空".to_string());
     }
     let root_c = root
         .canonicalize()
@@ -270,109 +270,25 @@ fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, String> 
     Ok(resolved)
 }
 
-/// 穷举提取 `EngineCommand` 中全部磁盘读写路径（无通配臂，新增含路径命令变体时编译期强制登记）
-fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
-    match cmd {
-        EngineCommand::SaveDocument { path }
-        | EngineCommand::ExportGhpv { path }
-        | EngineCommand::LoadDocument { path }
-        | EngineCommand::ExportSw6Transfer { path }
-        | EngineCommand::ExportNozzleDataCsv { path } => vec![path.as_str()],
-        EngineCommand::LoadReferenceMesh { path, .. }
-        | EngineCommand::ExportStep { path, .. }
-        | EngineCommand::ExportDxf { path, .. }
-        | EngineCommand::ExportFabricationDxf { path, .. }
-        | EngineCommand::ExportVisibleProjectionDxf { path, .. }
-        | EngineCommand::ExportFeaInp { path, .. }
-        | EngineCommand::ExportPdmsMacro { path, .. }
-        | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
-        EngineCommand::ExportFoundationPackage {
-            dxf_path, csv_path, ..
-        } => vec![dxf_path.as_str(), csv_path.as_str()],
-        EngineCommand::ExportDeliveryBundle { output_dir, .. } => vec![output_dir.as_str()],
-        EngineCommand::BatchTransaction { commands, .. } => {
-            commands.iter().flat_map(command_path_fields).collect()
-        }
-        EngineCommand::GenerateCappCard { output_md_path } => {
-            output_md_path.as_deref().map(|p| vec![p]).unwrap_or_default()
-        }
-        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
-        EngineCommand::NewEmptyDocument
-        | EngineCommand::OpenPreset { .. }
-        | EngineCommand::AddAssemblyPoint { .. }
-        | EngineCommand::ToggleOrientation { .. }
-        | EngineCommand::AppendMainComponent { .. }
-        | EngineCommand::UpdateMainComponent { .. }
-        | EngineCommand::AttachToMain { .. }
-        | EngineCommand::DeleteNode { .. }
-        | EngineCommand::FlipEllipticalHead { .. }
-        | EngineCommand::SetPartVisual { .. }
-        | EngineCommand::SetMfgStage { .. }
-        | EngineCommand::UpdateMfgStatus { .. }
-        | EngineCommand::SetWorkMode { .. }
-        | EngineCommand::UpdateLining { .. }
-        | EngineCommand::ToggleStressTubeBundle
-        | EngineCommand::AddReviewNote { .. }
-        | EngineCommand::ToggleNoteResolved { .. }
-        | EngineCommand::SaveCheckpoint { .. }
-        | EngineCommand::RestoreCheckpoint { .. }
-        | EngineCommand::ShowAllParts
-        | EngineCommand::IsolatePart { .. }
-        | EngineCommand::AutoAssignColors
-        | EngineCommand::ComputeQuote { .. }
-        | EngineCommand::UpdatePricingProfile { .. }
-        | EngineCommand::InspectWeldSummary
-        | EngineCommand::BatchAddTowerPlatforms { .. }
-        | EngineCommand::RunStorageTankCalc { .. }
-        | EngineCommand::RunSphereTankCalc { .. }
-        | EngineCommand::RunSiloCalc { .. }
-        | EngineCommand::RunWoundTubeCalc { .. }
-        | EngineCommand::InsertMainComponent { .. }
-        | EngineCommand::MoveMainComponent { .. }
-        | EngineCommand::DuplicateNode { .. }
-        | EngineCommand::UpdateAttachment { .. }
-        | EngineCommand::UpdateAssemblyPoint { .. }
-        | EngineCommand::DuplicateAssemblyPoint { .. }
-        | EngineCommand::DeleteAssemblyPoint { .. }
-        | EngineCommand::BatchAttachNozzles { .. }
-        | EngineCommand::ApplyNozzleSchedule { .. }
-        | EngineCommand::GenerateFromWizard { .. }
-        | EngineCommand::UpdateProjectMeta { .. }
-        | EngineCommand::UpdateMaterialPreset { .. }
-        | EngineCommand::SetNodeCladAndDesignCond { .. }
-        | EngineCommand::SetPlatformDetailSpec { .. }
-        | EngineCommand::UpdateEnterpriseProfile { .. }
-        | EngineCommand::InsertReusableComponent { .. }
-        | EngineCommand::ApplyMaterialToNode { .. }
-        | EngineCommand::ApplyMaterialToAllShells { .. }
-        | EngineCommand::ToggleReferenceMeshesVisible
-        | EngineCommand::ClearReferenceMeshes
-        | EngineCommand::Undo
-        | EngineCommand::Redo
-        | EngineCommand::ToggleSubPartVisible { .. }
-        | EngineCommand::IsolateSubPart { .. }
-        | EngineCommand::SetComponentStandard { .. } => Vec::new(),
-    }
-}
-
 /// 批量校验插件返回的全部 `EngineCommand` 路径字段均在工作区白名单内
 pub fn validate_plugin_commands_in(root: &Path, commands: &[EngineCommand]) -> Result<(), String> {
     for cmd in commands {
-        for raw_path in command_path_fields(cmd) {
+        for raw_path in pv_engine::command_path_fields(cmd) {
             let _ = resolve_workspace_path_in(root, raw_path)?;
         }
     }
     Ok(())
 }
 
-/// 加载 `pricing_profile` 数据插件中的厂内单价配置表
+/// 加载 `pricing_profile` 数据插件中的厂内单价配置表（路径须落在插件目录白名单内，防 `..`/绝对路径逃逸）
 pub fn load_pricing_profile_plugin(plugin: &LoadedPlugin) -> Result<PricingProfile, String> {
     let rel = plugin
         .manifest
         .data_file
         .as_deref()
         .ok_or_else(|| format!("插件「{}」缺少 data_file 字段", plugin.manifest.name))?;
-    let path = plugin.root_dir.join(rel);
+    let path = resolve_workspace_path_in(&plugin.root_dir, rel)
+        .map_err(|e| format!("插件「{}」data_file 路径越界：{e}", plugin.manifest.name))?;
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("读取单价包 {} 失败：{e}", path.display()))?;
     serde_json::from_str::<PricingProfile>(&raw)

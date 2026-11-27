@@ -5,9 +5,16 @@
 //! - 管理显示模式、剖切面、爆炸图、背景渐变色（原版 `#FFFFFF → #38C8CD`）、测量点对
 //! - 提供纯 Rust 无头 CPU 软光栅化器，支持服务端零显卡渲染 PNG 预览与 CI 视觉回归测试
 
+mod overlays;
+
+pub use overlays::{
+    ClashHighlightSets, apply_clash_highlight, build_liquid_level_mesh, collect_clash_sets,
+    part_clash_edge_rgba,
+};
+
 use glam::{Mat4, Vec3, Vec4};
 use image::{Rgba, RgbaImage};
-use pv_geom::Aabb;
+use pv_geom::{Aabb, CadMesh};
 use pv_kernel::EvaluatedScene;
 use pv_model::{MfgStage, NodeId, WorkMode};
 use serde::{Deserialize, Serialize};
@@ -221,7 +228,7 @@ const fn default_part_palette() -> [[u8; 3]; 7] {
 impl Default for ViewportColorScheme {
     fn default() -> Self {
         Self {
-            scheme_name: "GHPV V2.1 柔和青白".to_string(),
+            scheme_name: "经典柔和青白".to_string(),
             background: BackgroundConfig::default(),
             nozzle_label_font_size: default_nozzle_font_size(),
             nozzle_label_pill: true,
@@ -519,6 +526,8 @@ pub struct ViewportState {
     pub show_world_axes: bool,
     /// 是否在 3D 视口内显示审图批注气泡（默认关闭以免首屏遮挡主模型）
     pub show_review_notes: bool,
+    /// 是否在 3D 视口显示法兰紧固件（螺柱/螺母）与密封垫片（全局快捷开关，默认开启）
+    pub show_fasteners_gaskets: bool,
     /// 管口位号标注样式：`false` 为高惠 V2.1 无框黑体大字，`true` 为胶囊标牌
     pub nozzle_label_pill: bool,
     /// 3D 管口符号文字高度（px，范围 8.0..=24.0，默认 13.0，对齐 GHPV §3.7）
@@ -742,6 +751,7 @@ impl Default for ViewportState {
             show_origin_axis: true,
             show_world_axes: true,
             show_review_notes: false,
+            show_fasteners_gaskets: true,
             nozzle_label_pill: true,
             nozzle_label_font_size: 13.0,
             display_precision: 3,
@@ -896,13 +906,14 @@ pub fn render_headless_image(
     let vp = state.camera.view_proj(aspect);
     let light_dir = Vec3::new(0.45, -0.55, 0.72).normalize();
     let clip_planes = state.active_clip_planes(&scene.total_aabb);
+    let clashes = collect_clash_sets(scene);
 
-    // 2. 光栅化所有不透明构件（简化 CPU 渲染路径）
+    // 2. 光栅化所有可见普通零件（含碰撞高亮与全局垫片显隐开关）
     for part in &scene.parts {
-        if !part.visual.visible {
+        if !part.visual.visible || (!state.show_fasteners_gaskets && is_gasket_render_part(part)) {
             continue;
         }
-        let rgba = resolve_part_rgba(
+        let base_rgba = resolve_part_rgba(
             part.visual.to_f32_rgba(),
             part.is_shell,
             part.node_id,
@@ -911,56 +922,196 @@ pub fn render_headless_image(
             part.mfg_stage,
             state.display_mode,
         );
+        let rgba = apply_clash_highlight(base_rgba, &part.name, &clashes, state.highlight_clashes);
         let stage = part_assembly_stage(&part.type_label, part.is_shell);
         let offset = part.explode_offset_mm * state.effective_explode_for_stage(stage)
             + part.bundle_pull_offset_mm * state.effective_bundle_pull();
-        let verts = &part.mesh.vertices;
+        rasterize_mesh_transformed(
+            &mut img,
+            &mut depth_buf,
+            w,
+            h,
+            vp,
+            light_dir,
+            &clip_planes,
+            &part.mesh,
+            Mat4::from_translation(offset),
+            rgba,
+        );
+    }
 
-        for tri in part.mesh.indices.as_chunks::<3>().0 {
-            let (Some(v0), Some(v1), Some(v2)) = (
-                verts.get(tri[0] as usize),
-                verts.get(tri[1] as usize),
-                verts.get(tri[2] as usize),
-            ) else {
-                continue;
-            };
-            let p0 = Vec3::from(v0.position) + offset;
-            let p1 = Vec3::from(v1.position) + offset;
-            let p2 = Vec3::from(v2.position) + offset;
-
-            let clipped = clip_planes.iter().enumerate().any(|(axis, plane)| {
-                plane.is_some_and(|(cut_val, invert)| {
-                    let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
-                    if invert { c < cut_val } else { c > cut_val }
-                })
-            });
-            if clipped {
-                continue;
-            }
-
-            let n = (Vec3::from(v0.normal) + Vec3::from(v1.normal) + Vec3::from(v2.normal))
-                .normalize_or_zero();
-            let diff = n.dot(light_dir).abs() * 0.62 + 0.38;
-            let shaded = [
-                (rgba[0] * diff * 255.0).clamp(0.0, 255.0) as u8,
-                (rgba[1] * diff * 255.0).clamp(0.0, 255.0) as u8,
-                (rgba[2] * diff * 255.0).clamp(0.0, 255.0) as u8,
-                (rgba[3] * 255.0).clamp(0.0, 255.0) as u8,
+    // 3. 光栅化实例化万管阵列与紧固件批次（补齐无头预览缺失的管束和螺栓）
+    let bundle_exp = state.effective_explode_for_stage(1);
+    let bundle_pull = state.effective_bundle_pull();
+    for batch in &scene.instanced_batches {
+        if !batch.visible || batch.instances.is_empty() {
+            continue;
+        }
+        let offset = batch.explode_offset_mm * bundle_exp + batch.bundle_pull_offset_mm * bundle_pull;
+        let tint = resolve_part_rgba(
+            [1.0, 1.0, 1.0, 1.0],
+            false,
+            batch.node_id,
+            selected,
+            work_mode,
+            batch.mfg_stage,
+            state.display_mode,
+        );
+        for inst in &batch.instances {
+            let inst_xf = Mat4::from_translation(offset) * Mat4::from_cols_array_2d(&inst.model);
+            let rgba = [
+                inst.color[0] * tint[0],
+                inst.color[1] * tint[1],
+                inst.color[2] * tint[2],
+                tint[3],
             ];
-
-            let (Some(s0), Some(s1), Some(s2)) = (
-                project_ndc(vp, p0, w as f32, h as f32),
-                project_ndc(vp, p1, w as f32, h as f32),
-                project_ndc(vp, p2, w as f32, h as f32),
-            ) else {
-                continue;
-            };
-
-            rasterize_triangle(&mut img, &mut depth_buf, w, h, s0, s1, s2, shaded);
+            rasterize_mesh_transformed(
+                &mut img,
+                &mut depth_buf,
+                w,
+                h,
+                vp,
+                light_dir,
+                &clip_planes,
+                &batch.unit_mesh,
+                inst_xf,
+                rgba,
+            );
         }
     }
 
+    for batch in &scene.instanced_fasteners {
+        if !state.show_fasteners_gaskets || !batch.visible || batch.instances.is_empty() {
+            continue;
+        }
+        let offset =
+            batch.explode_offset_mm * state.effective_explode_for_stage(batch.assembly_stage);
+        let tint = resolve_part_rgba(
+            [1.0, 1.0, 1.0, 1.0],
+            false,
+            batch.node_id,
+            selected,
+            work_mode,
+            batch.mfg_stage,
+            state.display_mode,
+        );
+        let clash_tint =
+            apply_clash_highlight(tint, &batch.name, &clashes, state.highlight_clashes);
+        for inst in &batch.instances {
+            let inst_xf = Mat4::from_translation(offset) * Mat4::from_cols_array_2d(&inst.model);
+            let rgba = [
+                inst.color[0] * clash_tint[0],
+                inst.color[1] * clash_tint[1],
+                inst.color[2] * clash_tint[2],
+                inst.color[3].min(clash_tint[3]),
+            ];
+            rasterize_mesh_transformed(
+                &mut img,
+                &mut depth_buf,
+                w,
+                h,
+                vp,
+                light_dir,
+                &clip_planes,
+                &batch.unit_mesh,
+                inst_xf,
+                rgba,
+            );
+        }
+    }
+
+    // 4. 光栅化半透明三维液位介质柱
+    if let Some(liq_mesh) = build_liquid_level_mesh(scene, state.liquid_level) {
+        rasterize_mesh_transformed(
+            &mut img,
+            &mut depth_buf,
+            w,
+            h,
+            vp,
+            light_dir,
+            &clip_planes,
+            &liq_mesh,
+            Mat4::IDENTITY,
+            [0.12, 0.64, 0.94, 0.36],
+        );
+    }
+
     img
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_mesh_transformed(
+    img: &mut RgbaImage,
+    depth_buf: &mut [f32],
+    w: usize,
+    h: usize,
+    vp: Mat4,
+    light_dir: Vec3,
+    clip_planes: &[Option<(f32, bool)>; 3],
+    mesh: &CadMesh,
+    xform: Mat4,
+    rgba: [f32; 4],
+) {
+    let verts = &mesh.vertices;
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let (Some(v0), Some(v1), Some(v2)) = (
+            verts.get(tri[0] as usize),
+            verts.get(tri[1] as usize),
+            verts.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        let p0 = xform.transform_point3(Vec3::from(v0.position));
+        let p1 = xform.transform_point3(Vec3::from(v1.position));
+        let p2 = xform.transform_point3(Vec3::from(v2.position));
+
+        let clipped = clip_planes.iter().enumerate().any(|(axis, plane)| {
+            plane.is_some_and(|(cut_val, invert)| {
+                let c = (p0[axis] + p1[axis] + p2[axis]) / 3.0;
+                if invert { c < cut_val } else { c > cut_val }
+            })
+        });
+        if clipped {
+            continue;
+        }
+
+        let n_local = Vec3::from(v0.normal) + Vec3::from(v1.normal) + Vec3::from(v2.normal);
+        let n = xform.transform_vector3(n_local).normalize_or_zero();
+        let diff = n.dot(light_dir).abs() * 0.62 + 0.38;
+        let shaded = [
+            (rgba[0] * diff * 255.0).clamp(0.0, 255.0) as u8,
+            (rgba[1] * diff * 255.0).clamp(0.0, 255.0) as u8,
+            (rgba[2] * diff * 255.0).clamp(0.0, 255.0) as u8,
+            (rgba[3] * 255.0).clamp(0.0, 255.0) as u8,
+        ];
+
+        let (Some(s0), Some(s1), Some(s2)) = (
+            project_ndc(vp, p0, w as f32, h as f32),
+            project_ndc(vp, p1, w as f32, h as f32),
+            project_ndc(vp, p2, w as f32, h as f32),
+        ) else {
+            continue;
+        };
+
+        rasterize_triangle(img, depth_buf, w, h, s0, s1, s2, shaded);
+    }
+}
+
+/// 将无头 CPU 渲染结果编码为 PNG 字节流（可用于写入 `.ghpv` `preview/viewport.png` 等）
+pub fn render_headless_png_bytes(
+    scene: &EvaluatedScene,
+    state: &ViewportState,
+    work_mode: WorkMode,
+    selected: Option<NodeId>,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let img = render_headless_image(scene, state, work_mode, selected, width, height);
+    let mut buf = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .map_err(|e| format!("编码无头渲染 PNG 失败: {e}"))?;
+    Ok(buf)
 }
 
 /// 将无头 CPU 渲染结果落盘为 PNG 文件（供服务器 API 或 CI 回归使用）
@@ -1053,6 +1204,13 @@ fn rasterize_triangle(
             }
         }
     }
+}
+
+/// 判断渲染零件是否属于密封垫片（含接管法兰垫片与主链设备法兰垫片）
+#[must_use]
+pub fn is_gasket_render_part(part: &pv_kernel::RenderPart) -> bool {
+    part.sub_part_key.as_deref() == Some("垫片")
+        || matches!(part.type_label.as_str(), "垫片" | "密封垫片")
 }
 
 #[cfg(test)]
@@ -1185,5 +1343,19 @@ mod tests {
         assert!((d.x - 300.0).abs() < 1e-4);
         assert!((d.y - 400.0).abs() < 1e-4);
         assert!(d.z.abs() < 1e-4);
+    }
+
+    #[test]
+    fn fastener_gasket_toggle_hides_gaskets_and_bolts_cleanly() {
+        let doc = preset_3e_128_kettle_exchanger();
+        let scene = evaluate_document(&doc);
+        let mut state = ViewportState::default();
+        assert!(state.show_fasteners_gaskets);
+        assert!(scene.parts.iter().any(is_gasket_render_part));
+
+        state.show_fasteners_gaskets = false;
+        state.camera.fit_aabb(&scene.total_aabb);
+        let img = render_headless_image(&scene, &state, WorkMode::Design, None, 120, 90);
+        assert_eq!(img.dimensions(), (120, 90));
     }
 }

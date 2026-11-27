@@ -5,7 +5,8 @@ pub mod db;
 
 pub use db::{load_all_flanges, load_all_flanges_with_count};
 pub use types::{
-    FlangeIndexKey, FlangeRecord, FlangeSpec, FlangeStandard, FlangeType, UnifiedFlangeRecord,
+    FlangeFacingDims, FlangeIndexKey, FlangeRecord, FlangeSpec, FlangeStandard, FlangeStudLengths,
+    FlangeType, UnifiedFlangeRecord,
 };
 
 use crate::catalog::StandardsCatalog;

@@ -5,10 +5,14 @@ pub mod assembly;
 pub mod backend;
 pub mod encoding;
 pub mod mesh_clean;
+#[cfg(feature = "solidcore-brep")]
+pub mod solidcore_brep;
 pub mod writer;
 
 use crate::dto::{ExportReport, ExportTechSummary};
 use crate::error::ExportError;
+#[cfg(feature = "solidcore-brep")]
+use backend::SolidcoreBrepBackend;
 use backend::{BuiltinStepBackend, StepGeometryBackend};
 use pv_kernel::EvaluatedScene;
 use pv_model::PvDocument;
@@ -61,6 +65,9 @@ pub struct StepExportOptions {
     /// 省略内部件（换热管束、塔盘、填料、防冲板、搅拌器、牺牲阳极）
     #[serde(default)]
     pub hide_internals: bool,
+    /// 启用 SolidCore 纯 Rust B-Rep 布尔内核（真开孔相贯裁剪 + AP242 输出，需启用 `solidcore-brep` feature）
+    #[serde(default)]
+    pub use_solidcore_brep: bool,
 }
 
 impl Default for StepExportOptions {
@@ -74,20 +81,40 @@ impl Default for StepExportOptions {
             main_components_only: false,
             hide_bolts_gaskets: false,
             hide_internals: false,
+            use_solidcore_brep: false,
         }
     }
 }
 
-/// 内存导出 STEP AP214 字符串及统计报告
+/// 内存导出 STEP 字符串及统计报告（自动按 `options.use_solidcore_brep` 与编译特性调度后端）
 pub fn export_step_to_string(
     doc: &PvDocument,
     scene: &EvaluatedScene,
     tech: Option<&ExportTechSummary>,
     options: &StepExportOptions,
 ) -> Result<(String, ExportReport), ExportError> {
-    let (content, stats, warnings) = BuiltinStepBackend.export_step(doc, scene, tech, options)?;
+    let (content, stats, warnings, format_label) = if options.use_solidcore_brep {
+        #[cfg(feature = "solidcore-brep")]
+        {
+            let (c, s, w) = SolidcoreBrepBackend.export_step(doc, scene, tech, options)?;
+            (c, s, w, "STEP AP242 (SolidCore B-Rep)")
+        }
+        #[cfg(not(feature = "solidcore-brep"))]
+        {
+            let (c, s, mut w) = BuiltinStepBackend.export_step(doc, scene, tech, options)?;
+            w.insert(
+                0,
+                "当前构建未启用 solidcore-brep 特性，已自动回退至内置解析 STEP AP214 后端".to_string(),
+            );
+            (c, s, w, "STEP AP214")
+        }
+    } else {
+        let (c, s, w) = BuiltinStepBackend.export_step(doc, scene, tech, options)?;
+        (c, s, w, "STEP AP214")
+    };
+    let _ = warnings.is_empty();
     let report = ExportReport {
-        format: "STEP AP214".to_string(),
+        format: format_label.to_string(),
         output_path: None,
         stats,
         warnings,

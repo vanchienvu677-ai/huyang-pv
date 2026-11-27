@@ -32,6 +32,7 @@ pub(crate) fn build_attachment(
     parent_to_world: Mat4,
     parent_radius_mm: f64,
     parent_explode: Vec3,
+    use_brep: bool,
     scene: &mut EvaluatedScene,
     dry_weight: &mut f64,
     total_outer: &mut f64,
@@ -47,6 +48,7 @@ pub(crate) fn build_attachment(
                 parent_to_world,
                 parent_radius_mm,
                 parent_explode,
+                use_brep,
                 scene,
                 dry_weight,
                 total_outer,
@@ -604,43 +606,61 @@ pub(crate) fn build_attachment(
         } => {
             let r_shell = parent_radius_mm as f32;
             let rail_h = (*guardrail_height_mm as f32).max(900.0);
+            let plat_spec = doc.get_platform_spec(att.id);
             let mut local_mesh = CadMesh::default();
             let (deck_area, weight, unfold_len) = if *is_horizontal_vessel {
-                // 卧式容器局部系：+X 竖直向上、+Z 沿筒体轴向、Y 横向水平
-                let x_deck = r_shell + (*elevation_mm as f32).clamp(260.0, 1500.0);
-                let plat_w = (*width_mm as f32).clamp(600.0, 2600.0);
-                let parent_len = parent.kind.axial_advance_mm() as f32;
-                let plat_l = if parent_len > 600.0 {
-                    (parent_len * 0.80).clamp(1000.0, parent_len)
+                // 卧式容器局部系：+X 竖直向上、+Z 沿筒体轴向、+Y 横向水平
+                // 高惠 3520（带 HCP_platformInformation）标高为容器中心轴到平台底面的高度 HCP_H；原生手建则视作高于壳顶净距
+                let x_deck = if plat_spec.horiz_has_bounds {
+                    (*elevation_mm as f32).max(r_shell + 40.0)
                 } else {
-                    2000.0
+                    r_shell + (*elevation_mm as f32).max(120.0)
                 };
-                let z_center = parent_len * 0.5;
+                let parent_len = parent.kind.axial_advance_mm() as f32;
+                let (z_min, z_max, y_min, y_max) = if plat_spec.horiz_has_bounds {
+                    let z0 = plat_spec.horiz_axial_start_mm.min(plat_spec.horiz_axial_end_mm) as f32;
+                    let z1 = plat_spec.horiz_axial_start_mm.max(plat_spec.horiz_axial_end_mm) as f32;
+                    let y0 = plat_spec.horiz_y_min_mm.min(plat_spec.horiz_y_max_mm) as f32;
+                    let y1 = plat_spec.horiz_y_min_mm.max(plat_spec.horiz_y_max_mm) as f32;
+                    (z0, z1.max(z0 + 400.0), y0, y1.max(y0 + 400.0))
+                } else {
+                    let pw = (*width_mm as f32).clamp(600.0, 2600.0);
+                    let pl = if parent_len > 600.0 {
+                        (parent_len * 0.80).clamp(1000.0, parent_len)
+                    } else {
+                        2000.0
+                    };
+                    let zc = parent_len * 0.5;
+                    (zc - pl * 0.5, zc + pl * 0.5, -pw * 0.5, pw * 0.5)
+                };
+                let plat_w = (y_max - y_min).max(400.0);
+                let plat_l = (z_max - z_min).max(400.0);
+                let y_center = 0.5 * (y_min + y_max);
+                let z_center = 0.5 * (z_min + z_max);
                 let deck = make_box(45.0, plat_w, plat_l);
-                local_mesh
-                    .append_transformed(&deck, Mat4::from_translation(Vec3::new(x_deck, 0.0, z_center)));
+                local_mesh.append_transformed(
+                    &deck,
+                    Mat4::from_translation(Vec3::new(x_deck, y_center, z_center)),
+                );
 
                 // 纵向双侧护栏 + 踢脚板
                 let top_side = make_box(38.0, 38.0, plat_l);
                 let mid_side = make_box(30.0, 30.0, plat_l);
                 let kick_side = make_box(100.0, 8.0, plat_l);
-                let y_rail = plat_w * 0.5 - 22.0;
-                for side in [-1.0_f32, 1.0] {
+                for yr in [y_min + 22.0, y_max - 22.0] {
                     local_mesh.append_transformed(
                         &top_side,
-                        Mat4::from_translation(Vec3::new(x_deck + rail_h, side * y_rail, z_center)),
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h, yr, z_center)),
                     );
                     local_mesh.append_transformed(
                         &mid_side,
-                        Mat4::from_translation(Vec3::new(x_deck + rail_h * 0.52, side * y_rail, z_center)),
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h * 0.52, yr, z_center)),
                     );
+                }
+                for yk in [y_min + 12.0, y_max - 12.0] {
                     local_mesh.append_transformed(
                         &kick_side,
-                        Mat4::from_translation(Vec3::new(
-                            x_deck + 50.0,
-                            side * (plat_w * 0.5 - 12.0),
-                            z_center,
-                        )),
+                        Mat4::from_translation(Vec3::new(x_deck + 50.0, yk, z_center)),
                     );
                 }
 
@@ -648,27 +668,20 @@ pub(crate) fn build_attachment(
                 let top_end = make_box(38.0, plat_w, 38.0);
                 let mid_end = make_box(30.0, plat_w, 30.0);
                 let kick_end = make_box(100.0, plat_w, 8.0);
-                let z_half = plat_l * 0.5 - 22.0;
-                for side in [-1.0_f32, 1.0] {
+                for zr in [z_min + 22.0, z_max - 22.0] {
                     local_mesh.append_transformed(
                         &top_end,
-                        Mat4::from_translation(Vec3::new(x_deck + rail_h, 0.0, z_center + side * z_half)),
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h, y_center, zr)),
                     );
                     local_mesh.append_transformed(
                         &mid_end,
-                        Mat4::from_translation(Vec3::new(
-                            x_deck + rail_h * 0.52,
-                            0.0,
-                            z_center + side * z_half,
-                        )),
+                        Mat4::from_translation(Vec3::new(x_deck + rail_h * 0.52, y_center, zr)),
                     );
+                }
+                for zk in [z_min + 12.0, z_max - 12.0] {
                     local_mesh.append_transformed(
                         &kick_end,
-                        Mat4::from_translation(Vec3::new(
-                            x_deck + 50.0,
-                            0.0,
-                            z_center + side * (plat_l * 0.5 - 12.0),
-                        )),
+                        Mat4::from_translation(Vec3::new(x_deck + 50.0, y_center, zk)),
                     );
                 }
 
@@ -676,36 +689,35 @@ pub(crate) fn build_attachment(
                 let post = make_box(rail_h, 42.0, 42.0);
                 let n_spans = ((plat_l / 1000.0).ceil() as usize).clamp(1, 12);
                 for si in 0..=n_spans {
-                    let pz = z_center - z_half + (plat_l - 44.0) * (si as f32 / n_spans as f32);
-                    for side in [-1.0_f32, 1.0] {
+                    let pz = z_min + 22.0 + (plat_l - 44.0) * (si as f32 / n_spans as f32);
+                    for yr in [y_min + 22.0, y_max - 22.0] {
                         local_mesh.append_transformed(
                             &post,
-                            Mat4::from_translation(Vec3::new(
-                                x_deck + rail_h * 0.5,
-                                side * y_rail,
-                                pz,
-                            )),
+                            Mat4::from_translation(Vec3::new(x_deck + rail_h * 0.5, yr, pz)),
                         );
                     }
                 }
 
-                // 筒体肩部双排支撑腿（避开 0° 顶部接管中心及 180° 底部鞍座）
-                let leg_y = (r_shell * 0.65).min(plat_w * 0.45);
-                let shoulder_x = (r_shell * r_shell - leg_y * leg_y).max(0.0).sqrt();
-                let leg_h = (x_deck - 22.5 - shoulder_x).max(60.0);
-                let leg_box = make_box(leg_h, 75.0, 75.0);
+                // 筒体肩部双排支撑腿（避开 0° 顶部接管中心）
+                let half_span_y = (r_shell * 0.65).min(plat_w * 0.42);
+                let leg_ys = [
+                    (y_center - half_span_y).clamp(y_min + 60.0, y_max - 60.0),
+                    (y_center + half_span_y).clamp(y_min + 60.0, y_max - 60.0),
+                ];
                 let n_legs = ((plat_l / 1400.0).ceil() as usize).clamp(2, 6);
                 for li in 0..n_legs {
-                    let lz = z_center - plat_l * 0.36
-                        + (plat_l * 0.72) * (li as f32 / (n_legs - 1).max(1) as f32);
-                    for side in [-1.0_f32, 1.0] {
+                    let lz = z_min + 140.0 + (plat_l - 280.0).max(40.0) * (li as f32 / (n_legs - 1).max(1) as f32);
+                    for &ly in &leg_ys {
+                        let shoulder_x = if ly.abs() < r_shell {
+                            (r_shell * r_shell - ly * ly).max(0.0).sqrt()
+                        } else {
+                            0.0
+                        };
+                        let leg_h = (x_deck - 22.5 - shoulder_x).max(40.0);
+                        let leg_box = make_box(leg_h, 75.0, 75.0);
                         local_mesh.append_transformed(
                             &leg_box,
-                            Mat4::from_translation(Vec3::new(
-                                shoulder_x + leg_h * 0.5,
-                                side * leg_y,
-                                lz,
-                            )),
+                            Mat4::from_translation(Vec3::new(shoulder_x + leg_h * 0.5, ly, lz)),
                         );
                     }
                 }
@@ -716,8 +728,14 @@ pub(crate) fn build_attachment(
                     .max(65.0);
                 (area_m2, wt, f64::from(plat_l))
             } else {
-                let r_in = r_shell + 25.0;
-                let r_out = r_in + (*width_mm as f32).max(500.0);
+                // 3260 顶平台采用真实内环径 top_inner_radius_mm (如 DN3600 -> f_R1=660+W=1300)，不再按最大筒径外扩成飞盘
+                let is_top_ring = plat_spec.is_top_platform && plat_spec.top_inner_radius_mm > 50.0;
+                let r_in = if is_top_ring {
+                    plat_spec.top_inner_radius_mm as f32
+                } else {
+                    r_shell + 25.0
+                };
+                let r_out = r_in + (*width_mm as f32).max(400.0);
                 let elev = *elevation_mm as f32;
                 let segs = ((*sweep_angle_deg / 12.0).ceil() as usize).clamp(4, 36);
                 let start_rad = (*start_angle_deg as f32).to_radians();
@@ -736,13 +754,26 @@ pub(crate) fn build_attachment(
                         * Mat4::from_rotation_z(am)
                         * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0));
                     local_mesh.append_transformed(&seg_box, xf);
-                    // 外缘立柱
+                    // 外缘立柱 + 顶部/中部护栏 + 踢脚板
                     let post = make_box(42.0, 42.0, rail_h);
                     let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
                         * Mat4::from_rotation_z(a0)
                         * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
                     local_mesh.append_transformed(&post, xf_p);
-                    // 顶部护栏 + 中部横杆 + 100mm 踢脚板（HG/T 21543-2018 LG-1/3）
+                    if is_top_ring {
+                        // 顶平台内环孔侧同样配备护栏保障检修安全
+                        let inner_post = make_box(36.0, 36.0, rail_h);
+                        let xf_ip = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
+                            * Mat4::from_rotation_z(a0)
+                            * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
+                        local_mesh.append_transformed(&inner_post, xf_ip);
+                        let inner_chord = (r_in * (a1 - a0).abs()).max(60.0);
+                        let inner_top = make_box(34.0, inner_chord * 1.04, 34.0);
+                        let xf_ir = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
+                            * Mat4::from_rotation_z(am)
+                            * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
+                        local_mesh.append_transformed(&inner_top, xf_ir);
+                    }
                     let top_rail = make_box(38.0, outer_chord * 1.04, 38.0);
                     let xf_r = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
                         * Mat4::from_rotation_z(am)
@@ -759,40 +790,75 @@ pub(crate) fn build_attachment(
                         * Mat4::from_translation(Vec3::new(r_out - 12.0, 0.0, 0.0));
                     local_mesh.append_transformed(&kickplate, xf_kp);
                 }
-                // 平台下方 SJ 系列三角形悬臂托架（每隔约 30° 一组，对标 HG/T 21543-2018）
-                let n_brackets = ((*sweep_angle_deg / 30.0).ceil() as usize).clamp(2, 16);
-                let brk_drop = (deck_bar_w * 0.72).clamp(450.0, 950.0);
-                let brace_len = (deck_bar_w * deck_bar_w + brk_drop * brk_drop).sqrt();
-                let brace_pitch = brk_drop.atan2(deck_bar_w);
-                for b in 0..n_brackets {
-                    let t = if n_brackets <= 1 {
-                        0.5
-                    } else {
-                        b as f32 / (n_brackets - 1) as f32
-                    };
-                    let ab = start_rad + sweep_rad * t;
-                    let rot = Mat4::from_rotation_z(ab);
-                    // 水平悬臂主梁
-                    let h_beam = make_box(deck_bar_w, 65.0, 90.0);
-                    local_mesh.append_transformed(
-                        &h_beam,
-                        rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 65.0)),
-                    );
-                    // 贴壳竖向垫板/立柱
-                    let v_pad = make_box(18.0, 120.0, brk_drop);
-                    local_mesh.append_transformed(
-                        &v_pad,
-                        rot * Mat4::from_translation(Vec3::new(r_shell + 12.0, 0.0, elev - brk_drop * 0.5)),
-                    );
-                    // 三角形斜撑
-                    let diag = make_box(brace_len, 55.0, 65.0);
-                    local_mesh.append_transformed(
-                        &diag,
-                        rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - brk_drop * 0.5))
-                            * Mat4::from_rotation_y(-brace_pitch),
-                    );
+
+                // 优先读取高惠真实托架角度序列 ld_psAngle（* 分隔）
+                let explicit_brk_rads: Vec<f32> = plat_spec
+                    .bracket_angles
+                    .split('*')
+                    .filter_map(|t| t.trim().parse::<f32>().ok())
+                    .map(f32::to_radians)
+                    .collect();
+                let n_brackets = if explicit_brk_rads.len() >= 2 {
+                    explicit_brk_rads.len()
+                } else {
+                    ((*sweep_angle_deg / 30.0).ceil() as usize).clamp(2, 16)
+                };
+                let brk_angles: Vec<f32> = if explicit_brk_rads.len() >= 2 {
+                    explicit_brk_rads
+                } else {
+                    (0..n_brackets)
+                        .map(|b| {
+                            let t = if n_brackets <= 1 {
+                                0.5
+                            } else {
+                                b as f32 / (n_brackets - 1) as f32
+                            };
+                            start_rad + sweep_rad * t
+                        })
+                        .collect()
+                };
+
+                if is_top_ring {
+                    // 顶平台立柱与径向承载梁落座于顶封头曲面肩部，不向壳体外悬臂挂出
+                    let col_r = (r_shell * 0.72).clamp(r_in + 60.0, r_out - 60.0);
+                    let drop_h = (elev - r_shell * 0.35).clamp(320.0, 1200.0);
+                    for &ab in &brk_angles {
+                        let rot = Mat4::from_rotation_z(ab);
+                        let h_beam = make_box(deck_bar_w, 65.0, 85.0);
+                        local_mesh.append_transformed(
+                            &h_beam,
+                            rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 55.0)),
+                        );
+                        let col = make_box(75.0, 75.0, drop_h);
+                        local_mesh.append_transformed(
+                            &col,
+                            rot * Mat4::from_translation(Vec3::new(col_r, 0.0, elev - drop_h * 0.5)),
+                        );
+                    }
+                } else {
+                    let brk_drop = (deck_bar_w * 0.72).clamp(450.0, 950.0);
+                    let brace_len = (deck_bar_w * deck_bar_w + brk_drop * brk_drop).sqrt();
+                    let brace_pitch = brk_drop.atan2(deck_bar_w);
+                    for &ab in &brk_angles {
+                        let rot = Mat4::from_rotation_z(ab);
+                        let h_beam = make_box(deck_bar_w, 65.0, 90.0);
+                        local_mesh.append_transformed(
+                            &h_beam,
+                            rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 65.0)),
+                        );
+                        let v_pad = make_box(18.0, 120.0, brk_drop);
+                        local_mesh.append_transformed(
+                            &v_pad,
+                            rot * Mat4::from_translation(Vec3::new(r_shell + 12.0, 0.0, elev - brk_drop * 0.5)),
+                        );
+                        let diag = make_box(brace_len, 55.0, 65.0);
+                        local_mesh.append_transformed(
+                            &diag,
+                            rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - brk_drop * 0.5))
+                                * Mat4::from_rotation_y(-brace_pitch),
+                        );
+                    }
                 }
-                // 校准平台工程算重（格栅+边框 + SJ 悬臂托架 + LG 护栏 + 踢脚板，对标 Y-101-04 ~1518 kg）
                 let arc_len_m = (f64::from(r_mid) * f64::from(sweep_rad)) / 1000.0;
                 let outer_arc_m = (f64::from(r_out) * f64::from(sweep_rad)) / 1000.0;
                 let width_m = (*width_mm / 1000.0).max(0.5);
@@ -850,39 +916,94 @@ pub(crate) fn build_attachment(
             is_spiral,
             has_safety_cage,
         } => {
+            let lad_spec = doc.get_ladder_spec(att.id);
             let z0 = *start_elevation_mm as f32;
             let z1 = (*end_elevation_mm as f32).max(z0 + 500.0);
             let height = z1 - z0;
             let r_shell = parent_radius_mm as f32;
-            let r_base = r_shell + 150.0;
+            let r_base = if lad_spec.start_shell_radius_mm > 50.0 {
+                lad_spec.start_shell_radius_mm as f32 + 150.0
+            } else {
+                r_shell + 150.0
+            };
             let w = (*width_mm as f32).clamp(350.0, 1000.0);
             let start_ang = (*angle_deg as f32).to_radians();
             let mut local_mesh = CadMesh::default();
-            if *is_spiral {
+            if lad_spec.is_horizontal_vessel {
+                // 卧式独立直梯（3270）：在卧式容器局部系下沿 +X 轴竖直爬升至平台，不再沿壳轴躺平
+                let z_pos = lad_spec.horiz_z_mm as f32;
+                let y_pos = lad_spec.horiz_y_mm as f32;
+                let dir_y = if lad_spec.horiz_dir < 0 { -1.0_f32 } else { 1.0_f32 };
+                let x_mid = 0.5 * (z0 + z1);
+                for side in [-0.5_f32, 0.5] {
+                    let rail = make_box(height, 28.0, 48.0);
+                    local_mesh.append_transformed(
+                        &rail,
+                        Mat4::from_translation(Vec3::new(x_mid, y_pos, z_pos + side * w)),
+                    );
+                }
+                let rungs = ((height / 300.0).floor() as usize).clamp(2, 80);
+                for i in 0..=rungs {
+                    let rx = z0 + (i as f32) * (height / rungs as f32);
+                    let rung = make_box(24.0, 24.0, w);
+                    local_mesh.append_transformed(
+                        &rung,
+                        Mat4::from_translation(Vec3::new(rx, y_pos, z_pos)),
+                    );
+                }
+                if *has_safety_cage && height > 2200.0 {
+                    let rot_to_x = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+                    let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
+                    for i in 0..=hoops {
+                        let rx = z0 + 2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32);
+                        let hoop = make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
+                        local_mesh.append_transformed(
+                            &hoop,
+                            Mat4::from_translation(Vec3::new(rx, y_pos + dir_y * 320.0, z_pos)) * rot_to_x,
+                        );
+                    }
+                }
+            } else if *is_spiral {
                 let steps = ((height / 200.0).ceil() as usize).clamp(4, 120);
-                // 按盘梯中心半径 r_mid 与标准 39.5° 坡度（tan≈0.825）计算扫角，对标 Y-101-02 (330.7° / 261°)
                 let r_mid = (r_base + w * 0.5).max(500.0);
-                let total_arc_rad = (height / (r_mid * 0.825)).min(TAU * 1.5);
+                // 默认正旋转（由 +X 转 +Y 为逆时针上升）；若显式指明顺时针且指定终点角，改为负向旋转
+                let spiral_sign = if lad_spec.has_custom_end_angle && !lad_spec.ccw_spiral {
+                    -1.0_f32
+                } else {
+                    1.0_f32
+                };
+                let total_arc_rad = if lad_spec.has_custom_end_angle {
+                    let end_deg = lad_spec.end_angle_deg as f32;
+                    let start_deg = *angle_deg as f32;
+                    let raw_deg = if lad_spec.ccw_spiral {
+                        (end_deg - start_deg).rem_euclid(360.0)
+                    } else {
+                        (start_deg - end_deg).rem_euclid(360.0)
+                    };
+                    let sweep_deg = if raw_deg < 25.0 { raw_deg + 360.0 } else { raw_deg };
+                    sweep_deg.to_radians()
+                } else {
+                    (height / (r_mid * 0.825)).min(TAU * 1.5)
+                };
                 let step_dz = height / steps as f32;
-                let step_da = total_arc_rad / steps as f32;
+                let step_da = spiral_sign * total_arc_rad / steps as f32;
                 let r_outer = r_base + w;
-                let outer_chord = (r_outer * step_da).hypot(step_dz);
-                let inner_chord = (r_base * step_da).hypot(step_dz);
-                let outer_slope = step_dz.atan2((r_outer * step_da).max(1.0));
-                let inner_slope = step_dz.atan2((r_base * step_da).max(1.0));
+                let outer_chord = (r_outer * step_da.abs()).hypot(step_dz);
+                let inner_chord = (r_base * step_da.abs()).hypot(step_dz);
+                let slope_sign = spiral_sign;
+                let outer_slope = slope_sign * step_dz.atan2((r_outer * step_da.abs()).max(1.0));
+                let inner_slope = slope_sign * step_dz.atan2((r_base * step_da.abs()).max(1.0));
                 for i in 0..steps {
                     let t = i as f32 / steps as f32;
-                    let ang = start_ang + total_arc_rad * t;
+                    let ang = start_ang + spiral_sign * total_arc_rad * t;
                     let ang_mid = ang + step_da * 0.5;
                     let z = z0 + height * t;
                     let z_mid = z + step_dz * 0.5;
-                    // 花纹钢板踏步
                     let tread = make_box(w, 260.0, 35.0);
                     let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z))
                         * Mat4::from_rotation_z(ang)
                         * Mat4::from_translation(Vec3::new(r_base + w * 0.5, 0.0, 0.0));
                     local_mesh.append_transformed(&tread, xf);
-                    // 内外双螺旋梯梁（槽钢弦段）
                     let outer_str = make_box(55.0, outer_chord * 1.06, 160.0);
                     let xf_os = Mat4::from_translation(Vec3::new(0.0, 0.0, z_mid - 40.0))
                         * Mat4::from_rotation_z(ang_mid)
@@ -895,7 +1016,6 @@ pub(crate) fn build_attachment(
                         * Mat4::from_translation(Vec3::new(r_base, 0.0, 0.0))
                         * Mat4::from_rotation_x(inner_slope);
                     local_mesh.append_transformed(&inner_str, xf_is);
-                    // 连续倾斜顶扶手 + 中扶手
                     for rail_z in [1050.0_f32, 550.0_f32] {
                         let rail = make_box(34.0, outer_chord * 1.06, 34.0);
                         let xf_hr = Mat4::from_translation(Vec3::new(0.0, 0.0, z_mid + rail_z))
@@ -904,7 +1024,6 @@ pub(crate) fn build_attachment(
                             * Mat4::from_rotation_x(outer_slope);
                         local_mesh.append_transformed(&rail, xf_hr);
                     }
-                    // 栏杆立柱
                     if i % 3 == 0 {
                         let post = make_box(36.0, 36.0, 1050.0);
                         let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, z + 525.0))
@@ -912,7 +1031,6 @@ pub(crate) fn build_attachment(
                             * Mat4::from_translation(Vec3::new(r_outer, 0.0, 0.0));
                         local_mesh.append_transformed(&post, xf_p);
                     }
-                    // 每隔 6 步设置贴壳支撑托架
                     if i % 6 == 0 {
                         let brk_span = r_outer - r_shell;
                         let brk = make_box(brk_span, 60.0, 80.0);
@@ -923,31 +1041,46 @@ pub(crate) fn build_attachment(
                     }
                 }
             } else {
+                // 立式直梯 / 跨变径斜壳贴壁斜直梯（C-1201 L4/L8/L11 等跨锥壳梯段从 ld_startod 平滑斜跨至 ld_endod）
+                let r_end = if lad_spec.end_shell_radius_mm > 50.0 {
+                    lad_spec.end_shell_radius_mm as f32 + 150.0
+                } else {
+                    r_base
+                };
+                let dr = r_end - r_base;
+                let rail_len = dr.hypot(height);
+                let tilt_rad = dr.atan2(height);
+                let r_mid = 0.5 * (r_base + r_end);
                 let rot = Mat4::from_rotation_z(start_ang);
                 for side in [-0.5_f32, 0.5] {
-                    let rail = make_box(48.0, 28.0, height);
+                    let rail = make_box(48.0, 28.0, rail_len);
                     local_mesh.append_transformed(
                         &rail,
-                        rot * Mat4::from_translation(Vec3::new(r_base, side * w, z0 + height * 0.5)),
+                        rot * Mat4::from_translation(Vec3::new(r_mid, side * w, z0 + height * 0.5))
+                            * Mat4::from_rotation_y(tilt_rad),
                     );
                 }
                 let rungs = ((height / 300.0).floor() as usize).clamp(2, 80);
                 for i in 0..=rungs {
-                    let z = z0 + (i as f32) * (height / rungs as f32);
+                    let frac = i as f32 / rungs as f32;
+                    let z = z0 + frac * height;
+                    let r_cur = r_base + frac * dr;
                     let rung = make_box(24.0, w, 24.0);
                     local_mesh.append_transformed(
                         &rung,
-                        rot * Mat4::from_translation(Vec3::new(r_base, 0.0, z)),
+                        rot * Mat4::from_translation(Vec3::new(r_cur, 0.0, z)),
                     );
                 }
                 if *has_safety_cage && height > 2200.0 {
                     let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
                     for i in 0..=hoops {
-                        let z = z0 + 2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32);
+                        let h_frac = (2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32)) / height.max(1.0);
+                        let z = z0 + h_frac * height;
+                        let r_cur = r_base + h_frac * dr;
                         let hoop = make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
                         local_mesh.append_transformed(
                             &hoop,
-                            rot * Mat4::from_translation(Vec3::new(r_base + 320.0, 0.0, z)),
+                            rot * Mat4::from_translation(Vec3::new(r_cur + 320.0, 0.0, z)),
                         );
                     }
                 }

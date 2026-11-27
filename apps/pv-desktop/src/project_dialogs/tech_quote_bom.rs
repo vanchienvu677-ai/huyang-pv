@@ -1,7 +1,8 @@
 //! 技术特性表 + GB/T 150 材料库、14 列报价单与高惠三视图 BOM 业务弹窗
 
-use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache, clamp_dialog_size, write_utf8_csv};
+use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache, write_utf8_csv};
 use crate::PvStudioApp;
+use crate::dialog_helpers::{cad_form_row, cad_modal_window, cad_modal_window_canvas};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
     EngineCommand, GrooveParams, GrooveType, PricingProfile, QuoteEngine, WeightSource,
@@ -124,25 +125,25 @@ pub(super) fn try_show_tech_quote_bom(
     ctx: &Context,
     frame: &mut ProjectDialogFrameState,
 ) -> bool {
-    let clamp_sz = |w: f32, h: f32| clamp_dialog_size(ctx, w, h);
-    let keep_open = &mut frame.keep_open;
     let close_clicked = &mut frame.close_clicked;
     let cmds = &mut frame.cmds;
     let toast_msg = &mut frame.toast_msg;
 
     match dlg {
         ProjectDialog::TechSpecAndMaterial { meta, mat_query } => {
-            egui::Window::new("技术特性表编辑 & GB/T 150 材料库选择器")
-                .open(keep_open)
-                .resizable(true)
-                .default_size(clamp_sz(820.0, 520.0))
-                .show(ctx, |ui| {
+            if cad_modal_window(
+                ctx,
+                "pv_proj_tech_spec",
+                "技术特性表与 GB/T 150 材料库",
+                820.0,
+                540.0,
+                |ui| {
                     ui.columns(2, |cols| {
                         // 左栏：可编辑技术特性表
                         cols[0].label(
                             RichText::new("一、设备技术特性表（直接编辑保存）")
-                                .size(12.5)
-                                .strong()
+                                .size(11.5)
+                                .family(theme::semibold_family())
                                 .color(theme::ACCENT_DARK),
                         );
                         cols[0].add_space(4.0);
@@ -150,28 +151,30 @@ pub(super) fn try_show_tech_quote_bom(
                             .id_salt("tech_spec_scroll")
                             .max_height(390.0)
                             .show(&mut cols[0], |ui| {
+                                let field_w = (ui.available_width() - 96.0).max(120.0);
+                                cad_form_row(ui, 86.0, "设备位号:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.equipment_tag).desired_width(field_w));
+                                });
+                                cad_form_row(ui, 86.0, "设备名称:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.equipment_name).desired_width(field_w));
+                                });
+                                cad_form_row(ui, 86.0, "建设单位:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.client).desired_width(field_w));
+                                });
+                                cad_form_row(ui, 86.0, "设计单位:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.company_name).desired_width(field_w));
+                                });
+                                cad_form_row(ui, 86.0, "设计规范:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.design_code).desired_width(field_w));
+                                });
+                                cad_form_row(ui, 86.0, "设备类型:", |ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut meta.equipment_type).desired_width(field_w));
+                                });
+                                ui.add_space(4.0);
                                 Grid::new("tech_spec_grid")
                                     .num_columns(2)
                                     .spacing([8.0, 5.0])
                                     .show(ui, |ui| {
-                                        ui.label("设备位号:");
-                                        ui.text_edit_singleline(&mut meta.equipment_tag);
-                                        ui.end_row();
-                                        ui.label("设备名称:");
-                                        ui.text_edit_singleline(&mut meta.equipment_name);
-                                        ui.end_row();
-                                        ui.label("建设单位:");
-                                        ui.text_edit_singleline(&mut meta.client);
-                                        ui.end_row();
-                                        ui.label("设计单位:");
-                                        ui.text_edit_singleline(&mut meta.company_name);
-                                        ui.end_row();
-                                        ui.label("设计规范:");
-                                        ui.text_edit_singleline(&mut meta.design_code);
-                                        ui.end_row();
-                                        ui.label("设备类型:");
-                                        ui.text_edit_singleline(&mut meta.equipment_type);
-                                        ui.end_row();
                                         ui.label("设计寿命 (年):");
                                         ui.add(egui::DragValue::new(&mut meta.design_life_years).range(1..=50));
                                         ui.end_row();
@@ -239,7 +242,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     Frame::new()
                                         .fill(theme::SURFACE_TOP)
                                         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                                        .corner_radius(CornerRadius::same(4))
+                                        .corner_radius(CornerRadius::same(2))
                                         .inner_margin(Margin::same(6))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
@@ -381,31 +384,61 @@ pub(super) fn try_show_tech_quote_bom(
                             }
                             *toast_msg = Some(write_utf8_csv(&path, &csv));
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("取消").clicked() {
-                                *close_clicked = true;
-                            }
-                            if ui
-                                .add(egui::Button::new(RichText::new("保存技术特性表").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                .clicked()
-                            {
-                                cmds.push(EngineCommand::UpdateProjectMeta { meta: meta.clone() });
-                                *close_clicked = true;
-                            }
-                        });
+                        Frame::new()
+                            .fill(Color32::from_rgb(234, 238, 243))
+                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                            .corner_radius(CornerRadius::same(2))
+                            .inner_margin(Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("取消").size(11.5))
+                                                .min_size(egui::vec2(60.0, 23.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        *close_clicked = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("保存技术特性表")
+                                                    .size(11.5)
+                                                    .family(theme::semibold_family())
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .fill(theme::ACCENT_BLUE)
+                                            .min_size(egui::vec2(108.0, 23.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        cmds.push(EngineCommand::UpdateProjectMeta { meta: meta.clone() });
+                                        *close_clicked = true;
+                                    }
+                                });
+                            });
                     });
-                });
+                },
+            ) {
+                *close_clicked = true;
+            }
         }
         ProjectDialog::Quote14 {
             profile,
             show_profile_editor,
             cache,
         } => {
-            egui::Window::new("压力容器 14 列设备报价单 & 单价配置表 (PricingProfile)")
-                .open(keep_open)
-                .resizable(true)
-                .default_size(clamp_sz(840.0, 560.0))
-                .show(ctx, |ui| {
+            let mut keep_open = !*close_clicked;
+            cad_modal_window_canvas(
+                ctx,
+                "pv_proj_quote14",
+                "压力容器 14 列设备报价单与单价配置",
+                [840.0, 580.0],
+                &mut keep_open,
+                |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("配置表名称:").size(11.5));
                         ui.add(egui::TextEdit::singleline(&mut profile.profile_name).desired_width(180.0));
@@ -430,7 +463,7 @@ pub(super) fn try_show_tech_quote_bom(
                         Frame::new()
                             .fill(theme::SURFACE_TOP)
                             .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
+                            .corner_radius(CornerRadius::same(2))
                             .inner_margin(Margin::same(8))
                             .show(ui, |ui| {
                                 ui.label(
@@ -708,7 +741,11 @@ pub(super) fn try_show_tech_quote_bom(
                             });
                         });
                     }
-                });
+                },
+            );
+            if !keep_open {
+                *close_clicked = true;
+            }
         }
         ProjectDialog::BomTable {
             active_tab,
@@ -720,11 +757,14 @@ pub(super) fn try_show_tech_quote_bom(
                 .current()
                 .is_none_or(|t| t.doc.meta.bom_include_tower_internals);
             let mut toggle_internals: Option<bool> = None;
-            egui::Window::new("压力容器 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表")
-                .open(keep_open)
-                .resizable(true)
-                .default_size(clamp_sz(1140.0, 580.0))
-                .show(ctx, |ui| {
+            let mut keep_open = !*close_clicked;
+            cad_modal_window_canvas(
+                ctx,
+                "pv_proj_bom_table",
+                "压力容器 BOM 零部件明细表 / 材料采购汇总表 / 管口成套表",
+                [1140.0, 600.0],
+                &mut keep_open,
+                |ui| {
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
                             c.active_tab != app.engine.active_tab
@@ -761,13 +801,14 @@ pub(super) fn try_show_tech_quote_bom(
                                 toggle_internals = Some(inc);
                             }
                         });
-                        // 顶部高惠 BOM 汇总头栏
+                        // 顶部 BOM 汇总头栏
                         Frame::new()
-                            .fill(theme::SURFACE_TOP)
-                            .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(4))
+                            .fill(theme::SURFACE_WHITE)
+                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                            .corner_radius(CornerRadius::same(2))
                             .inner_margin(Margin::symmetric(8, 5))
                             .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         RichText::new(format!(
@@ -781,8 +822,8 @@ pub(super) fn try_show_tech_quote_bom(
                                             bom.standard_parts_weight_kg,
                                             bom.total_bolts,
                                         ))
-                                        .size(11.5)
-                                        .strong()
+                                        .size(11.2)
+                                        .family(theme::semibold_family())
                                         .color(theme::ACCENT_DARK),
                                     );
                                 });
@@ -800,8 +841,8 @@ pub(super) fn try_show_tech_quote_bom(
                                             bom.total_internal_volume_m3,
                                             bom.total_tubesheet_holes,
                                         ))
-                                        .size(11.0)
-                                        .strong()
+                                        .size(10.8)
+                                        .family(theme::semibold_family())
                                         .color(Color32::from_rgb(16, 132, 58)),
                                     );
                                 });
@@ -809,18 +850,34 @@ pub(super) fn try_show_tech_quote_bom(
 
                         ui.add_space(4.0);
                         // 三视图切换页签 + 实时过滤
+                        let mut bom_tab_idx = match *active_tab {
+                            BomViewTab::DetailBySection => 0usize,
+                            BomViewTab::MaterialSummary => 1usize,
+                            BomViewTab::NozzleGrouped => 2usize,
+                        };
+                        crate::dialog_helpers::gh_tab_bar(
+                            ui,
+                            &mut bom_tab_idx,
+                            &[
+                                "一、零部件明细表（结构分组）",
+                                "二、材料采购汇总表",
+                                "三、管口成套明细表",
+                            ],
+                        );
+                        *active_tab = match bom_tab_idx {
+                            1 => BomViewTab::MaterialSummary,
+                            2 => BomViewTab::NozzleGrouped,
+                            _ => BomViewTab::DetailBySection,
+                        };
                         ui.horizontal(|ui| {
-                            ui.selectable_value(active_tab, BomViewTab::DetailBySection, "一、零部件明细表（结构分组）");
-                            ui.selectable_value(active_tab, BomViewTab::MaterialSummary, "二、材料采购汇总表");
-                            ui.selectable_value(active_tab, BomViewTab::NozzleGrouped, "三、管口成套明细表");
-                            ui.separator();
-                            ui.label("筛选:");
+                            ui.label(RichText::new("筛选:").size(11.0).color(theme::TEXT_SECONDARY));
                             ui.add(
                                 egui::TextEdit::singleline(filter_text)
                                     .hint_text("零件名/材料/图号标准/管口位号...")
-                                    .desired_width(210.0),                            );
+                                    .desired_width(240.0),
+                            );
                         });
-                        ui.separator();
+                        ui.add_space(3.0);
 
                         let q = filter_text.trim().to_lowercase();
                         match active_tab {
@@ -829,7 +886,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     Grid::new("gh_bom_detail_grid")
                                         .striped(true)
                                         .num_columns(13)
-                                        .spacing([8.0, 4.0])
+                                        .spacing([8.0, 3.0])
                                         .show(ui, |ui| {
                                             for h in [
                                                 "件号",
@@ -846,7 +903,12 @@ pub(super) fn try_show_tech_quote_bom(
                                                 "外面积(m²)",
                                                 "工艺路线",
                                             ] {
-                                                ui.label(RichText::new(h).strong());
+                                                ui.label(
+                                                    RichText::new(h)
+                                                        .size(11.0)
+                                                        .family(theme::semibold_family())
+                                                        .color(theme::ACCENT_DARK),
+                                                );
                                             }
                                             ui.end_row();
 
@@ -954,7 +1016,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     Grid::new("gh_bom_mat_grid")
                                         .striped(true)
                                         .num_columns(10)
-                                        .spacing([12.0, 4.0])
+                                        .spacing([10.0, 3.0])
                                         .show(ui, |ui| {
                                             for h in [
                                                 "序号",
@@ -968,7 +1030,12 @@ pub(super) fn try_show_tech_quote_bom(
                                                 "内表面积(m²)",
                                                 "采购属性",
                                             ] {
-                                                ui.label(RichText::new(h).strong());
+                                                ui.label(
+                                                    RichText::new(h)
+                                                        .size(11.0)
+                                                        .family(theme::semibold_family())
+                                                        .color(theme::ACCENT_DARK),
+                                                );
                                             }
                                             ui.end_row();
                                             for (idx, r) in rows.iter().enumerate() {
@@ -1030,10 +1097,15 @@ pub(super) fn try_show_tech_quote_bom(
                                                 Grid::new(format!("noz_grp_{}", g.nozzle_tag))
                                                     .striped(true)
                                                     .num_columns(7)
-                                                    .spacing([10.0, 3.0])
+                                                    .spacing([8.0, 3.0])
                                                     .show(ui, |ui| {
                                                         for h in ["子件名称", "材料", "规格描述", "下料尺寸", "单重(kg)", "总重(kg)", "依据标准（含年号全称）"] {
-                                                            ui.label(RichText::new(h).strong());
+                                                            ui.label(
+                                                                RichText::new(h)
+                                                                    .size(11.0)
+                                                                    .family(theme::semibold_family())
+                                                                    .color(theme::ACCENT_DARK),
+                                                            );
                                                         }
                                                         ui.end_row();
                                                         for it in &g.items {
@@ -1137,7 +1209,11 @@ pub(super) fn try_show_tech_quote_bom(
                             }
                         });
                     }
-                });
+                },
+            );
+            if !keep_open {
+                *close_clicked = true;
+            }
             if let Some(v) = toggle_internals
                 && let Some(tab) = app.engine.current()
             {

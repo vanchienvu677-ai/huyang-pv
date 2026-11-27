@@ -9,7 +9,8 @@ use crate::accessories::{
     find_sight_glass, find_sp_lug_detail,
 };
 use crate::component_tables::{
-    ManholeHandholeRecord, ReinforcingPadRecord, find_manhole_handhole, find_reinforcing_pad,
+    ManholeHandholeRecord, ReinforcingPadRecord, find_manhole_handhole,
+    find_manhole_handhole_exact, find_reinforcing_pad,
 };
 use crate::fasteners::{
     AnchorBoltSpec, FlangeBoltSetSpec, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
@@ -18,7 +19,9 @@ use crate::fasteners::{
 use crate::flange::{
     FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
 };
-use crate::flange_compat::{AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias};
+use crate::flange_compat::{
+    AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
+};
 use crate::forging::parser::load_all_forgings;
 use crate::forging::types::{ForgingIndexKey, ForgingNeckSpec};
 use crate::head::tables::{
@@ -359,6 +362,18 @@ impl StandardsCatalog {
         find_flange_by_alias(alias, ftype, pressure, dn_mm)
     }
 
+    /// 按标准代号字符串统一检索（兼容 HG/T 20592/20615/20623A/B、GB/T 9124.1/.2、SH/T 3406）
+    #[inline]
+    #[must_use]
+    pub fn find_flange_by_standard_name(
+        standard_name: &str,
+        ftype: FlangeType,
+        pressure: f64,
+        dn_mm: f64,
+    ) -> Option<AliasedFlangeLookup> {
+        find_flange_by_standard_name(standard_name, ftype, pressure, dn_mm)
+    }
+
     /// NB/T 11025-2022 《补强圈》标准规格检索
     #[inline]
     #[must_use]
@@ -375,6 +390,19 @@ impl StandardsCatalog {
         pn_mpa: f64,
     ) -> Option<&'static ManholeHandholeRecord> {
         find_manhole_handhole(is_handhole, dn_mm, pn_mpa)
+    }
+
+    /// 按标准、密封面、DN 与 PN 多条件精确/最近检索人孔或手孔标准表
+    #[inline]
+    #[must_use]
+    pub fn find_manhole_handhole_exact(
+        is_handhole: bool,
+        standard_filter: Option<&str>,
+        facing_filter: Option<&str>,
+        dn_mm: u32,
+        pn_mpa: f64,
+    ) -> Option<&'static ManholeHandholeRecord> {
+        find_manhole_handhole_exact(is_handhole, standard_filter, facing_filter, dn_mm, pn_mpa)
     }
 
     /// GB/T 12459-2025 45° 长半径弯头规格检索

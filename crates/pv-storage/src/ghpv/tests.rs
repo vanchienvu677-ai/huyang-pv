@@ -929,8 +929,21 @@ fn ghpv_right_entry_platform_computes_correct_sweep_and_inside_ladder_stays_inte
     };
     assert_eq!((*start_angle_deg, *sweep_angle_deg), (135.0, 90.0), "右侧进平台包角不得反向计算成 270°");
     assert!(
-        matches!(atts[1].kind, AttachmentKind::InternalBaffleOrPipe { axial_offset_mm: 2500.0, angle_deg: 30.0, .. }),
+        matches!(
+            atts[1].kind,
+            AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: pv_model::InternalBaffleKind::InternalSlopeLadder,
+                axial_offset_mm: 2500.0,
+                angle_deg: 0.0,
+                ..
+            }
+        ),
         "3460 内部斜梯应映射为容器内件，不得生成壳体外壁梯子"
+    );
+    assert_eq!(
+        doc.get_attachment_extra(atts[1].id).slope_deg,
+        30.0,
+        "InsideLadder_alf 应存入斜梯倾角 slope_deg"
     );
     Ok(())
 }
@@ -1194,5 +1207,595 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
         cap_back.assemblies[0].main_chain[1].attachments[0].kind,
         AttachmentKind::Nozzle { projection_mm, .. } if (projection_mm - 520.0).abs() < 1e-6
     ));
+    Ok(())
+}
+
+#[test]
+fn roundtrip_preserves_skew_tilt_user_params_and_node_design_cond() -> Result<(), Box<dyn std::error::Error>> {
+    let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+    doc.meta
+        .extra_params
+        .insert("__user.项目装置".to_string(), "120万吨加氢裂化".to_string());
+
+    let (mc_idx, att_idx) = doc.assemblies[0]
+        .main_chain
+        .iter()
+        .enumerate()
+        .find_map(|(mi, mc)| {
+            mc.attachments
+                .iter()
+                .position(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+                .map(|ai| (mi, ai))
+        })
+        .ok_or("预设文档中未找到带接管的主构件")?;
+
+    let mc_id = doc.assemblies[0].main_chain[mc_idx].id;
+    let mut cond = pv_model::ComponentDesignCondition::from_project_meta(&doc.meta);
+    cond.override_enabled = true;
+    cond.design_internal_p_mpa = 3.25;
+    cond.mill_tolerance_mm = 0.8;
+    cond.long_weld_phi = 1.0;
+    doc.set_design_cond(mc_id, &cond);
+
+    if let AttachmentKind::Nozzle { flange_spec, .. } =
+        &mut doc.assemblies[0].main_chain[mc_idx].attachments[att_idx].kind
+    {
+        flange_spec.eccentricity_mm = 125.0;
+        flange_spec.tilt_angle_deg = 120.0;
+    }
+
+    let ghpv_bytes = export_ghpv_bytes(&doc)?;
+    let (back, _) = parse_ghpv_bytes_with_report(&ghpv_bytes, "ROUNDTRIP-EX")?;
+
+    assert_eq!(
+        back.meta.extra_params.get("__user.项目装置").map(String::as_str),
+        Some("120万吨加氢裂化")
+    );
+    let back_mc_id = back.assemblies[0].main_chain[mc_idx].id;
+    let back_cond = back.get_design_cond(back_mc_id);
+    assert!(back_cond.override_enabled);
+    assert!((back_cond.design_internal_p_mpa - 3.25).abs() < 1e-6);
+    assert!((back_cond.mill_tolerance_mm - 0.8).abs() < 1e-6);
+    assert!((back_cond.long_weld_phi - 1.0).abs() < 1e-6);
+
+    let back_noz = &back.assemblies[0].main_chain[mc_idx].attachments[att_idx].kind;
+    assert!(matches!(
+        back_noz,
+        AttachmentKind::Nozzle { flange_spec, .. }
+            if (flange_spec.eccentricity_mm - 125.0).abs() < 1e-6
+                && (flange_spec.tilt_angle_deg - 120.0).abs() < 1e-6
+    ));
+    Ok(())
+}
+
+fn is_valid_ghpv_point3(val: Option<&serde_json::Value>) -> bool {
+    let Some(v) = val else {
+        return false;
+    };
+    if let Some(obj) = v.as_object() {
+        return ["x", "y", "z"]
+            .into_iter()
+            .all(|axis| obj.get(axis).and_then(serde_json::Value::as_f64).is_some());
+    }
+    v.as_array().is_some_and(|arr| {
+        arr.len() == 3 && arr.iter().all(|item| item.as_f64().is_some())
+    })
+}
+
+fn validate_native_node_json(
+    node: &serde_json::Value,
+    sibling_main_id: Option<&str>,
+    file_tag: &str,
+) -> Result<(), String> {
+    let pt = node.get("partType").and_then(serde_json::Value::as_u64);
+    let kind = node.get("kind").and_then(serde_json::Value::as_u64);
+    let node_name = node
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("<unnamed>");
+    if pt != Some(1000) {
+        let pk = node
+            .get("partKey")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if pk.is_empty() {
+            return Err(format!("{file_tag} 节点 {node_name} (pt={pt:?}) 缺少 partKey"));
+        }
+        let guid = node
+            .get("partGUID")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if guid.len() != 36 || !guid.contains('-') {
+            return Err(format!(
+                "{file_tag} 节点 {node_name} partGUID 非合法 UUID: {guid}"
+            ));
+        }
+        let mid = node
+            .get("moduleId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if mid.is_empty() {
+            return Err(format!("{file_tag} 节点 {node_name} 缺少 moduleId"));
+        }
+        for ax_key in ["displayAx3_Loc", "displayAx3_Dir", "displayAx3_XDir"] {
+            if !is_valid_ghpv_point3(node.get(ax_key)) {
+                return Err(format!("{file_tag} 节点 {node_name} 缺少三维向量 {ax_key}"));
+            }
+        }
+        if kind == Some(3) {
+            let owner = node
+                .get("ownerId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if owner.is_empty() {
+                return Err(format!("{file_tag} 附件节点 {node_name} 缺少 ownerId"));
+            }
+            if let Some(exp) = sibling_main_id
+                && owner != exp
+            {
+                return Err(format!(
+                    "{file_tag} 附件节点 {node_name} ownerId={owner} 不匹配同级主构件 {exp}"
+                ));
+            }
+        }
+        let ct = node
+            .get("contrast")
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| format!("{file_tag} 节点 {node_name} 缺少 contrast 对象"))?;
+        if ct.get("hasValue").and_then(serde_json::Value::as_str) != Some("1") {
+            return Err(format!(
+                "{file_tag} 节点 {node_name} contrast 缺少 hasValue=1"
+            ));
+        }
+        for k in ct.keys() {
+            if k.starts_with("__") || k.starts_with("PV_") {
+                return Err(format!(
+                    "{file_tag} 节点 {node_name} contrast 泄露内部键: {k}"
+                ));
+            }
+        }
+    }
+    if let Some(children) = node.get("children").and_then(serde_json::Value::as_array) {
+        let child_main_id = children
+            .iter()
+            .find(|c| c.get("kind").and_then(serde_json::Value::as_u64) == Some(2))
+            .and_then(|c| c.get("id"))
+            .and_then(serde_json::Value::as_str);
+        for ch in children {
+            validate_native_node_json(ch, child_main_id, file_tag)?;
+        }
+    }
+    Ok(())
+}
+
+fn find_first_node_by_pt(
+    nodes: &[serde_json::Value],
+    target_pt: u64,
+) -> Option<&serde_json::Value> {
+    for n in nodes {
+        if n.get("partType").and_then(serde_json::Value::as_u64) == Some(target_pt) {
+            return Some(n);
+        }
+        if let Some(children) = n.get("children").and_then(serde_json::Value::as_array)
+            && let Some(found) = find_first_node_by_pt(children, target_pt)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn collect_part_types(nodes: &[serde_json::Value], out: &mut std::collections::BTreeSet<u64>) {
+    for n in nodes {
+        if let Some(pt) = n.get("partType").and_then(serde_json::Value::as_u64)
+            && pt != 1000
+        {
+            out.insert(pt);
+        }
+        if let Some(children) = n.get("children").and_then(serde_json::Value::as_array) {
+            collect_part_types(children, out);
+        }
+    }
+}
+
+#[test]
+fn ghpv_native_export_schema_contract_and_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+
+    let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+    doc.meta
+        .extra_params
+        .insert("__user.工程项目".to_string(), "百万吨乙烯装置".to_string());
+
+    let (mc_idx, att_idx) = doc.assemblies[0]
+        .main_chain
+        .iter()
+        .enumerate()
+        .find_map(|(mi, mc)| {
+            mc.attachments
+                .iter()
+                .position(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+                .map(|ai| (mi, ai))
+        })
+        .ok_or("预设文档中未找到带接管的主构件")?;
+
+    let mc_id = doc.assemblies[0].main_chain[mc_idx].id;
+    let mut cond = pv_model::ComponentDesignCondition::from_project_meta(&doc.meta);
+    cond.override_enabled = true;
+    cond.design_internal_p_mpa = 2.85;
+    doc.set_design_cond(mc_id, &cond);
+
+    if let AttachmentKind::Nozzle {
+        flange_spec,
+        has_repad,
+        ..
+    } = &mut doc.assemblies[0].main_chain[mc_idx].attachments[att_idx].kind
+    {
+        flange_spec.eccentricity_mm = 80.0;
+        flange_spec.tilt_angle_deg = 115.0;
+        *has_repad = true;
+    }
+
+    let custom_id = doc.alloc_id();
+    doc.assemblies[0].main_chain[mc_idx].attachments.push(pv_model::Attachment {
+        id: custom_id,
+        name: "现场控制箱".to_string(),
+        kind: AttachmentKind::CustomPart {
+            part_no: "STD-BOX-99".to_string(),
+            shape: pv_model::CustomPartShape::Box {
+                length_mm: 240.0,
+                width_mm: 180.0,
+                height_mm: 120.0,
+            },
+            axial_offset_mm: 600.0,
+            angle_deg: 45.0,
+            radial_offset_mm: 0.0,
+            rot_deg: [0.0; 3],
+            override_weight_kg: Some(15.5),
+            is_purchased: true,
+            remark: "外购仪表箱".to_string(),
+        },
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        visual: pv_model::PartVisual::rgb(90, 140, 200),
+        mfg: pv_model::MfgStatus::default(),
+    });
+
+    let fake_png = b"\x89PNG\r\n\x1a\nNATIVE_PREVIEW_TEST_BYTES";
+    let ghpv_bytes = export_ghpv_bytes_with_preview(&doc, Some(fake_png))?;
+
+    let mut archive = ZipArchive::new(Cursor::new(&ghpv_bytes))?;
+    let mut png_bytes = Vec::new();
+    archive.by_name("preview/viewport.png")?.read_to_end(&mut png_bytes)?;
+    assert_eq!(png_bytes.as_slice(), fake_png);
+
+    let mut json_raw = String::new();
+    archive.by_name("document.json")?.read_to_string(&mut json_raw)?;
+    assert!(
+        !json_raw.contains("\"customData\""),
+        "原生导出不得再输出 customData 字段"
+    );
+    assert!(
+        json_raw.contains("\"userDefData\""),
+        "原生导出必须使用 userDefData 字段"
+    );
+
+    let root_val: serde_json::Value = serde_json::from_str(&json_raw)?;
+    assert_eq!(
+        root_val["geometry"]["format"].as_str(),
+        Some("none")
+    );
+    assert_eq!(root_val["geometry"]["shapeCount"].as_u64(), Some(0));
+
+    let root_node = root_val.get("root").ok_or("缺少 document.json 顶层 root 节点")?;
+    let root_ct = root_node["contrast"]
+        .as_object()
+        .ok_or("缺少 root.contrast")?;
+    assert!(
+        root_ct.len() >= 200,
+        "root.contrast 应包含 200+ 高惠标准工程键，实际为 {}",
+        root_ct.len()
+    );
+    for k in root_ct.keys() {
+        assert!(
+            !k.starts_with("__") && !k.starts_with("PV_"),
+            "root.contrast 不得泄露内部键: {k}"
+        );
+    }
+    assert_eq!(
+        root_node["userDefData"]["__user.工程项目"].as_str(),
+        Some("百万吨乙烯装置")
+    );
+
+    let assemblies = root_node["children"]
+        .as_array()
+        .ok_or("缺少 root.children 装配列表")?;
+    for ap in assemblies {
+        validate_native_node_json(ap, None, "NATIVE-CONTRACT")?;
+    }
+
+    let ts_node = find_first_node_by_pt(assemblies, 1090).ok_or("缺少管板(1090)节点")?;
+    let ts_ct = ts_node["contrast"].as_object().ok_or("管板缺少 contrast")?;
+    for key in ["bem_od", "bem_tbsh_thk", "k_", "j_"] {
+        assert!(ts_ct.contains_key(key), "管板 contrast 缺少 {key}");
+    }
+
+    let tb_node = find_first_node_by_pt(assemblies, 3140).ok_or("缺少管束(3140)节点")?;
+    let tb_ct = tb_node["contrast"].as_object().ok_or("管束缺少 contrast")?;
+    for key in ["tubelimitcircle", "bem_tube_len", "tube_thk", "BaffleA_number"] {
+        assert!(tb_ct.contains_key(key), "管束 contrast 缺少 {key}");
+    }
+
+    let noz_node = find_first_node_by_pt(assemblies, 3030).ok_or("缺少接管(3030)节点")?;
+    let noz_ct = noz_node["contrast"].as_object().ok_or("接管缺少 contrast")?;
+    for key in ["att_gbfl_alf", "att_gbfl_reintp", "center_projection_mm"] {
+        assert!(noz_ct.contains_key(key), "接管 contrast 缺少 {key}");
+    }
+
+    let (back, _) = parse_ghpv_bytes_with_report(&ghpv_bytes, "NATIVE-RT")?;
+    assert_eq!(
+        back.meta.extra_params.get("__user.工程项目").map(String::as_str),
+        Some("百万吨乙烯装置")
+    );
+    let back_mc_id = back.assemblies[0].main_chain[mc_idx].id;
+    let back_cond = back.get_design_cond(back_mc_id);
+    assert!(back_cond.override_enabled);
+    assert!((back_cond.design_internal_p_mpa - 2.85).abs() < 1e-6);
+
+    let has_custom = back.assemblies[0].main_chain[mc_idx]
+        .attachments
+        .iter()
+        .any(|a| {
+            matches!(
+                &a.kind,
+                AttachmentKind::CustomPart {
+                    part_no,
+                    override_weight_kg: Some(w),
+                    ..
+                } if part_no == "STD-BOX-99" && (*w - 15.5).abs() < 1e-6
+            )
+        });
+    assert!(has_custom, "扩展 CustomPart 经过原生导出重导后应无损还原");
+    Ok(())
+}
+
+#[test]
+fn ghpv_all_reference_models_export_native_schema_preserved() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+
+    let ref_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../高惠资料/2.1模型参考");
+    if !ref_dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&ref_dir)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("ghpv"))
+        })
+        .collect();
+    entries.sort();
+
+    let special_main_pts: [u64; 7] = [1060, 1100, 1120, 1210, 1260, 1270, 1280];
+    let mut checked = 0usize;
+    for path in entries {
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown.ghpv");
+        let orig_bytes = std::fs::read(&path)?;
+        if orig_bytes.len() < 4 || &orig_bytes[..2] != b"PK" {
+            continue;
+        }
+        let mut orig_zip = ZipArchive::new(Cursor::new(&orig_bytes))?;
+        let mut orig_json_raw = String::new();
+        orig_zip
+            .by_name("document.json")?
+            .read_to_string(&mut orig_json_raw)?;
+        let orig_val: serde_json::Value = serde_json::from_str(&orig_json_raw)?;
+        let mut orig_pts = std::collections::BTreeSet::new();
+        if let Some(aps) = orig_val
+            .get("root")
+            .and_then(|r| r.get("children"))
+            .and_then(serde_json::Value::as_array)
+        {
+            collect_part_types(aps, &mut orig_pts);
+        }
+
+        let doc = load_ghpv(&path)?;
+        let exported = export_ghpv_bytes(&doc)?;
+        let mut exp_zip = ZipArchive::new(Cursor::new(&exported))?;
+        let mut exp_json_raw = String::new();
+        exp_zip
+            .by_name("document.json")?
+            .read_to_string(&mut exp_json_raw)?;
+        assert!(
+            !exp_json_raw.contains("\"customData\""),
+            "{fname} 导出仍然包含 customData"
+        );
+        let exp_val: serde_json::Value = serde_json::from_str(&exp_json_raw)?;
+        let exp_root = exp_val
+            .get("root")
+            .ok_or_else(|| format!("{fname} 导出缺少顶层 root"))?;
+        let root_ct = exp_root["contrast"]
+            .as_object()
+            .ok_or_else(|| format!("{fname} 导出缺少 root.contrast"))?;
+        assert!(
+            root_ct.len() >= 200,
+            "{fname} root.contrast 键数不足 200: {}",
+            root_ct.len()
+        );
+        for k in root_ct.keys() {
+            assert!(
+                !k.starts_with("__") && !k.starts_with("PV_"),
+                "{fname} root.contrast 泄露内部键: {k}"
+            );
+        }
+        let exp_aps = exp_root["children"]
+            .as_array()
+            .ok_or_else(|| format!("{fname} 导出缺少 root.children"))?;
+        for ap in exp_aps {
+            validate_native_node_json(ap, None, fname)?;
+        }
+
+        let mut exp_pts = std::collections::BTreeSet::new();
+        collect_part_types(exp_aps, &mut exp_pts);
+        for pt in special_main_pts {
+            if orig_pts.contains(&pt) {
+                assert!(
+                    exp_pts.contains(&pt),
+                    "{fname} 原生细分主构件 partType={pt} 导出后丢失/退化！exp_pts={exp_pts:?}"
+                );
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked >= 50, "预期至少校验 50 个参考包，实际 {checked}");
+    Ok(())
+}
+
+#[test]
+fn nozzle_mating_fasteners_and_manhole_blind_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+        NozzleFlangeSpec, Orientation, PartVisual, ProjectMeta, PvDocument, WorkMode,
+    };
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "FASTENER-GHPV-RT".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta::default(),
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 1,
+    };
+    let ap_id = doc.alloc_id();
+    let shell_id = doc.alloc_id();
+    let n1_id = doc.alloc_id();
+    let m1_id = doc.alloc_id();
+
+    let shell = MainComponent {
+        id: shell_id,
+        name: "筒体1".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 12.0,
+            length_mm: 2400.0,
+        },
+        visual: PartVisual::default(),
+        mfg: pv_model::MfgStatus::default(),
+        attachments: vec![
+            Attachment {
+                id: n1_id,
+                name: "N1".to_string(),
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 150.0,
+                    projection_mm: 850.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 600.0,
+                    angle_deg: 0.0,
+                    has_repad: false,
+                    pn_mpa: 1.6,
+                    is_manhole: false,
+                    flange_spec: NozzleFlangeSpec {
+                        has_blind_flange: false,
+                        has_mating_fasteners: true,
+                        ..NozzleFlangeSpec::default()
+                    },
+                },
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                visual: PartVisual::rgb(78, 188, 118),
+                mfg: pv_model::MfgStatus::default(),
+            },
+            Attachment {
+                id: m1_id,
+                name: "M1".to_string(),
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 450.0,
+                    projection_mm: 850.0,
+                    wall_thickness_mm: 12.0,
+                    axial_offset_mm: 1400.0,
+                    angle_deg: 180.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: true,
+                    flange_spec: NozzleFlangeSpec {
+                        has_blind_flange: false,
+                        has_mating_fasteners: false,
+                        ..NozzleFlangeSpec::default()
+                    },
+                },
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                visual: PartVisual::rgb(78, 188, 118),
+                mfg: pv_model::MfgStatus::default(),
+            },
+        ],
+    };
+    doc.assemblies = vec![AssemblyPoint {
+        id: ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![shell],
+    }];
+
+    let bytes = export_ghpv_bytes(&doc)?;
+    let (back, _) = parse_ghpv_bytes_with_report(&bytes, "FASTENER-GHPV-RT")?;
+    let back_shell = &back.assemblies[0].main_chain[0];
+    let back_n1 = back_shell.attachments.iter().find(|a| a.name == "N1").ok_or("缺少 N1")?;
+    let AttachmentKind::Nozzle { flange_spec: n1_fs, is_manhole: n1_mh, .. } = &back_n1.kind else {
+        return Err("N1 应为接管".into());
+    };
+    assert!(!n1_mh);
+    assert!(!n1_fs.has_blind_flange);
+    assert!(n1_fs.has_mating_fasteners, "pv_mating_fasteners 应完整往返保真");
+    assert!(n1_fs.has_effective_gasket_and_bolts(*n1_mh));
+
+    let back_m1 = back_shell.attachments.iter().find(|a| a.name == "M1").ok_or("缺少 M1")?;
+    let AttachmentKind::Nozzle { flange_spec: m1_fs, is_manhole: m1_mh, .. } = &back_m1.kind else {
+        return Err("M1 应为接管".into());
+    };
+    assert!(*m1_mh);
+    assert!(m1_fs.has_effective_blind_flange(*m1_mh));
+    assert!(m1_fs.has_effective_gasket_and_bolts(*m1_mh));
+    Ok(())
+}
+
+#[test]
+fn ghpv_rejects_solidcraft_sc_archive_with_clear_message() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+        zip.start_file("container.json", opts)?;
+        zip.write_all(br#"{"format":"solidcraft-container/1"}"#)?;
+        zip.start_file("document.json", opts)?;
+        zip.write_all(br#"{"format":"solidcraft/69","name":"test"}"#)?;
+        zip.finish()?;
+    }
+
+    let err = parse_ghpv_bytes_with_report(&cursor.into_inner(), "test.sc")
+        .err()
+        .ok_or("应当拒绝 SolidCraft .sc 归档")?;
+    let msg = err.to_string();
+    assert!(
+        msg.contains("SolidCraft") && !msg.contains("缺少根节点 root"),
+        "应返回明确的 SolidCraft 格式提示而非缺少 root：{msg}"
+    );
     Ok(())
 }

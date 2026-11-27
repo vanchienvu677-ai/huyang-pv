@@ -9,14 +9,18 @@
 
 mod audit;
 mod export;
+mod export_nodes;
 mod import;
 mod import_components;
 mod import_attachments;
 mod import_attachments_ext;
+mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use export::{export_ghpv_bytes, save_ghpv};
+pub use export::{
+    export_ghpv_bytes, export_ghpv_bytes_with_preview, save_ghpv, save_ghpv_with_preview,
+};
 
 use audit::audit_ghpv_root;
 use crate::error::StorageError;
@@ -105,6 +109,8 @@ struct GhpvNode {
     part_guid: Option<String>,
     #[serde(rename = "moduleId", skip_serializing_if = "Option::is_none")]
     module_id: Option<String>,
+    #[serde(rename = "ownerId", skip_serializing_if = "Option::is_none")]
+    owner_id: Option<String>,
     #[serde(rename = "shapeSlot", skip_serializing_if = "Option::is_none")]
     shape_slot: Option<i64>,
     #[serde(rename = "hasShape", skip_serializing_if = "Option::is_none")]
@@ -121,12 +127,18 @@ struct GhpvNode {
     ax3_dir: Option<GhpvPoint3>,
     #[serde(rename = "ax3_XDir", skip_serializing_if = "Option::is_none")]
     ax3_x_dir: Option<GhpvPoint3>,
+    #[serde(rename = "displayAx3_Loc", skip_serializing_if = "Option::is_none")]
+    display_ax3_loc: Option<GhpvPoint3>,
+    #[serde(rename = "displayAx3_Dir", skip_serializing_if = "Option::is_none")]
+    display_ax3_dir: Option<GhpvPoint3>,
+    #[serde(rename = "displayAx3_XDir", skip_serializing_if = "Option::is_none")]
+    display_ax3_x_dir: Option<GhpvPoint3>,
     #[serde(skip_serializing_if = "Option::is_none")]
     contrast: Option<HashMap<String, String>>,
     #[serde(rename = "additionalData", skip_serializing_if = "Option::is_none")]
     additional_data: Option<HashMap<String, GhpvProperty>>,
-    #[serde(rename = "customData", alias = "userDefData", skip_serializing_if = "Option::is_none")]
-    custom_data: Option<HashMap<String, serde_json::Value>>,
+    #[serde(rename = "userDefData", alias = "customData", skip_serializing_if = "Option::is_none")]
+    user_def_data: Option<HashMap<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<GhpvColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -585,7 +597,19 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
     let mut zip = ZipArchive::new(reader)
         .map_err(|e| StorageError::Ghpv(format!("无法以 ZIP 格式解压 .ghpv 文件: {e}")))?;
 
-    // 1. 读取 document.json
+    // 1. 若归档为 SolidCraft `.sc` 工程包，直接给出明确格式提示，不按 `.ghpv` 解析
+    if let Ok(mut container_file) = zip.by_name("container.json") {
+        let mut container_raw = String::new();
+        if container_file.read_to_string(&mut container_raw).is_ok()
+            && container_raw.contains("solidcraft-container")
+        {
+            return Err(StorageError::Ghpv(
+                "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
+            ));
+        }
+    }
+
+    // 2. 读取 document.json
     let json_str = {
         let mut doc_file = zip
             .by_name("document.json")
@@ -597,6 +621,13 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
             .map_err(|e| StorageError::Io(format!("读取 document.json 失败: {e}")))?;
         buf
     };
+    if json_str.contains("\"format\":\"solidcraft/")
+        || json_str.contains("\"format\": \"solidcraft/")
+    {
+        return Err(StorageError::Ghpv(
+            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
+        ));
+    }
 
     // 2. 尝试提取 preview/viewport.png
     let preview_bytes = if let Ok(mut prev_file) = zip.by_name("preview/viewport.png") {
@@ -790,6 +821,8 @@ const NOZZLE_REPAD_MATERIAL_KEYS: &[&str] = &["ReinforcingPad_mt", "att_gbfl_rma
 const NOZZLE_INTERNAL_PROJECTION_KEYS: &[&str] = &["att_gbfl_inl", "att_gbfl_l2"];
 /// 接管偏心距 E：真实键 `att_gbfl_e`，旧键 `att_gbfl_ecc`
 const NOZZLE_ECCENTRICITY_KEYS: &[&str] = &["att_gbfl_e", "att_gbfl_ecc"];
+/// 接管斜接夹角 α（相对母壳正交 90°）：扩展键 `att_gbfl_tilt` / `tilt_angle_deg`
+const NOZZLE_TILT_ANGLE_KEYS: &[&str] = &["att_gbfl_tilt", "tilt_angle_deg"];
 /// 接管配对法兰盖：真实键 `att_gbfl_withbl`，旧键 `att_gbfl_bl`
 const NOZZLE_BLIND_FLANGE_KEYS: &[&str] = &["att_gbfl_withbl", "att_gbfl_bl"];
 /// 接管弯头：真实键 `att_gbfl_eblowna`，旧键 `att_gbfl_elbow`
@@ -890,21 +923,30 @@ const ROOT_CONTRAST_TYPED_KEYS: &[&str] = &[
 
 /// 解析高惠卧式平台多边形轮廓字符串 `x|y|flag*...` 的横向净宽（`y_max - y_min`）
 fn parse_hcp_platform_width(raw: &str) -> Option<f64> {
+    parse_hcp_platform_bounds(raw).map(|(_, _, min_y, max_y)| max_y - min_y)
+}
+
+/// 解析高惠卧式平台多边形轮廓字符串 `x|y|flag*...` 的精确三维包络 `(x_min, x_max, y_min, y_max)`
+fn parse_hcp_platform_bounds(raw: &str) -> Option<(f64, f64, f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_y = f64::NEG_INFINITY;
     let mut count = 0_usize;
     for seg in raw.split('*') {
         let mut parts = seg.trim().split('|');
-        let _x = parts.next()?.trim().parse::<f64>().ok()?;
+        let x = parts.next()?.trim().parse::<f64>().ok()?;
         let y = parts.next()?.trim().parse::<f64>().ok()?;
-        if y.is_finite() {
+        if x.is_finite() && y.is_finite() {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
             min_y = min_y.min(y);
             max_y = max_y.max(y);
             count += 1;
         }
     }
     if count >= 2 && (max_y - min_y) >= 100.0 {
-        Some(max_y - min_y)
+        Some((min_x, max_x, min_y, max_y))
     } else {
         None
     }

@@ -1,0 +1,698 @@
+//! 右侧属性栏构件核心几何原地直接编辑与单构件覆盖设计条件 (`ComponentDesignCondition`) 面板
+
+use super::properties::{
+    KEY_COL_W, PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row,
+    track_field_hover,
+};
+use crate::PvStudioApp;
+use egui::{Frame, Margin, RichText, Ui};
+use pv_engine::EngineCommand;
+use pv_model::{
+    AttachmentKind, CladSpec, ComponentDesignCondition, MainComponent, MainComponentKind, NodeId,
+};
+use pv_ui_kit::theme;
+
+#[derive(Clone, Debug)]
+enum InlineTargetDraft {
+    Main {
+        name: String,
+        material: String,
+        kind: MainComponentKind,
+    },
+    Att {
+        name: String,
+        material: String,
+        kind: Box<AttachmentKind>,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct InlineEditState {
+    tab_idx: usize,
+    revision: u64,
+    node_id: NodeId,
+    target: InlineTargetDraft,
+}
+
+#[derive(Clone, Debug)]
+struct DesignCondDraft {
+    tab_idx: usize,
+    revision: u64,
+    node_id: NodeId,
+    cond: ComponentDesignCondition,
+    clad: CladSpec,
+}
+
+/// 表单交互上下文，收敛重复参数列表以满足代码质量规范
+struct FieldEditCtx<'a> {
+    ak: Option<&'a str>,
+    hovered_hint: &'a mut Option<(String, String)>,
+    editing: &'a mut bool,
+    commit: &'a mut bool,
+}
+
+/// 数值拖拽控件范围、步长与精度描述符
+struct DragRange {
+    min: f64,
+    max: f64,
+    speed: f64,
+    decimals: usize,
+}
+
+impl DragRange {
+    const fn new(min: f64, max: f64, speed: f64, decimals: usize) -> Self {
+        Self {
+            min,
+            max,
+            speed,
+            decimals,
+        }
+    }
+}
+
+fn drag_f64_row(
+    ui: &mut Ui,
+    key: &str,
+    val: &mut f64,
+    spec: DragRange,
+    ctx: &mut FieldEditCtx<'_>,
+) {
+    glossary_custom_row(
+        ui,
+        key,
+        PROP_CUSTOM_ROW_H,
+        ctx.ak,
+        ctx.hovered_hint,
+        |ui, hovered_hint| {
+            let r = ui.add(
+                egui::DragValue::new(val)
+                    .range(spec.min..=spec.max)
+                    .speed(spec.speed)
+                    .max_decimals(spec.decimals),
+            );
+            track_field_hover(&r, key, hovered_hint);
+            if r.dragged() || r.has_focus() {
+                *ctx.editing = true;
+            }
+            if r.drag_stopped()
+                || r.lost_focus()
+                || (r.changed() && !r.dragged() && !r.has_focus())
+            {
+                *ctx.commit = true;
+            }
+        },
+    );
+}
+
+fn bool_toggle_row(
+    ui: &mut Ui,
+    key: &str,
+    flag: &mut bool,
+    labels: (&str, &str),
+    ctx: &mut FieldEditCtx<'_>,
+) {
+    glossary_custom_row(
+        ui,
+        key,
+        PROP_CUSTOM_ROW_H,
+        ctx.ak,
+        ctx.hovered_hint,
+        |ui, hovered_hint| {
+            let lbl = if *flag { labels.0 } else { labels.1 };
+            let r = ui.checkbox(flag, lbl);
+            track_field_hover(&r, key, hovered_hint);
+            if r.changed() {
+                *ctx.commit = true;
+            }
+        },
+    );
+}
+
+/// 在选中构件属性表下方渲染「参数原地直改」及主构件「单构件设计条件覆盖」模块
+pub(super) fn render_inline_node_editors(
+    app: &mut PvStudioApp,
+    ui: &mut Ui,
+    sel_id: NodeId,
+    active_hint_key: Option<&str>,
+    hovered_hint: &mut Option<(String, String)>,
+) {
+    let active_tab_idx = app.engine.active_tab;
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+    let rev = tab.scene.revision;
+    let proj_meta = tab.doc.meta.clone();
+
+    let live_main = tab.doc.find_main(sel_id).cloned();
+    let live_att = tab.doc.find_attachment(sel_id).cloned();
+    if live_main.is_none() && live_att.is_none() {
+        return;
+    }
+
+    let draft_id = egui::Id::NULL.with("pv_inline_node_draft");
+    let mut state = ui.ctx().data_mut(|d| {
+        if let Some(prev) = d.get_temp::<InlineEditState>(draft_id)
+            && prev.tab_idx == active_tab_idx
+            && prev.revision == rev
+            && prev.node_id == sel_id
+        {
+            return Some(prev);
+        }
+        let target = if let Some(mc) = &live_main {
+            InlineTargetDraft::Main {
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                kind: mc.kind.clone(),
+            }
+        } else {
+            live_att.as_ref().map(|att| InlineTargetDraft::Att {
+                name: att.name.clone(),
+                material: att.material.clone(),
+                kind: Box::new(att.kind.clone()),
+            })?
+        };
+        Some(InlineEditState {
+            tab_idx: active_tab_idx,
+            revision: rev,
+            node_id: sel_id,
+            target,
+        })
+    });
+
+    if let Some(mut st) = state.take() {
+        let mut editing = false;
+        let mut commit = false;
+        let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(86.0, 175.0);
+
+        ui.add_space(6.0);
+        Frame::new()
+            .inner_margin(Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                egui::CollapsingHeader::new(
+                    RichText::new("快捷原地修改 (尺寸 / 位姿 / 材料)")
+                        .size(11.0)
+                        .family(theme::semibold_family())
+                        .color(theme::ACCENT_DARK),
+                )
+                .id_salt(("pv_inline_edit_hdr", sel_id))
+                .default_open(true)
+                .show(ui, |ui| {
+                    cad_prop_grid(ui, ("pv_inline_edit_grid", sel_id), |ui| {
+                        let (name_ref, mat_ref) = match &mut st.target {
+                            InlineTargetDraft::Main { name, material, .. }
+                            | InlineTargetDraft::Att { name, material, .. } => (name, material),
+                        };
+                        glossary_custom_row(
+                            ui,
+                            "元件名称(改)",
+                            PROP_CUSTOM_ROW_H,
+                            active_hint_key,
+                            hovered_hint,
+                            |ui, hovered_hint| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(name_ref).desired_width(input_w),
+                                );
+                                track_field_hover(&r, "元件名", hovered_hint);
+                                if r.has_focus() {
+                                    editing = true;
+                                }
+                                if r.lost_focus() {
+                                    commit = true;
+                                }
+                            },
+                        );
+                        glossary_custom_row(
+                            ui,
+                            "材料牌号(改)",
+                            PROP_CUSTOM_ROW_H,
+                            active_hint_key,
+                            hovered_hint,
+                            |ui, hovered_hint| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(mat_ref).desired_width(input_w),
+                                );
+                                track_field_hover(&r, "材料", hovered_hint);
+                                if r.has_focus() {
+                                    editing = true;
+                                }
+                                if r.lost_focus() {
+                                    commit = true;
+                                }
+                            },
+                        );
+
+                        let mut fctx = FieldEditCtx {
+                            ak: active_hint_key,
+                            hovered_hint,
+                            editing: &mut editing,
+                            commit: &mut commit,
+                        };
+                        match &mut st.target {
+                            InlineTargetDraft::Main { kind, .. } => {
+                                render_main_inline_fields(ui, kind, &mut fctx);
+                            }
+                            InlineTargetDraft::Att { kind, .. } => {
+                                render_att_inline_fields(ui, kind, &mut fctx);
+                            }
+                        }
+                    });
+                });
+            });
+
+        if commit {
+            match (&st.target, &live_main, &live_att) {
+                (InlineTargetDraft::Main { name, material, kind }, Some(mc), _) => {
+                    let norm_name = if name.trim().is_empty() {
+                        mc.name.clone()
+                    } else {
+                        name.trim().to_string()
+                    };
+                    let norm_mat = if material.trim().is_empty() {
+                        mc.material.clone()
+                    } else {
+                        material.trim().to_string()
+                    };
+                    if norm_name != mc.name || norm_mat != mc.material || *kind != mc.kind {
+                        if app.can_mutate_geometry("原地修改主构件参数") {
+                            app.engine.dispatch(EngineCommand::UpdateMainComponent {
+                                node_id: sel_id,
+                                name: norm_name,
+                                material: norm_mat,
+                                kind: kind.clone(),
+                            });
+                            ui.ctx().data_mut(|d| d.remove::<InlineEditState>(draft_id));
+                        }
+                    } else {
+                        ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
+                    }
+                }
+                (InlineTargetDraft::Att { name, material, kind }, _, Some(att)) => {
+                    let norm_name = if name.trim().is_empty() {
+                        att.name.clone()
+                    } else {
+                        name.trim().to_string()
+                    };
+                    let norm_mat = if material.trim().is_empty() {
+                        att.material.clone()
+                    } else {
+                        material.trim().to_string()
+                    };
+                    if norm_name != att.name || norm_mat != att.material || **kind != att.kind {
+                        if app.can_mutate_geometry("原地修改附属件参数") {
+                            app.engine.dispatch(EngineCommand::UpdateAttachment {
+                                node_id: sel_id,
+                                name: norm_name,
+                                material: norm_mat,
+                                kind: (**kind).clone(),
+                            });
+                            ui.ctx().data_mut(|d| d.remove::<InlineEditState>(draft_id));
+                        }
+                    } else {
+                        ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            let _keep = editing;
+            ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
+        }
+    }
+
+    // 2. 主构件「单构件设计条件（覆写总工况）」独立折叠编辑区
+    if let Some(mc) = live_main {
+        let mut fctx = FieldEditCtx {
+            ak: active_hint_key,
+            hovered_hint,
+            editing: &mut false,
+            commit: &mut false,
+        };
+        render_design_cond_section(app, ui, &mc, rev, &proj_meta, &mut fctx);
+    }
+}
+
+fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mut FieldEditCtx<'_>) {
+    match kind {
+        MainComponentKind::Cylinder {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "筒长 L(mm)", length_mm, DragRange::new(50.0, 80_000.0, 20.0, 1), ctx);
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "直边 h(mm)", straight_flange_mm, DragRange::new(0.0, 500.0, 2.0, 1), ctx);
+            bool_toggle_row(ui, "封头朝向", flipped, ("反向(左/下)", "正向(右/上)"), ctx);
+        }
+        MainComponentKind::SphericalDishedHead {
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "球面 Ri(mm)", crown_radius_mm, DragRange::new(100.0, 25_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "转角 r(mm)", knuckle_radius_mm, DragRange::new(20.0, 5_000.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "直边 h(mm)", straight_flange_mm, DragRange::new(0.0, 500.0, 2.0, 1), ctx);
+            bool_toggle_row(ui, "封头朝向", flipped, ("反向(左/下)", "正向(右/上)"), ctx);
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            drag_f64_row(ui, "起端 D1(mm)", d1_mm, DragRange::new(50.0, 15_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "终端 D2(mm)", d2_mm, DragRange::new(50.0, 15_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "轴长 L(mm)", length_mm, DragRange::new(50.0, 20_000.0, 10.0, 1), ctx);
+        }
+        MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            pn_mpa,
+            flipped,
+            ..
+        } => {
+            drag_f64_row(ui, "法兰内径(mm)", inner_diameter_mm, DragRange::new(100.0, 10_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "法兰外径(mm)", outer_diameter_mm, DragRange::new(150.0, 12_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "法兰总高(mm)", height_mm, DragRange::new(20.0, 600.0, 2.0, 1), ctx);
+            drag_f64_row(ui, "公称压力(MPa)", pn_mpa, DragRange::new(0.25, 40.0, 0.1, 2), ctx);
+            bool_toggle_row(ui, "法兰朝向", flipped, ("反向", "正向"), ctx);
+        }
+        MainComponentKind::Gasket {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            thickness_mm,
+        } => {
+            drag_f64_row(ui, "垫片内径(mm)", inner_diameter_mm, DragRange::new(50.0, 10_000.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "垫片外径(mm)", outer_diameter_mm, DragRange::new(60.0, 11_000.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "垫片厚 δ(mm)", thickness_mm, DragRange::new(1.0, 30.0, 0.5, 1), ctx);
+        }
+        MainComponentKind::Tubesheet {
+            outer_diameter_mm,
+            thickness_mm,
+            tube_od_mm,
+            tube_pitch_mm,
+            ..
+        } => {
+            drag_f64_row(ui, "管板外径(mm)", outer_diameter_mm, DragRange::new(150.0, 6_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "管板厚度(mm)", thickness_mm, DragRange::new(10.0, 500.0, 2.0, 1), ctx);
+            drag_f64_row(ui, "管外径(mm)", tube_od_mm, DragRange::new(10.0, 100.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "管心距 P(mm)", tube_pitch_mm, DragRange::new(14.0, 150.0, 0.5, 1), ctx);
+        }
+        MainComponentKind::FlatCover {
+            outer_diameter_mm,
+            thickness_mm,
+        } => {
+            drag_f64_row(ui, "平盖外径(mm)", outer_diameter_mm, DragRange::new(100.0, 10_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "平盖厚 δ(mm)", thickness_mm, DragRange::new(6.0, 400.0, 1.0, 1), ctx);
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => {
+            drag_f64_row(ui, "球壳内径(mm)", inner_diameter_mm, DragRange::new(1000.0, 30_000.0, 50.0, 1), ctx);
+            drag_f64_row(ui, "球壳厚 δn(mm)", thickness_mm, DragRange::new(6.0, 200.0, 1.0, 1), ctx);
+        }
+        MainComponentKind::Skirt {
+            top_diameter_mm,
+            bottom_diameter_mm,
+            thickness_mm,
+            height_mm,
+            ..
+        } => {
+            drag_f64_row(ui, "顶内径(mm)", top_diameter_mm, DragRange::new(200.0, 12_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "底内径(mm)", bottom_diameter_mm, DragRange::new(200.0, 12_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "裙座壁厚(mm)", thickness_mm, DragRange::new(4.0, 80.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "裙座高 H(mm)", height_mm, DragRange::new(200.0, 15_000.0, 20.0, 1), ctx);
+        }
+        MainComponentKind::ExpansionJoint {
+            inner_diameter_mm,
+            thickness_mm,
+            length_mm,
+            ..
+        } => {
+            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 8_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(1.0, 60.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "总长 L(mm)", length_mm, DragRange::new(80.0, 5_000.0, 10.0, 1), ctx);
+        }
+        _ => {}
+    }
+}
+
+fn render_att_inline_fields(ui: &mut Ui, kind: &mut AttachmentKind, ctx: &mut FieldEditCtx<'_>) {
+    match kind {
+        AttachmentKind::Nozzle {
+            dn_mm,
+            wall_thickness_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            has_repad,
+            flange_spec,
+            ..
+        } => {
+            drag_f64_row(ui, "公称通径 DN", dn_mm, DragRange::new(15.0, 3_000.0, 5.0, 0), ctx);
+            drag_f64_row(ui, "管壁厚 δn(mm)", wall_thickness_mm, DragRange::new(2.0, 120.0, 0.5, 1), ctx);
+            drag_f64_row(ui, "外伸长度 L1", projection_mm, DragRange::new(80.0, 5_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "内伸长度 L2", &mut flange_spec.internal_projection_mm, DragRange::new(0.0, 1_500.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 15.0, 1), ctx);
+            drag_f64_row(ui, "方位角 θ(°)", angle_deg, DragRange::new(0.0, 360.0, 2.0, 1), ctx);
+            drag_f64_row(ui, "偏心距 E(mm)", &mut flange_spec.eccentricity_mm, DragRange::new(-3_000.0, 3_000.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "斜接夹角 α(°)", &mut flange_spec.tilt_angle_deg, DragRange::new(30.0, 150.0, 1.0, 1), ctx);
+            bool_toggle_row(ui, "补强圈开关", has_repad, ("配置马鞍补强圈", "无补强圈"), ctx);
+        }
+        AttachmentKind::Saddle {
+            axial_offset_mm,
+            center_height_mm,
+            width_mm,
+            spec,
+            ..
+        } => {
+            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 20.0, 1), ctx);
+            drag_f64_row(ui, "中心高(mm)", center_height_mm, DragRange::new(200.0, 8_000.0, 10.0, 1), ctx);
+            drag_f64_row(ui, "底板宽度(mm)", width_mm, DragRange::new(80.0, 2_000.0, 5.0, 1), ctx);
+            drag_f64_row(ui, "方位角(°)", &mut spec.angle_deg, DragRange::new(0.0, 360.0, 2.0, 1), ctx);
+        }
+        AttachmentKind::StiffeningRing {
+            axial_offset_mm,
+            height_mm,
+            thickness_mm,
+            ..
+        } => {
+            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 20.0, 1), ctx);
+            drag_f64_row(ui, "加强圈高(mm)", height_mm, DragRange::new(20.0, 500.0, 2.0, 1), ctx);
+            drag_f64_row(ui, "厚度 δ(mm)", thickness_mm, DragRange::new(4.0, 80.0, 0.5, 1), ctx);
+        }
+        _ => {}
+    }
+}
+
+fn render_design_cond_section(
+    app: &mut PvStudioApp,
+    ui: &mut Ui,
+    mc: &MainComponent,
+    rev: u64,
+    proj_meta: &pv_model::ProjectMeta,
+    ctx: &mut FieldEditCtx<'_>,
+) {
+    let active_tab_idx = app.engine.active_tab;
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+    let live_clad = tab.doc.get_clad(mc.id);
+    let live_cond = tab.doc.get_design_cond(mc.id);
+    let dc_id = egui::Id::NULL.with("pv_inline_dcond_draft");
+
+    let mut dstate = ui.ctx().data_mut(|d| {
+        if let Some(prev) = d.get_temp::<DesignCondDraft>(dc_id)
+            && prev.tab_idx == active_tab_idx
+            && prev.revision == rev
+            && prev.node_id == mc.id
+        {
+            return prev;
+        }
+        DesignCondDraft {
+            tab_idx: active_tab_idx,
+            revision: rev,
+            node_id: mc.id,
+            cond: live_cond.clone(),
+            clad: live_clad.clone(),
+        }
+    });
+
+    let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(86.0, 175.0);
+
+    ui.add_space(4.0);
+    Frame::new()
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            let hdr_lbl = if dstate.cond.override_enabled {
+                "单构件设计条件 (已独立覆盖)"
+            } else {
+                "单构件设计条件 (继承整机)"
+            };
+            egui::CollapsingHeader::new(
+                RichText::new(hdr_lbl)
+                    .size(11.0)
+                    .family(theme::semibold_family())
+                    .color(theme::ACCENT_DARK),
+            )
+            .id_salt(("pv_dcond_hdr", mc.id))
+            .default_open(dstate.cond.override_enabled)
+            .show(ui, |ui| {
+                cad_prop_grid(ui, ("pv_dcond_grid", mc.id), |ui| {
+                    let was_override = dstate.cond.override_enabled;
+                    bool_toggle_row(
+                        ui,
+                        "启用单件覆盖",
+                        &mut dstate.cond.override_enabled,
+                        ("覆盖整机工况", "继承整机总工况"),
+                        ctx,
+                    );
+                    if !was_override && dstate.cond.override_enabled {
+                        let base = ComponentDesignCondition::from_project_meta(proj_meta);
+                        dstate.cond.design_internal_p_mpa = base.design_internal_p_mpa;
+                        dstate.cond.design_internal_t_c = base.design_internal_t_c;
+                        dstate.cond.inner_corr_mm = base.inner_corr_mm;
+                        dstate.cond.long_weld_phi = base.long_weld_phi;
+                        dstate.cond.circ_weld_phi = base.circ_weld_phi;
+                    }
+
+                    if !dstate.cond.override_enabled {
+                        glossary_prop_row(
+                            ui,
+                            "当前有效内压",
+                            &format!("{:.2} MPa (继承整机)", proj_meta.design_pressure_a_mpa),
+                            ctx.ak,
+                            ctx.hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "当前有效温度",
+                            &format!("{:.0} ℃ (继承整机)", proj_meta.design_temp_a_c),
+                            ctx.ak,
+                            ctx.hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "腐蚀裕量 / 焊缝φ",
+                            &format!(
+                                "{:.1} mm / φ={:.2}",
+                                proj_meta.corr_allow_a_mm, proj_meta.weld_joint_efficiency
+                            ),
+                            ctx.ak,
+                            ctx.hovered_hint,
+                        );
+                    } else {
+                        glossary_custom_row(
+                            ui,
+                            "材料种类",
+                            PROP_CUSTOM_ROW_H,
+                            ctx.ak,
+                            ctx.hovered_hint,
+                            |ui, _| {
+                                egui::ComboBox::from_id_salt(("pv_dc_cat", mc.id))
+                                    .selected_text(&dstate.cond.material_category)
+                                    .width(input_w)
+                                    .show_ui(ui, |ui| {
+                                        for opt in ["板材", "钢管", "锻件"] {
+                                            if ui
+                                                .selectable_label(
+                                                    dstate.cond.material_category == opt,
+                                                    opt,
+                                                )
+                                                .clicked()
+                                            {
+                                                dstate.cond.material_category = opt.to_string();
+                                                *ctx.commit = true;
+                                            }
+                                        }
+                                    });
+                            },
+                        );
+                        glossary_custom_row(
+                            ui,
+                            "材料执行标准",
+                            PROP_CUSTOM_ROW_H,
+                            ctx.ak,
+                            ctx.hovered_hint,
+                            |ui, hovered_hint| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut dstate.cond.material_standard)
+                                        .desired_width(input_w),
+                                );
+                                track_field_hover(&r, "材料执行标准", hovered_hint);
+                                if r.has_focus() {
+                                    *ctx.editing = true;
+                                }
+                                if r.lost_focus() {
+                                    *ctx.commit = true;
+                                }
+                            },
+                        );
+                        glossary_custom_row(
+                            ui,
+                            "供货状态",
+                            PROP_CUSTOM_ROW_H,
+                            ctx.ak,
+                            ctx.hovered_hint,
+                            |ui, hovered_hint| {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(&mut dstate.cond.supply_state)
+                                        .desired_width(input_w),
+                                );
+                                track_field_hover(&r, "供货状态", hovered_hint);
+                                if r.has_focus() {
+                                    *ctx.editing = true;
+                                }
+                                if r.lost_focus() {
+                                    *ctx.commit = true;
+                                }
+                            },
+                        );
+                        drag_f64_row(ui, "设计内压(MPa)", &mut dstate.cond.design_internal_p_mpa, DragRange::new(-0.1, 40.0, 0.05, 3), ctx);
+                        drag_f64_row(ui, "设计外压(MPa)", &mut dstate.cond.design_external_p_mpa, DragRange::new(0.0, 10.0, 0.02, 3), ctx);
+                        drag_f64_row(ui, "内压温度(℃)", &mut dstate.cond.design_internal_t_c, DragRange::new(-196.0, 650.0, 2.0, 1), ctx);
+                        drag_f64_row(ui, "外压温度(℃)", &mut dstate.cond.design_external_t_c, DragRange::new(-196.0, 650.0, 2.0, 1), ctx);
+                        drag_f64_row(ui, "液柱静压(MPa)", &mut dstate.cond.liquid_head_mpa, DragRange::new(0.0, 5.0, 0.01, 4), ctx);
+                        drag_f64_row(ui, "钢板负偏差 C1", &mut dstate.cond.mill_tolerance_mm, DragRange::new(0.0, 2.0, 0.05, 2), ctx);
+                        drag_f64_row(ui, "纵缝系数 φL", &mut dstate.cond.long_weld_phi, DragRange::new(0.6, 1.0, 0.05, 2), ctx);
+                        drag_f64_row(ui, "环缝系数 φC", &mut dstate.cond.circ_weld_phi, DragRange::new(0.6, 1.0, 0.05, 2), ctx);
+                        drag_f64_row(ui, "内腐蚀裕量 C2", &mut dstate.cond.inner_corr_mm, DragRange::new(0.0, 12.0, 0.5, 2), ctx);
+                        drag_f64_row(ui, "外腐蚀裕量(mm)", &mut dstate.cond.outer_corr_mm, DragRange::new(0.0, 6.0, 0.25, 2), ctx);
+                    }
+                });
+            });
+        });
+
+    if *ctx.commit && dstate.cond != live_cond {
+        if app.can_mutate_geometry("修改单构件设计条件") {
+            app.engine.dispatch(EngineCommand::SetNodeCladAndDesignCond {
+                node_id: mc.id,
+                clad: dstate.clad.clone(),
+                design_cond: dstate.cond,
+            });
+            ui.ctx().data_mut(|d| d.remove::<DesignCondDraft>(dc_id));
+        }
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(dc_id, dstate));
+    }
+}

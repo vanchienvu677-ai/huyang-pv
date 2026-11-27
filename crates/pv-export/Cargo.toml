@@ -11,8 +11,14 @@ workspace = true
 
 [features]
 default = []
-# 预留 solidcore-brep 外部几何内核轨道（通过三项互操作门禁后按需启用）
-solidcore-brep = []
+# SolidCore 纯 Rust B-Rep 布尔几何内核轨道（复用 L2 pv-kernel 共享底座并启用 AP242 STEP 写出）
+solidcore-brep = [
+    "pv-kernel/solidcore-brep",
+    "dep:solidcore",
+    "dep:solidcore-ops",
+    "dep:solidcore-record",
+    "dep:solidcore-step",
+]
 
 [dependencies]
 # 严格遵循 L0~L2 下层依赖红线：严禁依赖同层 L3（pv-fab-quote/pv-viewport/pv-storage）与任何 GUI/GPU 库
@@ -27,3 +33,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
+
+# 可选 SolidCore B-Rep 布尔内核与 AP242 STEP 写入器（统一复用 workspace 锁定提交）
+solidcore = { workspace = true, optional = true }
+solidcore-ops = { workspace = true, optional = true }
+solidcore-record = { workspace = true, optional = true }
+solidcore-step = { workspace = true, optional = true }

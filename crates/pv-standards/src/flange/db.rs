@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use super::raw::RawFlangeRow;
-use super::types::{FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord};
+use super::types::{
+    FlangeFacingDims, FlangeIndexKey, FlangeStandard, FlangeStudLengths, FlangeType,
+    UnifiedFlangeRecord,
+};
 
 const JSON_20592: &str = include_str!("../../../../assets/standards/HGT20592-2009法兰数据.json");
 const JSON_20615: &str = include_str!("../../../../assets/standards/20615-2009法兰数据.json");
@@ -47,6 +50,71 @@ fn hgt20592_rf_height(dn_mm: f64) -> f64 {
     }
 }
 
+/// 从反序列化原始行构建统一全字段法兰记录（供 4 套 JSON 加载共享，消除重复）
+fn build_unified_flange(
+    standard: FlangeStandard,
+    ftype: FlangeType,
+    pressure_str: String,
+    nps_inch: Option<f64>,
+    rf_height: f64,
+    mass_kg: Option<f64>,
+    row: RawFlangeRow,
+) -> UnifiedFlangeRecord {
+    let total_h = row
+        .flange_height_h
+        .or(row.ring_height_h)
+        .unwrap_or(row.thickness_c);
+    UnifiedFlangeRecord {
+        standard,
+        flange_type: ftype,
+        pressure_str,
+        pressure_value: row.pressure,
+        dn_mm: row.dn_mm,
+        nps_inch,
+        pipe_od: row.pipe_od_a.unwrap_or(0.0),
+        pipe_od_b: row.pipe_od_b,
+        flange_od: row.flange_od_d,
+        bolt_circle: row.bolt_circle_k,
+        bolt_count: row.bolt_count_n,
+        bolt_hole_dia: row.bolt_hole_l,
+        bolt_spec: row.bolt_spec,
+        flange_thickness: row.thickness_c,
+        total_height: total_h,
+        neck_diameter: row.neck_n,
+        rf_diameter: row.rf_dia_d,
+        rf_height: Some(rf_height),
+        mass_kg,
+        bore_a: row.bore_a.or(row.bore_a_alt),
+        bore_b: row.bore_b.or(row.bore_b_alt),
+        neck_wall_s: row.neck_wall_s.or(row.neck_wall_s1),
+        bevel_b: row.bevel_b,
+        neck_radius_r: row.neck_radius_r,
+        spiral_d2: row.spiral_d2,
+        spiral_d3: row.spiral_d3,
+        facing_dims: FlangeFacingDims {
+            mfmtg_dia_d: row.mfmtg_d,
+            w: row.facing_w,
+            x: row.facing_x,
+            y: row.facing_y,
+            z: row.facing_z,
+            f2: row.facing_f2,
+            f3: row.facing_f3,
+            rj_ring_no: row.rj_ring_no,
+            rj_dmin: row.rj_dmin,
+            rj_p: row.rj_p,
+            rj_e: row.rj_e,
+            rj_f: row.rj_f,
+            rj_rmax: row.rj_rmax,
+        },
+        stud_lengths: FlangeStudLengths {
+            lsr_mm: row.stud_lsr,
+            lzr_mm: row.stud_lzr,
+            lzm_mm: row.stud_lzm,
+            lzj_mm: row.stud_lzj,
+        },
+    }
+}
+
 pub fn load_all_flanges() -> HashMap<FlangeIndexKey, UnifiedFlangeRecord> {
     let (map, _) = load_all_flanges_with_count();
     map
@@ -75,7 +143,6 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
         };
 
         for row in rows {
-            let total_h = row.flange_height_h.or(row.ring_height_h).unwrap_or(row.thickness_c);
             let mass = row.mass_kg.or({
                 if let (Some(pj), Some(se)) = (row.pj_mass_kg, row.se_mass_kg) {
                     Some(pj + se)
@@ -85,35 +152,24 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
                     None
                 }
             });
-
-            let record = UnifiedFlangeRecord {
-                standard: FlangeStandard::Hgt20592_2009,
-                flange_type: ftype,
-                pressure_str: format!("PN{:.0}", row.pressure),
-                pressure_value: row.pressure,
-                dn_mm: row.dn_mm,
-                nps_inch: row.nps_inch,
-                pipe_od: row.pipe_od_a.unwrap_or(0.0),
-                pipe_od_b: row.pipe_od_b,
-                flange_od: row.flange_od_d,
-                bolt_circle: row.bolt_circle_k,
-                bolt_count: row.bolt_count_n,
-                bolt_hole_dia: row.bolt_hole_l,
-                bolt_spec: row.bolt_spec,
-                flange_thickness: row.thickness_c,
-                total_height: total_h,
-                neck_diameter: row.neck_n,
-                rf_diameter: row.rf_dia_d,
-                rf_height: Some(hgt20592_rf_height(row.dn_mm)),
-                mass_kg: mass,
-            };
-
+            let p_str = format!("PN{:.0}", row.pressure);
+            let rf_h = row.rf_f1.unwrap_or_else(|| hgt20592_rf_height(row.dn_mm));
+            let nps = row.nps_inch;
             let key = FlangeIndexKey {
                 standard: FlangeStandard::Hgt20592_2009,
                 flange_type: ftype,
                 pressure_fixed: (row.pressure * 100.0).round() as i64,
                 dn_fixed: row.dn_mm.round() as i64,
             };
+            let record = build_unified_flange(
+                FlangeStandard::Hgt20592_2009,
+                ftype,
+                p_str,
+                nps,
+                rf_h,
+                mass,
+                row,
+            );
             map.insert(key, record);
         }
     }
@@ -136,43 +192,33 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
         };
 
         for row in rows {
-            let total_h = row.flange_height_h.or(row.ring_height_h).unwrap_or(row.thickness_c);
             let nps = row.nps_inch.or_else(|| dn_to_nps_inch(row.dn_mm));
-            let rf_h = row.rf_f1.or(row.rf_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
-
-            let record = UnifiedFlangeRecord {
-                standard: FlangeStandard::Hgt20615_2009,
-                flange_type: ftype,
-                pressure_str: format!("Class {}", row.pressure.round() as u32),
-                pressure_value: row.pressure,
-                dn_mm: row.dn_mm,
-                nps_inch: nps,
-                pipe_od: row.pipe_od_a.unwrap_or(0.0),
-                pipe_od_b: row.pipe_od_b,
-                flange_od: row.flange_od_d,
-                bolt_circle: row.bolt_circle_k,
-                bolt_count: row.bolt_count_n,
-                bolt_hole_dia: row.bolt_hole_l,
-                bolt_spec: row.bolt_spec,
-                flange_thickness: row.thickness_c,
-                total_height: total_h,
-                neck_diameter: row.neck_n,
-                rf_diameter: row.rf_dia_d,
-                rf_height: Some(rf_h),
-                mass_kg: row.mass_kg,
-            };
+            let rf_h = row.rf_f1.or(row.facing_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
+            let p_str = format!("Class {}", row.pressure.round() as u32);
+            let p_val = row.pressure;
+            let dn_fixed = row.dn_mm.round() as i64;
+            let mass = row.mass_kg;
+            let record = build_unified_flange(
+                FlangeStandard::Hgt20615_2009,
+                ftype,
+                p_str,
+                nps,
+                rf_h,
+                mass,
+                row,
+            );
 
             // 主键：以 Class 为基准
             let key = FlangeIndexKey {
                 standard: FlangeStandard::Hgt20615_2009,
                 flange_type: ftype,
-                pressure_fixed: (row.pressure * 100.0).round() as i64,
-                dn_fixed: row.dn_mm.round() as i64,
+                pressure_fixed: (p_val * 100.0).round() as i64,
+                dn_fixed,
             };
             map.insert(key, record.clone());
 
             // 补充注入美标等效公制 PN 键映射 (PN20->150, PN50->300, PN110->600, PN150->900, PN260->1500, PN420->2500)
-            let pn_equiv: Option<f64> = match row.pressure.round() as u32 {
+            let pn_equiv: Option<f64> = match p_val.round() as u32 {
                 150 => Some(20.0),
                 300 => Some(50.0),
                 600 => Some(110.0),
@@ -186,104 +232,45 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
                     standard: FlangeStandard::Hgt20615_2009,
                     flange_type: ftype,
                     pressure_fixed: (pn * 100.0f64).round() as i64,
-                    dn_fixed: row.dn_mm.round() as i64,
+                    dn_fixed,
                 };
                 map.entry(alias_key).or_insert(record);
             }
         }
     }
 
-    // 3. 加载 HG/T 20623A-2009 (大口径 A 系列, 124 条)
-    let raw_20623a: HashMap<String, Vec<RawFlangeRow>> =
-        serde_json::from_str(JSON_20623A).unwrap_or_default();
-    for (group_name, rows) in raw_20623a {
-        raw_count += rows.len();
-        let ftype = match group_name.as_str() {
-            "HG20623A-WN" => FlangeType::WeldNeck,
-            "HG20623A-BL" => FlangeType::Blind,
-            _ => continue,
-        };
-
-        for row in rows {
-            let total_h = row.flange_height_h.or(row.ring_height_h).unwrap_or(row.thickness_c);
-            let rf_h = row.rf_f1.or(row.rf_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
-
-            let record = UnifiedFlangeRecord {
-                standard: FlangeStandard::Hgt20623A_2009,
-                flange_type: ftype,
-                pressure_str: format!("Class {}", row.pressure.round() as u32),
-                pressure_value: row.pressure,
-                dn_mm: row.dn_mm,
-                nps_inch: row.nps_inch,
-                pipe_od: row.pipe_od_a.unwrap_or(0.0),
-                pipe_od_b: row.pipe_od_b,
-                flange_od: row.flange_od_d,
-                bolt_circle: row.bolt_circle_k,
-                bolt_count: row.bolt_count_n,
-                bolt_hole_dia: row.bolt_hole_l,
-                bolt_spec: row.bolt_spec,
-                flange_thickness: row.thickness_c,
-                total_height: total_h,
-                neck_diameter: row.neck_n,
-                rf_diameter: row.rf_dia_d,
-                rf_height: Some(rf_h),
-                mass_kg: row.mass_kg,
+    // 3. 加载 HG/T 20623A-2009 (大口径 A 系列, 124 条) 与 4. HG/T 20623B-2009 (大口径 B 系列, 96 条)
+    for (std_enum, json_str, wn_key, bl_key) in [
+        (FlangeStandard::Hgt20623A_2009, JSON_20623A, "HG20623A-WN", "HG20623A-BL"),
+        (FlangeStandard::Hgt20623B_2009, JSON_20623B, "HG20623B-WN", "HG20623B-BL"),
+    ] {
+        let raw_groups: HashMap<String, Vec<RawFlangeRow>> =
+            serde_json::from_str(json_str).unwrap_or_default();
+        for (group_name, rows) in raw_groups {
+            raw_count += rows.len();
+            let ftype = if group_name == wn_key {
+                FlangeType::WeldNeck
+            } else if group_name == bl_key {
+                FlangeType::Blind
+            } else {
+                continue;
             };
-
-            let key = FlangeIndexKey {
-                standard: FlangeStandard::Hgt20623A_2009,
-                flange_type: ftype,
-                pressure_fixed: (row.pressure * 100.0).round() as i64,
-                dn_fixed: row.dn_mm.round() as i64,
-            };
-            map.insert(key, record);
-        }
-    }
-
-    // 4. 加载 HG/T 20623B-2009 (大口径 B 系列, 96 条)
-    let raw_20623b: HashMap<String, Vec<RawFlangeRow>> =
-        serde_json::from_str(JSON_20623B).unwrap_or_default();
-    for (group_name, rows) in raw_20623b {
-        raw_count += rows.len();
-        let ftype = match group_name.as_str() {
-            "HG20623B-WN" => FlangeType::WeldNeck,
-            "HG20623B-BL" => FlangeType::Blind,
-            _ => continue,
-        };
-
-        for row in rows {
-            let total_h = row.flange_height_h.or(row.ring_height_h).unwrap_or(row.thickness_c);
-            let rf_h = row.rf_f1.or(row.rf_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
-
-            let record = UnifiedFlangeRecord {
-                standard: FlangeStandard::Hgt20623B_2009,
-                flange_type: ftype,
-                pressure_str: format!("Class {}", row.pressure.round() as u32),
-                pressure_value: row.pressure,
-                dn_mm: row.dn_mm,
-                nps_inch: row.nps_inch,
-                pipe_od: row.pipe_od_a.unwrap_or(0.0),
-                pipe_od_b: row.pipe_od_b,
-                flange_od: row.flange_od_d,
-                bolt_circle: row.bolt_circle_k,
-                bolt_count: row.bolt_count_n,
-                bolt_hole_dia: row.bolt_hole_l,
-                bolt_spec: row.bolt_spec,
-                flange_thickness: row.thickness_c,
-                total_height: total_h,
-                neck_diameter: row.neck_n,
-                rf_diameter: row.rf_dia_d,
-                rf_height: Some(rf_h),
-                mass_kg: row.mass_kg,
-            };
-
-            let key = FlangeIndexKey {
-                standard: FlangeStandard::Hgt20623B_2009,
-                flange_type: ftype,
-                pressure_fixed: (row.pressure * 100.0).round() as i64,
-                dn_fixed: row.dn_mm.round() as i64,
-            };
-            map.insert(key, record);
+            for row in rows {
+                let rf_h = row.rf_f1.or(row.facing_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
+                let p_str = format!("Class {}", row.pressure.round() as u32);
+                let p_val = row.pressure;
+                let dn_fixed = row.dn_mm.round() as i64;
+                let nps = row.nps_inch;
+                let mass = row.mass_kg;
+                let record = build_unified_flange(std_enum, ftype, p_str, nps, rf_h, mass, row);
+                let key = FlangeIndexKey {
+                    standard: std_enum,
+                    flange_type: ftype,
+                    pressure_fixed: (p_val * 100.0).round() as i64,
+                    dn_fixed,
+                };
+                map.insert(key, record);
+            }
         }
     }
 

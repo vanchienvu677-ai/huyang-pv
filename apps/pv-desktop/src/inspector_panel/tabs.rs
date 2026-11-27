@@ -331,7 +331,7 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
 pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut cmds = Vec::new();
     ui.label(
-        RichText::new("命名检查点快照（Checkpoint）")
+        RichText::new("命名方案快照")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -341,7 +341,7 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             egui::TextEdit::singleline(&mut app.checkpoint_draft)
                 .desired_width(ui.available_width() - 78.0),
         );
-        if ui.button("存快照").clicked() && !app.checkpoint_draft.trim().is_empty() {
+        if ui.button("保存快照").clicked() && !app.checkpoint_draft.trim().is_empty() {
             cmds.push(EngineCommand::SaveCheckpoint {
                 label: app.checkpoint_draft.trim().to_string(),
             });

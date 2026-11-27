@@ -66,4 +66,89 @@ pub struct RawFlangeRow {
 
     #[serde(rename = "平焊环RJ质量kg", default, deserialize_with = "de_lenient_opt_f64")]
     pub rj_mass_kg: Option<f64>,
+
+    // ---- 法兰内径、壁厚、坡口与圆弧（严禁把同表可能并存的两列放入同一 alias） ----
+    #[serde(rename = "法兰内径A", default, deserialize_with = "de_lenient_opt_f64")]
+    pub bore_a: Option<f64>,
+
+    #[serde(alias = "承插孔直径A", alias = "焊环内径A", default, deserialize_with = "de_lenient_opt_f64")]
+    pub bore_a_alt: Option<f64>,
+
+    #[serde(alias = "法兰内径B", alias = "承插孔B2", default, deserialize_with = "de_lenient_opt_f64")]
+    pub bore_b: Option<f64>,
+
+    #[serde(alias = "承插孔直径B", alias = "焊环内径B", default, deserialize_with = "de_lenient_opt_f64")]
+    pub bore_b_alt: Option<f64>,
+
+    #[serde(alias = "颈部最小壁厚S", alias = "法兰壁厚S0", alias = "对焊环壁厚S", default, deserialize_with = "de_lenient_opt_f64")]
+    pub neck_wall_s: Option<f64>,
+
+    #[serde(alias = "法兰壁厚S1", alias = "对焊环壁厚S1", default, deserialize_with = "de_lenient_opt_f64")]
+    pub neck_wall_s1: Option<f64>,
+
+    #[serde(rename = "坡口宽度b", default, deserialize_with = "de_lenient_opt_f64")]
+    pub bevel_b: Option<f64>,
+
+    #[serde(alias = "法兰颈圆角R", alias = "法兰颈R", alias = "圆角R1", default, deserialize_with = "de_lenient_opt_f64")]
+    pub neck_radius_r: Option<f64>,
+
+    #[serde(rename = "缠绕部分内径D2", default, deserialize_with = "de_lenient_opt_f64")]
+    pub spiral_d2: Option<f64>,
+
+    #[serde(rename = "缠绕部分外径D3", default, deserialize_with = "de_lenient_opt_f64")]
+    pub spiral_d3: Option<f64>,
+
+    // ---- 凹凸面(MFM) / 榫槽面(TG) 全密封面特征尺寸 ----
+    #[serde(rename = "FM、M、T、G密封面尺寸d", default, deserialize_with = "de_lenient_opt_f64")]
+    pub mfmtg_d: Option<f64>,
+
+    #[serde(alias = "密封面尺寸W", alias = "FM、M、T、G密封面尺寸W", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_w: Option<f64>,
+
+    #[serde(alias = "密封面尺寸X", alias = "FM、M、T、G密封面尺寸X", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_x: Option<f64>,
+
+    #[serde(alias = "密封面尺寸Y", alias = "FM、M、T、G密封面尺寸Y", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_y: Option<f64>,
+
+    #[serde(alias = "密封面尺寸Z", alias = "FM、M、T、G密封面尺寸Z", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_z: Option<f64>,
+
+    #[serde(alias = "密封面尺寸f2", alias = "FM、M、T、G密封面尺寸f2", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_f2: Option<f64>,
+
+    #[serde(alias = "密封面尺寸f3", alias = "FM、M、T、G密封面尺寸f3", default, deserialize_with = "de_lenient_opt_f64")]
+    pub facing_f3: Option<f64>,
+
+    // ---- 环连接面(RJ / RTJ) 全槽型与环号 ----
+    #[serde(rename = "RJ密封面尺寸环号", default, deserialize_with = "de_lenient_opt_string")]
+    pub rj_ring_no: Option<String>,
+
+    #[serde(alias = "RJ密封面尺寸dmin", alias = "环连接面尺寸d", default, deserialize_with = "de_lenient_opt_f64")]
+    pub rj_dmin: Option<f64>,
+
+    #[serde(alias = "RJ密封面尺寸P", alias = "环连接面尺寸P", default, deserialize_with = "de_lenient_opt_f64")]
+    pub rj_p: Option<f64>,
+
+    #[serde(alias = "RJ密封面尺寸E", alias = "环连接面尺寸E", default, deserialize_with = "de_lenient_opt_f64")]
+    pub rj_e: Option<f64>,
+
+    #[serde(alias = "RJ密封面尺寸F", alias = "环连接面尺寸F", default, deserialize_with = "de_lenient_opt_f64")]
+    pub rj_f: Option<f64>,
+
+    #[serde(alias = "RJ密封面尺寸Rmax", alias = "环连接面Rmax", default, deserialize_with = "de_lenient_opt_f64")]
+    pub rj_rmax: Option<f64>,
+
+    // ---- 不同密封面下对应的标准螺柱长度 ----
+    #[serde(rename = "LSR", default, deserialize_with = "de_lenient_opt_f64")]
+    pub stud_lsr: Option<f64>,
+
+    #[serde(rename = "LZR", default, deserialize_with = "de_lenient_opt_f64")]
+    pub stud_lzr: Option<f64>,
+
+    #[serde(rename = "LZM", default, deserialize_with = "de_lenient_opt_f64")]
+    pub stud_lzm: Option<f64>,
+
+    #[serde(rename = "LZJ", default, deserialize_with = "de_lenient_opt_f64")]
+    pub stud_lzj: Option<f64>,
 }

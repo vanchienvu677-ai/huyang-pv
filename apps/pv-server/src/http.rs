@@ -164,29 +164,39 @@ pub(crate) fn read_http_request<R: Read>(
         return Err(HttpResponse::error(400, "Bad Request", "缺少 HTTP 路径"));
     };
 
-    let mut content_length = 0_usize;
+    let mut content_length: Option<usize> = None;
     let mut authorization = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
             let val = v.trim();
             if key.eq_ignore_ascii_case("content-length") {
-                content_length = val.parse::<usize>().map_err(|_| {
+                let parsed = val.parse::<usize>().map_err(|_| {
                     HttpResponse::error(400, "Bad Request", format!("无效的 Content-Length: {val}"))
                 })?;
+                // RFC 9112 §6.3：多个不一致的 Content-Length 头必须拒绝，防请求走私
+                if let Some(prev) = content_length
+                    && prev != parsed
+                {
+                    return Err(HttpResponse::error(
+                        400,
+                        "Bad Request",
+                        "检测到冲突的多个 Content-Length 请求头",
+                    ));
+                }
+                content_length = Some(parsed);
             } else if key.eq_ignore_ascii_case("authorization") {
                 authorization = Some(val.to_string());
-            } else if key.eq_ignore_ascii_case("transfer-encoding")
-                && val.to_ascii_lowercase().contains("chunked")
-            {
+            } else if key.eq_ignore_ascii_case("transfer-encoding") {
                 return Err(HttpResponse::error(
                     411,
                     "Length Required",
-                    "暂不支持 chunked 传输编码，请提供 Content-Length",
+                    "暂不支持 Transfer-Encoding，请提供 Content-Length",
                 ));
             }
         }
     }
+    let content_length = content_length.unwrap_or(0);
 
     if content_length > MAX_BODY_BYTES {
         return Err(HttpResponse::error(

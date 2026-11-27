@@ -21,9 +21,10 @@ pub use xlsx_text::{
 };
 pub use error::StorageError;
 pub use ghpv::{
-    export_ghpv_bytes, is_ghpv_file, load_ghpv, load_ghpv_with_preview, load_ghpv_with_report,
-    parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report, save_ghpv,
-    GhpvImportReport, GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind,
+    export_ghpv_bytes, export_ghpv_bytes_with_preview, is_ghpv_file, load_ghpv,
+    load_ghpv_with_preview, load_ghpv_with_report, parse_ghpv_archive, parse_ghpv_bytes,
+    parse_ghpv_bytes_with_report, save_ghpv, save_ghpv_with_preview, GhpvImportReport,
+    GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind,
 };
 pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc};
 pub use repository::{

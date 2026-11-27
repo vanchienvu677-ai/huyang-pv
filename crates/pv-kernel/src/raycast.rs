@@ -1,8 +1,8 @@
 //! 射线拾取（Möller–Trumbore + 三向剖切/爆炸）与三维净距干涉自检
 
 use crate::{ClashAlert, EvaluatedScene, RenderPart};
-use glam::Vec3;
-use pv_geom::Aabb;
+use glam::{Mat4, Vec3};
+use pv_geom::{Aabb, CadMesh, InstanceRaw};
 use pv_model::NodeId;
 
 /// 射线拾取命中结果
@@ -206,7 +206,133 @@ pub fn pick_ray_multi_clip(
             }
         }
     }
+
+    for batch in &scene.instanced_batches {
+        if !batch.visible || batch.instances.is_empty() {
+            continue;
+        }
+        let offset =
+            batch.explode_offset_mm * explode_factor + batch.bundle_pull_offset_mm * bundle_pull_factor;
+        pick_instanced_mesh(
+            batch.node_id,
+            &batch.unit_mesh,
+            &batch.instances,
+            &batch.aabb,
+            offset,
+            ray_origin,
+            dir,
+            clip_planes,
+            &mut best,
+        );
+    }
+
+    for batch in &scene.instanced_fasteners {
+        if !batch.visible || batch.instances.is_empty() {
+            continue;
+        }
+        let offset = batch.explode_offset_mm * explode_factor;
+        pick_instanced_mesh(
+            batch.node_id,
+            &batch.unit_mesh,
+            &batch.instances,
+            &batch.aabb,
+            offset,
+            ray_origin,
+            dir,
+            clip_planes,
+            &mut best,
+        );
+    }
+
     best
+}
+
+fn is_point_clipped(hit_pt: Vec3, clip_planes: [Option<(f32, bool)>; 3]) -> bool {
+    clip_planes.iter().enumerate().any(|(axis, plane)| {
+        plane.is_some_and(|(cut_val, invert)| {
+            let coord = match axis {
+                0 => hit_pt.x,
+                1 => hit_pt.y,
+                _ => hit_pt.z,
+            };
+            if invert {
+                coord < cut_val
+            } else {
+                coord > cut_val
+            }
+        })
+    })
+}
+
+fn pick_instanced_mesh(
+    node_id: NodeId,
+    unit_mesh: &CadMesh,
+    instances: &[InstanceRaw],
+    batch_aabb: &Aabb,
+    offset: Vec3,
+    ray_origin: Vec3,
+    dir: Vec3,
+    clip_planes: [Option<(f32, bool)>; 3],
+    best: &mut Option<RayHit>,
+) {
+    let shifted_aabb = Aabb {
+        min: [
+            batch_aabb.min[0] + offset.x,
+            batch_aabb.min[1] + offset.y,
+            batch_aabb.min[2] + offset.z,
+        ],
+        max: [
+            batch_aabb.max[0] + offset.x,
+            batch_aabb.max[1] + offset.y,
+            batch_aabb.max[2] + offset.z,
+        ],
+    };
+    if !ray_intersects_aabb(ray_origin, dir, &shifted_aabb) {
+        return;
+    }
+    let unit_aabb = unit_mesh.compute_aabb();
+    let verts = &unit_mesh.vertices;
+    for inst in instances {
+        let model = Mat4::from_cols_array_2d(&inst.model);
+        if model.determinant().abs() < 1e-8 {
+            continue;
+        }
+        let inv = model.inverse();
+        let local_origin = inv.transform_point3(ray_origin - offset);
+        let local_dir = inv.transform_vector3(dir);
+        if !ray_intersects_aabb(local_origin, local_dir, &unit_aabb) {
+            continue;
+        }
+        for tri in unit_mesh.indices.as_chunks::<3>().0 {
+            let (Some(v0), Some(v1), Some(v2)) = (
+                verts.get(tri[0] as usize),
+                verts.get(tri[1] as usize),
+                verts.get(tri[2] as usize),
+            ) else {
+                continue;
+            };
+            if let Some(t) = ray_triangle_intersect(
+                local_origin,
+                local_dir,
+                Vec3::from(v0.position),
+                Vec3::from(v1.position),
+                Vec3::from(v2.position),
+            ) {
+                let hit_pt = ray_origin + dir * t;
+                if is_point_clipped(hit_pt, clip_planes) {
+                    continue;
+                }
+                let is_closer = best.is_none_or(|b| t < b.distance_mm);
+                if is_closer {
+                    *best = Some(RayHit {
+                        node_id,
+                        distance_mm: t,
+                        point_mm: hit_pt,
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn ray_intersects_aabb(origin: Vec3, dir: Vec3, aabb: &Aabb) -> bool {

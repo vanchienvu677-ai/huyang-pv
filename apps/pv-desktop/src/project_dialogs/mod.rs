@@ -1,15 +1,17 @@
 //! 项目工况技术特性表、GB/T 150 材料库选择器、14 列报价与单价配置、BOM 明细与 CAPP 工艺过程卡可视弹窗
 //!
-//! 对齐高惠说明书 4.1 节（技术特性表 + 材料库）与湖阳工业 14 列报价、BOM 溯源及 CAPP 制造工艺卡全流程闭环。
+//! 覆盖项目技术特性表、14 列报价、BOM 溯源、强度校核、CAPP 制造工艺卡及导出工作区管理全流程。
 
 mod capp_strength;
 mod file_io;
 mod tech_quote_bom;
 
 pub use file_io::{
-    AsyncNativePicker, NativePickTarget, is_reference_mesh_file, is_supported_model_file,
-    load_recent_files, open_or_route_local_file, scan_local_pvdoc_files,
-    scan_model_files_in_dir, scan_reference_mesh_files_in_dir,
+    AsyncNativePicker, ExportPreferences, NativePickTarget, clear_recent_files,
+    ensure_ghpv_extension, ensure_pvdoc_extension, is_reference_mesh_file,
+    is_supported_model_file, load_export_preferences, load_recent_files, open_or_route_local_file,
+    record_recent_file, save_export_preferences, scan_local_pvdoc_files, scan_model_files_in_dir,
+    scan_reference_mesh_files_in_dir,
 };
 
 use crate::PvStudioApp;
@@ -52,25 +54,24 @@ pub enum ProjectDialog {
         check_full_vacuum: bool,
         cache: Option<Box<StrengthCalcCache>>,
     },
-    /// 2D DXF 工程图 & STEP AP214 三维装配与全套交付包导出配置弹窗
+    /// 2D DXF 工程图、STEP AP214 三维装配、默认导出目录及交付包配置弹窗
     ExportConfig {
         bundle_dir: String,
+        output_dir: String,
         high_hazard_medium: bool,
+        check_full_vacuum: bool,
         dxf_path: String,
         dxf_opts: DxfExportOptions,
         step_path: String,
         step_opts: StepExportOptions,
     },
-    /// 本地 .pvdoc / .ghpv 项目文件保存、打开、原生文件夹浏览与外部 .stl/.obj 参考底模导入弹窗
+    /// 工作区目录扫描、最近打开与只读 .stl/.obj 参考底模管理弹窗
     ProjectFileIo {
-        save_path: String,
-        load_path: String,
         scanned_files: Vec<String>,
         folder_path: String,
         folder_scanned_files: Vec<String>,
         folder_ref_meshes: Vec<String>,
         ref_mesh_scale: f32,
-        picker: AsyncNativePicker,
     },
     /// 2D 工程施工图 / 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗
     Drawing2DPreview(Box<crate::drawing_2d_preview::Drawing2DPreviewState>),
@@ -214,31 +215,16 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
 
     let mut saved_doc = false;
     for c in frame.cmds {
-        if matches!(c, EngineCommand::SaveDocument { .. }) {
+        if let EngineCommand::SaveDocument { ref path } = c {
             saved_doc = true;
+            record_recent_file(&mut app.recent_files, path);
         }
         app.engine.dispatch(c);
     }
     if saved_doc
         && app.engine.current().is_some_and(|t| !t.doc.dirty)
-        && let Some(after_close) = app.pending_after_save_close.take()
     {
-        frame.close_clicked = true;
-        match after_close {
-            crate::PendingCloseAction::CloseTab(idx) => {
-                app.engine.close_tab(idx);
-                app.active_dialog = None;
-                app.viewport_context_menu = None;
-            }
-            crate::PendingCloseAction::ExitApp => {
-                if app.engine.tabs.iter().any(|t| t.doc.dirty) {
-                    app.pending_close_action = Some(crate::PendingCloseAction::ExitApp);
-                } else {
-                    app.allow_force_exit = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-        }
+        app.advance_pending_close_after_save(ctx);
     }
     if frame.rescan_local_files
         && let ProjectDialog::ProjectFileIo { scanned_files, .. } = &mut dlg

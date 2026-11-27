@@ -35,7 +35,7 @@ fn print_usage() {
     println!("  pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]");
     println!("  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]");
     println!("  pv-cli ai-bench promote --correction <id>");
-    println!("  pv-cli mcp [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server");
+    println!("  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server（默认优先连线桌面端）");
 }
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -106,7 +106,16 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "mcp" => {
             let mut engine = load_engine_from_args(args)?;
-            mcp::run_stdio_mcp(&mut engine)
+            let headless = args.iter().any(|a| a == "--headless");
+            let bridge_addr = if headless {
+                None
+            } else {
+                Some(
+                    flag_value(args, "--connect")
+                        .unwrap_or(mcp::DEFAULT_DESKTOP_CONTROL_ADDR),
+                )
+            };
+            mcp::run_stdio_mcp_with_bridge(&mut engine, bridge_addr)
         }
         "inspect" => {
             // R5：兼容裸路径参数（`--file` 优先；`--preset/--file/--warnings` 的取值不计为路径）

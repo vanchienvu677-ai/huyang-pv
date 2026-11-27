@@ -50,7 +50,7 @@ const QUICK_MATERIALS: &[(&str, &str)] = &[
     ("Q345R+S31603", "不锈钢爆炸复合板"),
 ];
 
-/// 高惠风格材料输入框 + `…` 材料库快选菜单 + 一键同主壳体（对齐 GHPV 4.1 & 4.2 注 1）
+/// 材料输入框 + `…` 材料库快选菜单 + 一键同主壳体
 pub fn material_picker_ui(
     ui: &mut Ui,
     id_salt: &str,
@@ -59,64 +59,82 @@ pub fn material_picker_ui(
     width: f32,
 ) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 3.0;
         ui.add(egui::TextEdit::singleline(material).desired_width(width));
-        ui.menu_button("…", |ui| {
-            ui.set_min_width(210.0);
-            ui.label(
-                RichText::new("GB/T 150 常用材料快选")
-                    .size(11.0)
-                    .strong()
-                    .color(theme::ACCENT_DARK),
-            );
-            if let Some(sm) = shell_mat
-                && !sm.is_empty()
-                && ui.button(format!("★ 一键同主壳体 ({sm})")).clicked()
-            {
-                *material = sm.to_string();
-                ui.close();
-            }
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt(id_salt)
-                .max_height(210.0)
-                .show(ui, |ui| {
-                    for (grade, desc) in QUICK_MATERIALS {
-                        if ui
-                            .selectable_label(
-                                material.eq_ignore_ascii_case(grade),
-                                format!("{grade}  —  {desc}"),
-                            )
-                            .clicked()
-                        {
-                            *material = (*grade).to_string();
-                            ui.close();
+        ui.menu_button(
+            RichText::new("…").size(11.0).color(theme::TEXT_PRIMARY),
+            |ui| {
+                ui.set_min_width(210.0);
+                ui.label(
+                    RichText::new("GB/T 150 常用材料快选")
+                        .size(11.0)
+                        .family(theme::semibold_family())
+                        .color(theme::ACCENT_DARK),
+                );
+                if let Some(sm) = shell_mat
+                    && !sm.is_empty()
+                    && ui.button(format!("★ 一键同主壳体 ({sm})")).clicked()
+                {
+                    *material = sm.to_string();
+                    ui.close();
+                }
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt(id_salt)
+                    .max_height(210.0)
+                    .show(ui, |ui| {
+                        for (grade, desc) in QUICK_MATERIALS {
+                            if ui
+                                .selectable_label(
+                                    material.eq_ignore_ascii_case(grade),
+                                    format!("{grade}  —  {desc}"),
+                                )
+                                .clicked()
+                            {
+                                *material = (*grade).to_string();
+                                ui.close();
+                            }
                         }
-                    }
-                });
-        })
+                    });
+            },
+        )
         .response
         .on_hover_text("从 GB/T 150 材料库快速选材或同步主壳体材料");
     });
 }
 
-/// 弹窗统一底部按钮栏：支持「应用（实时预览）」与「确定并继续」
-pub fn dialog_footer_ui(
+/// 弹窗底部操作按钮组（纯按钮排布，供固定 Footer 栏复用）
+pub fn dialog_footer_buttons_ui(
     ui: &mut Ui,
     is_edit: bool,
     allow_continue: bool,
     confirm_label: &str,
 ) -> DialogAction {
     let mut action = DialogAction::None;
-    ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button("取消").on_hover_text("关闭弹窗 (Esc)").clicked() {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if ui
+            .add(
+                egui::Button::new(RichText::new("取消").size(11.5).color(theme::TEXT_PRIMARY))
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                    .min_size(egui::vec2(62.0, 24.0)),
+            )
+            .on_hover_text("关闭弹窗 (Esc)")
+            .clicked()
+        {
             action = DialogAction::Cancel;
         }
         if ui
             .add(
-                egui::Button::new(RichText::new(confirm_label).color(Color32::WHITE))
-                    .fill(theme::ACCENT_BLUE),
+                egui::Button::new(
+                    RichText::new(confirm_label)
+                        .size(11.5)
+                        .family(theme::semibold_family())
+                        .color(Color32::WHITE),
+                )
+                .fill(theme::ACCENT_BLUE)
+                .min_size(egui::vec2(72.0, 24.0)),
             )
             .on_hover_text("确定并关闭（⌘/Ctrl + Enter）")
             .clicked()
@@ -125,7 +143,12 @@ pub fn dialog_footer_ui(
         }
         if is_edit {
             if ui
-                .button("应用")
+                .add(
+                    egui::Button::new(RichText::new("应用").size(11.5).color(theme::TEXT_PRIMARY))
+                        .fill(theme::SURFACE_WHITE)
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                        .min_size(egui::vec2(60.0, 24.0)),
+                )
                 .on_hover_text("立即更新 3D 模型并保持弹窗打开，便于继续微调")
                 .clicked()
             {
@@ -133,7 +156,16 @@ pub fn dialog_footer_ui(
             }
         } else if allow_continue
             && ui
-                .button("确定并继续")
+                .add(
+                    egui::Button::new(
+                        RichText::new("确定并继续")
+                            .size(11.5)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                    .min_size(egui::vec2(82.0, 24.0)),
+                )
                 .on_hover_text("挂载当前元件并保持弹窗打开，自动递增位号/位置")
                 .clicked()
         {
@@ -149,97 +181,148 @@ pub fn dialog_footer_ui(
     action
 }
 
-/// 高惠风格顶部页签栏（用于 2~5 页签复杂组合元件弹窗）
+/// 紧凑 CAD 顶部平底页签栏（用于 2~5 页签复杂组合元件弹窗）
 pub fn gh_tab_bar(ui: &mut Ui, active: &mut usize, tabs: &[&str]) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (idx, label) in tabs.iter().enumerate() {
-            let selected = *active == idx;
-            let text = if selected {
-                RichText::new(*label).size(12.0).strong().color(Color32::WHITE)
-            } else {
-                RichText::new(*label).size(12.0).color(theme::TEXT_PRIMARY)
-            };
-            let fill = if selected {
-                theme::ACCENT_BLUE
-            } else {
-                theme::SURFACE_TOP
-            };
-            let stroke = if selected {
-                Stroke::new(1.0, theme::ACCENT_DARK)
-            } else {
-                Stroke::new(0.8, theme::BORDER_LIGHT)
-            };
-            let btn = egui::Button::new(text)
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(4));
-            if ui.add(btn).clicked() {
-                *active = idx;
-            }
-        }
-    });
-    ui.add_space(2.0);
-    ui.separator();
-    ui.add_space(2.0);
+    let strip = Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .inner_margin(Margin {
+            left: 4,
+            right: 4,
+            top: 3,
+            bottom: 0,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (idx, label) in tabs.iter().enumerate() {
+                    let selected = *active == idx;
+                    let text = if selected {
+                        RichText::new(*label)
+                            .size(11.5)
+                            .family(theme::semibold_family())
+                            .color(theme::ACCENT_DARK)
+                    } else {
+                        RichText::new(*label).size(11.5).color(theme::TEXT_SECONDARY)
+                    };
+                    let fill = if selected {
+                        theme::SURFACE_WHITE
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let stroke = if selected {
+                        Stroke::new(1.0, theme::BORDER_LIGHT)
+                    } else {
+                        Stroke::NONE
+                    };
+                    let btn = egui::Button::new(text)
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius {
+                            nw: 2,
+                            ne: 2,
+                            sw: 0,
+                            se: 0,
+                        })
+                        .min_size(egui::vec2(0.0, 22.0));
+                    let resp = ui.add(btn);
+                    if selected {
+                        ui.painter().line_segment(
+                            [resp.rect.left_top(), resp.rect.right_top()],
+                            Stroke::new(2.0, theme::ACCENT_BLUE),
+                        );
+                    }
+                    if resp.clicked() {
+                        *active = idx;
+                    }
+                }
+            });
+        });
+    ui.painter().line_segment(
+        [
+            strip.response.rect.left_bottom(),
+            strip.response.rect.right_bottom(),
+        ],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
+    ui.add_space(5.0);
 }
 
-/// 高惠风格带标题分组卡片（GroupBox）
+/// 紧凑白底分组卡片（GroupBox）
 pub fn gh_group_box<R>(
     ui: &mut Ui,
     title: &str,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 6))
+        .fill(theme::SURFACE_WHITE)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(9, 7))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new(title)
                     .size(11.2)
-                    .strong()
+                    .family(theme::semibold_family())
                     .color(theme::ACCENT_DARK),
             );
-            ui.add_space(3.0);
+            ui.add_space(2.0);
+            let sep_y = ui.cursor().top();
+            ui.painter().line_segment(
+                [
+                    egui::pos2(ui.cursor().left(), sep_y),
+                    egui::pos2(ui.cursor().left() + ui.available_width(), sep_y),
+                ],
+                Stroke::new(1.0, theme::BORDER_SUBTLE),
+            );
+            ui.add_space(5.0);
             add_contents(ui)
         })
         .inner
 }
 
-/// 高惠风格紧凑只读键值芯片（用于标准件查表参数与母壳只读信息卡）
+/// 紧凑只读键值芯片（用于标准件查表参数与母壳只读信息卡）
 pub fn gh_kv_chip(ui: &mut Ui, key: &str, value: &str, highlight: bool) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        ui.label(RichText::new(format!("{key}:")).size(10.6).color(theme::TEXT_SECONDARY));
+        ui.label(
+            RichText::new(format!("{key}:"))
+                .size(10.5)
+                .color(theme::TEXT_SECONDARY),
+        );
         let val_rt = RichText::new(value).size(10.8);
         if highlight {
-            ui.label(val_rt.strong().color(theme::ACCENT_DARK));
+            ui.label(
+                val_rt
+                    .family(theme::semibold_family())
+                    .color(theme::ACCENT_DARK),
+            );
         } else {
             ui.label(val_rt.color(theme::TEXT_PRIMARY));
         }
     });
 }
 
-/// 高惠 V2.1 三段式弹窗第三段：底部实时工程计算与标准查表摘要条
+/// 底部实时工程计算与标准查表摘要条
 pub fn gh_bottom_summary_bar(
     ui: &mut Ui,
     title: &str,
     chips: &[(&str, String, bool)],
 ) {
     Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .stroke(Stroke::new(0.9, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
+        .fill(theme::SURFACE_WHITE)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(
                     RichText::new(title)
                         .size(10.8)
-                        .strong()
+                        .family(theme::semibold_family())
                         .color(theme::ACCENT_DARK),
                 );
                 for (k, v, hi) in chips {
@@ -249,20 +332,20 @@ pub fn gh_bottom_summary_bar(
         });
 }
 
-/// 高惠风格工程参数校验横幅（红框阻断非法参数，黄框提示规范建议）；返回 true 表示无阻断性错误
+/// 工程参数校验横幅（红框阻断非法参数，黄框提示规范建议）；返回 true 表示无阻断性错误
 pub fn gh_validation_banner(ui: &mut Ui, errors: &[String], warnings: &[String]) -> bool {
     if !errors.is_empty() {
         Frame::new()
             .fill(Color32::from_rgb(255, 236, 236))
             .stroke(Stroke::new(1.0, Color32::from_rgb(208, 64, 64)))
-            .corner_radius(CornerRadius::same(4))
+            .corner_radius(CornerRadius::same(2))
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 for err in errors {
                     ui.label(
                         RichText::new(format!("✖ {err}"))
                             .size(10.8)
-                            .strong()
+                            .family(theme::semibold_family())
                             .color(Color32::from_rgb(180, 32, 32)),
                     );
                 }
@@ -273,13 +356,13 @@ pub fn gh_validation_banner(ui: &mut Ui, errors: &[String], warnings: &[String])
         Frame::new()
             .fill(Color32::from_rgb(255, 248, 228))
             .stroke(Stroke::new(0.9, Color32::from_rgb(212, 152, 42)))
-            .corner_radius(CornerRadius::same(4))
+            .corner_radius(CornerRadius::same(2))
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 for warn in warnings {
                     ui.label(
                         RichText::new(format!("⚠ {warn}"))
-                            .size(10.6)
+                            .size(10.5)
                             .color(Color32::from_rgb(148, 92, 12)),
                     );
                 }
@@ -289,8 +372,8 @@ pub fn gh_validation_banner(ui: &mut Ui, errors: &[String], warnings: &[String])
     errors.is_empty()
 }
 
-/// 带参数校验门禁的弹窗底部按钮栏
-pub fn dialog_footer_checked_ui(
+/// 带参数校验门禁的弹窗底部按钮组（纯按钮排布，供固定 Footer 栏复用）
+pub fn dialog_footer_checked_buttons_ui(
     ui: &mut Ui,
     is_edit: bool,
     allow_continue: bool,
@@ -298,17 +381,32 @@ pub fn dialog_footer_checked_ui(
     can_confirm: bool,
 ) -> DialogAction {
     let mut action = DialogAction::None;
-    ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button("取消").on_hover_text("关闭弹窗 (Esc)").clicked() {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if ui
+            .add(
+                egui::Button::new(RichText::new("取消").size(11.5).color(theme::TEXT_PRIMARY))
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                    .min_size(egui::vec2(62.0, 24.0)),
+            )
+            .on_hover_text("关闭弹窗 (Esc)")
+            .clicked()
+        {
             action = DialogAction::Cancel;
         }
-        let confirm_btn = egui::Button::new(RichText::new(confirm_label).color(Color32::WHITE))
-            .fill(if can_confirm {
-                theme::ACCENT_BLUE
-            } else {
-                theme::BORDER_LIGHT
-            });
+        let confirm_btn = egui::Button::new(
+            RichText::new(confirm_label)
+                .size(11.5)
+                .family(theme::semibold_family())
+                .color(Color32::WHITE),
+        )
+        .fill(if can_confirm {
+            theme::ACCENT_BLUE
+        } else {
+            theme::BORDER_LIGHT
+        })
+        .min_size(egui::vec2(72.0, 24.0));
         if ui
             .add_enabled(can_confirm, confirm_btn)
             .on_hover_text("确定并关闭（⌘/Ctrl + Enter）")
@@ -319,7 +417,13 @@ pub fn dialog_footer_checked_ui(
         }
         if is_edit {
             if ui
-                .add_enabled(can_confirm, egui::Button::new("应用"))
+                .add_enabled(
+                    can_confirm,
+                    egui::Button::new(RichText::new("应用").size(11.5).color(theme::TEXT_PRIMARY))
+                        .fill(theme::SURFACE_WHITE)
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                        .min_size(egui::vec2(60.0, 24.0)),
+                )
                 .on_hover_text("立即更新 3D 模型并保持弹窗打开，便于继续微调")
                 .clicked()
             {
@@ -327,7 +431,17 @@ pub fn dialog_footer_checked_ui(
             }
         } else if allow_continue
             && ui
-                .add_enabled(can_confirm, egui::Button::new("确定并继续"))
+                .add_enabled(
+                    can_confirm,
+                    egui::Button::new(
+                        RichText::new("确定并继续")
+                            .size(11.5)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                    .min_size(egui::vec2(82.0, 24.0)),
+                )
                 .on_hover_text("挂载当前元件并保持弹窗打开，自动递增位号/位置")
                 .clicked()
         {
@@ -342,6 +456,490 @@ pub fn dialog_footer_checked_ui(
         action = DialogAction::ConfirmClose;
     }
     action
+}
+
+/// 紧凑 CAD 模态/悬浮窗共享外壳（绘制可选遮罩 + 28px 渐变标题栏 + 白底输入框风格注入）
+fn cad_modal_shell(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_w: f32,
+    desired_h: f32,
+    is_modal: bool,
+    add_inner: impl FnOnce(&mut Ui, egui::Rect),
+) -> bool {
+    let screen_rect = ctx.content_rect();
+    let win_id = egui::Id::NULL.with(("pv_cad_modal_win", id));
+    let win_layer_id = egui::LayerId::new(egui::Order::Middle, win_id);
+
+    if is_modal {
+        // 遮罩层仅作纯视觉半透明暗化（interactable=false，绝不抢占 Middle 层级遮挡弹窗自身）；
+        // 实际的背景点击/滚轮阻塞交由 egui 原生 set_modal_layer(win_layer_id) 处理，
+        // 从而同时放行 Window 本体以及 Order::Foreground 下的 ComboBox/右键菜单与 Tooltip。
+        egui::Area::new(egui::Id::NULL.with(("pv_cad_modal_mask", id)))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen_rect.min)
+            .interactable(false)
+            .show(ctx, |ui| {
+                let (mask_rect, _) =
+                    ui.allocate_exact_size(screen_rect.size(), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    mask_rect,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 72),
+                );
+            });
+        ctx.memory_mut(|mem| mem.set_modal_layer(win_layer_id));
+    }
+
+    let mut close_clicked = false;
+    let clamped = gh_window_clamp_size(ctx, desired_w, desired_h);
+    let win_frame = Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::ZERO)
+        .shadow(egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(15, 23, 42, 48),
+        });
+
+    let default_pos = egui::pos2(
+        screen_rect.left() + ((screen_rect.width() - clamped[0]) * 0.5).max(12.0),
+        screen_rect.top() + ((screen_rect.height() - clamped[1]) * 0.5).max(18.0),
+    );
+    egui::Window::new(title)
+        .id(win_id)
+        .title_bar(false)
+        .resizable(true)
+        .collapsible(false)
+        .constrain(true)
+        .order(egui::Order::Middle)
+        .default_pos(default_pos)
+        .default_size(clamped)
+        .frame(win_frame)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // 自绘 28px 渐变标题栏
+            let w = ui.available_width().max(240.0);
+            let (hdr_rect, _) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
+            let top_half = egui::Rect::from_min_max(
+                hdr_rect.left_top(),
+                egui::pos2(hdr_rect.right(), hdr_rect.center().y),
+            );
+            let bot_half = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left(), hdr_rect.center().y),
+                hdr_rect.right_bottom(),
+            );
+            ui.painter().rect_filled(
+                top_half,
+                CornerRadius {
+                    nw: 3,
+                    ne: 3,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_rgb(245, 247, 250),
+            );
+            ui.painter()
+                .rect_filled(bot_half, 0.0, Color32::from_rgb(228, 232, 238));
+            ui.painter().line_segment(
+                [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
+                Stroke::new(1.0, theme::BORDER_LIGHT),
+            );
+
+            // 左侧标题（Semibold 12px，超出宽度截断）
+            let title_rect = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left() + 10.0, hdr_rect.top()),
+                egui::pos2(
+                    (hdr_rect.right() - 32.0).max(hdr_rect.left() + 60.0),
+                    hdr_rect.bottom(),
+                ),
+            );
+            let mut title_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("pv_modal_title", id))
+                    .max_rect(title_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            title_ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .size(12.0)
+                        .family(theme::semibold_family())
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+
+            // 右上角 × 关闭按钮
+            let close_rect = egui::Rect::from_center_size(
+                egui::pos2(hdr_rect.right() - 14.0, hdr_rect.center().y),
+                egui::vec2(22.0, 20.0),
+            );
+            let close_resp = ui
+                .interact(
+                    close_rect,
+                    ui.scope_id().with(("pv_modal_close", id)),
+                    egui::Sense::click(),
+                )
+                .on_hover_text("关闭 (Esc)");
+            if close_resp.hovered() {
+                ui.painter()
+                    .rect_filled(close_rect, 2.0, Color32::from_rgb(254, 226, 226));
+            }
+            ui.painter().text(
+                close_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::proportional(13.5),
+                if close_resp.hovered() {
+                    Color32::from_rgb(185, 28, 28)
+                } else {
+                    theme::TEXT_SECONDARY
+                },
+            );
+            if close_resp.clicked() {
+                close_clicked = true;
+            }
+
+            // 统一注入白底 CAD 表单控件视觉风格
+            ui.spacing_mut().interact_size = egui::vec2(64.0, 21.0);
+            let w_inact = &mut ui.visuals_mut().widgets.inactive;
+            w_inact.weak_bg_fill = theme::SURFACE_WHITE;
+            w_inact.bg_fill = theme::SURFACE_WHITE;
+            w_inact.bg_stroke = Stroke::new(1.0, theme::BORDER_LIGHT);
+
+            add_inner(ui, screen_rect);
+        });
+
+    close_clicked
+}
+
+/// 紧凑 CAD 模态窗体外壳（带自适配纵向滚动区，返回 `true` 表示点击了 `×`）
+pub fn cad_modal_window(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_w: f32,
+    desired_h: f32,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
+    cad_modal_shell(
+        ctx,
+        id,
+        title,
+        desired_w,
+        desired_h,
+        true,
+        |ui, screen_rect| {
+            let max_scroll_h = (screen_rect.height() - 68.0).max(320.0);
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("pv_cad_modal_scroll", id))
+                        .max_height(max_scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            add_contents(ui);
+                        });
+                });
+        },
+    )
+}
+
+/// 三段固定 Footer 结构 CAD 参数弹窗：
+/// 顶部 28px 渐变标题栏固定 → 中间独立 ScrollArea 滚动 → 底部钉死全宽贴边 `#eaeef3` Footer（零白缝、不随滚动离开视口）
+pub fn cad_modal_dialog<R>(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    keep_open: &mut bool,
+    add_body: impl FnOnce(&mut Ui),
+    add_footer: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    if !*keep_open {
+        return None;
+    }
+    let mut footer_out: Option<R> = None;
+    if cad_modal_shell(
+        ctx,
+        id,
+        title,
+        desired_size[0],
+        desired_size[1],
+        true,
+        |ui, screen_rect| {
+            let max_body_h = (screen_rect.height() - 108.0).max(220.0);
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("pv_cad_dlg_scroll", id))
+                        .max_height(max_body_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            add_body(ui);
+                        });
+                });
+
+            // 钉死底部贴边全宽 Footer 条（顶部 1px 分割线）
+            let footer = Frame::new()
+                .fill(Color32::from_rgb(234, 238, 243))
+                .corner_radius(CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 3,
+                    se: 3,
+                })
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    footer_out = Some(add_footer(ui));
+                });
+            ui.painter().line_segment(
+                [footer.response.rect.left_top(), footer.response.rect.right_top()],
+                Stroke::new(1.0, theme::BORDER_LIGHT),
+            );
+        },
+    ) {
+        *keep_open = false;
+    }
+    footer_out
+}
+
+/// 快捷命令面板专用居中顶锚 CAD 悬浮窗外壳（统一 28px 渐变标题栏与圆角阴影，返回 `true` 表示点击关闭按钮）
+pub fn cad_command_palette_window(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    fixed_size: [f32; 2],
+    offset: [f32; 2],
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
+    let win_id = egui::Id::NULL.with(("pv_cad_palette_win", id));
+    let mut close_clicked = false;
+    let win_frame = Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::ZERO)
+        .shadow(egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(15, 23, 42, 48),
+        });
+
+    egui::Window::new(title)
+        .id(win_id)
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_TOP, offset)
+        .fixed_size(fixed_size)
+        .frame(win_frame)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let w = ui.available_width().max(240.0);
+            let (hdr_rect, _) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
+            let top_half = egui::Rect::from_min_max(
+                hdr_rect.left_top(),
+                egui::pos2(hdr_rect.right(), hdr_rect.center().y),
+            );
+            let bot_half = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left(), hdr_rect.center().y),
+                hdr_rect.right_bottom(),
+            );
+            ui.painter().rect_filled(
+                top_half,
+                CornerRadius {
+                    nw: 3,
+                    ne: 3,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_rgb(245, 247, 250),
+            );
+            ui.painter()
+                .rect_filled(bot_half, 0.0, Color32::from_rgb(228, 232, 238));
+            ui.painter().line_segment(
+                [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
+                Stroke::new(1.0, theme::BORDER_LIGHT),
+            );
+
+            let title_rect = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left() + 10.0, hdr_rect.top()),
+                egui::pos2((hdr_rect.right() - 32.0).max(hdr_rect.left() + 60.0), hdr_rect.bottom()),
+            );
+            let mut title_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("pv_palette_title", id))
+                    .max_rect(title_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            title_ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .size(12.0)
+                        .family(theme::semibold_family())
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+
+            let close_rect = egui::Rect::from_center_size(
+                egui::pos2(hdr_rect.right() - 14.0, hdr_rect.center().y),
+                egui::vec2(22.0, 20.0),
+            );
+            let close_resp = ui
+                .interact(
+                    close_rect,
+                    ui.scope_id().with(("pv_palette_close", id)),
+                    egui::Sense::click(),
+                )
+                .on_hover_text("关闭 (Esc)");
+            if close_resp.hovered() {
+                ui.painter()
+                    .rect_filled(close_rect, 2.0, Color32::from_rgb(254, 226, 226));
+            }
+            ui.painter().text(
+                close_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::proportional(13.5),
+                if close_resp.hovered() {
+                    Color32::from_rgb(185, 28, 28)
+                } else {
+                    theme::TEXT_SECONDARY
+                },
+            );
+            if close_resp.clicked() {
+                close_clicked = true;
+            }
+
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    add_contents(ui);
+                });
+        });
+
+    close_clicked
+}
+
+/// 大画布 / 大表格专用模态窗外壳（不包裹外层滚动区，彻底避免 BOM / 2D 预览 / 布管画布出现双滚动条）
+pub fn cad_modal_window_canvas(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    keep_open: &mut bool,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    cad_window_canvas_impl(ctx, id, title, desired_size, true, keep_open, add_contents);
+}
+
+/// 非模态悬浮辅助窗外壳（统一 28px 渐变 CAD 标题栏，无强遮罩，允许边看 3D 视口边对照速查）
+pub fn cad_floating_window_canvas(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    keep_open: &mut bool,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    cad_window_canvas_impl(ctx, id, title, desired_size, false, keep_open, add_contents);
+}
+
+fn cad_window_canvas_impl(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    is_modal: bool,
+    keep_open: &mut bool,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    if !*keep_open {
+        return;
+    }
+    if cad_modal_shell(
+        ctx,
+        id,
+        title,
+        desired_size[0],
+        desired_size[1],
+        is_modal,
+        |ui, _screen_rect| {
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    add_contents(ui);
+                });
+        },
+    ) {
+        *keep_open = false;
+    }
+}
+
+/// 对标 aistudio-x 的 `#f8fafc` 实时工程计算与强度校核结果卡片
+pub fn cad_result_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(Color32::from_rgb(248, 250, 252))
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .size(11.0)
+                    .family(theme::semibold_family())
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(2.0);
+            add_contents(ui);
+        });
+}
+
+/// 紧凑 CAD 弹窗表单行：左定宽标签 + 右侧编辑控件
+pub fn cad_form_row<R>(
+    ui: &mut Ui,
+    label_w: f32,
+    label: &str,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_sized(
+            [label_w, 21.0],
+            egui::Label::new(
+                RichText::new(label)
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .truncate(),
+        );
+        add_control(ui)
+    })
+    .inner
 }
 
 /// 根据当前屏幕尺寸对弹窗宽高做安全钳位，避免小屏笔记本或分屏时弹窗溢出
@@ -419,9 +1017,10 @@ pub fn render_material_mech_card(
     Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(2))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new(format!("{}  |  {}  |  交货状态: {cond}", q.standard_full, q.thickness_range_label))
                     .size(10.5)
@@ -547,18 +1146,19 @@ pub fn render_parent_el_banner(
         )
     } else {
         (
-            theme::SURFACE_TOP,
-            theme::BORDER_LIGHT,
-            theme::TEXT_SECONDARY,
+            Color32::from_rgb(239, 246, 255),
+            Color32::from_rgb(191, 219, 254),
+            theme::ACCENT_DARK,
             String::new(),
         )
     };
     Frame::new()
         .fill(bg)
         .stroke(Stroke::new(0.8, border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 4))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new(format!(
                     "依附：{} (Di={:.0}, L={:.0})  |  绝对标高 EL = {:.0} + {:.0} = {:.0} mm{warn}",
@@ -569,7 +1169,7 @@ pub fn render_parent_el_banner(
                     axial_offset_mm,
                     abs_el,
                 ))
-                .size(10.8)
+                .size(10.5)
                 .color(text_col),
             );
         });
@@ -663,17 +1263,18 @@ pub fn render_standard_driven_header(
     }
 
     Frame::new()
-        .fill(theme::SURFACE_SUBHEADER)
+        .fill(theme::SURFACE_WHITE)
         .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 4))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
                     RichText::new("执行标准:")
                         .size(10.8)
-                        .strong()
+                        .family(theme::semibold_family())
                         .color(theme::ACCENT_DARK),
                 );
                 egui::ComboBox::from_id_salt(id_salt)
@@ -730,6 +1331,176 @@ pub fn render_standard_driven_header(
         });
 
     outcome
+}
+
+#[cfg(test)]
+mod modal_layout_tests {
+    use super::*;
+
+    #[test]
+    fn cad_modal_dialog_footer_stays_within_small_viewport() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let screen_rect =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
+        let mut keep_open = true;
+        let mut footer_btn_rect: Option<egui::Rect> = None;
+
+        for _frame in 0..4 {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen_rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                cad_modal_dialog(
+                    ui.ctx(),
+                    "pv_test_small_vp_dlg",
+                    "小视口固定底栏验证",
+                    [820.0, 720.0],
+                    &mut keep_open,
+                    |ui| {
+                        for idx in 0..48 {
+                            ui.label(format!("超长滚动表单项目 #{idx}"));
+                        }
+                    },
+                    |ui| {
+                        let resp = ui.button("确定");
+                        footer_btn_rect = Some(resp.rect);
+                    },
+                );
+            });
+            out.textures_delta.clear();
+        }
+
+        let rect = footer_btn_rect
+            .ok_or_else(|| "小视口下的固定 Footer 按钮应当被成功渲染".to_string())?;
+        assert!(
+            rect.top() >= screen_rect.top() - 1.0,
+            "Footer 顶部超出屏幕顶边: top={:.1}",
+            rect.top()
+        );
+        assert!(
+            rect.bottom() <= screen_rect.bottom() + 1.0,
+            "小视口 900x520 下 Footer 按钮被推出底边之外: bottom={:.1} > {:.1}",
+            rect.bottom(),
+            screen_rect.bottom()
+        );
+        assert!(
+            rect.height() >= 14.0,
+            "Footer 按钮高度异常被压缩: height={:.1}",
+            rect.height()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cad_modal_mask_never_blocks_dialog_clicks_after_outside_click() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let screen_rect =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
+        let mut keep_open = true;
+        let mut btn_rect: Option<egui::Rect> = None;
+        let mut clicked_confirm = false;
+
+        let run_frame = |pointer_events: Vec<egui::Event>,
+                         keep_open: &mut bool,
+                         btn_rect: &mut Option<egui::Rect>,
+                         clicked_confirm: &mut bool| {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen_rect),
+                events: pointer_events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                cad_modal_dialog(
+                    ui.ctx(),
+                    "pv_test_mask_click_dlg",
+                    "遮罩不互锁验证",
+                    [420.0, 260.0],
+                    keep_open,
+                    |ui| {
+                        ui.label("测试正文");
+                    },
+                    |ui| {
+                        let resp = ui.button("确定");
+                        *btn_rect = Some(resp.rect);
+                        if resp.clicked() {
+                            *clicked_confirm = true;
+                        }
+                    },
+                );
+            });
+            out.textures_delta.clear();
+        };
+
+        // 先稳态绘制 3 帧
+        for _ in 0..3 {
+            run_frame(Vec::new(), &mut keep_open, &mut btn_rect, &mut clicked_confirm);
+        }
+
+        // 在弹窗外遮罩区点击一次（此前相同 Order::Middle 会把全屏遮罩提至最前吃死窗口）
+        let outside = egui::pos2(12.0, 12.0);
+        run_frame(
+            vec![
+                egui::Event::PointerMoved(outside),
+                egui::Event::PointerButton {
+                    pos: outside,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut keep_open,
+            &mut btn_rect,
+            &mut clicked_confirm,
+        );
+        run_frame(
+            vec![egui::Event::PointerButton {
+                pos: outside,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &mut keep_open,
+            &mut btn_rect,
+            &mut clicked_confirm,
+        );
+
+        // 再点击弹窗内的「确定」按钮，必须仍可正常命中并触发点击
+        let center = btn_rect
+            .ok_or_else(|| "应渲染「确定」按钮".to_string())?
+            .center();
+        run_frame(
+            vec![
+                egui::Event::PointerMoved(center),
+                egui::Event::PointerButton {
+                    pos: center,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut keep_open,
+            &mut btn_rect,
+            &mut clicked_confirm,
+        );
+        run_frame(
+            vec![egui::Event::PointerButton {
+                pos: center,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &mut keep_open,
+            &mut btn_rect,
+            &mut clicked_confirm,
+        );
+
+        assert!(
+            clicked_confirm,
+            "点击弹窗外遮罩区域后，弹窗内的「确定」按钮仍必须可以正常点击响应"
+        );
+        Ok(())
+    }
 }
 
 
