@@ -395,7 +395,7 @@ impl CadIcon {
             Self::Tubesheet => "固定管板",
             Self::Skirt => "裙座",
             Self::Lining => "特种内衬",
-            Self::Nozzle => "工艺接管",
+            Self::Nozzle => "工艺管口",
             Self::Manhole => "法兰人孔",
             Self::BatchNozzle => "批量管口",
             Self::Saddle => "卧式鞍座",

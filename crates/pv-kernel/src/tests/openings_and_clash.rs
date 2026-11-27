@@ -11,9 +11,9 @@ fn equipment_and_nozzle_flanges_show_real_bolt_holes() {
     let doc = preset_3e_128_kettle_exchanger();
     let scene = evaluate_document(&doc);
     let eq_flange = scene.parts.iter().find(|p| p.type_label == "设备法兰");
-    let noz_flange = scene.parts.iter().find(|p| p.type_label == "接管法兰");
+    let noz_flange = scene.parts.iter().find(|p| p.type_label == "管口法兰");
     assert!(eq_flange.is_some(), "3E-128 应包含设备法兰");
-    assert!(noz_flange.is_some(), "3E-128 应包含接管法兰");
+    assert!(noz_flange.is_some(), "3E-128 应包含管口法兰");
     if let Some(ef) = eq_flange {
         // 带孔设备法兰比旧实心环（约 384 三角面）具有更丰富的通孔网格与孔口硬边
         assert!(

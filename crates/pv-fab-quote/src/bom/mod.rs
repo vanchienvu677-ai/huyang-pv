@@ -83,7 +83,7 @@ impl BomCategory {
             Self::Head => "封头",
             Self::StandardFlange => "管法兰/视镜标准件",
             Self::VesselFlange => "容器设备法兰",
-            Self::Gasket => "密封垫片",
+            Self::Gasket => "垫片",
             Self::Tubesheet => "换热器管板",
             Self::TubeBundle => "换热管束",
             Self::NozzlePipe => "接管与补强圈",

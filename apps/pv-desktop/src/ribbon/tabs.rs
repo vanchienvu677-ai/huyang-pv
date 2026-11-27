@@ -196,7 +196,7 @@ pub(super) fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
 pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "接管与人孔", |ui| {
-        if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺接管", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺管口", false, None).clicked() {
             let dlg = ActiveDialog::new_nozzle_smart(app, false);
             app.open_new_dialog(dlg);
         }

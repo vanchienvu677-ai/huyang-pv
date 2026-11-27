@@ -29,7 +29,7 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                     "管法兰",
                     format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
                 ));
-                out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
+                out.push(("垫片", format!("DN{dn_mm:.0} {} 垫片", flange_spec.facing)));
                 let std_enum = if flange_spec.standard.contains("20623A") {
                     pv_standards::FlangeStandard::Hgt20623A_2009
                 } else if flange_spec.standard.contains("20623B") {

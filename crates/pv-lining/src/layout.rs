@@ -262,7 +262,7 @@ pub struct VesselLiningAreaSummary {
     pub cone_area_m2: f64,
     /// 平盖内衬面积（m²）
     pub flat_cover_area_m2: f64,
-    /// 接管内壁与翻边环总面积（m²，含接管 20% 下料损耗）
+    /// 接管内壁与翻边环几何净面积（m²，不含 20% 成型下料余量）
     pub nozzle_area_m2: f64,
     /// 整机内衬净面积（m²）
     pub total_net_area_m2: f64,
@@ -607,7 +607,8 @@ impl LiningLayoutEngine {
         let lip_annular_area = 0.25 * PI * (flaring_lip_od * flaring_lip_od - d_i * d_i) * 1e-6;
         let cyl_area =
             PI * d_i * (nozzle.projection_len_mm + nozzle.internal_projection_mm) * 1e-6;
-        let total_area = (lip_annular_area + cyl_area) * 1.20;
+        // 1.20 成型下料余量只计入采购毛面积，不进净面积（否则会被 wastage_factor 二次放大）
+        let total_area = lip_annular_area + cyl_area;
 
         let strain = (flaring_lip_od - d_i) / d_i;
         let thinned_thickness = lining_thickness_mm / (1.0 + strain).sqrt();
@@ -700,7 +701,8 @@ impl LiningLayoutEngine {
             }
         };
 
-        let total_gross_area_m2 = total_net_area_m2 * wastage_factor;
+        // 接管成型余量 20% 只作用于接管净面积，并在通用备料损耗系数之前叠加一次
+        let total_gross_area_m2 = (total_net_area_m2 + nozzle_area_m2 * 0.20) * wastage_factor;
         let lining_weight_kg = total_net_area_m2 * (thk_mm / 1000.0) * lining.density_kg_m3();
 
         VesselLiningAreaSummary {
@@ -822,6 +824,12 @@ mod tests {
         assert!((summary.head_area_m2 - 2.168).abs() < 1e-6);
         assert!((summary.cylinder_area_m2 - 2.0 * PI).abs() < 1e-6);
         assert!(summary.nozzle_area_m2 > 0.05);
+        // 接管净面积必须是几何值（d_i=102.3, lip=135 → 约 0.0704 m²），不含 1.20 成型余量
+        assert!(
+            (summary.nozzle_area_m2 - 0.0704).abs() < 1e-3,
+            "接管净面积不应含 20% 下料余量，实际 {}",
+            summary.nozzle_area_m2
+        );
         assert!(summary.total_gross_area_m2 > summary.total_net_area_m2);
         assert!(summary.lining_weight_kg > 50.0);
     }

@@ -48,7 +48,7 @@ impl Default for FabricationDxfOptions {
         Self {
             paper_size: None,
             forced_scale: None,
-            encoding: DxfTextEncoding::Utf8,
+            encoding: DxfTextEncoding::default(),
             plate_width_mm: 2000.0,
             min_long_seam_stagger_mm: 300.0,
         }
@@ -696,11 +696,19 @@ pub fn build_fabrication_sheet(
 mod tests {
     use super::*;
 
+    /// 测试校验原始中文文本时显式使用 UTF-8；生产默认已改为 R12 安全的 AutoCadUnicode
+    fn utf8_fab_options() -> FabricationDxfOptions {
+        FabricationDxfOptions {
+            encoding: DxfTextEncoding::Utf8,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn analyze_shell_weld_seams_produces_numbered_seams() {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
         let scene = pv_kernel::evaluate_document(&doc);
-        let rep = analyze_shell_weld_seams(&doc, &scene, &FabricationDxfOptions::default());
+        let rep = analyze_shell_weld_seams(&doc, &scene, &utf8_fab_options());
         assert!(rep.course_count >= 1);
         assert!(!rep.entries.is_empty());
         assert!(rep.total_a_length_m > 0.0);
@@ -715,7 +723,7 @@ mod tests {
         // 3E-128 为 5 筒节多筒节设备
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
         let scene = pv_kernel::evaluate_document(&doc);
-        let rep = analyze_shell_weld_seams(&doc, &scene, &FabricationDxfOptions::default());
+        let rep = analyze_shell_weld_seams(&doc, &scene, &utf8_fab_options());
         if rep.course_count < 2 {
             return Err("3E-128 应为多筒节设备".to_string());
         }
@@ -737,7 +745,7 @@ mod tests {
         // 单筒节设备：应明确返回 None 而非伪造 0
         let single = pv_model::presets::preset_v1101_vertical_ptfe_tank();
         let scene_s = pv_kernel::evaluate_document(&single);
-        let rep_s = analyze_shell_weld_seams(&single, &scene_s, &FabricationDxfOptions::default());
+        let rep_s = analyze_shell_weld_seams(&single, &scene_s, &utf8_fab_options());
         if rep_s.cross_course_min_stagger_mm.is_some() {
             return Err("单筒节设备不得伪造跨筒节错开值".to_string());
         }
@@ -752,7 +760,7 @@ mod tests {
         let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
             &doc,
             &scene,
-            &FabricationDxfOptions::default(),
+            &utf8_fab_options(),
         )
         .map_err(|e| format!("应能导出制造图：{e}"))?;
         assert!(
@@ -788,7 +796,7 @@ mod tests {
         let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
             &doc,
             &scene,
-            &FabricationDxfOptions::default(),
+            &utf8_fab_options(),
         )
         .map_err(|e| format!("应能导出制造图：{e}"))?;
         if dxf.contains("抗风圈") || dxf.contains("加强圈") {

@@ -2059,6 +2059,7 @@ name = "pv-lining"
 version = "2.2.0"
 dependencies = [
  "pv-geom",
+ "pv-standards",
  "schemars",
  "serde",
  "serde_json",
