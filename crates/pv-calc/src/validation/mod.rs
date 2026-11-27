@@ -12,7 +12,8 @@ use crate::lining_spec_to_system;
 use crate::nozzle_drc;
 use pv_lining::LiningSystem;
 use pv_model::{
-    AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind,
+    AttachmentKind, LiningKind, MainComponentKind, NodeId, Orientation, PvDocument,
+    SphericalHeadKind,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,9 @@ pub enum IssueSeverity {
 /// 单条工程门禁校验问题
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ValidationIssue {
+    /// 关联构件节点 ID（有值时 GUI 直接定位，避免按中文名字符串反查）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
     pub severity: IssueSeverity,
     pub component_tag: String,
     pub title: String,
@@ -49,6 +53,7 @@ impl DocumentValidator {
             let max_temp = lining_sys.max_temperature_c();
             if doc.meta.design_temp_a_c > max_temp {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: doc.meta.equipment_tag.clone(),
                     title: "设计温度超出内衬耐温上限".to_string(),
@@ -63,6 +68,7 @@ impl DocumentValidator {
 
             if doc.lining.kind == LiningKind::GlassFlake && doc.lining.vent_hole {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: doc.meta.equipment_tag.clone(),
                     title: "玻璃鳞片胶泥严禁开设通气孔".to_string(),
@@ -71,6 +77,7 @@ impl DocumentValidator {
                 });
             } else if lining_sys.requires_vent_holes() && !doc.lining.vent_hole {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Warning,
                     component_tag: doc.meta.equipment_tag.clone(),
                     title: "未启用防腐通气孔 (Vent Hole)".to_string(),
@@ -114,6 +121,7 @@ impl DocumentValidator {
                 let overhang = ((total_cyl_len_mm - span) * 0.5).max(0.0);
                 if overhang > max_a {
                     issues.push(ValidationIssue {
+                        node_id: None,
                         severity: IssueSeverity::Warning,
                         component_tag: format!("{n1}/{n2}"),
                         title: "[DRC-4] 卧式双鞍座外伸距离 A > 0.25L".to_string(),
@@ -134,6 +142,7 @@ impl DocumentValidator {
                         // SEC-25: 极值与非法几何输入前置拦截
                         if *inner_diameter_mm <= 0.0 || *thickness_mm <= 0.0 || *length_mm <= 0.0 {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
                                 title: "[SEC-25] 筒体基础几何参数非法 (≤0)".to_string(),
@@ -146,6 +155,7 @@ impl DocumentValidator {
                         let c2 = if is_ss { 0.0 } else { doc.meta.corr_allow_a_mm.max(0.0) };
                         if *thickness_mm > 0.0 && c2 >= *thickness_mm {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
                                 title: "[SEC-25] 腐蚀裕量大于或等于名义壁厚".to_string(),
@@ -156,6 +166,7 @@ impl DocumentValidator {
                         }
                         if *length_mm > 0.0 && *length_mm < 300.0 {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Warning,
                                 component_tag: mc.name.clone(),
                                 title: "筒节切线长偏小".to_string(),
@@ -202,6 +213,7 @@ impl DocumentValidator {
                                 // SEC-25: 接管极值非法输入拦截
                                 if dn_mm <= 0.0 || (*inner_diameter_mm > 0.0 && dn_mm >= *inner_diameter_mm) {
                                     issues.push(ValidationIssue {
+                                        node_id: Some(att.id),
                                         severity: IssueSeverity::Error,
                                         component_tag: format!("管口 {}", att.name),
                                         title: "[SEC-25] 接管通径非法或大于等于筒体内径".to_string(),
@@ -212,6 +224,7 @@ impl DocumentValidator {
                                 }
                                 if projection_mm < 0.0 {
                                     issues.push(ValidationIssue {
+                                        node_id: Some(att.id),
                                         severity: IssueSeverity::Error,
                                         component_tag: format!("管口 {}", att.name),
                                         title: "[SEC-25] 接管外伸长度为负".to_string(),
@@ -220,6 +233,7 @@ impl DocumentValidator {
                                 }
                                 if *length_mm > 0.0 && (axial_offset_mm < 0.0 || axial_offset_mm > *length_mm) {
                                     issues.push(ValidationIssue {
+                                        node_id: Some(att.id),
                                         severity: IssueSeverity::Error,
                                         component_tag: format!("管口 {}", att.name),
                                         title: "[SEC-25] 管口轴向位置超出所属筒节范围".to_string(),
@@ -234,6 +248,7 @@ impl DocumentValidator {
                                     let ratio = hole_dia / inner_diameter_mm;
                                     if ratio > 0.5 {
                                         issues.push(ValidationIssue {
+                                            node_id: Some(att.id),
                                             severity: IssueSeverity::Warning,
                                             component_tag: format!("管口 {}", att.name),
                                             title: "开孔削弱率过大 (d/Di > 0.5)".to_string(),
@@ -266,6 +281,7 @@ impl DocumentValidator {
                                 let min_hole_edge = edge_to_start.min(edge_to_end);
                                 if min_hole_edge < hole_edge_clear {
                                     issues.push(ValidationIssue {
+                                        node_id: Some(att.id),
                                         severity: if min_hole_edge < 0.0 { IssueSeverity::Error } else { IssueSeverity::Warning },
                                         component_tag: format!("管口 {}", att.name),
                                         title: "[DRC-1] 相贯开孔边缘距环焊缝不足 max(2δ_shell,2δ_nozzle,40mm)".to_string(),
@@ -282,6 +298,7 @@ impl DocumentValidator {
                                     if min_pad < hole_edge_clear {
                                         let gates = nozzle_drc::ReinforcementPadWeldCoverage::default();
                                         issues.push(ValidationIssue {
+                                            node_id: Some(att.id),
                                             severity: IssueSeverity::Warning,
                                             component_tag: format!("管口 {}", att.name),
                                             title: "[SEC-13] 补强圈覆盖环焊缝——须执行三项工艺门禁".to_string(),
@@ -324,6 +341,7 @@ impl DocumentValidator {
                                                 "夹套覆罩区间".to_string()
                                             };
                                             issues.push(ValidationIssue {
+                                                node_id: Some(att.id),
                                                 severity: if conf.actual_clearance_mm < 0.0 {
                                                     IssueSeverity::Error
                                                 } else {
@@ -350,6 +368,7 @@ impl DocumentValidator {
                                 // SEC-15 (DRC-3): 动态扳手/螺柱行程包络模型（废除固定 120/180mm 一刀切常数）
                                 push_nozzle_drc3_if_needed(
                                     &mut issues,
+                                    att.id,
                                     &att.name,
                                     dn_mm,
                                     pn_mpa,
@@ -370,6 +389,7 @@ impl DocumentValidator {
                                                 - (s_w * 0.65 + repad_r);
                                             if z_gap < 30.0 {
                                                 issues.push(ValidationIssue {
+                                                    node_id: None,
                                                     severity: IssueSeverity::Error,
                                                     component_tag: format!("{} / {}", att.name, s_name),
                                                     title: "[DRC-4] 接管与同方位鞍座发生空间干涉"
@@ -405,6 +425,7 @@ impl DocumentValidator {
                                 let edge_gap = center_dist - 0.5 * (d1 + d2);
                                 if *rp1 && *rp2 && center_dist - (pr1 + pr2) < min_repad_gap {
                                     issues.push(ValidationIssue {
+                                        node_id: None,
                                         severity: IssueSeverity::Error,
                                         component_tag: format!("{n1} / {n2}"),
                                         title: "[DRC-2] 相邻管口补强圈净距不足或重叠干涉".to_string(),
@@ -415,6 +436,7 @@ impl DocumentValidator {
                                     });
                                 } else if edge_gap < 0.33 * (d1 + d2) {
                                     issues.push(ValidationIssue {
+                                        node_id: None,
                                         severity: IssueSeverity::Warning,
                                         component_tag: format!("{n1} / {n2}"),
                                         title: "[DRC-2] 相邻开孔边缘净距小于 0.33(d1+d2)".to_string(),
@@ -433,6 +455,7 @@ impl DocumentValidator {
                     } => {
                         if *inner_diameter_mm <= 0.0 || *thickness_mm <= 0.0 {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
                                 title: "[SEC-25] 封头内径或壁厚非法 (≤0)".to_string(),
@@ -467,6 +490,7 @@ impl DocumentValidator {
                             || invalid_knuckle
                         {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
                                 title: "[SEC-25] 封头内径、壁厚或球面/折边半径非法 (≤0)".to_string(),
@@ -480,6 +504,7 @@ impl DocumentValidator {
                                     || *crown_radius_mm > *inner_diameter_mm)
                             {
                                 issues.push(ValidationIssue {
+                                    node_id: None,
                                     severity: IssueSeverity::Warning,
                                     component_tag: mc.name.clone(),
                                     title: "碟形封头几何比例超出 GB/T 150.3 常规要求".to_string(),
@@ -527,6 +552,7 @@ impl DocumentValidator {
                             || *length_mm <= 0.0
                         {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Error,
                                 component_tag: mc.name.clone(),
                                 title: "[SEC-25] 变径锥壳基础几何参数无效 (≤0)".to_string(),
@@ -539,6 +565,7 @@ impl DocumentValidator {
                                 (((d1_mm - d2_mm).abs() * 0.5) / length_mm).atan().to_degrees();
                             if alpha_deg > 60.0 {
                                 issues.push(ValidationIssue {
+                                    node_id: None,
                                     severity: IssueSeverity::Error,
                                     component_tag: mc.name.clone(),
                                     title: "锥壳半顶角严重超标 (alpha > 60°)".to_string(),
@@ -548,6 +575,7 @@ impl DocumentValidator {
                                 });
                             } else if alpha_deg > 45.0 {
                                 issues.push(ValidationIssue {
+                                    node_id: None,
                                     severity: IssueSeverity::Error,
                                     component_tag: mc.name.clone(),
                                     title: "大角度锥壳需折边过渡 (alpha > 45°)".to_string(),
@@ -557,6 +585,7 @@ impl DocumentValidator {
                                 });
                             } else if alpha_deg > 30.0 {
                                 issues.push(ValidationIssue {
+                                    node_id: None,
                                     severity: IssueSeverity::Warning,
                                     component_tag: mc.name.clone(),
                                     title: "半顶角在 30°~45° 间建议采用折边过渡".to_string(),
@@ -575,6 +604,7 @@ impl DocumentValidator {
                     } => {
                         if facing.to_uppercase().contains("TG") {
                             issues.push(ValidationIssue {
+                                node_id: None,
                                 severity: IssueSeverity::Warning,
                                 component_tag: mc.name.clone(),
                                 title: "TG 榫槽面需核对官方勘误表".to_string(),
@@ -596,6 +626,7 @@ impl DocumentValidator {
                                 + doc.meta.corr_allow_a_mm;
                             if *thickness_mm < est_min {
                                 issues.push(ValidationIssue {
+                                    node_id: None,
                                     severity: IssueSeverity::Warning,
                                     component_tag: mc.name.clone(),
                                     title: "平盖名义壁厚可能偏薄".to_string(),
@@ -625,6 +656,7 @@ impl DocumentValidator {
                         && doc.meta.design_temp_a_c >= 120.0
                     {
                         issues.push(ValidationIssue {
+                            node_id: None,
                             severity: IssueSeverity::Warning,
                             component_tag: att.name.clone(),
                             title: "高温设备耳座建议开设长圆孔防热膨胀".to_string(),
@@ -654,6 +686,7 @@ impl DocumentValidator {
                     {
                         if *dn_mm <= 0.0 || (parent_di > 0.0 && *dn_mm >= parent_di) {
                             issues.push(ValidationIssue {
+                                node_id: Some(att.id),
                                 severity: IssueSeverity::Error,
                                 component_tag: format!("管口 {}", att.name),
                                 title: "[SEC-25] 接管通径非法或大于等于母壳内径".to_string(),
@@ -664,6 +697,7 @@ impl DocumentValidator {
                         }
                         if *projection_mm < 0.0 {
                             issues.push(ValidationIssue {
+                                node_id: Some(att.id),
                                 severity: IssueSeverity::Error,
                                 component_tag: format!("管口 {}", att.name),
                                 title: "[SEC-25] 接管外伸长度为负".to_string(),
@@ -673,6 +707,7 @@ impl DocumentValidator {
                         if parent_di > 0.0 {
                             push_nozzle_drc3_if_needed(
                                 &mut issues,
+                                att.id,
                                 &att.name,
                                 *dn_mm,
                                 *pn_mpa,
@@ -699,6 +734,7 @@ impl DocumentValidator {
             if !rec.all_compliant {
                 // 推荐算法自身不达标属于内部缺陷，直接报 Error
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: ap.name.clone(),
                     title: "[DRC-5] 筒节纵焊缝自动排版未满足 GB/T 150.4".to_string(),
@@ -711,6 +747,7 @@ impl DocumentValidator {
             }
             // 以 Info 级呈报排版结果，供出图时标注排版依据
             issues.push(ValidationIssue {
+                node_id: None,
                 severity: IssueSeverity::Info,
                 component_tag: ap.name.clone(),
                 title: "[DRC-5] 筒节纵焊缝排版已按 GB/T 150.4 推荐".to_string(),
@@ -771,6 +808,7 @@ fn check_head_effective_thickness(
     };
     if !raw_denom.is_finite() || raw_denom <= 0.0 {
         issues.push(ValidationIssue {
+            node_id: None,
             severity: IssueSeverity::Error,
             component_tag: mc.name.clone(),
             title: "[SEC-08] 封头设计压力超出强度公式适用极限".to_string(),
@@ -800,6 +838,7 @@ fn check_head_effective_thickness(
     };
     if delta_e < delta_d {
         issues.push(ValidationIssue {
+            node_id: None,
             severity: IssueSeverity::Error,
             component_tag: mc.name.clone(),
             title: "[SEC-08] 封头计入冲压减薄量 C3 后有效厚度不足".to_string(),
@@ -813,6 +852,7 @@ fn check_head_effective_thickness(
 
 fn push_nozzle_drc3_if_needed(
     issues: &mut Vec<ValidationIssue>,
+    att_id: NodeId,
     att_name: &str,
     dn_mm: f64,
     pn_mpa: f64,
@@ -824,6 +864,7 @@ fn push_nozzle_drc3_if_needed(
         if !dem.is_satisfied() {
             let l_safe = dem.recommended_projection_mm(shell_surface_ref);
             issues.push(ValidationIssue {
+                node_id: Some(att_id),
                 severity: IssueSeverity::Warning,
                 component_tag: format!("管口 {att_name}"),
                 title: "[DRC-3] 装配净空不足（螺柱穿入/扳手回转）".to_string(),
@@ -1055,6 +1096,7 @@ fn check_paired_equipment_flanges(
         let tag = format!("{} ↔ {}", chain[i].name, chain[j].name);
         if !flange_facings_compatible(classify_flange_facing(f1), classify_flange_facing(f2)) {
             issues.push(ValidationIssue {
+                node_id: None,
                 severity: IssueSeverity::Error,
                 component_tag: tag.clone(),
                 title: "[DRC-FLG] 配对设备法兰密封面不匹配".to_string(),
@@ -1068,6 +1110,7 @@ fn check_paired_equipment_flanges(
         let bolt_diff = *b1 > 0 && *b2 > 0 && *b1 != *b2;
         if pn_diff || bolt_diff {
             issues.push(ValidationIssue {
+                node_id: None,
                 severity: IssueSeverity::Error,
                 component_tag: tag,
                 title: "[DRC-FLG] 配对设备法兰公称压力或螺栓数量不一致".to_string(),
@@ -1090,6 +1133,7 @@ fn validate_custom_part(
         && (!w.is_finite() || w < 0.0)
     {
         issues.push(ValidationIssue {
+            node_id: None,
             severity: IssueSeverity::Error,
             component_tag: att.name.clone(),
             title: "[SEC-25] 自定义部件手填净重非法".to_string(),
@@ -1098,6 +1142,7 @@ fn validate_custom_part(
     }
     if override_weight_kg.is_none() && (!att.density_kg_m3.is_finite() || att.density_kg_m3 <= 0.0) {
         issues.push(ValidationIssue {
+            node_id: None,
             severity: IssueSeverity::Error,
             component_tag: att.name.clone(),
             title: "[SEC-25] 自定义部件材料密度非法 (≤0)".to_string(),
@@ -1118,6 +1163,7 @@ fn validate_custom_part(
                 || *height_mm <= 0.0
             {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
                     title: "[SEC-25] 自定义长方体尺寸非法 (≤0)".to_string(),
@@ -1141,6 +1187,7 @@ fn validate_custom_part(
                 || *id_mm >= *od_mm
             {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
                     title: "[SEC-25] 自定义圆柱/管尺寸非法".to_string(),
@@ -1156,6 +1203,7 @@ fn validate_custom_part(
                 .any(|p| !p[0].is_finite() || !p[1].is_finite() || p[0] < 0.0);
             if profile_rz_mm.len() < 2 || bad_pt {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
                     title: "[SEC-25] 自定义回转截面轮廓点非法".to_string(),
@@ -1169,6 +1217,7 @@ fn validate_custom_part(
         pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => {
             if mesh_path.trim().is_empty() || !scale.is_finite() || *scale <= 0.0 {
                 issues.push(ValidationIssue {
+                    node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
                     title: "[SEC-25] 自定义外部网格路径或缩放比例非法".to_string(),
