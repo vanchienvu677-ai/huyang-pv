@@ -628,6 +628,11 @@ pub struct PtfeElbowTeeCrossSpec {
 }
 
 /// 湖阳衬氟弯头/三通/四通细部标准表（PN1.6，DN15~DN300，共 14 档）
+///
+/// TODO(审核待核准)：当前表中 `center_height_c1_mm` 与 `tee_cross_span_mm` 数值
+/// （160/70~600/400）与 `HUYANG_PTFE_SIGHT_GLASS_SPECS` 视镜表完全一致，且存在
+/// “总长 C2+C3 小于中心高 C1”的几何矛盾，须对照 `HG/T 20538-2016` 第 4.3~4.4 节
+/// 与原始台账 Sheet2~4 复核确认后方可用于自动建模与出图。
 pub const HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS: &[PtfeElbowTeeCrossSpec] = &[
     PtfeElbowTeeCrossSpec { dn_mm: 15, body_pipe_spec: "34×3", seal_od_mm: 40.0, bore_id_mm: 17.0, seal_thk_mm: 7.0, center_height_c1_mm: 160.0, tee_cross_span_mm: 70.0, flange_od_mm: 90.0, bcd_mm: 65.0, flange_thk_mm: 11.0, lining_thk_mm: 5.5 },
     PtfeElbowTeeCrossSpec { dn_mm: 20, body_pipe_spec: "38×3", seal_od_mm: 50.0, bore_id_mm: 19.0, seal_thk_mm: 7.0, center_height_c1_mm: 170.0, tee_cross_span_mm: 75.0, flange_od_mm: 100.0, bcd_mm: 75.0, flange_thk_mm: 11.0, lining_thk_mm: 6.5 },

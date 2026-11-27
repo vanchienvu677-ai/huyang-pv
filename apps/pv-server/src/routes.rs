@@ -126,7 +126,8 @@ fn root_page_html() -> &'static str {
       <tr><td class="m">GET</td><td><code>/api/v1/projects</code></td><td>项目列表与预置模板</td></tr>
       <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/summary</code></td><td>三维场景摘要（净重/工况重/TSG21 划类/干涉数）</td></tr>
       <tr><td class="m">POST</td><td><code>/api/v1/projects/{id}/quote</code></td><td>14 列报价核算</td></tr>
-      <tr><td class="m">POST</td><td><code>/api/v1/projects/{id}/workshop-log</code></td><td>车间报工追加（唯一持久化写端点）</td></tr>
+      <tr><td class="m">POST</td><td><code>/api/v1/batch-build</code></td><td>批量建模（可选入库写端点）</td></tr>
+      <tr><td class="m">POST</td><td><code>/api/v1/projects/{id}/workshop-log</code></td><td>车间报工追加（持久化写端点）</td></tr>
       <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/workshop-logs</code></td><td>报工流水查询</td></tr>
       <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/step</code></td><td>STEP AP214 导出（<code>?mode=piping</code> 管道简化）</td></tr>
       <tr><td class="m">GET</td><td><code>/api/v1/projects/{id}/export/dxf</code></td><td>DXF R12 工程图导出</td></tr>
@@ -296,7 +297,10 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     "stored": val,
                 }))
             }
-            Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+            Err(e) => {
+                eprintln!("[pv-server] 读取项目列表失败: {e}");
+                HttpResponse::error(500, "Internal Server Error", "读取项目列表失败，详情见服务端日志")
+            }
         },
         ("GET", ["api", "v1", "projects", id, "summary"]) => match load_doc_or_preset(store, id) {
             Ok(doc) => {

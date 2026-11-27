@@ -440,7 +440,7 @@ pub const BRACKET_SUPPORT_STANDARDS: &[BracketSupportRecord] = &[
     },
 ];
 
-/// 按型式（`A`/`B`）与最小承载（kN）查询支承式支座标准记录
+/// 按型式（`A`/`B`）与最小承载（kN）查询支承式支座标准记录（超表上限返回 `None`，禁止静默降级）
 #[must_use]
 pub fn find_bracket_support(
     support_type: &str,
@@ -451,11 +451,6 @@ pub fn find_bracket_support(
         .iter()
         .filter(|r| r.support_type == typ && r.max_load_kn >= min_load_kn)
         .min_by(|a, b| a.max_load_kn.total_cmp(&b.max_load_kn))
-        .or_else(|| {
-            BRACKET_SUPPORT_STANDARDS
-                .iter()
-                .rfind(|r| r.support_type == typ)
-        })
 }
 
 // ============================================================================

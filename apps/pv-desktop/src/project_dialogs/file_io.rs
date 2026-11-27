@@ -1150,18 +1150,85 @@ fn derive_ghpv_path(path: &str) -> String {
     format!("{trimmed}.ghpv")
 }
 
-/// 加载持久化的最近打开文件历史（`config/recent_files.json`，最多 10 条）
+/// 解析用户级最近文件记录路径（避免污染仓库 `config/` 目录）
+fn recent_files_path() -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("PVStudio")
+                .join("recent_files.json");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA")
+            && !appdata.trim().is_empty()
+        {
+            return std::path::PathBuf::from(appdata)
+                .join("PVStudio")
+                .join("recent_files.json");
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return std::path::PathBuf::from(xdg)
+                .join("pvstudio")
+                .join("recent_files.json");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return std::path::PathBuf::from(home)
+                .join(".config")
+                .join("pvstudio")
+                .join("recent_files.json");
+        }
+    }
+    std::path::PathBuf::from("config/recent_files.json")
+}
+
+/// 原子写盘最近打开文件列表（同目录临时文件 + rename，避免中途断电写坏）
+fn write_recent_files_atomic(recent: &[String]) {
+    let Ok(json) = serde_json::to_string_pretty(recent) else {
+        return;
+    };
+    let target = recent_files_path();
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = target.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, json.as_bytes()).is_ok() {
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::write(&target, json.as_bytes());
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// 加载持久化的最近打开文件历史（优先读取用户配置目录，兼容旧版 `config/recent_files.json`，最多 10 条）
 pub fn load_recent_files() -> Vec<String> {
-    std::fs::read_to_string("config/recent_files.json")
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+    let primary = recent_files_path();
+    let raw = std::fs::read_to_string(&primary)
+        .or_else(|_| std::fs::read_to_string("config/recent_files.json"))
+        .ok();
+    raw.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
         .unwrap_or_default()
         .into_iter()
         .take(10)
         .collect()
 }
 
-/// 记录最近打开的文件路径并原子落盘至 `config/recent_files.json`
+/// 记录最近打开的文件路径并原子落盘至用户配置目录
 pub fn record_recent_file(recent: &mut Vec<String>, path: &str) {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -1170,10 +1237,13 @@ pub fn record_recent_file(recent: &mut Vec<String>, path: &str) {
     recent.retain(|p| p != trimmed);
     recent.insert(0, trimmed.to_string());
     recent.truncate(10);
-    if let Ok(json) = serde_json::to_string_pretty(recent) {
-        let _ = std::fs::create_dir_all("config");
-        let _ = std::fs::write("config/recent_files.json", json.as_bytes());
-    }
+    write_recent_files_atomic(recent);
+}
+
+/// 清空最近打开的文件历史并同步落盘
+pub fn clear_recent_files(recent: &mut Vec<String>) {
+    recent.clear();
+    write_recent_files_atomic(recent);
 }
 
 /// 统一桌面端文件打开路由：按后缀自动分流参数化模型、参考底模或 AI 工艺条件/批量设备表

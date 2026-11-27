@@ -34,11 +34,15 @@ fn is_headless_critical(name: &str, layer: u8) -> bool {
 }
 
 /// 解析某个 Cargo.toml 的 `[dependencies]` 键名
-/// 是否为参与分层/无头校验的依赖段（普通 / dev / target cfg 三类）
+/// 是否为参与分层/无头校验的依赖段（普通 / dev / build / target cfg 四类）
 fn is_dependency_section(section: &str) -> bool {
     section == "dependencies"
         || section == "dev-dependencies"
-        || (section.starts_with("target.") && section.ends_with(".dependencies"))
+        || section == "build-dependencies"
+        || (section.starts_with("target.")
+            && (section.ends_with(".dependencies")
+                || section.ends_with(".dev-dependencies")
+                || section.ends_with(".build-dependencies")))
 }
 
 /// 从 `foo = { package = "bar", ... }` 值中提取真实依赖名；普通写法返回 None

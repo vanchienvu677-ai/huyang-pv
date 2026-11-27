@@ -205,10 +205,10 @@ fn split_deepest_existing(p: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     (ancestor, rest)
 }
 
-/// 校验插件返回命令中的路径是否落在工作区白名单根内（防 `..`、根外绝对路径与符号链接逃逸）
+/// 校验插件返回命令中的路径是否落在工作区白名单根内（防空路径、`..`、根外绝对路径与符号链接逃逸）
 fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
-        return Ok(root.to_path_buf());
+        return Err("插件路径不能为空".to_string());
     }
     let root_c = root
         .canonicalize()
@@ -280,14 +280,15 @@ pub fn validate_plugin_commands_in(root: &Path, commands: &[EngineCommand]) -> R
     Ok(())
 }
 
-/// 加载 `pricing_profile` 数据插件中的厂内单价配置表
+/// 加载 `pricing_profile` 数据插件中的厂内单价配置表（路径须落在插件目录白名单内，防 `..`/绝对路径逃逸）
 pub fn load_pricing_profile_plugin(plugin: &LoadedPlugin) -> Result<PricingProfile, String> {
     let rel = plugin
         .manifest
         .data_file
         .as_deref()
         .ok_or_else(|| format!("插件「{}」缺少 data_file 字段", plugin.manifest.name))?;
-    let path = plugin.root_dir.join(rel);
+    let path = resolve_workspace_path_in(&plugin.root_dir, rel)
+        .map_err(|e| format!("插件「{}」data_file 路径越界：{e}", plugin.manifest.name))?;
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("读取单价包 {} 失败：{e}", path.display()))?;
     serde_json::from_str::<PricingProfile>(&raw)

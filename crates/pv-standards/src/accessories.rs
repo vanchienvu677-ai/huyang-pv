@@ -322,7 +322,7 @@ pub struct LiftingLugRecord {
 
 /// HG/T 21574-2018 常用吊耳标准系列表
 pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
-    // SP 侧壁板式吊耳
+    // SP 侧壁板式吊耳（单只公称吊重 3t~200t，大吨位 75t~200t 与 SP_LUG_DETAIL_STANDARDS 同源对齐）
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 3.0, projection_mm: 140.0, thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 32.0, unit_weight_kg: 6.4 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 5.0, projection_mm: 170.0, thickness_or_dia_mm: 20.0, pin_hole_dia_mm: 38.0, unit_weight_kg: 11.2 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 10.0, projection_mm: 210.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 52.0, unit_weight_kg: 21.5 },
@@ -330,6 +330,10 @@ pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 20.0, projection_mm: 290.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 72.0, unit_weight_kg: 52.8 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 30.0, projection_mm: 340.0, thickness_or_dia_mm: 42.0, pin_hole_dia_mm: 85.0, unit_weight_kg: 84.5 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 50.0, projection_mm: 410.0, thickness_or_dia_mm: 50.0, pin_hole_dia_mm: 105.0, unit_weight_kg: 146.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 75.0, projection_mm: 440.0, thickness_or_dia_mm: 60.0, pin_hole_dia_mm: 120.0, unit_weight_kg: 168.31 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 100.0, projection_mm: 500.0, thickness_or_dia_mm: 70.0, pin_hole_dia_mm: 140.0, unit_weight_kg: 229.78 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 150.0, projection_mm: 600.0, thickness_or_dia_mm: 95.0, pin_hole_dia_mm: 160.0, unit_weight_kg: 373.62 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 200.0, projection_mm: 700.0, thickness_or_dia_mm: 120.0, pin_hole_dia_mm: 180.0, unit_weight_kg: 596.06 },
     // AX 轴式吊耳（吊轴）
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 5.0, projection_mm: 160.0, thickness_or_dia_mm: 76.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 12.8 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 10.0, projection_mm: 200.0, thickness_or_dia_mm: 108.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 24.6 },
@@ -595,22 +599,22 @@ pub fn find_leg_support(series_group: &str, section_size_mm: f64) -> Option<&'st
         })
 }
 
-/// 按许用载荷或默认规格查找 NB/T 47065.3-2018 耳式支座记录
+/// 按许用载荷查找 NB/T 47065.3-2018 耳式支座记录（超表上限返回 `None`，禁止静默降级）
 pub fn find_ear_lug_support(min_load_kn: f64) -> Option<&'static EarLugSupportRecord> {
     EAR_LUG_SUPPORT_STANDARDS
         .iter()
         .find(|r| r.max_load_kn >= min_load_kn)
-        .or_else(|| EAR_LUG_SUPPORT_STANDARDS.last())
 }
 
-/// 按型式代号（SP/AX/TP）与额定起重量（t）查找满足起重的 HG/T 21574-2018 吊耳记录
+/// 按型式代号（SP/AX/TP）与单只公称起重量（t）查找满足起重的 HG/T 21574-2018 吊耳记录
+///
+/// 超表上限返回 `None`（禁止静默降级到更小规格）。
 pub fn find_lifting_lug(lug_code: &str, rated_load_ton: f64) -> Option<&'static LiftingLugRecord> {
     let code = lug_code.trim().to_uppercase();
     LIFTING_LUG_STANDARDS
         .iter()
         .filter(|r| r.lug_code == code)
         .find(|r| r.rated_load_ton >= rated_load_ton)
-        .or_else(|| LIFTING_LUG_STANDARDS.iter().rev().find(|r| r.lug_code == code))
 }
 
 /// 按额定起重量（t）查找 HG/T 21574-2018 侧壁板式吊耳（SP）细部几何记录

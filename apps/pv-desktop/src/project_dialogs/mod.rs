@@ -7,10 +7,10 @@ mod file_io;
 mod tech_quote_bom;
 
 pub use file_io::{
-    AsyncNativePicker, ExportPreferences, NativePickTarget, ensure_ghpv_extension,
-    ensure_pvdoc_extension, is_reference_mesh_file, is_supported_model_file,
-    load_export_preferences, load_recent_files, open_or_route_local_file, record_recent_file,
-    save_export_preferences, scan_local_pvdoc_files, scan_model_files_in_dir,
+    AsyncNativePicker, ExportPreferences, NativePickTarget, clear_recent_files,
+    ensure_ghpv_extension, ensure_pvdoc_extension, is_reference_mesh_file,
+    is_supported_model_file, load_export_preferences, load_recent_files, open_or_route_local_file,
+    record_recent_file, save_export_preferences, scan_local_pvdoc_files, scan_model_files_in_dir,
     scan_reference_mesh_files_in_dir,
 };
 

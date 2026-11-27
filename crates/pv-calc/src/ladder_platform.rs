@@ -121,14 +121,20 @@ impl LadderPlatformPlanner {
         cfg: &TowerPlatformBatchConfig,
     ) -> TowerPlatformBatchPlan {
         let levels = cfg.levels.clamp(1, 24);
+        let start_elev = if cfg.start_elevation_mm.is_finite() {
+            cfg.start_elevation_mm.max(0.0)
+        } else {
+            3200.0
+        };
         let spacing = cfg.level_spacing_mm.clamp(2200.0, 8000.0);
         let width = cfg.platform_width_mm.clamp(600.0, 1800.0);
         let sweep = cfg.sweep_angle_deg.clamp(45.0, 360.0);
         let rail_h = cfg.guardrail_height_mm.clamp(1050.0, 1250.0);
+        // GB 4053.1-2009 第 5.4.1 条：钢直梯内侧净宽 400mm~600mm
         let ladder_w = cfg
             .ladder_width_mm
             .unwrap_or_else(|| default_ladder_width_for_standard(&cfg.standard_code))
-            .clamp(350.0, 800.0);
+            .clamp(400.0, 600.0);
 
         let mut platforms = Vec::with_capacity(levels as usize);
         let mut ladders = Vec::with_capacity(levels as usize);
@@ -136,9 +142,9 @@ impl LadderPlatformPlanner {
         let mut prev_elev = 0.0_f64;
         for i in 0..levels {
             let level_no = i + 1;
-            let elev = cfg.start_elevation_mm + spacing * f64::from(i);
+            let elev = start_elev + spacing * f64::from(i);
             let stagger = if i % 2 == 0 { 0.0 } else { 35.0 };
-            let plat_start = (cfg.start_angle_deg + stagger) % 360.0;
+            let plat_start = (cfg.start_angle_deg + stagger).rem_euclid(360.0);
 
             platforms.push(PlannedPlatform {
                 level_no,
@@ -152,7 +158,7 @@ impl LadderPlatformPlanner {
             });
 
             let ladder_h = (elev - prev_elev).max(1000.0);
-            let ladder_angle = (plat_start + sweep * 0.5) % 360.0;
+            let ladder_angle = (plat_start + sweep * 0.5).rem_euclid(360.0);
             ladders.push(PlannedLadder {
                 segment_no: level_no,
                 name: format!("直梯#{level_no} ({prev_elev:.0}~{elev:.0})"),
