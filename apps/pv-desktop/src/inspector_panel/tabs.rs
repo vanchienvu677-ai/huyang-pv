@@ -75,16 +75,8 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.end_row();
         });
 
-    let vent_code = match lining.kind {
-        LiningKind::None => None,
-        LiningKind::Ptfe => Some("PTFE"),
-        LiningKind::Pfa => Some("PFA"),
-        LiningKind::Fep => Some("FEP"),
-        LiningKind::Po | LiningKind::PpPe => Some("PO"),
-        LiningKind::Rubber | LiningKind::ButylRubber => Some("RUBBER"),
-        LiningKind::GlassFlake => Some("GLASS_FLAKE"),
-    };
-    if let Some(code) = vent_code
+    // 标准件查表代号与报价代号用途不同，统一取 LiningKind::standards_code()
+    if let Some(code) = lining.kind.standards_code()
         && let Some(vb) = pv_standards::StandardsCatalog::find_vent_hole_boss(code)
     {
         ui.add_space(3.0);
@@ -167,7 +159,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 prop_row(ui, "涂装费参考估算", &format!("¥{paint_cost:.0}"));
                 prop_row(
                     ui,
-                    "参考含税估价",
+                    "参考估价(仅估算)",
                     &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
                 );
             }

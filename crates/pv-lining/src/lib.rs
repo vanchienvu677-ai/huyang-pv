@@ -225,30 +225,32 @@ impl LiningSystem {
         }
     }
 
-    /// 物理材料密度（kg/m³，来源于湖阳厂内衬里材料实测/产品手册数据）
+    /// 物理材料密度（kg/m³）——委托 `pv-standards` 唯一真值表，禁止在本层另立数值
     #[must_use]
     pub fn density_kg_m3(&self) -> f64 {
-        match self {
-            Self::None => 0.0,
-            Self::PfaMolded { .. } | Self::FepLined { .. } => 2150.0,
-            Self::PtfeSheetBonded { .. } | Self::PtfeMoldedTight { .. } => 2180.0,
+        let code = match self {
+            Self::None => "NONE",
+            Self::PfaMolded { .. } => "PFA",
+            Self::FepLined { .. } => "FEP",
+            Self::PtfeSheetBonded { .. } | Self::PtfeMoldedTight { .. } => "PTFE",
             Self::RotomoldedPolyolefin {
                 grade: PolyolefinGrade::Po,
                 ..
-            } => 930.0,
+            } => "PO",
             Self::RotomoldedPolyolefin {
                 grade: PolyolefinGrade::Pp,
                 ..
-            } => 910.0,
+            } => "PP",
             Self::RotomoldedPolyolefin {
                 grade: PolyolefinGrade::Hdpe,
                 ..
-            } => 950.0,
-            Self::SingleLayerAcidRubber { .. } => 1250.0,
-            Self::DualLayerCompositeRubber { .. } => 1350.0,
-            Self::ButylRubberIir { .. } => 1200.0,
-            Self::GlassFlakeVinylEster { .. } => 1450.0,
-        }
+            } => "HDPE",
+            Self::SingleLayerAcidRubber { .. } => "RUBBER",
+            Self::DualLayerCompositeRubber { .. } => "RUBBER_DUAL",
+            Self::ButylRubberIir { .. } => "IIR",
+            Self::GlassFlakeVinylEster { .. } => "GLASS_FLAKE",
+        };
+        pv_standards::lining_material_density_kg_m3(code).unwrap_or(0.0)
     }
 
     /// 允许耐负压真空度极限（MPa）

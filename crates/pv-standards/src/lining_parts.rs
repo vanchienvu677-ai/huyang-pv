@@ -95,3 +95,30 @@ pub fn find_vent_hole_boss(lining_code: &str) -> Option<&'static VentHoleBossSpe
         .iter()
         .find(|r| key.contains(r.lining_code))
 }
+
+/// 内衬材料密度真值表（kg/m³）——全系统唯一数据源
+///
+/// 来源：湖阳厂内衬里材料实测 / 产品手册。`pv-model::LiningKind` 与 `pv-lining::LiningSystem`
+/// 必须共用本表，避免同一台设备的 GUI 重量与报价重量出现口径漂移。
+pub const LINING_MATERIAL_DENSITY_KG_M3: &[(&str, f64)] = &[
+    ("NONE", 0.0),
+    ("PTFE", 2180.0),
+    ("PFA", 2150.0),
+    ("FEP", 2150.0),
+    ("PO", 930.0),
+    ("PP", 910.0),
+    ("HDPE", 950.0),
+    ("RUBBER", 1250.0),
+    ("RUBBER_DUAL", 1350.0),
+    ("IIR", 1200.0),
+    ("GLASS_FLAKE", 1450.0),
+];
+
+/// 按内衬工艺代号查询材料密度（kg/m³），未收录代号返回 `None` 由调用方显式处理。
+#[must_use]
+pub fn lining_material_density_kg_m3(lining_code: &str) -> Option<f64> {
+    LINING_MATERIAL_DENSITY_KG_M3
+        .iter()
+        .find(|(code, _)| *code == lining_code)
+        .map(|(_, density)| *density)
+}

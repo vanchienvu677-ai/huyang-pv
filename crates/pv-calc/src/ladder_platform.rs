@@ -2,7 +2,7 @@
 //!
 //! 支撑 Phase 2「10 秒批量生成 20 层塔器平台与交错直梯」能力：
 //! - 严格遵循 GB 4053.1 规定：梯段高度 > 3000 mm 自动开启安全护笼；
-//! - 相邻楼层直梯方位角自动交错避让（错开 45°），防止检修通行干涉。
+//! - 相邻楼层直梯方位角自动交错避让（错开 35°，见 `batch_generate_tower_platforms`），防止检修通行干涉。
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,19 @@ pub fn default_ladder_width_for_standard(standard_code: &str) -> f64 {
         500.0
     } else {
         450.0
+    }
+}
+
+/// 按执行标准与平台标高返回护栏高度（mm）——批量规划与 GUI 弹窗共用唯一口径
+///
+/// 依据 GB 4053.3 / SEI D-CV510901C-2024：SEI 标准或平台标高 ≥ 20000mm 取 1200mm，其余 1050mm。
+#[must_use]
+pub fn guardrail_height_for_standard(standard_code: &str, elevation_mm: f64) -> f64 {
+    let code = standard_code.to_ascii_uppercase();
+    if code.contains("D-CV510901C") || code.contains("SEI") || elevation_mm >= 20_000.0 {
+        1200.0
+    } else {
+        1050.0
     }
 }
 
@@ -134,7 +147,8 @@ impl LadderPlatformPlanner {
                 start_angle_deg: plat_start,
                 sweep_angle_deg: sweep,
                 width_mm: width,
-                guardrail_height_mm: rail_h,
+                guardrail_height_mm: guardrail_height_for_standard(&cfg.standard_code, elev)
+                    .max(rail_h),
             });
 
             let ladder_h = (elev - prev_elev).max(1000.0);

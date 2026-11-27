@@ -1025,11 +1025,7 @@ impl AttachmentKind {
             } => "接管法兰",
             Self::Saddle { .. } => "鞍座",
             Self::SupportLug { .. } => "耳座",
-            Self::TubeBundle {
-                bundle_kind: TubeBundleKind::UTube,
-                ..
-            } => "U形管管束",
-            Self::TubeBundle { .. } => "换热管束",
+            Self::TubeBundle { bundle_kind, .. } => bundle_kind.label(),
             Self::SphereColumns { .. } => "球罐支柱",
             Self::StiffeningRing { .. } => "加强圈",
             Self::Platform { is_horizontal_vessel: true, .. } => "卧式平台",
@@ -1060,6 +1056,17 @@ impl AttachmentKind {
             Self::DrainAndVentSet { has_siphon_or_elbow: false, .. } => "排净/放空口",
             Self::CustomPart { is_purchased: true, .. } => "外购自定义件",
             Self::CustomPart { is_purchased: false, .. } => "自定义非标件",
+        }
+    }
+
+    /// 管口/人孔法兰子件统一类型名：用户可见层用「管口」/「人孔」，「接管」仅保留在制造语境。
+    ///
+    /// kernel 生成 RenderPart、GUI 子件树与 BOM 分类必须共用此方法，避免同物多名。
+    #[must_use]
+    pub const fn nozzle_flange_label(&self) -> &'static str {
+        match self {
+            Self::Nozzle { is_manhole: true, .. } => "人孔法兰",
+            _ => "管口法兰",
         }
     }
 

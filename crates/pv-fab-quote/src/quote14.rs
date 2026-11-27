@@ -121,17 +121,9 @@ pub fn round_cent(v: f64) -> f64 {
 }
 
 fn lining_price_key(kind: LiningKind) -> Option<&'static str> {
-    match kind {
-        LiningKind::None => None,
-        LiningKind::Ptfe => Some("PTFE"),
-        LiningKind::Pfa => Some("PFA"),
-        LiningKind::Fep => Some("FEP"),
-        LiningKind::Po => Some("PO"),
-        LiningKind::PpPe => Some("PP/PE"),
-        LiningKind::Rubber => Some("Rubber"),
-        LiningKind::ButylRubber => Some("ButylRubber"),
-        LiningKind::GlassFlake => Some("GlassFlake"),
-    }
+    // 统一取 pv-model 的 LiningKind::code()，禁止在本层另立牌号映射
+    let code = kind.code();
+    (code != "NONE").then_some(code)
 }
 
 /// 湖阳 14 列报价总计算引擎
@@ -664,7 +656,7 @@ impl QuoteReport {
         if !self.missing_tbd_fields.is_empty() {
             let _ = writeln!(
                 h,
-                "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}</div>",
+                "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}；缺失项按 0 计入，本报价金额不完整，不得作为最终报价</div>",
                 self.missing_tbd_fields.len(),
                 escape_html(&self.missing_tbd_fields.join("、"))
             );

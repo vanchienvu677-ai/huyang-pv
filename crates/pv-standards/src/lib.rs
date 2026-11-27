@@ -94,8 +94,9 @@ pub use instrumentation_safety::{
     find_tank_hatch,
 };
 pub use lining_parts::{
-    LINING_FLANGE_SPECS, LiningFlangeSpec, VENT_HOLE_BOSS_SPECS, VentHoleBossSpec,
-    calc_lined_bolt_length_mm, find_lining_flange_spec, find_vent_hole_boss,
+    LINING_FLANGE_SPECS, LINING_MATERIAL_DENSITY_KG_M3, LiningFlangeSpec, VENT_HOLE_BOSS_SPECS,
+    VentHoleBossSpec, calc_lined_bolt_length_mm, find_lining_flange_spec, find_vent_hole_boss,
+    lining_material_density_kg_m3,
 };
 pub use pipe_fittings::{
     ELBOW_45_SPECS, Elbow45Spec, FORGED_FITTING_SPECS, ForgedFittingKind, ForgedFittingSpec,

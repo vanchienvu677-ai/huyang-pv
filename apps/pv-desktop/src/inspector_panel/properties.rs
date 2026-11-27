@@ -2735,7 +2735,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             theme::TEXT_SECONDARY,
                         ),
                     };
-                    let matched_id = find_issue_node_id(&tab.doc, &issue.component_tag);
+                    let matched_id = find_issue_node_id(&tab.doc, &issue.component_tag, issue.node_id);
                     let drc3_fix = if issue.title.contains("[DRC-3]")
                         && let Some(nid) = matched_id
                         && let Some(att) = tab.doc.find_attachment(nid)
@@ -2922,7 +2922,15 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
 }
 
-fn find_issue_node_id(doc: &PvDocument, component_tag: &str) -> Option<NodeId> {
+fn find_issue_node_id(
+    doc: &PvDocument,
+    component_tag: &str,
+    node_id: Option<NodeId>,
+) -> Option<NodeId> {
+    // 优先使用校验器直接给出的节点 ID，彻底避开中文名字符串前缀/分隔符反查
+    if let Some(id) = node_id {
+        return Some(id);
+    }
     let raw = component_tag.strip_prefix("管口 ").unwrap_or(component_tag).trim();
     let first = raw
         .split(" / ")
@@ -3098,18 +3106,23 @@ mod tests {
             .ok_or("preset should contain at least one nozzle")?;
 
         assert_eq!(
-            find_issue_node_id(&doc, &format!("管口 {nozzle_name}")),
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name}"), None),
             Some(nozzle_id)
         );
         assert_eq!(
-            find_issue_node_id(&doc, &format!("管口 {nozzle_name} / 鞍座1")),
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} / 鞍座1"), None),
             Some(nozzle_id)
         );
         assert_eq!(
-            find_issue_node_id(&doc, &format!("管口 {nozzle_name} ↔ 半管盘管1")),
+            find_issue_node_id(&doc, &format!("管口 {nozzle_name} ↔ 半管盘管1"), None),
             Some(nozzle_id)
         );
-        assert_eq!(find_issue_node_id(&doc, "不存在的构件"), None);
+        assert_eq!(find_issue_node_id(&doc, "不存在的构件", None), None);
+        // 校验器直接给出 node_id 时，即使名称含分隔符/被用户改名也能精确定位
+        assert_eq!(
+            find_issue_node_id(&doc, "任意改名 / 含分隔符 ↔ 与前缀", Some(nozzle_id)),
+            Some(nozzle_id)
+        );
         Ok(())
     }
 

@@ -693,6 +693,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             });
         }
         AttachmentKind::SightGlass { glass_kind, dn_mm, pn_mpa, .. } => {
+            // 视镜属独立标准件分类，不与管法兰混列
             let is_oblong = *glass_kind == SightGlassKind::Oblong;
             let dn = dn_mm.round().max(50.0) as u32;
             let pn_bar = (pn_mpa * 10.0).round().max(6.0) as u32;
@@ -711,7 +712,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
-                category: BomCategory::StandardFlange,
+                category: BomCategory::SightGlassStandard,
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
@@ -792,8 +793,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
-                weight_source: WeightSource::StandardTable {
-                    standard: "HG/T 21543-2018 《化工设备梯子、平台设计规范》".to_string(),
+                // 标准只规定构造，未给单重表；实际值来自三维几何，按守则 11 不得冒充官标原表
+                weight_source: WeightSource::Estimated {
+                    basis: "HG/T 21543-2018 仅规定构造，未给单重；按三维几何估算".to_string(),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
@@ -831,8 +833,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
-                weight_source: WeightSource::StandardTable {
-                    standard: std_text.to_string(),
+                weight_source: WeightSource::Estimated {
+                    basis: format!("{std_text} 仅规定构造，未给单重；按三维几何估算"),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,

@@ -17,6 +17,14 @@ pub fn write_r12_dxf(
     let mut out = String::with_capacity(sheet.entities.len() * 140 + 4096);
     let mut warnings = Vec::new();
     let mut ascii_fallback_count = 0_usize;
+    let mut utf8_nonascii_count = 0_usize;
+
+    let nonfinite_count = count_nonfinite_entities(sheet);
+    if nonfinite_count > 0 {
+        warnings.push(format!(
+            "发现 {nonfinite_count} 处非有限坐标（NaN/Inf），已按 0.0 写出，相关图元可能错位"
+        ));
+    }
 
     // 1. HEADER SECTION
     pair(&mut out, 0, "SECTION");
@@ -197,7 +205,12 @@ pub fn write_r12_dxf(
                 align,
                 content,
             } => {
-                let text = sanitize_dxf_text(content, encoding, &mut ascii_fallback_count);
+                let text = sanitize_dxf_text(
+                    content,
+                    encoding,
+                    &mut ascii_fallback_count,
+                    &mut utf8_nonascii_count,
+                );
                 pair(&mut out, 0, "TEXT");
                 pair(&mut out, 8, layer);
                 pair(&mut out, 7, "PV_CN");
@@ -236,11 +249,62 @@ pub fn write_r12_dxf(
             "AsciiSafe 编码模式下已将 {ascii_fallback_count} 处非 ASCII 字符安全降级"
         ));
     }
+    if utf8_nonascii_count > 0 {
+        warnings.push(format!(
+            "R12/AC1009 无合法 UTF-8 代码页：有 {utf8_nonascii_count} 处非 ASCII 字符以 UTF-8 原样写入 $DWGCODEPAGE=UTF-8，AutoCAD/中望打开可能乱码；建议改用 AutoCadUnicode"
+        ));
+    }
 
     (out, warnings)
 }
 
-fn sanitize_dxf_text(raw: &str, encoding: DxfTextEncoding, fallback_count: &mut usize) -> String {
+/// 统计实体中的非有限坐标（NaN/Inf）；`pair_f64` 会把它们静默写成 0.0，必须显式告警。
+fn count_nonfinite_entities(sheet: &DrawingSheet) -> usize {
+    let mut count = 0_usize;
+    let mut check = |values: &[f64]| {
+        if values.iter().any(|v| !v.is_finite()) {
+            count += 1;
+        }
+    };
+    for entity in &sheet.entities {
+        match entity {
+            Entity2D::Line {
+                x1, y1, x2, y2, ..
+            } => check(&[*x1, *y1, *x2, *y2]),
+            Entity2D::Circle {
+                cx, cy, radius, ..
+            } => check(&[*cx, *cy, *radius]),
+            Entity2D::Arc {
+                cx,
+                cy,
+                radius,
+                start_angle_deg,
+                end_angle_deg,
+                ..
+            } => check(&[*cx, *cy, *radius, *start_angle_deg, *end_angle_deg]),
+            Entity2D::Polyline { points, .. } => {
+                for &(x, y) in points {
+                    check(&[x, y]);
+                }
+            }
+            Entity2D::Text {
+                x,
+                y,
+                height,
+                rotation_deg,
+                ..
+            } => check(&[*x, *y, *height, *rotation_deg]),
+        }
+    }
+    count
+}
+
+fn sanitize_dxf_text(
+    raw: &str,
+    encoding: DxfTextEncoding,
+    fallback_count: &mut usize,
+    utf8_nonascii_count: &mut usize,
+) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         if ch == '\n' || ch == '\r' || ch == '\t' {
@@ -251,7 +315,12 @@ fn sanitize_dxf_text(raw: &str, encoding: DxfTextEncoding, fallback_count: &mut 
             continue;
         }
         match encoding {
-            DxfTextEncoding::Utf8 => out.push(ch),
+            DxfTextEncoding::Utf8 => {
+                if !ch.is_ascii() {
+                    *utf8_nonascii_count += 1;
+                }
+                out.push(ch);
+            }
             DxfTextEncoding::AutoCadUnicode => {
                 if ch.is_ascii() {
                     out.push(ch);

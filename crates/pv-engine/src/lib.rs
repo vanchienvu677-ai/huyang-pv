@@ -18,10 +18,12 @@ pub use pv_calc::{
     LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
     MAX_SLING_ANGLE_DEG,
     MaterialPropertyQueryResult,
+    default_ladder_width_for_standard, guardrail_height_for_standard,
     MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
     PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
     StrengthCalcReport, StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine,
-    TowerWindSeismicInput, TowerWindSeismicResult, check_coil_nozzle_avoidance,
+    TowerPlatformBatchConfig, TowerWindSeismicInput, TowerWindSeismicResult,
+    check_coil_nozzle_avoidance,
     estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
     lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
@@ -841,12 +843,14 @@ impl PvEngine {
                 start_elevation_mm,
                 spacing_mm,
                 width_mm,
+                standard_code,
             } => self.handle_batch_add_tower_platforms(
                 parent_main_id,
                 levels,
                 start_elevation_mm,
                 spacing_mm,
                 width_mm,
+                &standard_code,
             ),
             EngineCommand::RunStorageTankCalc {
                 diameter_mm,

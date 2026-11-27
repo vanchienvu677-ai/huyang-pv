@@ -172,7 +172,7 @@ pub(super) fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
 pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
     let di = app.suggested_diameter_mm();
     ribbon_group(ui, "接管与人孔", |ui| {
-        if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺接管", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Nozzle, "工艺管口", false, None).clicked() {
             let dlg = ActiveDialog::new_nozzle_smart(app, false);
             app.open_new_dialog(dlg);
         }
@@ -406,12 +406,15 @@ pub(super) fn render_tab_ladder(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量 20 层", false, None).clicked()
             && let Some(pid) = find_target_main_id(app)
         {
+            // 批量参数统一取 pv-calc 默认配置，禁止在 Ribbon 硬编码魔法数
+            let cfg = pv_engine::TowerPlatformBatchConfig::default();
             app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
                 parent_main_id: pid,
-                levels: 20,
-                start_elevation_mm: 3200.0,
-                spacing_mm: 4000.0,
-                width_mm: 900.0,
+                levels: 20, // Ribbon 快捷入口固定 20 层；其余参数取统一默认配置
+                start_elevation_mm: cfg.start_elevation_mm,
+                spacing_mm: cfg.level_spacing_mm,
+                width_mm: cfg.platform_width_mm,
+                standard_code: cfg.standard_code,
             });
         }
     });

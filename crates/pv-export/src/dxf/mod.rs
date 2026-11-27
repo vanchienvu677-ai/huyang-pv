@@ -57,10 +57,10 @@ impl PaperSize {
 /// DXF 文本输出编码策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum DxfTextEncoding {
-    /// 标准 UTF-8 文本流（现代 CAD / 矢量预览直接可读）
-    #[default]
+    /// 标准 UTF-8 文本流（现代 CAD / 矢量预览直接可读；R12/AC1009 中 `$DWGCODEPAGE=UTF-8` 非法，中文有乱码风险）
     Utf8,
     /// AutoCAD 通用 `\U+XXXX` 纯 ASCII Unicode 转义模式（Windows 版 AutoCAD / 中望 CAD / 浩辰 CAD 打开 R12 零乱码）
+    #[default]
     AutoCadUnicode,
     /// 纯 ASCII 安全回退模式（用于仅支持英文 ASCII 的老旧数控套料机）
     AsciiSafe,
@@ -134,7 +134,7 @@ impl Default for DxfExportOptions {
         Self {
             paper_size: None,
             forced_scale: None,
-            encoding: DxfTextEncoding::Utf8,
+            encoding: DxfTextEncoding::default(),
             include_nozzle_orientation_view: true,
             include_unfold_sheet: true,
             language: DrawingLanguage::Chinese,
@@ -378,6 +378,57 @@ mod tests {
     use pv_kernel::evaluate_document;
     use pv_model::presets;
 
+    /// 测试校验原始中文文本时显式使用 UTF-8；生产默认已改为 R12 安全的 AutoCadUnicode
+    fn utf8_dxf_options() -> DxfExportOptions {
+        DxfExportOptions {
+            encoding: DxfTextEncoding::Utf8,
+            ..Default::default()
+        }
+    }
+
+    fn utf8_fab_options() -> FabricationDxfOptions {
+        FabricationDxfOptions {
+            encoding: DxfTextEncoding::Utf8,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn r12_default_uses_autocad_unicode_and_utf8_with_chinese_warns()
+    -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let (dxf, report) =
+            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+        assert!(dxf.contains("ANSI_936"), "R12 默认代码页应为 ANSI_936");
+        assert!(dxf.contains("\\U+"), "R12 默认应输出 \\U+XXXX 中文转义");
+        assert!(dxf.is_ascii(), "R12 默认输出应全 ASCII 避免代码页乱码");
+        assert!(
+            !report.warnings.iter().any(|w| w.contains("UTF-8")),
+            "默认编码不应触发 UTF-8 告警"
+        );
+
+        let (_, utf8_report) =
+            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
+        assert!(
+            utf8_report.warnings.iter().any(|w| w.contains("UTF-8")),
+            "显式 Utf8 + 中文应给出 R12 乱码风险告警"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn r12_writer_warns_on_nonfinite_coordinates() {
+        let mut sheet = sheet::DrawingSheet::new(420.0, 297.0, 20.0);
+        sheet.add_line("PV_GB", 0.0, 0.0, f64::NAN, 10.0);
+        let (dxf, warnings) = write_r12_dxf(&sheet, DxfTextEncoding::default());
+        assert!(dxf.contains("AC1009"));
+        assert!(
+            warnings.iter().any(|w| w.contains("非有限坐标")),
+            "NaN 坐标必须显式告警，不得静默写 0"
+        );
+    }
+
     /// 校验 DXF 组码严格成对且全部组码均为合法整数
     fn assert_valid_ac1009_pairs(dxf: &str) {
         let lines: Vec<&str> = dxf.lines().collect();
@@ -401,7 +452,7 @@ mod tests {
         let doc = presets::preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
         let (dxf, report) =
-            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
 
         assert_valid_ac1009_pairs(&dxf);
         for layer in STANDARD_LAYERS {
@@ -417,7 +468,7 @@ mod tests {
 
         // 3E-128 制造图应包含锥壳扇形展开与管板布管下料图
         let (fab_3e, _) =
-            export_fabrication_dxf_to_string(&doc, &scene, &FabricationDxfOptions::default())?;
+            export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())?;
         assert_valid_ac1009_pairs(&fab_3e);
         assert!(fab_3e.contains("锥壳扇形下料"));
         assert!(fab_3e.contains("管板布管下料"));
@@ -430,7 +481,7 @@ mod tests {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
         let (dxf, _) =
-            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
 
         assert_valid_ac1009_pairs(&dxf);
         assert!(dxf.contains("PV_LINING"));
@@ -453,7 +504,7 @@ mod tests {
             &scene,
             None,
             None,
-            &DxfExportOptions::default(),
+            &utf8_dxf_options(),
         )?;
         assert_valid_ac1009_pairs(&ga_dxf);
         assert!(ga_rep.stats.entity_count > 300);
@@ -466,7 +517,7 @@ mod tests {
         let (fab_dxf, fab_rep) = export_fabrication_dxf_to_string(
             &doc,
             &scene,
-            &FabricationDxfOptions::default(),
+            &utf8_fab_options(),
         )?;
         assert_valid_ac1009_pairs(&fab_dxf);
         assert!(fab_rep.stats.entity_count > 200);
@@ -525,7 +576,7 @@ mod tests {
 
         // 默认选项：sei_gate = None → 视为未签署
         let (dxf, _) =
-            export_dxf_to_string(&doc, &scene, None, None, &DxfExportOptions::default())?;
+            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
         assert_valid_ac1009_pairs(&dxf);
         assert!(
             dxf.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
@@ -547,6 +598,7 @@ mod tests {
                     None,
                     None,
                     &DxfExportOptions {
+                        encoding: DxfTextEncoding::Utf8,
                         language: lang,
                         separate_nozzle_bom: sep,
                         include_unfold_sheet: false,
@@ -590,6 +642,7 @@ mod tests {
             None,
             None,
             &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
                 sei_gate: Some(gate.clone()),
                 ..Default::default()
             },
@@ -613,6 +666,7 @@ mod tests {
             None,
             None,
             &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
                 sei_gate: Some(partial),
                 ..Default::default()
             },
@@ -717,6 +771,7 @@ mod tests {
             None,
             None,
             &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
                 language: DrawingLanguage::Chinese,
                 ..Default::default()
             },
@@ -765,6 +820,7 @@ mod tests {
             None,
             None,
             &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
                 language: DrawingLanguage::Bilingual,
                 ..Default::default()
             },

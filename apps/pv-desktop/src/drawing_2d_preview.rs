@@ -1,6 +1,6 @@
 //! 2D 工程施工图 & 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗与画布渲染器
 //!
-//! 从 `project_dialogs.rs` 独立拆出，聚焦 2D 矢量图元缓存、视口裁剪、预裁剪线型与 11 图层显隐控制。
+//! 从 `project_dialogs.rs` 独立拆出，聚焦 2D 矢量图元缓存、视口裁剪、预裁剪线型与 14 图层显隐控制。
 
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, RichText, Stroke};
@@ -52,7 +52,7 @@ pub struct Drawing2DPreviewState {
     pub dark_cad_bg: bool,
     /// VCAD 白底纯黑打印校对模式（按 2:1 粗细比模拟出图效果）
     pub monochrome_print: bool,
-    pub layer_mask: [bool; 11],
+    pub layer_mask: [bool; 14],
     pub cache: Option<Box<Drawing2DPreviewCache>>,
 }
 
@@ -78,7 +78,7 @@ impl Drawing2DPreviewState {
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
             monochrome_print: false,
-            layer_mask: [true; 11],
+            layer_mask: [true; 14],
             cache: None,
         }
     }
@@ -305,7 +305,7 @@ pub fn show_drawing_2d_preview_window(
                 );
             }
 
-            // CAD 11 标准工程图层独立显隐切换栏
+            // CAD 14 标准工程图层独立显隐切换栏
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("图层:").size(11.0).color(theme::TEXT_SECONDARY));
                 let labels = [
@@ -320,15 +320,17 @@ pub fn show_drawing_2d_preview_window(
                     "剖面线",
                     "内衬",
                     "焊缝",
+                    "基准点",
+                    "水印",
                 ];
                 for (idx, lbl) in labels.iter().enumerate() {
                     ui.checkbox(&mut layer_mask[idx], RichText::new(*lbl).size(11.0));
                 }
                 if ui.small_button("全显").clicked() {
-                    *layer_mask = [true; 11];
+                    *layer_mask = [true; 14];
                 }
                 if ui.small_button("仅轮廓").clicked() {
-                    *layer_mask = [false; 11];
+                    *layer_mask = [false; 14];
                     layer_mask[0] = true;
                     layer_mask[1] = true;
                     layer_mask[3] = true;
@@ -466,7 +468,7 @@ fn render_2d_drawing_canvas(
     pan: &mut egui::Vec2,
     dark_cad_bg: bool,
     monochrome_print: bool,
-    layer_mask: [bool; 11],
+    layer_mask: [bool; 14],
 ) {
     let desired = egui::vec2(
         ui.available_width().max(320.0),
@@ -549,6 +551,8 @@ fn render_2d_drawing_canvas(
             "PV_HATCH" => 8,
             "PV_LINING" => 9,
             "PV_WELD" => 10,
+            "PV_DEFPOINTS" => 11,
+            "PV_WATERMARK" => 12,
             _ => return true,
         };
         layer_mask[idx]

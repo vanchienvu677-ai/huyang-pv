@@ -174,7 +174,7 @@ pub fn draw_nozzle_table(
                         } else if *is_manhole {
                             lang.pick("人孔", "Manhole").to_string()
                         } else {
-                            lang.pick("工艺接管", "Process Nozzle").to_string()
+                            lang.pick("工艺管口", "Process Nozzle").to_string()
                         };
                         if flange_spec.has_blind_flange {
                             purpose.push_str("+BL");

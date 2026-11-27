@@ -49,7 +49,7 @@ pub use handbook::{
 };
 pub use ladder_platform::{
     LadderPlatformPlanner, PlannedLadder, PlannedPlatform, TowerPlatformBatchConfig,
-    TowerPlatformBatchPlan,
+    TowerPlatformBatchPlan, default_ladder_width_for_standard, guardrail_height_for_standard,
 };
 pub use lifting_lug::{
     LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry,
@@ -314,4 +314,59 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
         }
     }
     (vol, max_di)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P0 回归：内衬密度必须只有 pv-standards 一个真值源，
+    /// pv-model 侧（GUI/风载）与 pv-lining 侧（报价）不得出现双口径。
+    #[test]
+    fn lining_density_has_single_source_across_model_and_lining() {
+        for kind in LiningKind::ALL {
+            let spec = LiningSpec {
+                kind,
+                thickness_mm: 4.0,
+                spark_test_kv: 10.0,
+                vent_hole: false,
+                extend_bolts: false,
+            };
+            let model_density = kind.density_kg_m3();
+            let lining_density = lining_spec_to_system(&spec).density_kg_m3();
+            assert_eq!(
+                model_density, lining_density,
+                "内衬 {:?} 出现密度双口径: model={}, lining={}",
+                kind, model_density, lining_density
+            );
+        }
+    }
+
+    /// P1 回归：护栏高度必须随标准/标高取值，批量规划不能 20 层恒 1050
+    #[test]
+    fn batch_platform_guardrail_follows_standard_and_elevation() {
+        let cfg = TowerPlatformBatchConfig {
+            levels: 20,
+            start_elevation_mm: 3200.0,
+            level_spacing_mm: 4000.0,
+            ..Default::default()
+        };
+        let plan = LadderPlatformPlanner::batch_generate_tower_platforms(&cfg);
+        assert!(!plan.platforms.is_empty(), "批量规划应含平台");
+        let top = &plan.platforms[plan.platforms.len() - 1];
+        assert!(
+            (top.elevation_mm - 79_200.0).abs() < 1e-6,
+            "第 20 层标高应为 79200mm"
+        );
+        assert_eq!(
+            top.guardrail_height_mm,
+            guardrail_height_for_standard(&cfg.standard_code, top.elevation_mm),
+            "顶层护栏高度必须与弹窗/标准口径一致（≥20m 取 1200）"
+        );
+        assert_eq!(top.guardrail_height_mm, 1200.0);
+        assert_eq!(
+            guardrail_height_for_standard("D-CV510901C-2024", 3200.0),
+            1200.0
+        );
+    }
 }

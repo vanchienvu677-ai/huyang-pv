@@ -372,28 +372,28 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         buf.parse::<f64>().ok()
     };
 
-    let normalize_wind_pressure_pa = |raw: f64| -> f64 {
-        // 兼容以 kN/m² 输入的风压（如 0.55 kN/m² -> 550 Pa）
-        if raw > 0.0 && raw < 10.0 {
-            raw * 1000.0
-        } else {
-            raw
+    // 单位由键名显式决定，不再按数值大小猜：
+    // - 中文规范键「基本风压Po(Pa)」与 GHPv 导入后的归一化值均为 Pa；
+    // - 高惠原生键 BASEWINDPRESSURE 的约定单位为 kN/m²。
+    let parse_wind_pressure_pa = |s: &str, legacy_kn: bool| -> Option<f64> {
+        let val = parse_first_f64(s)?;
+        if !val.is_finite() || val <= 0.0 {
+            return None;
         }
+        Some(if legacy_kn { val * 1000.0 } else { val })
     };
 
     let basic_wind_pressure_pa = doc
         .meta
         .extra_params
         .get("基本风压Po(Pa)")
-        .and_then(|s| parse_first_f64(s))
+        .and_then(|s| parse_wind_pressure_pa(s, false))
         .or_else(|| {
             doc.meta
                 .extra_params
                 .get("BASEWINDPRESSURE")
-                .and_then(|s| parse_first_f64(s))
+                .and_then(|s| parse_wind_pressure_pa(s, true))
         })
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map(normalize_wind_pressure_pa)
         .unwrap_or(550.0);
     let insulation_thickness_mm = doc
         .meta
