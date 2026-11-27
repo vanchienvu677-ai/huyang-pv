@@ -145,6 +145,7 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
 fn refine_adopts_only_drc_backed_fixes() -> Result<(), String> {
     let drc_issue = |severity, tag: &str, title: &str, message: &str| pv_calc::validation::ValidationIssue {
         severity,
+        node_id: None,
         component_tag: tag.to_string(),
         title: title.to_string(),
         message: message.to_string(),
