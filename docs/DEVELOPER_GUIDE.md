@@ -6,7 +6,7 @@
 
 ## 一、环境准备与首次初始化
 
-1. **工具链要求**：Rust `1.88+`（Edition 2024），确保 `~/.cargo/bin` 在 `PATH` 中。
+1. **工具链要求**：支持 **Rust 2024 Edition** 的最新 `stable` 工具链（与 CI `dtolnay/rust-toolchain@stable` 对齐），确保 `~/.cargo/bin` 在 `PATH` 中。
 2. **安装 Git 钩子**（`pre-commit` 自动执行分层、clippy 与编译检查；`pre-push` 防止误直推 `main`）：
    ```bash
    ./scripts/setup-hooks.sh
@@ -41,6 +41,7 @@ cargo run --release -p pv-desktop                 # 启动原生桌面端
 cargo run --release -p pv-server -- --bind 127.0.0.1:8080  # 启动无头协同服务
 cargo run -p pv-cli -- help                       # 查看 CLI / MCP 用法
 cargo run -p xtask -- metrics                     # 采集命令数、测试数与代码指标
+cargo run -p xtask -- ci --base origin/main --dry-run  # 按变更路径剪枝 CI 测试范围
 ```
 
 ---
@@ -60,7 +61,7 @@ cargo run -p xtask -- metrics                     # 采集命令数、测试数�
 1. 在 `crates/pv-engine/src/commands.rs` 的 `EngineCommand` 枚举添加变体（自动派生 `schemars::JsonSchema`）。
 2. 在 `crates/pv-engine/src/registry.rs` 的 `registered_commands()` 登记命令元数据（用 `palette_visible` 区分是否暴露到桌面命令面板）。
 3. 在 `crates/pv-engine/src/dispatch_modeling.rs` 或 `dispatch_export.rs` 实现分派逻辑，并确保修改文档类命令接入撤销快照。
-4. 在 `apps/pv-cli/src/mcp.rs` 的 `command_path_fields()` 穷举匹配中登记新变体（若携带文件路径，必须返回路径供白名单校验；否则归入无路径臂）。
+4. 在 `crates/pv-engine/src/ai_tools/mod.rs` 的 `command_path_fields()` 穷举匹配中登记新变体（若携带文件路径，必须返回路径供白名单校验；否则归入无路径臂）。
 5. 若 `palette_visible = true`，同步在 `apps/pv-desktop/src/app_commands.rs` 接线，然后跑 `cargo run -p xtask -- layers` 验证接线门禁。
 
 ### 2. 新增一个设备构件或附属件
@@ -79,4 +80,4 @@ cargo run -p xtask -- metrics                     # 采集命令数、测试数�
 | `xtask layers` 报命令面板接线缺失 | `registry.rs` 中标记 `palette_visible: true` 的命令未在 `apps/pv-desktop/src/` 中处理，或内部 API 命令误设为了 `true` |
 | `error[E0761]` 同名模块冲突 | 将 `foo.rs` 拆分为目录 `foo/mod.rs` 后忘记删除原 `foo.rs` |
 | `clippy` 报 `unwrap_used` / `expect_used` | 生产代码改用 `?`、`unwrap_or`、`unwrap_or_else` 或 `if let` 安全解包 |
-| `apps/pv-cli/src/mcp.rs` 编译报非穷举 match | 新增了 `EngineCommand` 变体，需在 `command_path_fields()` 中显式登记其路径字段 |
+| `crates/pv-engine/src/ai_tools/mod.rs` 编译报非穷举 match | 新增了 `EngineCommand` 变体，需在 `command_path_fields()` 中显式登记其路径字段 |

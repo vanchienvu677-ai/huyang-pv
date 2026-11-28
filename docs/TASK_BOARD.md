@@ -20,10 +20,13 @@
 | 闲时任务第1代：P0/P1对账收尾 + AI建模闭环(DesignSpec/编译器/基准) + 进化账本 | ZCode 闲时 | PR #21（feat/idle-gen1） | 已合 | 20+提交；四件套绿255测试；证据链 docs/evolution/LEDGER.md |
 | 闲时任务第1.5/2代：第1代交付物勘误(E1~E8) + 基准区分度(18例)+规划器隐含知识 + 白名单/面板接线门禁 | ZCode 闲时 | PR #23（feat/idle-gen1） | 已合 | 2026-11-24 合并（0a03e94，GitHub MERGED）；四件套绿292测试；E1~E8勘误+基准18例+斜率0.8854→1.0；账本第2代章节 |
 | 工艺参数弹窗功能缺口第1批（管口−上游长度、塔盘起始编号/增加值、预焊件弹窗+角度表达式、吊耳获取已知量、布管CSV导入导出、BOM塔内件计价开关）+ 吊柱 HG/T 21639-2005 / 刚性环 NB/T 47065.5-2018 按原文重录 + 56张行业参数弹窗截图全量调研与规格勘误 | AWS Quick（沙盒，无法运行 cargo） | 3213ce5 / 8525f13 | 已合 | 本地四件套验证通过；已对照官方原版扫描件完成吊柱/刚性环全部9处待签核项核查并补全 H₀ 列（*_TRANSCRIPTION_REVIEWED=true）；锥壳H↔α原已有、翻转管板暂缓 |
-| 架构解耦 Phase 0：基线与门禁前置（合入主工作区现有改动并打基线 tag + `ai-worktree.sh` 脏目录拒建 + `xtask` 升级 `cargo metadata` 传递依赖/棘轮门禁/feature 矩阵剪枝 + `windows-latest` CI） | 待认领 | `chore/baseline-and-gates` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.2）；Phase 1 动工前置 |
-| 架构解耦 Phase 1-1：2D 矢量 IR 下沉 L0（`CadLayer` + `LayerTable` + `pick_tag` + `DrawingSheet` → `pv-geom::drafting`）+ `f64` 视图变换 `pv-ui-kit::canvas_2d` + `drawing_2d_preview.rs` 复用 | 待认领 | `feat/arch-drafting-ir` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.2）；需独立 worktree，支持非标 DWG 图层无损 serde 往返 |
-| 架构解耦 Phase 1-2：纯文件存储跨平台加固与 L1 净化（`atomic_fs` 跨机名+Windows 退避 + `enterprise_db` I/O 迁 `pv-storage` 含损坏备份防覆写 + 焊评审计迁 `pv-calc` + `PvDocContainer` 魔数预埋 + `GET /health` 轻量化） | 待认领 | `feat/arch-storage-hardening` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.2）；保持桌面端零数据库 File-First，L1 零 `std::fs` |
-| 架构解耦 Phase 1-3：L4 `EngineCommand` 剥离导出/AI + `try_dispatch` 强类型 `Result` + Copy-on-Write `BatchTransaction` 零副作用回滚 + 子树 `Arc` Undo | 待认领 | `feat/arch-engine-result` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.2）；消灭中文子串判错，补 `insta` 命令契约快照 |
+| v2.3.0 原生 DWG / 独立部件图集 + AIStudio UI 渲染与 8 边平滑 LOD 三方合入 | Antigravity | PR #59 (`1ecd5f3`) / PR #60 (`b72a97c`) | 已合 | 2026-11-27 合并；全区测试与实机 4×MSAA 验证通过 |
+| 对标 SolidCraft 跨层性能优化（BVH/并行软光栅/GPU拆分与多剖面/开孔水密/`tab_uid`）+ `safe_zip` / `xtask ci` / `solidcore_oracle` + 审核与架构定稿文档 | Antigravity | PR #61（`feat/solidcraft-phase1-hardening` → `ca81e99`） | 已合 | 2026-11-28 合并；GitHub CI 双绿；本地 `--release` 544 passed / 0 failed + 4 性能基准实测 + 实机截屏通过 |
+| 全仓文档全面审核与 `ca81e99` 对齐修订（35 项 MCP 清单、路径纠错、归档 M1.4、清零本机绝对路径与跨文档状态同步） | Antigravity | `feat/docs-audit-sync` | 待审 | 纯文档修订，对齐 `main` @ `ca81e99` |
+| 架构解耦 Phase 0：基线与门禁前置（打基线 tag + `ai-worktree.sh` 脏目录拒建 + `xtask` 升级 `cargo metadata` 传递依赖/棘轮门禁/feature 矩阵剪枝 + `windows-latest` CI） | 待认领 | `chore/baseline-and-gates` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；主工作区改动已由 PR #61 合入 `main`，余项待认领 |
+| 架构解耦 Phase 1-1：2D 矢量 IR 下沉 L0（`CadLayer` + `LayerTable` + `pick_tag` + `DrawingSheet` → `pv-geom::drafting`）+ `f64` 视图变换 `pv-ui-kit::canvas_2d` + `drawing_2d_preview.rs` 复用 | 待认领 | `feat/arch-drafting-ir` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；需独立 worktree，支持非标 DWG 图层无损 serde 往返 |
+| 架构解耦 Phase 1-2：纯文件存储跨平台加固与 L1 净化（`atomic_fs` 跨机名+Windows 退避 + `enterprise_db` I/O 迁 `pv-storage` 含损坏备份防覆写 + 焊评审计迁 `pv-calc` + `PvDocContainer` 魔数预埋 + `GET /health` 轻量化） | 待认领 | `feat/arch-storage-hardening` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；保持桌面端零数据库 File-First，L1 零 `std::fs` |
+| 架构解耦 Phase 1-3：L4 `EngineCommand` 剥离导出/AI + `try_dispatch` 强类型 `Result` + Copy-on-Write `BatchTransaction` 零副作用回滚 + 子树 `Arc` Undo | 待认领 | `feat/arch-engine-result` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；消灭中文子串判错，补 `insta` 命令契约快照 |
 
 ## 历史认领（已合入，留存备查）
 

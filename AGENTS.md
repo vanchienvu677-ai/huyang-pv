@@ -13,7 +13,7 @@
 7. **中文 Conventional Commits**：`type(scope): 动宾短语≤50字`（`feat`/`fix`/`docs`/`refactor`/`perf`/`test`/`chore`），body 写清原因、改法与影响范围。
 
 ## 二、架构红线
-8. **L0~L5 单向分层**：`L0 pv-geom/pv-standards` → `L1 pv-model` → `L2 pv-kernel` → `L3 pv-viewport` → `L4 pv-engine` → `L5 GUI（pv-ui-kit/pv-viewport-gpu/pv-viewport-egui/pv-desktop）`。新 crate 必须注册进 `xtask/src/main.rs` 层表。
+8. **L0~L5 单向分层**：`L0 (pv-geom, pv-standards)` → `L1 (pv-model, pv-lining)` → `L2 (pv-kernel, pv-calc)` → `L3 (pv-viewport, pv-storage, pv-fab-quote, pv-export)` → `L4 (pv-engine)` → `L5 (pv-ui-kit, pv-viewport-gpu, pv-viewport-egui, pv-desktop, pv-server, pv-cli)`。新 crate 必须注册进 `xtask/src/main.rs` 层表。
 9. **零违禁项**：workspace 级红线 `unsafe_code = forbid`，clippy `unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented = deny`，新代码不得引入任何违禁项。
 10. **Cargo 路径**：`cargo` 位于 `~/.cargo/bin`，非交互 shell 需 `export PATH="$HOME/.cargo/bin:$PATH"`。
 

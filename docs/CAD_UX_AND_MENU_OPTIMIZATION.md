@@ -1,7 +1,7 @@
 # PVStudio 桌面端 CAD 交互、菜单架构与审图联动优化设计方案
 
-**适用版本**：PVStudio `v2.2.0+`  
-**文档状态**：设计定稿（待分阶段实施）  
+**适用版本**：PVStudio `v2.2.0+`（截至 `v2.3.0` / `ca81e99` 复核更新）  
+**文档状态**：**核心设计已落地，余项持续迭代**（7 项一级菜单含「元件」、`fit_selected_node()`、会话级 `UiWorkMode::Review` 审图态与 AI 试改受控预览、`Esc` 消费链等均已在 `v2.3.0` 实装；剩余弹窗弹性布局与右侧竖向切换条演进并入 [AUDIT_REPORT_2026-11-27.md](./AUDIT_REPORT_2026-11-27.md) §4.5 与 [ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md](./ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md) 持续推进）  
 **适用模块**：`apps/pv-desktop`、`crates/pv-viewport-egui`、`crates/pv-viewport`、`crates/pv-engine`  
 **前置约束**：严格遵守 [开发守则](../AGENTS.md)（亮色浅蓝经典工业 CAD 风格、保留 9 大 Ribbon 与三段式弹窗、L0→L5 单向分层、`unsafe`/`unwrap`/`expect`/`panic` 零违禁、`xtask layers` 与面板命令接线门禁全绿）。
 
