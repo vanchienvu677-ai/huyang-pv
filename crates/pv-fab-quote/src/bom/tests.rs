@@ -413,3 +413,97 @@ fn bom_nozzle_fasteners_follow_blind_manhole_mating_and_asme_class() {
         }
     }
 }
+
+#[test]
+fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let atm_id = doc.alloc_id();
+    let tg_id = doc.alloc_id();
+    let host = doc
+        .assemblies
+        .iter_mut()
+        .flat_map(|a| a.main_chain.iter_mut())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+    host.attachments.push(pv_model::Attachment {
+        id: atm_id,
+        name: "M_ATM".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::Nozzle {
+            dn_mm: 450.0,
+            projection_mm: 950.0,
+            wall_thickness_mm: 8.0,
+            axial_offset_mm: 400.0,
+            angle_deg: 0.0,
+            has_repad: false,
+            pn_mpa: 0.0,
+            is_manhole: true,
+            flange_spec: pv_model::NozzleFlangeSpec {
+                manhole_standard: "HG/T 21515-2014".to_string(),
+                manhole_facing: "FF".to_string(),
+                ..Default::default()
+            },
+        },
+        visual: pv_model::PartVisual::default(),
+        mfg: Default::default(),
+    });
+    host.attachments.push(pv_model::Attachment {
+        id: tg_id,
+        name: "M_TG".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::Nozzle {
+            dn_mm: 450.0,
+            projection_mm: 950.0,
+            wall_thickness_mm: 12.0,
+            axial_offset_mm: 900.0,
+            angle_deg: 90.0,
+            has_repad: false,
+            pn_mpa: 1.6,
+            is_manhole: true,
+            flange_spec: pv_model::NozzleFlangeSpec {
+                manhole_standard: "HG/T 21518-2014".to_string(),
+                manhole_facing: "TG".to_string(),
+                manhole_open_dir: "垂直右开".to_string(),
+                ..Default::default()
+            },
+        },
+        visual: pv_model::PartVisual::default(),
+        mfg: Default::default(),
+    });
+
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+
+    let atm_item = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == atm_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少常压人孔 BOM 行".to_string()))?;
+    assert!(
+        !atm_item.cutting_size.contains("无焊法兰套管"),
+        "常压人孔不得误判为无焊法兰套管：{}",
+        atm_item.cutting_size
+    );
+    assert!((atm_item.total_weight_kg - 58.0).abs() < 1e-6);
+    assert_eq!(atm_item.bolt_count, Some(16));
+    assert!(matches!(
+        &atm_item.weight_source,
+        WeightSource::StandardTable { standard } if standard.contains("HG/T 21515-2014")
+    ));
+
+    let tg_item = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == tg_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少榫槽面人孔 BOM 行".to_string()))?;
+    assert!((tg_item.total_weight_kg - 170.0).abs() < 1e-6);
+    assert_eq!(tg_item.bolt_count, Some(20));
+    assert!(tg_item.cutting_size.contains("垂直右开"));
+    assert!(matches!(
+        &tg_item.weight_source,
+        WeightSource::StandardTable { standard } if standard.contains("HG/T 21518-2014") && standard.contains("TG")
+    ));
+    Ok(())
+}

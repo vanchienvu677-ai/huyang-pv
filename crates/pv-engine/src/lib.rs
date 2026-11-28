@@ -831,11 +831,13 @@ impl PvEngine {
                 encoding,
                 also_export_dwg,
                 dwg_version,
+                selected_part_nos,
             } => self.handle_export_part_drawings(
                 output_dir,
                 encoding,
                 also_export_dwg,
                 dwg_version,
+                selected_part_nos,
             ),
             EngineCommand::ExportFabricationDxf { path, options } => {
                 self.handle_export_fabrication_dxf(path, options);

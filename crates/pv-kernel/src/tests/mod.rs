@@ -1560,3 +1560,140 @@ fn perforated_shells_and_flanges_are_watertight_closed_solids() {
         "带扇区桥接带的少螺栓打孔法兰环必须保持水密闭合"
     );
 }
+
+#[test]
+fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+        MfgStatus, NozzleFlangeSpec, Orientation, PartVisual, ProjectMeta, PvDocument, WorkMode,
+    };
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "MANHOLE-MECH-TEST".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta::default(),
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 1,
+    };
+    let shell_id = doc.alloc_id();
+    let atm_id = doc.alloc_id();
+    let left_id = doc.alloc_id();
+    let right_id = doc.alloc_id();
+    let vdavit_id = doc.alloc_id();
+
+    let mk_mh = |id, name: &str, axial: f64, pn: f64, std: &str, face: &str, dir: &str| {
+        Attachment {
+            id,
+            name: name.to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: 450.0,
+                projection_mm: 1000.0,
+                wall_thickness_mm: 10.0,
+                axial_offset_mm: axial,
+                angle_deg: 0.0,
+                has_repad: false,
+                pn_mpa: pn,
+                is_manhole: true,
+                flange_spec: NozzleFlangeSpec {
+                    manhole_standard: std.to_string(),
+                    manhole_facing: face.to_string(),
+                    manhole_open_dir: dir.to_string(),
+                    ..NozzleFlangeSpec::default()
+                },
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        }
+    };
+
+    let shell = MainComponent {
+        id: shell_id,
+        name: "筒体1".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1600.0,
+            thickness_mm: 12.0,
+            length_mm: 4000.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            mk_mh(atm_id, "M1常压", 600.0, 0.0, "HG/T 21515-2014", "FF", ""),
+            mk_mh(left_id, "M2左开", 1500.0, 1.6, "HG/T 21518-2014", "RF", "垂直左开"),
+            mk_mh(right_id, "M3右开", 2400.0, 1.6, "HG/T 21518-2014", "RF", "垂直右开"),
+            mk_mh(vdavit_id, "M4垂吊", 3300.0, 1.6, "HG/T 21520-2014", "RF", "垂直右开"),
+        ],
+    };
+    let ap_id = doc.alloc_id();
+    doc.assemblies = vec![AssemblyPoint {
+        id: ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![shell],
+    }];
+
+    let scene = evaluate_document(&doc);
+
+    // 1. 常压人孔（PN=0）必须完整生成管法兰、垫片、法兰盖(BL)、螺柱与启闭机构
+    for sk in ["管法兰", "垫片", "法兰盖(BL)", "启闭机构"] {
+        assert!(
+            scene
+                .parts
+                .iter()
+                .any(|p| p.node_id == atm_id && p.sub_part_key.as_deref() == Some(sk)),
+            "常压人孔 M1 缺少子件：{sk}"
+        );
+    }
+    assert!(
+        scene.instanced_fasteners.iter().any(|b| b.node_id == atm_id),
+        "常压人孔 M1 应生成成套螺柱/螺母组"
+    );
+
+    // 2. 所有人孔子件网格必须严格水密闭合
+    for part in &scene.parts {
+        assert!(
+            part.mesh.is_closed_solid(),
+            "人孔测试部件「{}」网格必须保持严格水密闭合",
+            part.name
+        );
+    }
+
+    // 3. 垂直左开 vs 垂直右开：在 angle=0° 径向坐标系下局部 +X 对应世界 +Y，铰链位置应沿 Y 对称翻转
+    let left_mech = scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == left_id && p.sub_part_key.as_deref() == Some("启闭机构"));
+    let right_mech = scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == right_id && p.sub_part_key.as_deref() == Some("启闭机构"));
+    assert!(left_mech.is_some() && right_mech.is_some());
+    if let (Some(lm), Some(rm)) = (left_mech, right_mech) {
+        assert!(
+            lm.aabb.min[1] < -300.0 && rm.aabb.max[1] > 300.0,
+            "垂直左开与右开铰链应分别位于 -Y 与 +Y 侧：left={:?}, right={:?}",
+            lm.aabb,
+            rm.aabb
+        );
+    }
+
+    // 4. 垂直吊盖人孔的启闭机构应带标准规格说明，且 90° 弯管转臂沿容器轴向(+Z)高出盲盖顶缘
+    let vd_mech = scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == vdavit_id && p.sub_part_key.as_deref() == Some("启闭机构"));
+    assert!(
+        vd_mech.is_some_and(|p| p.spec.contains("垂直吊盖") && p.aabb.max[2] > 3680.0),
+        "垂直吊盖人孔启闭机构应包含竖向套筒与 90° 弯管悬臂并高出盲盖顶缘"
+    );
+}

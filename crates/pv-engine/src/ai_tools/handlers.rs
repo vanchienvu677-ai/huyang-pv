@@ -214,11 +214,21 @@ pub(super) fn dispatch_inner(
                 .get("also_export_dwg")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let selected_part_nos = args
+                .get("selected_part_nos")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                });
             engine.dispatch(EngineCommand::ExportPartDrawings {
                 output_dir: dir_str.clone(),
                 encoding: DxfTextEncoding::default(),
                 also_export_dwg,
                 dwg_version: DwgVersion::R2018,
+                selected_part_nos,
             });
             summary_line = engine.status_message.clone();
             json!({ "output_dir": dir_str, "also_export_dwg": also_export_dwg, "status": engine.status_message })

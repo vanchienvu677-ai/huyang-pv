@@ -1396,21 +1396,31 @@ pub(super) fn try_show_process_attachment_dialog(
                         });
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 210.0), egui::Sense::hover());
                         let hh_std = matched_hh.map_or("HG/T 21528-2014", |h| h.standard);
+                        let hh_mech = matched_hh.map_or(if *is_quick_open { "快开" } else { "常压盲盖" }, |h| h.open_mechanism);
                         let hh_face = matched_hh.map_or("RF", |h| h.facing);
                         let hh_h1 = matched_hh.map_or(110.0, |h| h.total_height_mm);
+                        let hh_h3 = matched_hh.map_or(0.0, |h| h.h3_arm_mm);
+                        let hh_h4 = matched_hh.map_or(0.0, |h| h.h4_face_mm);
                         let hh_od = matched_hh.map_or(*dn_mm + 120.0, |h| h.flange_od_mm);
-                        diagrams::draw_manhole_handhole_diagram(
+                        let hh_bolts = matched_hh.map_or(8, |h| h.bolt_count);
+                        diagrams::draw_manhole_handhole_detail(
                             ui.painter(),
                             rect,
-                            true,
-                            hh_std,
-                            hh_face,
-                            *dn_mm,
-                            *pn_mpa,
-                            hh_h1,
-                            hh_od,
-                            if *is_quick_open { "水平转臂" } else { "垂直左开" },
-                            false,
+                            &diagrams::ManholeDiagramInput {
+                                is_handhole: true,
+                                standard: hh_std,
+                                open_mechanism: hh_mech,
+                                facing: hh_face,
+                                dn_mm: *dn_mm,
+                                pn_mpa: *pn_mpa,
+                                h1_mm: hh_h1,
+                                h3_arm_mm: hh_h3,
+                                h4_face_mm: hh_h4,
+                                flange_od_mm: hh_od,
+                                bolt_count: hh_bolts,
+                                open_dir: if *is_quick_open { "水平转臂" } else { "垂直左开" },
+                                has_repad: false,
+                            },
                         );
                     });
                     ui.add_space(4.0);

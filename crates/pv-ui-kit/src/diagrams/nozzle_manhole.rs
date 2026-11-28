@@ -180,7 +180,25 @@ pub fn draw_nozzle_detail_diagram(
     );
 }
 
-/// 人孔 / 手孔双视图（左剖面 H1/H3/H4/D/b + 右/俯视图开盖铰链轨迹）
+/// 人孔 / 手孔 1:1 VCAD / 高惠风格双视图输入参数
+#[derive(Debug, Clone)]
+pub struct ManholeDiagramInput<'a> {
+    pub is_handhole: bool,
+    pub standard: &'a str,
+    pub open_mechanism: &'a str,
+    pub facing: &'a str,
+    pub dn_mm: f64,
+    pub pn_mpa: f64,
+    pub h1_mm: f64,
+    pub h3_arm_mm: f64,
+    pub h4_face_mm: f64,
+    pub flange_od_mm: f64,
+    pub bolt_count: u32,
+    pub open_dir: &'a str,
+    pub has_repad: bool,
+}
+
+/// 人孔 / 手孔双视图（兼容旧调用入口，委托至 `draw_manhole_handhole_detail`）
 #[allow(clippy::too_many_arguments)]
 pub fn draw_manhole_handhole_diagram(
     painter: &Painter,
@@ -195,61 +213,238 @@ pub fn draw_manhole_handhole_diagram(
     open_dir: &str,
     has_repad: bool,
 ) {
+    let mech = if standard.contains("21515") {
+        "常压盲盖"
+    } else if standard.contains("21520") || standard.contains("21522") || standard.contains("21531") || standard.contains("21599") {
+        "垂直吊盖"
+    } else if standard.contains("21521") || standard.contains("21523") || standard.contains("21524") || open_dir.contains("水平") {
+        "水平吊盖"
+    } else if standard.contains("21525") || standard.contains("21535") {
+        "快开"
+    } else {
+        "回转盖"
+    };
+    draw_manhole_handhole_detail(
+        painter,
+        rect,
+        &ManholeDiagramInput {
+            is_handhole,
+            standard,
+            open_mechanism: mech,
+            facing,
+            dn_mm,
+            pn_mpa,
+            h1_mm,
+            h3_arm_mm: 0.0,
+            h4_face_mm: 0.0,
+            flange_od_mm,
+            bolt_count: if is_handhole { 8 } else { 16 },
+            open_dir,
+            has_repad,
+        },
+    );
+}
+
+/// 人孔 / 手孔 1:1 工程蓝图双视图（左剖面：带颈锥颈/突面台阶/90°弯管吊臂/铰链/手轮 + 右俯视：螺孔与开盖轨迹）
+pub fn draw_manhole_handhole_detail(
+    painter: &Painter,
+    rect: Rect,
+    inp: &ManholeDiagramInput<'_>,
+) {
     let pal = draw_cad_canvas(painter, rect);
     let left_cx = rect.left() + rect.width() * 0.34;
     let right_cx = rect.left() + rect.width() * 0.77;
-    let shell_y = rect.bottom() - 42.0;
-    let flg_y = rect.top() + 44.0;
-    let neck_hw = if is_handhole { 14.0_f32 } else { 20.0_f32 };
+    let shell_y = rect.bottom() - 40.0;
+    let flg_y = rect.top() + 52.0;
+    let neck_hw = if inp.is_handhole { 13.0_f32 } else { 18.0_f32 };
     let flg_hw = neck_hw + 12.0;
 
     let prim_st = Stroke::new(1.7, pal.primary_line);
     let sec_st = Stroke::new(1.2, pal.secondary_line);
+    let hi_st = Stroke::new(1.6, pal.highlight_line);
 
-    // 1. 左半部：容器壳壁剖面 + 补强圈 + 人孔筒节 + 密封法兰 + 盲盖 + 回转吊臂
-    let arc_w = (rect.width() * 0.25).clamp(38.0, 56.0);
-    for idx in [0.0_f32, 5.5_f32] {
+    let has_taper_hub = inp.h4_face_mm > 56.0
+        || inp.standard.contains("21518")
+        || inp.standard.contains("21519")
+        || inp.standard.contains("21520")
+        || inp.standard.contains("21521")
+        || inp.standard.contains("21522")
+        || inp.standard.contains("21523")
+        || inp.standard.contains("21524")
+        || inp.standard.contains("21529")
+        || inp.standard.contains("21531")
+        || inp.standard.contains("21532")
+        || inp.standard.contains("21596")
+        || inp.standard.contains("21599");
+    let has_rf = !inp.facing.eq_ignore_ascii_case("FF");
+    let is_davit = inp.open_mechanism.contains("吊盖") || inp.open_dir.contains("水平");
+    let is_quick = inp.open_mechanism.contains("快开");
+    let is_atm = inp.open_mechanism.contains("常压盲盖");
+    let hinge_side = if inp.open_dir.contains("左") { -1.0_f32 } else { 1.0_f32 };
+
+    // 1. 左半部：壳壁剖面 + 可选补强圈 + 筒节 + 带颈锥颈 + 法兰 + 密封面台阶 + 盲盖
+    let arc_w = (rect.width() * 0.24).clamp(36.0, 54.0);
+    for idx in [0.0_f32, 5.0_f32] {
         let mut pts = Vec::with_capacity(17);
         for i in 0..=16 {
             let u = -1.0 + 2.0 * (i as f32 / 16.0);
-            pts.push(pos2(left_cx + u * arc_w, shell_y + idx + u * u * 8.0));
+            pts.push(pos2(left_cx + u * arc_w, shell_y + idx + u * u * 7.5));
         }
         painter.add(Shape::line(pts, if idx == 0.0 { prim_st } else { sec_st }));
     }
-    if has_repad {
-        let rp = Rect::from_min_max(pos2(left_cx - neck_hw - 10.0, shell_y - 4.5), pos2(left_cx + neck_hw + 10.0, shell_y));
+    if inp.has_repad {
+        let rp = Rect::from_min_max(
+            pos2(left_cx - neck_hw - 10.0, shell_y - 4.5),
+            pos2(left_cx + neck_hw + 10.0, shell_y),
+        );
         draw_section_hatch_rect(painter, rp, 4.5, true, &pal);
         painter.rect_stroke(rp, 0.0, sec_st, egui::StrokeKind::Inside);
     }
+
+    let hub_h = if has_taper_hub { 10.0_f32 } else { 0.0_f32 };
+    let flg_h = 6.5_f32;
+    let cover_h = 5.5_f32;
+    let rf_gap = if has_rf { 2.0_f32 } else { 0.0_f32 };
+
+    // 筒节左右管壁（带颈法兰时在法兰下方接锥颈）
     for side in [-1.0_f32, 1.0_f32] {
-        let x0 = (left_cx + side * (neck_hw - 3.5)).min(left_cx + side * neck_hw);
-        let x1 = (left_cx + side * (neck_hw - 3.5)).max(left_cx + side * neck_hw);
-        let wall_r = Rect::from_min_max(pos2(x0, flg_y + 7.0), pos2(x1, shell_y));
+        let x_in = left_cx + side * (neck_hw - 3.5);
+        let x_out = left_cx + side * neck_hw;
+        let wall_r = Rect::from_min_max(
+            pos2(x_in.min(x_out), flg_y + flg_h + hub_h),
+            pos2(x_in.max(x_out), shell_y),
+        );
         draw_section_hatch_rect(painter, wall_r, 4.5, false, &pal);
         painter.rect_stroke(wall_r, 0.0, prim_st, egui::StrokeKind::Inside);
+        if has_taper_hub {
+            let hub_poly = vec![
+                pos2(x_in, flg_y + flg_h),
+                pos2(left_cx + side * (neck_hw + 5.0), flg_y + flg_h),
+                pos2(x_out, flg_y + flg_h + hub_h),
+                pos2(x_in, flg_y + flg_h + hub_h),
+            ];
+            super::primitives::draw_section_hatch_polygon(painter, &hub_poly, 4.5, false, &pal);
+            painter.add(Shape::closed_line(hub_poly, prim_st));
+        }
     }
-    let flg_r = Rect::from_min_max(pos2(left_cx - flg_hw, flg_y), pos2(left_cx + flg_hw, flg_y + 7.0));
+
+    // 法兰盘 + RF 密封面台阶 + 盲盖
+    let flg_r = Rect::from_min_max(pos2(left_cx - flg_hw, flg_y), pos2(left_cx + flg_hw, flg_y + flg_h));
     draw_section_hatch_rect(painter, flg_r, 4.5, false, &pal);
     painter.rect_stroke(flg_r, 0.5, prim_st, egui::StrokeKind::Inside);
-    let cover_r = Rect::from_min_max(pos2(left_cx - flg_hw, flg_y - 6.0), pos2(left_cx + flg_hw, flg_y));
+    if has_rf {
+        let rf_hw = neck_hw + 6.0;
+        let rf_r = Rect::from_min_max(pos2(left_cx - rf_hw, flg_y - rf_gap), pos2(left_cx + rf_hw, flg_y));
+        painter.rect_filled(rf_r, 0.0, pal.weld_fill);
+        painter.rect_stroke(rf_r, 0.0, sec_st, egui::StrokeKind::Inside);
+    }
+    let cover_top_y = flg_y - rf_gap - cover_h;
+    let cover_r = Rect::from_min_max(
+        pos2(left_cx - flg_hw, cover_top_y),
+        pos2(left_cx + flg_hw, flg_y - rf_gap),
+    );
     draw_section_hatch_rect(painter, cover_r, 4.5, true, &pal);
     painter.rect_stroke(cover_r, 0.5, sec_st, egui::StrokeKind::Inside);
 
-    // 铰链支耳位置（根据开启方向切换左右吊耳块）
-    let hinge_side = if open_dir.contains("右") { 1.0_f32 } else { -1.0_f32 };
-    let hinge_x = left_cx + hinge_side * (flg_hw + 2.5);
-    painter.rect_filled(
-        Rect::from_center_size(pos2(hinge_x, flg_y - 3.0), egui::vec2(6.0, 12.0)),
-        1.0,
-        pal.weld_fill,
+    // 2. 按人孔机构类型绘制 1:1 启闭机构剖面
+    if is_davit {
+        // 支撑板 + 无缝钢管套筒 + 90° 圆弧弯管转臂 + 盖心吊钩螺母 + U 形吊环（对标高惠 PV 弹窗图示）
+        let sleeve_x = left_cx + hinge_side * (flg_hw + 5.5);
+        let sleeve_r = Rect::from_min_max(
+            pos2(sleeve_x - 3.0, flg_y - 2.0),
+            pos2(sleeve_x + 3.0, flg_y + flg_h + 18.0),
+        );
+        painter.rect_filled(sleeve_r, 0.5, pal.weld_fill);
+        painter.rect_stroke(sleeve_r, 0.5, prim_st, egui::StrokeKind::Inside);
+        // 支撑板连筋
+        painter.line_segment(
+            [pos2(left_cx + hinge_side * neck_hw, flg_y + flg_h + 10.0), pos2(sleeve_x - hinge_side * 3.0, flg_y + flg_h + 10.0)],
+            sec_st,
+        );
+        // 90° 圆弧弯管转臂（从套筒升起经圆弧弯至盲盖正中心）
+        let arm_y = cover_top_y - 16.0;
+        let bend_r = 10.0_f32;
+        let bend_cx = sleeve_x - hinge_side * bend_r;
+        let bend_cy = arm_y + bend_r;
+        let mut arm_pts = Vec::with_capacity(14);
+        arm_pts.push(pos2(sleeve_x, flg_y - 2.0));
+        arm_pts.push(pos2(sleeve_x, bend_cy));
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            let a = t * std::f32::consts::FRAC_PI_2;
+            arm_pts.push(pos2(
+                bend_cx + hinge_side * bend_r * a.cos(),
+                bend_cy - bend_r * a.sin(),
+            ));
+        }
+        arm_pts.push(pos2(left_cx - hinge_side * 3.0, arm_y));
+        painter.add(Shape::line(arm_pts, hi_st));
+        // 中心吊钩螺杆 + 顶部双螺母 + 盖心 U 形吊环
+        painter.line_segment([pos2(left_cx, arm_y - 6.0), pos2(left_cx, cover_top_y)], prim_st);
+        painter.rect_stroke(
+            Rect::from_center_size(pos2(left_cx, arm_y - 3.5), egui::vec2(6.5, 4.0)),
+            0.5,
+            prim_st,
+            egui::StrokeKind::Inside,
+        );
+        painter.circle_stroke(pos2(left_cx, cover_top_y - 3.0), 3.0, sec_st);
+    } else if is_quick {
+        // 快开手轮人孔：侧铰链 + 中心丝杆 + 圆环手轮剖面
+        let hinge_x = left_cx + hinge_side * (flg_hw + 3.0);
+        painter.rect_filled(
+            Rect::from_center_size(pos2(hinge_x, flg_y - 2.0), egui::vec2(5.5, 11.0)),
+            1.0,
+            pal.weld_fill,
+        );
+        painter.rect_stroke(
+            Rect::from_center_size(pos2(hinge_x, flg_y - 2.0), egui::vec2(5.5, 11.0)),
+            1.0,
+            prim_st,
+            egui::StrokeKind::Inside,
+        );
+        let wheel_y = cover_top_y - 12.0;
+        painter.line_segment([pos2(left_cx, cover_top_y), pos2(left_cx, wheel_y)], prim_st);
+        painter.line_segment([pos2(left_cx - 14.0, wheel_y), pos2(left_cx + 14.0, wheel_y)], hi_st);
+        painter.circle_filled(pos2(left_cx - 14.0, wheel_y), 2.0, pal.highlight_line);
+        painter.circle_filled(pos2(left_cx + 14.0, wheel_y), 2.0, pal.highlight_line);
+    } else if is_atm {
+        // 常压人孔：双侧 U 形提手
+        for sx in [-1.0_f32, 1.0_f32] {
+            let hx = left_cx + sx * (flg_hw * 0.48);
+            painter.add(Shape::line(
+                vec![
+                    pos2(hx - 4.0, cover_top_y),
+                    pos2(hx - 4.0, cover_top_y - 5.5),
+                    pos2(hx + 4.0, cover_top_y - 5.5),
+                    pos2(hx + 4.0, cover_top_y),
+                ],
+                hi_st,
+            ));
+        }
+    } else {
+        // 回转盖：侧双耳铰链 + 销轴 + 对侧 U 形拉手
+        let hinge_x = left_cx + hinge_side * (flg_hw + 3.5);
+        let hbox = Rect::from_center_size(pos2(hinge_x, flg_y - 2.0), egui::vec2(6.5, 12.0));
+        painter.rect_filled(hbox, 1.0, pal.weld_fill);
+        painter.rect_stroke(hbox, 1.0, prim_st, egui::StrokeKind::Inside);
+        let hx = left_cx - hinge_side * (flg_hw * 0.48);
+        painter.add(Shape::line(
+            vec![
+                pos2(hx - 4.0, cover_top_y),
+                pos2(hx - 4.0, cover_top_y - 5.5),
+                pos2(hx + 4.0, cover_top_y - 5.5),
+                pos2(hx + 4.0, cover_top_y),
+            ],
+            sec_st,
+        ));
+    }
+
+    draw_axis_centerline(
+        painter,
+        pos2(left_cx, cover_top_y - 22.0),
+        pos2(left_cx, shell_y + 12.0),
+        pal.centerline,
     );
-    painter.rect_stroke(
-        Rect::from_center_size(pos2(hinge_x, flg_y - 3.0), egui::vec2(6.0, 12.0)),
-        1.0,
-        prim_st,
-        egui::StrokeKind::Inside,
-    );
-    draw_axis_centerline(painter, pos2(left_cx, flg_y - 16.0), pos2(left_cx, shell_y + 14.0), pal.centerline);
 
     draw_dim_h_labeled(
         painter,
@@ -257,67 +452,99 @@ pub fn draw_manhole_handhole_diagram(
         left_cx + flg_hw,
         flg_y,
         flg_y,
-        flg_y - 18.0,
-        &format!("D={flange_od_mm:.0}"),
+        rect.top() + 24.0,
+        &format!("D={:.0}", inp.flange_od_mm),
         true,
         &pal,
     );
     draw_dim_v_labeled(
         painter,
         flg_y,
-        shell_y + 6.0,
+        shell_y + 5.0,
         left_cx + flg_hw,
         left_cx + arc_w * 0.5,
-        left_cx + flg_hw + 9.0,
-        &format!("H1={h1_mm:.0}"),
+        left_cx + flg_hw + 12.0,
+        &format!("H1={:.0}", inp.h1_mm),
         true,
         &pal,
     );
 
-    // 2. 右半部：俯视投影 + 螺栓孔圈 + 铰链开盖虚线轨迹
+    // 3. 右半部：俯视投影 + 真实螺栓孔数 + 吊臂/铰链开盖轨迹
     let plan_cy = (flg_y + shell_y) * 0.5;
-    let plan_r = (rect.width() * 0.14).clamp(24.0, 34.0);
+    let plan_r = (rect.width() * 0.135).clamp(23.0, 33.0);
     let bore_r = plan_r * 0.62;
     painter.circle_stroke(pos2(right_cx, plan_cy), plan_r, prim_st);
     painter.circle_stroke(pos2(right_cx, plan_cy), bore_r, sec_st);
-    let bolts = if is_handhole { 8 } else { 16 };
+    let bolts = inp.bolt_count.clamp(6, 24);
     for i in 0..bolts {
-        let a = (i as f32) * std::f32::consts::TAU / bolts as f32;
+        let a = (i as f32 + 0.5) * std::f32::consts::TAU / bolts as f32;
         painter.circle_filled(
             pos2(right_cx + plan_r * 0.82 * a.cos(), plan_cy + plan_r * 0.82 * a.sin()),
-            1.3,
+            1.2,
             pal.secondary_line,
         );
     }
-    draw_axis_centerline(painter, pos2(right_cx - plan_r - 8.0, plan_cy), pos2(right_cx + plan_r + 8.0, plan_cy), pal.centerline);
-    draw_axis_centerline(painter, pos2(right_cx, plan_cy - plan_r - 8.0), pos2(right_cx, plan_cy + plan_r + 8.0), pal.centerline);
+    draw_axis_centerline(
+        painter,
+        pos2(right_cx - plan_r - 8.0, plan_cy),
+        pos2(right_cx + plan_r + 8.0, plan_cy),
+        pal.centerline,
+    );
+    draw_axis_centerline(
+        painter,
+        pos2(right_cx, plan_cy - plan_r - 8.0),
+        pos2(right_cx, plan_cy + plan_r + 8.0),
+        pal.centerline,
+    );
 
-    // 回转开盖方向示意弧与提示
-    let pivot = pos2(right_cx + hinge_side * (plan_r + 4.0), plan_cy);
-    painter.circle_filled(pivot, 2.5, pal.highlight_line);
+    let pivot = pos2(right_cx + hinge_side * (plan_r + 4.5), plan_cy);
+    if is_davit {
+        // 俯视吊臂投影杆 + 套筒圆 + 盖心吊钩圆（对标高惠 PV 俯视图）
+        painter.circle_stroke(pivot, 3.2, hi_st);
+        painter.line_segment([pivot, pos2(right_cx, plan_cy)], hi_st);
+        painter.circle_filled(pos2(right_cx, plan_cy), 2.8, pal.highlight_line);
+    } else if !is_atm {
+        painter.circle_filled(pivot, 2.5, pal.highlight_line);
+    }
     painter.text(
-        pos2(right_cx, plan_cy + plan_r + 14.0),
+        pos2(right_cx, plan_cy + plan_r + 13.0),
         Align2::CENTER_CENTER,
-        if open_dir.trim().is_empty() { "回转开盖" } else { open_dir },
-        FontId::proportional(9.5),
+        if inp.open_dir.trim().is_empty() {
+            inp.open_mechanism
+        } else {
+            inp.open_dir
+        },
+        FontId::proportional(9.2),
         pal.text_accent,
     );
 
+    let pn_str = if inp.pn_mpa <= 0.0 {
+        "常压".to_string()
+    } else {
+        format!("PN{:.1}", inp.pn_mpa)
+    };
     painter.text(
-        pos2(rect.left() + 8.0, rect.top() + 12.0),
+        pos2(rect.left() + 8.0, rect.top() + 11.0),
         Align2::LEFT_CENTER,
         format!(
-            "{} DN{dn_mm:.0} PN{pn_mpa:.1} · {facing}",
-            if is_handhole { "手孔" } else { "人孔" }
+            "{} DN{:.0} {pn_str} · {}",
+            if inp.is_handhole { "手孔" } else { "人孔" },
+            inp.dn_mm,
+            inp.facing
         ),
-        FontId::proportional(10.0),
+        FontId::proportional(9.8),
         pal.text_accent,
     );
+    let footer = if inp.h3_arm_mm > 0.0 && inp.h4_face_mm > 0.0 {
+        format!("{} · H3={:.0} H4={:.0}", inp.standard, inp.h3_arm_mm, inp.h4_face_mm)
+    } else {
+        format!("{} · {}", inp.standard, inp.open_mechanism)
+    };
     painter.text(
-        pos2(rect.center().x, rect.bottom() - 11.0),
+        pos2(rect.center().x, rect.bottom() - 10.0),
         Align2::CENTER_CENTER,
-        standard,
-        FontId::proportional(9.5),
+        footer,
+        FontId::proportional(9.2),
         pal.text_muted,
     );
 }

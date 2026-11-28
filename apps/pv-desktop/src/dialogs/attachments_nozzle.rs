@@ -99,6 +99,7 @@ pub(super) fn try_show_nozzle_dialog(
             manhole_open_dir,
             manhole_standard,
             manhole_facing,
+            generate_part_drawing,
         } => {
             #[allow(deprecated)]
             let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
@@ -217,6 +218,8 @@ pub(super) fn try_show_nozzle_dialog(
                                 *pn_mpa = 1.6;
                             }
                         }
+                        ui.checkbox(generate_part_drawing, "生成部件详图")
+                            .on_hover_text("勾选后在 2D 独立部件图集（A3 DXF/DWG）中为本管口/人孔生成独立部件详图");
                         if edit_id.is_none()
                             && let Ok(guard) = LAST_NOZZLE_RECALL.lock()
                             && let Some(last) = guard.as_ref()
@@ -747,10 +750,15 @@ pub(super) fn try_show_nozzle_dialog(
                                 }
                                 _ => {
                                     gh_group_box(ui, "人孔 / 手孔成套配置（HG/T 21515~21526 · 21596~21599）", |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.checkbox(is_manhole, "按人孔/手孔成套标准件输出");
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.checkbox(is_manhole, "按人孔/手孔成套标准件输出").changed() && *is_manhole {
+                                                *generate_part_drawing = true;
+                                            }
+                                            ui.checkbox(generate_part_drawing, "生成独立部件详图(A3)")
+                                                .on_hover_text("勾选后自动生成 1:1 人孔 A3 部件详图（DXF/DWG，含启闭机构主/俯双视图与 H1/H3/H4 标注）");
                                             if ui.small_button("自动带盲板与补强圈").clicked() {
                                                 *is_manhole = true;
+                                                *generate_part_drawing = true;
                                                 *has_blind_flange = true;
                                                 *has_repad = true;
                                                 if *dn_mm < 400.0 {
@@ -832,9 +840,7 @@ pub(super) fn try_show_nozzle_dialog(
                                                             *is_manhole = true;
                                                             *dn_mm = f64::from(mh.dn_mm);
                                                             *wall_thickness_mm = mh.neck_thk_mm;
-                                                            if mh.pn_mpa > 0.0 {
-                                                                *pn_mpa = mh.pn_mpa;
-                                                            }
+                                                            *pn_mpa = mh.pn_mpa;
                                                             *manhole_standard = mh.series_code.to_string();
                                                             *manhole_facing = mh.facing.to_string();
                                                             *facing = mh.facing.to_string();
@@ -999,21 +1005,31 @@ pub(super) fn try_show_nozzle_dialog(
                                     let mh_std_str = matched_mh
                                         .map(|m| m.standard)
                                         .unwrap_or(if manhole_standard.is_empty() { "HG/T 21518-2014" } else { manhole_standard.as_str() });
+                                    let mh_mech = matched_mh.map_or("回转盖", |m| m.open_mechanism);
                                     let mh_face_str = matched_mh.map(|m| m.facing).unwrap_or(manhole_facing.as_str());
                                     let mh_h1 = matched_mh.map(|m| m.total_height_mm).unwrap_or(noz_ui.manhole_h1_mm);
+                                    let mh_h3 = matched_mh.map_or(0.0, |m| m.h3_arm_mm);
+                                    let mh_h4 = matched_mh.map_or(0.0, |m| m.h4_face_mm);
                                     let mh_od = matched_mh.map(|m| m.flange_od_mm).unwrap_or(*dn_mm + 160.0);
-                                    diagrams::draw_manhole_handhole_diagram(
+                                    let mh_bolts = matched_mh.map_or(16, |m| m.bolt_count);
+                                    diagrams::draw_manhole_handhole_detail(
                                         ui.painter(),
                                         rect,
-                                        false,
-                                        mh_std_str,
-                                        mh_face_str,
-                                        *dn_mm,
-                                        *pn_mpa,
-                                        mh_h1,
-                                        mh_od,
-                                        manhole_open_dir,
-                                        *has_repad,
+                                        &diagrams::ManholeDiagramInput {
+                                            is_handhole: false,
+                                            standard: mh_std_str,
+                                            open_mechanism: mh_mech,
+                                            facing: mh_face_str,
+                                            dn_mm: *dn_mm,
+                                            pn_mpa: *pn_mpa,
+                                            h1_mm: mh_h1,
+                                            h3_arm_mm: mh_h3,
+                                            h4_face_mm: mh_h4,
+                                            flange_od_mm: mh_od,
+                                            bolt_count: mh_bolts,
+                                            open_dir: manhole_open_dir,
+                                            has_repad: *has_repad,
+                                        },
                                     );
                                 }
                                 _ => {
@@ -1308,6 +1324,7 @@ pub(super) fn try_show_nozzle_dialog(
                         manhole_standard,
                         manhole_facing,
                         is_manhole.then_some(noz_ui.manhole_h1_mm),
+                        Some(*generate_part_drawing),
                     ),
                 };
                 if let Some(id) = *edit_id {

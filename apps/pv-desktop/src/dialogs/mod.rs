@@ -404,6 +404,7 @@ pub enum ActiveDialog {
         manhole_open_dir: String,
         manhole_standard: String,
         manhole_facing: String,
+        generate_part_drawing: bool,
     },
     /// 卧式鞍座对话框（支持新建挂载与二次编辑，持久化 NB/T 47065.1 细部）
     Saddle {
@@ -1072,6 +1073,7 @@ pub(super) fn flange_spec_from_dialog(
     manhole_standard: &str,
     manhole_facing: &str,
     manhole_h1_mm: Option<f64>,
+    generate_part_drawing: Option<bool>,
 ) -> NozzleFlangeSpec {
     let is_class = is_class_flange_standard_code(std_code, std);
     let persisted_std = if std_code.trim().is_empty() {
@@ -1108,6 +1110,7 @@ pub(super) fn flange_spec_from_dialog(
         manhole_standard: manhole_standard.trim().to_string(),
         manhole_facing: manhole_facing.trim().to_string(),
         manhole_h1_mm: manhole_h1_mm.filter(|v| *v > 0.0).unwrap_or(0.0),
+        generate_part_drawing,
     }
 }
 

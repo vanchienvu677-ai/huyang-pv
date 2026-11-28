@@ -16,6 +16,7 @@ use crate::dxf::{DxfTextEncoding, PaperSize, atomic_write_bytes};
 use crate::error::ExportError;
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument, TubeLayoutPattern};
+use pv_standards::{FlangeType, StandardsCatalog};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -393,33 +394,116 @@ pub fn collect_part_drawings(doc: &PvDocument, _scene: &EvaluatedScene) -> Vec<P
                     }
                     AttachmentKind::Nozzle {
                         dn_mm,
-                        is_manhole: true,
+                        pn_mpa,
+                        has_repad,
+                        is_manhole,
                         flange_spec,
                         ..
-                    } if flange_count < 2 => {
-                        flange_count += 1;
+                    } if flange_spec.should_generate_part_drawing(*is_manhole) => {
                         let part_no = format!("{tag}-{seq:02}");
                         seq += 1;
-                        let od = dn_mm + 165.0;
-                        let thk = (dn_mm * 0.08).clamp(32.0, 56.0);
-                        let sheet = build_flange_part_sheet(
+                        if *is_manhole {
+                            let sheet = build_manhole_part_sheet(
+                                doc,
+                                &part_no,
+                                &att.name,
+                                &att.material,
+                                false,
+                                *dn_mm,
+                                *pn_mpa,
+                                *has_repad,
+                                flange_spec.manhole_standard.as_str(),
+                                flange_spec.manhole_facing.as_str(),
+                                flange_spec.facing.as_str(),
+                                flange_spec.manhole_open_dir.as_str(),
+                                flange_spec.manhole_h1_mm,
+                            );
+                            entries.push(PartDrawingEntry {
+                                part_no,
+                                title: format!("{}（人孔部件详图）", att.name),
+                                kind: PartDrawingKind::FlangeOrManhole,
+                                material: att.material.clone(),
+                                quantity: 1,
+                                paper_size: PaperSize::A3,
+                                sheet,
+                            });
+                        } else {
+                            let is_cls = flange_spec.is_class_series();
+                            let query_p = if is_cls {
+                                f64::from(flange_spec.class_rating.unwrap_or(150))
+                            } else {
+                                *pn_mpa * 10.0
+                            };
+                            let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
+                                "SO" => FlangeType::SlipOn,
+                                "PL" => FlangeType::PlateWeld,
+                                "BL" => FlangeType::Blind,
+                                "LWN" => FlangeType::LongWeldNeck,
+                                _ => FlangeType::WeldNeck,
+                            };
+                            let std_rec = StandardsCatalog::find_flange_by_standard_name(
+                                &flange_spec.standard,
+                                flg_type,
+                                query_p,
+                                *dn_mm,
+                            )
+                            .map(|x| x.record);
+                            let od = std_rec.map_or(dn_mm + 120.0, |r| r.flange_od);
+                            let thk = std_rec.map_or((dn_mm * 0.08).clamp(18.0, 48.0), |r| r.flange_thickness);
+                            let std_ref = if flange_spec.standard.trim().is_empty() {
+                                "HG/T 20592-2009"
+                            } else {
+                                flange_spec.standard.as_str()
+                            };
+                            let sheet = build_flange_part_sheet(
+                                doc,
+                                &part_no,
+                                &format!("{} 接管法兰", att.name),
+                                flange_spec.effective_flange_material(&att.material),
+                                *dn_mm,
+                                od,
+                                thk,
+                                if flange_spec.facing.is_empty() { "RF" } else { &flange_spec.facing },
+                                std_ref,
+                            );
+                            entries.push(PartDrawingEntry {
+                                part_no,
+                                title: format!("{}（接管法兰部件图）", att.name),
+                                kind: PartDrawingKind::FlangeOrManhole,
+                                material: flange_spec.effective_flange_material(&att.material).to_string(),
+                                quantity: 1,
+                                paper_size: PaperSize::A3,
+                                sheet,
+                            });
+                        }
+                    }
+                    AttachmentKind::Handhole {
+                        dn_mm,
+                        pn_mpa,
+                        is_quick_open,
+                        ..
+                    } => {
+                        let part_no = format!("{tag}-{seq:02}");
+                        seq += 1;
+                        let std_hint = if *is_quick_open { "21535" } else { "21528" };
+                        let sheet = build_manhole_part_sheet(
                             doc,
                             &part_no,
-                            &format!("{} 人孔法兰", att.name),
+                            &att.name,
                             &att.material,
+                            true,
                             *dn_mm,
-                            od,
-                            thk,
-                            if flange_spec.facing.is_empty() {
-                                "RF"
-                            } else {
-                                &flange_spec.facing
-                            },
-                            "HG/T 21515-2014",
+                            *pn_mpa,
+                            false,
+                            std_hint,
+                            "RF",
+                            "RF",
+                            "水平转臂",
+                            0.0,
                         );
                         entries.push(PartDrawingEntry {
                             part_no,
-                            title: format!("{}（人孔部件图）", att.name),
+                            title: format!("{}（手孔部件详图）", att.name),
                             kind: PartDrawingKind::FlangeOrManhole,
                             material: att.material.clone(),
                             quantity: 1,
@@ -445,11 +529,38 @@ pub fn export_all_part_drawings(
     also_export_dwg: bool,
     dwg_version: DwgVersion,
 ) -> Result<PartDrawingBundleReport, ExportError> {
+    export_selected_part_drawings(
+        output_dir,
+        doc,
+        scene,
+        encoding,
+        also_export_dwg,
+        dwg_version,
+        None,
+    )
+}
+
+/// 按勾选的零件图号列表导出独立部件图（`selected_part_nos == None` 时导出全部）
+pub fn export_selected_part_drawings(
+    output_dir: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+    also_export_dwg: bool,
+    dwg_version: DwgVersion,
+    selected_part_nos: Option<&[String]>,
+) -> Result<PartDrawingBundleReport, ExportError> {
     let dir = output_dir.as_ref();
     std::fs::create_dir_all(dir)
         .map_err(|e| ExportError::Io(format!("创建部件图导出目录失败: {e}")))?;
 
-    let entries = collect_part_drawings(doc, scene);
+    let entries: Vec<PartDrawingEntry> = collect_part_drawings(doc, scene)
+        .into_iter()
+        .filter(|e| match selected_part_nos {
+            Some(list) => list.iter().any(|p| p == &e.part_no),
+            None => true,
+        })
+        .collect();
     let mut files = Vec::with_capacity(entries.len());
     let mut warnings = Vec::new();
 
@@ -1085,6 +1196,303 @@ fn build_flange_part_sheet(
     sheet
 }
 
+/// 3B. 1:1 人孔 / 手孔成套部件详图（A3：主视图含锥颈/密封台阶/启闭机构 + 俯视图真实螺栓孔均布 + H1/H3/H4 尺寸标注）
+#[allow(clippy::too_many_arguments)]
+fn build_manhole_part_sheet(
+    doc: &PvDocument,
+    part_no: &str,
+    part_name: &str,
+    material: &str,
+    is_handhole: bool,
+    dn_mm: f64,
+    pn_mpa: f64,
+    has_repad: bool,
+    mh_std_hint: &str,
+    mh_face_hint: &str,
+    flange_face_fallback: &str,
+    open_dir: &str,
+    custom_h1_mm: f64,
+) -> DrawingSheet {
+    let std_opt = if mh_std_hint.trim().is_empty() {
+        None
+    } else {
+        Some(mh_std_hint.trim())
+    };
+    let face_opt = if !mh_face_hint.trim().is_empty() {
+        Some(mh_face_hint.trim())
+    } else if !flange_face_fallback.trim().is_empty() {
+        Some(flange_face_fallback.trim())
+    } else {
+        None
+    };
+    let rec = StandardsCatalog::find_manhole_handhole_exact(
+        is_handhole,
+        std_opt,
+        face_opt,
+        dn_mm.round().max(100.0) as u32,
+        pn_mpa,
+    );
+    let std_ref = rec.map_or(
+        if is_handhole { "HG/T 21528-2014" } else { "HG/T 21518-2014" },
+        |r| r.standard,
+    );
+    let mech = rec.map_or("回转盖", |r| r.open_mechanism);
+    let facing = rec.map_or(face_opt.unwrap_or("RF"), |r| r.facing);
+    let od_mm = rec.map_or(dn_mm + 165.0, |r| r.flange_od_mm);
+    let bcd_mm = rec.map_or(od_mm - 55.0, |r| r.bolt_circle_mm);
+    let bolt_count = rec.map_or(if dn_mm >= 450.0 { 16 } else { 12 }, |r| r.bolt_count).clamp(6, 28);
+    let bolt_hole_mm = rec.map_or(22.0, |r| r.bolt_hole_dia_mm);
+    let bolt_spec = rec.map_or("M20", |r| r.bolt_spec);
+    let bolt_len_mm = rec.map_or(110.0, |r| r.bolt_length_mm);
+    let flg_thk = rec.map_or((dn_mm * 0.08).clamp(24.0, 48.0), |r| r.flange_thk_mm).max(16.0);
+    let cover_thk = rec.map_or((flg_thk * 0.92).max(16.0), |r| r.cover_thk_mm).max(14.0);
+    let h1_mm = if custom_h1_mm > 50.0 {
+        custom_h1_mm
+    } else {
+        rec.map_or(250.0, |r| r.total_height_mm)
+    };
+    let h3_arm_mm = rec.map_or(0.0, |r| r.h3_arm_mm);
+    let h4_face_mm = rec.map_or(flg_thk + 30.0, |r| r.h4_face_mm);
+    let neck_thk = rec.map_or(10.0, |r| r.neck_thk_mm).max(6.0);
+    let repad_od = rec.map_or(if has_repad { dn_mm + 240.0 } else { 0.0 }, |r| r.repad_od_mm);
+    let gasket_std = rec.map_or("HG/T 20606", |r| r.gasket_std);
+    let mass_kg = rec.map_or(0.0, |r| r.mass_kg);
+
+    let span = od_mm.max(h1_mm + h3_arm_mm.max(120.0)).max(420.0);
+    let scale = (span / 150.0).clamp(2.0, 15.0).ceil();
+    let kind_lbl = if is_handhole { "手孔部件详图" } else { "人孔部件详图" };
+    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+        PaperSize::A3,
+        scale,
+        doc,
+        part_no,
+        &format!("{part_name} ({kind_lbl})"),
+        material,
+        1,
+        std_ref,
+    );
+    let th = 3.0 * scale;
+    let r_out = od_mm * 0.5;
+    let r_in = (dn_mm * 0.5).min(r_out * 0.78);
+    let r_neck_o = (r_in + neck_thk).min(r_out * 0.84);
+    let r_bcd = (bcd_mm * 0.5).clamp(r_neck_o + 10.0, r_out - 14.0);
+    let r_rf = (r_in + (r_bcd - r_in) * 0.62).max(r_neck_o + 4.0);
+
+    // 左侧：主视图（筒体基线 + 补强圈 + 接管/锥颈 + 法兰 + 密封台阶 + 盲盖 + 1:1 启闭机构）
+    let cx = ix0 + (ix1 - ix0) * 0.28;
+    let base_y = iy0 + (iy1 - iy0) * 0.34;
+    let shell_span = r_out * 1.25;
+    sheet.add_line("PV_OUTLINE", cx - shell_span, base_y, cx + shell_span, base_y);
+    if has_repad || repad_od > 1.0 {
+        let rp_r = (if repad_od > 1.0 { repad_od * 0.5 } else { r_out * 1.05 }).min(shell_span * 0.95);
+        let rp_t = rec.map_or(10.0, |r| r.repad_thk_mm).max(8.0);
+        sheet.add_rect("PV_OUTLINE", cx - rp_r, base_y, rp_r - r_neck_o, rp_t);
+        sheet.add_rect("PV_OUTLINE", cx + r_neck_o, base_y, rp_r - r_neck_o, rp_t);
+    }
+
+    let flg_top_y = base_y + h1_mm;
+    let flg_bot_y = flg_top_y - flg_thk;
+    let hub_h = (h4_face_mm - flg_thk).clamp(0.0, (flg_bot_y - base_y) * 0.55);
+    let hub_bot_y = flg_bot_y - hub_h;
+    let r_hub_top = (r_neck_o + hub_h * 0.28).min(r_bcd - 12.0);
+
+    sheet.add_line("PV_OUTLINE", cx - r_neck_o, base_y, cx - r_neck_o, hub_bot_y);
+    sheet.add_line("PV_OUTLINE", cx + r_neck_o, base_y, cx + r_neck_o, hub_bot_y);
+    if hub_h > 2.0 {
+        sheet.add_line("PV_OUTLINE", cx - r_neck_o, hub_bot_y, cx - r_hub_top, flg_bot_y);
+        sheet.add_line("PV_OUTLINE", cx + r_neck_o, hub_bot_y, cx + r_hub_top, flg_bot_y);
+    }
+    sheet.add_line("PV_HIDDEN", cx - r_in, base_y, cx - r_in, flg_top_y);
+    sheet.add_line("PV_HIDDEN", cx + r_in, base_y, cx + r_in, flg_top_y);
+
+    sheet.add_rect("PV_OUTLINE", cx - r_out, flg_bot_y, od_mm, flg_thk);
+    let rf_h = if facing.eq_ignore_ascii_case("FF") { 0.0 } else { 4.0 };
+    if rf_h > 0.0 {
+        sheet.add_rect("PV_WELD", cx - r_rf, flg_top_y, r_rf * 2.0, rf_h);
+    }
+    let cover_bot_y = flg_top_y + rf_h;
+    let cover_top_y = cover_bot_y + cover_thk;
+    sheet.add_rect("PV_OUTLINE", cx - r_out, cover_bot_y, od_mm, cover_thk);
+
+    for s in [-1.0_f64, 1.0_f64] {
+        let bx = cx + s * r_bcd;
+        sheet.add_line("PV_CENTER", bx, flg_bot_y - 18.0, bx, cover_top_y + 22.0);
+    }
+    sheet.add_line("PV_CENTER", cx, base_y - 18.0 * scale, cx, cover_top_y + h3_arm_mm.max(90.0) + 18.0 * scale);
+
+    let dir_sign = if open_dir.contains("左") { -1.0_f64 } else { 1.0_f64 };
+    let is_davit = mech.contains("吊盖") || mech.contains("吊柱");
+    let is_handwheel = mech.contains("快开") || mech.contains("手轮");
+    let is_atm_blind = mech.contains("常压") && !is_handwheel;
+
+    if is_davit {
+        let arm_rise = if h3_arm_mm > 30.0 { h3_arm_mm } else { 145.0 };
+        let sleeve_x = cx + dir_sign * (r_out + 24.0);
+        let arm_y = cover_top_y + arm_rise;
+        sheet.add_rect("PV_OUTLINE", sleeve_x - 16.0, flg_bot_y - 45.0, 32.0, 95.0);
+        sheet.add_polyline(
+            "PV_OUTLINE",
+            vec![
+                (cx + dir_sign * r_neck_o, flg_bot_y - 45.0),
+                (sleeve_x - dir_sign * 16.0, flg_bot_y - 45.0),
+                (sleeve_x - dir_sign * 16.0, flg_bot_y),
+            ],
+            false,
+        );
+        sheet.add_polyline(
+            "PV_WELD",
+            vec![
+                (sleeve_x, flg_bot_y + 50.0),
+                (sleeve_x, arm_y),
+                (cx, arm_y),
+                (cx, cover_top_y),
+            ],
+            false,
+        );
+        sheet.add_rect("PV_OUTLINE", cx - 14.0, arm_y + 2.0, 28.0, 14.0);
+        for s in [-1.0_f64, 1.0_f64] {
+            let hx = cx + s * (r_in * 0.62);
+            sheet.add_polyline(
+                "PV_OUTLINE",
+                vec![
+                    (hx - 18.0, cover_top_y),
+                    (hx - 18.0, cover_top_y + 28.0),
+                    (hx + 18.0, cover_top_y + 28.0),
+                    (hx + 18.0, cover_top_y),
+                ],
+                false,
+            );
+        }
+    } else if is_handwheel {
+        let hw_y = cover_top_y + 85.0;
+        sheet.add_rect("PV_OUTLINE", cx - 10.0, cover_top_y, 20.0, 85.0);
+        sheet.add_rect("PV_WELD", cx - r_in * 0.55, hw_y, r_in * 1.1, 16.0);
+        let hx = cx + dir_sign * (r_out + 18.0);
+        sheet.add_rect("PV_OUTLINE", hx - 12.0, flg_bot_y, 24.0, flg_thk + rf_h + cover_thk);
+    } else if is_atm_blind {
+        for s in [-1.0_f64, 1.0_f64] {
+            let hx = cx + s * (r_in * 0.55);
+            sheet.add_polyline(
+                "PV_WELD",
+                vec![
+                    (hx - 24.0, cover_top_y),
+                    (hx - 24.0, cover_top_y + 36.0),
+                    (hx + 24.0, cover_top_y + 36.0),
+                    (hx + 24.0, cover_top_y),
+                ],
+                false,
+            );
+        }
+    } else {
+        let hx = cx + dir_sign * (r_out + 22.0);
+        sheet.add_rect("PV_OUTLINE", hx - 14.0, flg_bot_y - 8.0, 28.0, flg_thk + rf_h + cover_thk + 16.0);
+        sheet.add_line("PV_WELD", cx + dir_sign * r_out, cover_bot_y + cover_thk * 0.5, hx, cover_bot_y + cover_thk * 0.5);
+        sheet.add_line("PV_CENTER", hx, flg_bot_y - 22.0, hx, cover_top_y + 26.0);
+        let ux = cx - dir_sign * (r_in * 0.62);
+        sheet.add_polyline(
+            "PV_OUTLINE",
+            vec![
+                (ux - 22.0, cover_top_y),
+                (ux - 22.0, cover_top_y + 34.0),
+                (ux + 22.0, cover_top_y + 34.0),
+                (ux + 22.0, cover_top_y),
+            ],
+            false,
+        );
+    }
+
+    sheet.add_horizontal_dim(
+        cx - r_out,
+        cx + r_out,
+        base_y,
+        base_y - 14.0 * scale,
+        th,
+        format!("D=Φ{od_mm:.0} (DN{dn_mm:.0})"),
+    );
+    sheet.add_vertical_dim(
+        base_y,
+        flg_top_y,
+        cx - r_out,
+        cx - r_out - 16.0 * scale,
+        th,
+        format!("H1={h1_mm:.0}"),
+    );
+    if is_davit && h3_arm_mm > 30.0 {
+        sheet.add_vertical_dim(
+            cover_top_y,
+            cover_top_y + h3_arm_mm,
+            cx + r_out,
+            cx + r_out + 20.0 * scale,
+            th * 0.9,
+            format!("H3={h3_arm_mm:.0}"),
+        );
+    }
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        base_y - 24.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        format!("主视图 ({mech} · {facing} · H4={h4_face_mm:.0})"),
+    );
+
+    // 右侧：俯视图（法兰外圆 + BCD 真实螺栓孔均布 + 吊臂/转轴投影）
+    let rx = ix0 + (ix1 - ix0) * 0.72;
+    let ry = iy0 + (iy1 - iy0) * 0.56;
+    sheet.add_circle("PV_OUTLINE", rx, ry, r_out);
+    sheet.add_circle("PV_CENTER", rx, ry, r_bcd);
+    sheet.add_circle("PV_OUTLINE", rx, ry, r_rf);
+    sheet.add_circle("PV_HIDDEN", rx, ry, r_in);
+    sheet.add_line("PV_CENTER", rx - r_out * 1.12, ry, rx + r_out * 1.12, ry);
+    sheet.add_line("PV_CENTER", rx, ry - r_out * 1.12, rx, ry + r_out * 1.12);
+    let bolt_r = (bolt_hole_mm * 0.5).clamp(7.0, 18.0);
+    for k in 0..bolt_count {
+        let ang = ((k as f64) + 0.5) * (2.0 * PI / f64::from(bolt_count));
+        sheet.add_circle("PV_OUTLINE", rx + r_bcd * ang.cos(), ry + r_bcd * ang.sin(), bolt_r);
+    }
+    if is_davit {
+        let px = rx + dir_sign * (r_out + 24.0);
+        sheet.add_circle("PV_OUTLINE", px, ry, 20.0);
+        sheet.add_line("PV_WELD", px, ry, rx, ry);
+        sheet.add_circle("PV_WELD", rx, ry, 18.0);
+    } else if is_handwheel {
+        sheet.add_circle("PV_WELD", rx, ry, r_in * 0.52);
+        sheet.add_line("PV_WELD", rx - r_in * 0.52, ry, rx + r_in * 0.52, ry);
+        sheet.add_line("PV_WELD", rx, ry - r_in * 0.52, rx, ry + r_in * 0.52);
+    } else if !is_atm_blind {
+        let px = rx + dir_sign * (r_out + 22.0);
+        sheet.add_circle("PV_WELD", px, ry, 18.0);
+    }
+    sheet.add_horizontal_dim(
+        rx - r_bcd,
+        rx + r_bcd,
+        ry + r_out,
+        ry + r_out + 12.0 * scale,
+        th * 0.9,
+        format!("BCD=Φ{bcd_mm:.0} ({bolt_count}×Φ{bolt_hole_mm:.0})"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        rx,
+        ry - r_out - 14.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        format!("俯视图 (开盖方向:{})", if open_dir.trim().is_empty() { "按方位图" } else { open_dir.trim() }),
+    );
+
+    let pn_lbl = if pn_mpa > 0.0 { format!("PN{pn_mpa:.1}MPa") } else { "常压".to_string() };
+    let wt_lbl = if mass_kg > 0.1 { format!("，成套参考总重 {mass_kg:.1}kg") } else { String::new() };
+    let notes = vec![
+        format!("本{kind_lbl}按 {std_ref} 制造与检验，公称直径 DN{dn_mm:.0}，公称压力 {pn_lbl}，型式 {mech}（{facing} 密封面）{wt_lbl}。"),
+        format!("紧固件：{bolt_count} 套 {bolt_spec}×{bolt_len_mm:.0} 双头螺柱及螺母，垫片按 {gasket_std} 配套供货，对角均匀紧固。"),
+        format!("法兰密封面粗糙度 Ra3.2~6.3μm，法兰厚 C={flg_thk:.0}mm，盲盖厚 δc={cover_thk:.0}mm，接管与法兰对接焊缝 100% MT/PT 检测 I级合格。"),
+    ];
+    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 34.0 * scale, scale, &notes);
+    sheet
+}
+
 /// 4A. 筒节下料零件图（A3：中径展开下料矩形 + 坡口要求）
 #[allow(clippy::too_many_arguments)]
 fn build_cylinder_blank_part_sheet(
@@ -1406,6 +1814,54 @@ mod tests {
             assert!(!dwg.is_empty() && Path::new(dwg).exists());
         }
         let _ = std::fs::remove_dir_all(&out_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn manhole_part_drawing_respects_checkbox_and_selected_export_filters() -> Result<(), ExportError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let all_parts = collect_part_drawings(&doc, &scene);
+        assert!(
+            all_parts.iter().any(|p| p.title.contains("人孔部件详图")),
+            "默认应为人孔生成 1:1 人孔部件详图"
+        );
+
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Nozzle { is_manhole: true, flange_spec, .. } = &mut att.kind {
+                        flange_spec.generate_part_drawing = Some(false);
+                    }
+                }
+            }
+        }
+        let scene2 = evaluate_document(&doc);
+        let parts_unchecked = collect_part_drawings(&doc, &scene2);
+        assert!(
+            !parts_unchecked.iter().any(|p| p.title.contains("人孔部件详图")),
+            "取消勾选后不应生成人孔部件详图"
+        );
+
+        if let Some(first) = parts_unchecked.first() {
+            let out_dir = std::env::temp_dir().join(format!(
+                "huyang_pv_parts_sel_test_{}",
+                std::process::id()
+            ));
+            let selected = vec![first.part_no.clone()];
+            let rep = export_selected_part_drawings(
+                &out_dir,
+                &doc,
+                &scene2,
+                DxfTextEncoding::AutoCadUnicode,
+                false,
+                DwgVersion::R2018,
+                Some(&selected),
+            )?;
+            assert_eq!(rep.part_count, 1);
+            assert_eq!(rep.files[0].part_no, first.part_no);
+            let _ = std::fs::remove_dir_all(&out_dir);
+        }
         Ok(())
     }
 }

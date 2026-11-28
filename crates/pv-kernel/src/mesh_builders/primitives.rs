@@ -549,25 +549,21 @@ pub(crate) fn make_perforated_blind_flange(
 ) -> CadMesh {
     let z_lo = z0.min(z1);
     let z_hi = z0.max(z1);
-    let r_core = (bcd_r - hole_r * 1.45).max(r_out * 0.20);
-    if r_core >= bcd_r - hole_r - 1.5 || r_core <= 2.0 {
-        let mut m = CadMesh::default();
-        let cyl = make_solid_cylinder(r_out, z_hi - z_lo, 32);
-        m.append_transformed(&cyl, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
-        return m;
+    let holes = (0..n_bolts)
+        .map(|index| {
+            let angle = bolt_hole_angle_deg(n_bolts, index).to_radians() as f32;
+            (bcd_r * angle.cos(), bcd_r * angle.sin(), hole_r)
+        })
+        .collect::<Vec<_>>();
+    let disc = super::make_perforated_disc_with_openings(r_out, z_hi - z_lo, &holes, 48);
+    let mut mesh = CadMesh::default();
+    mesh.append_transformed(&disc, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
+    if with_edges {
+        let edge_mesh = make_perforated_flange_ring(
+            0.0, r_out, z_lo, z_hi, bcd_r, hole_r, n_bolts, true,
+        );
+        mesh.edge_positions = edge_mesh.edge_positions;
     }
-    let mut mesh = make_perforated_flange_ring(
-        r_core,
-        r_out,
-        z_lo,
-        z_hi,
-        bcd_r,
-        hole_r,
-        n_bolts,
-        with_edges,
-    );
-    let core = make_solid_cylinder(r_core, z_hi - z_lo, 20);
-    mesh.append_transformed(&core, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
     mesh
 }
 

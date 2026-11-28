@@ -40,7 +40,7 @@ pub struct Drawing2DPreviewCacheKey {
 pub struct Drawing2DPreviewCache {
     pub key: Drawing2DPreviewCacheKey,
     pub sheet: Result<Arc<DrawingSheet>, String>,
-    pub part_sheets: Vec<(String, String, Arc<DrawingSheet>)>,
+    pub part_sheets: Vec<(String, String, pv_engine::PartDrawingKind, Arc<DrawingSheet>)>,
     pub seam_report: Option<ShellWeldSeamReport>,
 }
 
@@ -52,6 +52,10 @@ pub struct Drawing2DPreviewState {
     pub mode: PreviewMode,
     /// 独立部件图模式下当前选中的部件图索引
     pub selected_part_idx: usize,
+    /// 独立部件图模式下用户勾选待导出的零件图号集合
+    pub checked_parts: std::collections::BTreeSet<String>,
+    /// 已见过的零件图号集合（新增部件图默认自动勾选，不覆盖用户手动取消的项）
+    pub known_parts: std::collections::BTreeSet<String>,
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
@@ -80,6 +84,8 @@ impl Drawing2DPreviewState {
             fab_opts: FabricationDxfOptions::default(),
             mode,
             selected_part_idx: 0,
+            checked_parts: std::collections::BTreeSet::new(),
+            known_parts: std::collections::BTreeSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
@@ -104,6 +110,8 @@ pub fn show_drawing_2d_preview_window(
         fab_opts,
         mode,
         selected_part_idx,
+        checked_parts,
+        known_parts,
         zoom,
         pan,
         dark_cad_bg,
@@ -231,14 +239,22 @@ pub fn show_drawing_2d_preview_window(
                             },
                         });
                     }
+                    let checked_part_cnt = cache.as_deref().map_or(0, |c| {
+                        c.part_sheets
+                            .iter()
+                            .filter(|(pno, _, _, _)| checked_parts.contains(pno))
+                            .count()
+                    });
                     let btn_txt = match *mode {
-                        PreviewMode::FabUnfold => "导出环纵焊缝展开图 DXF",
-                        PreviewMode::VisibleProjection => "导出当前可见轮廓 DXF",
-                        PreviewMode::PartDrawings => "导出全部部件图 (DXF+DWG)",
-                        PreviewMode::Engineering => "导出当前 DXF",
+                        PreviewMode::FabUnfold => "导出环纵焊缝展开图 DXF".to_string(),
+                        PreviewMode::VisibleProjection => "导出当前可见轮廓 DXF".to_string(),
+                        PreviewMode::PartDrawings => format!("导出已勾选部件图 ({checked_part_cnt}张 DXF+DWG)"),
+                        PreviewMode::Engineering => "导出当前 DXF".to_string(),
                     };
+                    let export_enabled = *mode != PreviewMode::PartDrawings || checked_part_cnt > 0;
                     if ui
-                        .add(
+                        .add_enabled(
+                            export_enabled,
                             egui::Button::new(RichText::new(btn_txt).color(Color32::WHITE))
                                 .fill(theme::ACCENT_BLUE),
                         )
@@ -261,11 +277,22 @@ pub fn show_drawing_2d_preview_window(
                             }
                             PreviewMode::PartDrawings => {
                                 let output_dir = app.export_file_path(&format!("{tag}_部件图集"));
+                                let selected: Vec<String> = cache
+                                    .as_deref()
+                                    .map(|c| {
+                                        c.part_sheets
+                                            .iter()
+                                            .filter(|(pno, _, _, _)| checked_parts.contains(pno))
+                                            .map(|(pno, _, _, _)| pno.clone())
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
                                 cmds.push(EngineCommand::ExportPartDrawings {
                                     output_dir,
                                     encoding: opts.encoding,
                                     also_export_dwg: true,
                                     dwg_version: pv_engine::DwgVersion::R2018,
+                                    selected_part_nos: Some(selected),
                                 });
                             }
                             PreviewMode::Engineering => {
@@ -297,10 +324,15 @@ pub fn show_drawing_2d_preview_window(
                         PreviewMode::VisibleProjection => tab.build_visible_projection_preview_sheet().map(Arc::new),
                         PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts).map(Arc::new),
                         PreviewMode::PartDrawings => {
-                            part_sheets = tab.build_part_drawing_preview_sheets();
+                            part_sheets = tab.build_part_drawing_preview_entries();
+                            for (pno, _, _, _) in &part_sheets {
+                                if known_parts.insert(pno.clone()) {
+                                    checked_parts.insert(pno.clone());
+                                }
+                            }
                             part_sheets
                                 .first()
-                                .map(|(_, _, s)| Arc::clone(s))
+                                .map(|(_, _, _, s)| Arc::clone(s))
                                 .ok_or_else(|| "当前设备未识别到可拆分的独立部件图".to_string())
                         }
                     };
@@ -320,7 +352,7 @@ pub fn show_drawing_2d_preview_window(
                 *cache = None;
             }
 
-            // 独立部件图模式下的多图切换标签条
+            // 独立部件图模式下的分类勾选与逐张部件详图勾选切换栏
             if *mode == PreviewMode::PartDrawings
                 && let Some(c) = cache.as_deref()
                 && !c.part_sheets.is_empty()
@@ -329,8 +361,57 @@ pub fn show_drawing_2d_preview_window(
                     *selected_part_idx = 0;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("部件图切换:").size(11.0).color(theme::TEXT_SECONDARY));
-                    for (idx, (pno, title, _)) in c.part_sheets.iter().enumerate() {
+                    ui.label(RichText::new("勾选生成部件详图:").size(11.0).strong().color(theme::ACCENT_DARK));
+                    if ui.small_button("全选").clicked() {
+                        for (pno, _, _, _) in &c.part_sheets {
+                            checked_parts.insert(pno.clone());
+                        }
+                    }
+                    if ui.small_button("全不选").clicked() {
+                        checked_parts.clear();
+                    }
+                    ui.separator();
+                    for cat in [
+                        pv_engine::PartDrawingKind::FlangeOrManhole,
+                        pv_engine::PartDrawingKind::Tubesheet,
+                        pv_engine::PartDrawingKind::Support,
+                        pv_engine::PartDrawingKind::ShellOrHead,
+                    ] {
+                        let cat_nos: Vec<&String> = c
+                            .part_sheets
+                            .iter()
+                            .filter(|(_, _, k, _)| *k == cat)
+                            .map(|(pno, _, _, _)| pno)
+                            .collect();
+                        if cat_nos.is_empty() {
+                            continue;
+                        }
+                        let mut all_checked = cat_nos.iter().all(|pno| checked_parts.contains(*pno));
+                        if ui
+                            .checkbox(&mut all_checked, RichText::new(format!("{}({})", cat.label_zh(), cat_nos.len())).size(11.0))
+                            .changed()
+                        {
+                            for pno in cat_nos {
+                                if all_checked {
+                                    checked_parts.insert(pno.clone());
+                                } else {
+                                    checked_parts.remove(pno);
+                                }
+                            }
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("部件图预览/勾选:").size(11.0).color(theme::TEXT_SECONDARY));
+                    for (idx, (pno, title, _, _)) in c.part_sheets.iter().enumerate() {
+                        let mut is_checked = checked_parts.contains(pno);
+                        if ui.checkbox(&mut is_checked, "").changed() {
+                            if is_checked {
+                                checked_parts.insert(pno.clone());
+                            } else {
+                                checked_parts.remove(pno);
+                            }
+                        }
                         if ui
                             .selectable_label(*selected_part_idx == idx, format!("{pno} {title}"))
                             .clicked()
@@ -415,7 +496,7 @@ pub fn show_drawing_2d_preview_window(
                 if *mode == PreviewMode::PartDrawings {
                     c.part_sheets
                         .get(*selected_part_idx)
-                        .map(|(_, _, s)| s)
+                        .map(|(_, _, _, s)| s)
                         .ok_or("当前设备未识别到可拆分的独立部件图")
                 } else {
                     c.sheet.as_ref().map_err(String::as_str)
