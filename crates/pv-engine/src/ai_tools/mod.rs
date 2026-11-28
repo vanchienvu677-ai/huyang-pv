@@ -455,7 +455,12 @@ pub fn ai_tool_definitions() -> Value {
                 "required": ["output_dir"],
                 "properties": {
                     "output_dir": { "type": "string" },
-                    "also_export_dwg": { "type": "boolean" }
+                    "also_export_dwg": { "type": "boolean" },
+                    "selected_part_nos": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "可选：仅导出指定零件图号列表，省略时导出全部"
+                    }
                 }
             }
         },

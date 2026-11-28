@@ -25,7 +25,7 @@ use pv_calc::{
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
     ExportTechSummary, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions,
-    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_all_part_drawings,
+    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_selected_part_drawings,
     export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
     export_foundation_dxf_to_file, export_foundation_load_csv, export_hlr_projection_dxf_to_file,
     export_html_delivery_to_file, export_mesh_to_file, export_pdms_macro_to_file,
@@ -186,15 +186,17 @@ impl PvEngine {
         encoding: DxfTextEncoding,
         also_export_dwg: bool,
         dwg_version: DwgVersion,
+        selected_part_nos: Option<Vec<String>>,
     ) {
         if let Some(tab) = self.current() {
-            match export_all_part_drawings(
+            match export_selected_part_drawings(
                 &output_dir,
                 &tab.doc,
                 &tab.scene,
                 encoding,
                 also_export_dwg,
                 dwg_version,
+                selected_part_nos.as_deref(),
             ) {
                 Ok(report) => {
                     let fmt_lbl = if also_export_dwg {

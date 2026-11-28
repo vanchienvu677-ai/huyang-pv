@@ -70,6 +70,7 @@ impl ActiveDialog {
                 } else {
                     flange_spec.manhole_facing.clone()
                 },
+                generate_part_drawing: flange_spec.should_generate_part_drawing(*is_manhole),
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,

@@ -25,6 +25,7 @@
 
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, TubeBundleKind};
+use pv_standards::StandardsCatalog;
 
 /// 2D 总装施工图自动挂接的标准焊接节点详图类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +230,18 @@ pub fn roman_detail_index(idx: usize) -> &'static str {
     ROMAN.get(idx).copied().unwrap_or("XVIII")
 }
 
+/// 首个匹配人孔/手孔的真实标准参数摘要（驱动详图 15 按实际螺栓数与启闭机构绘制）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ManholeDetailSummary {
+    pub dn_mm: f64,
+    pub bolt_count: u32,
+    pub h1_mm: f64,
+    pub h3_arm_mm: f64,
+    pub h4_face_mm: f64,
+    pub standard: &'static str,
+    pub open_mechanism: &'static str,
+}
+
 /// 从三维设备文档实时提取的焊接节点真参数（驱动坡口型式、壁厚、焊脚与弯管半径联动）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeldingDetailParams {
@@ -244,6 +257,8 @@ pub struct WeldingDetailParams {
     pub unequal_pair_mm: Option<(f64, f64)>,
     /// U 形管换热器最小弯曲半径 `Rmin >= 2*do` (mm)
     pub utube_min_radius_mm: f64,
+    /// 首个真实人孔/手孔标准表参数（无则回退默认回转盖）
+    pub manhole_summary: Option<ManholeDetailSummary>,
 }
 
 /// 提取设备真实几何参数以驱动 17 张节点详图卡（取代固定示意文字）
@@ -254,6 +269,7 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
     let mut tubesheet_thk = 0.0_f64;
     let mut unequal_pair: Option<(f64, f64)> = None;
     let mut utube_rmin = 0.0_f64;
+    let mut manhole_summary: Option<ManholeDetailSummary> = None;
 
     for ap in &doc.assemblies {
         let mut prev_thk: Option<f64> = None;
@@ -282,20 +298,67 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
                 prev_thk = Some(t);
             }
             for att in &mc.attachments {
-                match att.kind {
+                match &att.kind {
                     AttachmentKind::Nozzle {
+                        dn_mm,
                         wall_thickness_mm,
+                        pn_mpa,
+                        is_manhole,
+                        flange_spec,
                         ..
                     } => {
-                        if nozzle_wall <= 0.0 && wall_thickness_mm > 0.0 {
-                            nozzle_wall = wall_thickness_mm;
+                        if nozzle_wall <= 0.0 && *wall_thickness_mm > 0.0 {
+                            nozzle_wall = *wall_thickness_mm;
+                        }
+                        if *is_manhole && manhole_summary.is_none() {
+                            let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                                .then_some(flange_spec.manhole_standard.trim());
+                            let face_f = (!flange_spec.manhole_facing.trim().is_empty())
+                                .then_some(flange_spec.manhole_facing.trim())
+                                .or_else(|| (!flange_spec.facing.trim().is_empty()).then_some(flange_spec.facing.trim()));
+                            if let Some(r) = StandardsCatalog::find_manhole_handhole_exact(
+                                false,
+                                std_f,
+                                face_f,
+                                dn_mm.round().max(300.0) as u32,
+                                *pn_mpa,
+                            ) {
+                                manhole_summary = Some(ManholeDetailSummary {
+                                    dn_mm: *dn_mm,
+                                    bolt_count: r.bolt_count,
+                                    h1_mm: if flange_spec.manhole_h1_mm > 50.0 { flange_spec.manhole_h1_mm } else { r.total_height_mm },
+                                    h3_arm_mm: r.h3_arm_mm,
+                                    h4_face_mm: r.h4_face_mm,
+                                    standard: r.standard,
+                                    open_mechanism: r.open_mechanism,
+                                });
+                            }
+                        }
+                    }
+                    AttachmentKind::Handhole { dn_mm, pn_mpa, .. } if manhole_summary.is_none() => {
+                        if let Some(r) = StandardsCatalog::find_manhole_handhole_exact(
+                            true,
+                            None,
+                            None,
+                            dn_mm.round().max(100.0) as u32,
+                            *pn_mpa,
+                        ) {
+                            manhole_summary = Some(ManholeDetailSummary {
+                                dn_mm: *dn_mm,
+                                bolt_count: r.bolt_count,
+                                h1_mm: r.total_height_mm,
+                                h3_arm_mm: r.h3_arm_mm,
+                                h4_face_mm: r.h4_face_mm,
+                                standard: r.standard,
+                                open_mechanism: r.open_mechanism,
+                            });
                         }
                     }
                     AttachmentKind::TubeBundle {
                         bundle_kind,
                         tube_od_mm,
                         ..
-                    } if bundle_kind == TubeBundleKind::UTube && tube_od_mm > 0.0 => {
+                    } if *bundle_kind == TubeBundleKind::UTube && *tube_od_mm > 0.0 => {
                         utube_rmin = (2.0 * tube_od_mm).max(38.0);
                     }
                     _ => {}
@@ -317,6 +380,7 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
         tubesheet_thickness_mm,
         unequal_pair_mm: unequal_pair,
         utube_min_radius_mm,
+        manhole_summary,
     }
 }
 
@@ -420,7 +484,7 @@ pub fn draw_standard_welding_details(
                 );
             }
             WeldingDetailKind::ManholeDavitAssemblyDetail => {
-                draw_manhole_davit_assembly_detail(sheet, x, y, card_w, card_h, scale, text_h);
+                draw_manhole_davit_assembly_detail(sheet, x, y, card_w, card_h, &params, scale, text_h);
             }
             WeldingDetailKind::UtubeBendZoneDetail => {
                 draw_utube_bend_zone_detail(sheet, x, y, card_w, card_h, &params, scale, text_h);
@@ -1604,7 +1668,7 @@ fn draw_support_anchor_bolt_projection_detail(
     let _ = h;
 }
 
-/// 详图 15：人孔/手孔回转盖与螺栓均布装配简图（HG/T 21515~21528）
+/// 详图 15：人孔/手孔启闭机构与螺栓均布装配简图（按真实标准表与启闭机构联动）
 #[allow(clippy::too_many_arguments)]
 fn draw_manhole_davit_assembly_detail(
     sheet: &mut DrawingSheet,
@@ -1612,6 +1676,7 @@ fn draw_manhole_davit_assembly_detail(
     y: f64,
     w: f64,
     h: f64,
+    params: &WeldingDetailParams,
     scale: f64,
     text_h: f64,
 ) {
@@ -1620,36 +1685,77 @@ fn draw_manhole_davit_assembly_detail(
     let outer_r = 8.2 * scale;
     let bcd_r = 6.5 * scale;
     let inner_r = 4.6 * scale;
+    let mh = params.manhole_summary;
+    let bolt_n = mh.map_or(16, |m| m.bolt_count).clamp(6, 24);
+    let mech = mh.map_or("回转盖", |m| m.open_mechanism);
+    let std_str = mh.map_or("HG/T 21515", |m| m.standard);
 
-    // 左侧法兰正视图（外圆 + 螺栓中心圆 + 内孔 + 8 均布螺栓孔）
+    // 左侧法兰正视图（外圆 + 螺栓中心圆 + 内孔 + 真实螺栓孔均布）
     let lx = cx - 8.5 * scale;
     sheet.add_circle("PV_OUTLINE", lx, cy, outer_r);
     sheet.add_circle("PV_CENTER", lx, cy, bcd_r);
     sheet.add_circle("PV_OUTLINE", lx, cy, inner_r);
-    for k in 0..8 {
-        let ang = (k as f64) * std::f64::consts::FRAC_PI_4;
+    for k in 0..bolt_n {
+        let ang = ((k as f64) + 0.5) * (std::f64::consts::TAU / f64::from(bolt_n));
         let bx = lx + bcd_r * ang.cos();
         let by = cy + bcd_r * ang.sin();
-        sheet.add_circle("PV_OUTLINE", bx, by, 0.85 * scale);
+        sheet.add_circle("PV_OUTLINE", bx, by, 0.72 * scale);
     }
 
-    // 右侧回转盖侧向简图（接管 + 法兰 + 盖板 + 吊柱臂）
+    // 右侧侧向结构图（接管 + 锥颈 + 法兰 + 盖板 + 对应启闭机构）
     let rx = cx + 9.5 * scale;
-    sheet.add_rect("PV_OUTLINE", rx - 4.0 * scale, cy - 6.0 * scale, 8.0 * scale, 7.0 * scale);
-    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 1.0 * scale, 13.0 * scale, 2.2 * scale);
-    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 3.2 * scale, 13.0 * scale, 2.0 * scale);
+    sheet.add_rect("PV_OUTLINE", rx - 3.6 * scale, cy - 6.0 * scale, 7.2 * scale, 5.2 * scale);
     sheet.add_polyline(
-        "PV_WELD",
+        "PV_OUTLINE",
         vec![
-            (rx + 6.5 * scale, cy + 2.0 * scale),
-            (rx + 9.5 * scale, cy + 2.0 * scale),
-            (rx + 9.5 * scale, cy + 7.2 * scale),
-            (rx, cy + 7.2 * scale),
-            (rx, cy + 5.2 * scale),
+            (rx - 3.6 * scale, cy - 0.8 * scale),
+            (rx - 4.8 * scale, cy + 1.0 * scale),
+            (rx + 4.8 * scale, cy + 1.0 * scale),
+            (rx + 3.6 * scale, cy - 0.8 * scale),
         ],
         false,
     );
+    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 1.0 * scale, 13.0 * scale, 2.0 * scale);
+    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 3.3 * scale, 13.0 * scale, 1.9 * scale);
 
+    if mech.contains("吊盖") || mech.contains("吊柱") {
+        sheet.add_rect("PV_OUTLINE", rx + 7.2 * scale, cy - 1.5 * scale, 2.0 * scale, 4.5 * scale);
+        sheet.add_polyline(
+            "PV_WELD",
+            vec![
+                (rx + 8.2 * scale, cy + 3.0 * scale),
+                (rx + 8.2 * scale, cy + 7.6 * scale),
+                (rx, cy + 7.6 * scale),
+                (rx, cy + 5.2 * scale),
+            ],
+            false,
+        );
+    } else if mech.contains("快开") || mech.contains("手轮") {
+        sheet.add_line("PV_WELD", rx, cy + 5.2 * scale, rx, cy + 7.8 * scale);
+        sheet.add_rect("PV_WELD", rx - 3.8 * scale, cy + 7.8 * scale, 7.6 * scale, 1.0 * scale);
+    } else if mech.contains("常压") {
+        for s in [-1.0_f64, 1.0_f64] {
+            let ux = rx + s * 3.0 * scale;
+            sheet.add_polyline(
+                "PV_WELD",
+                vec![
+                    (ux - 1.2 * scale, cy + 5.2 * scale),
+                    (ux - 1.2 * scale, cy + 7.0 * scale),
+                    (ux + 1.2 * scale, cy + 7.0 * scale),
+                    (ux + 1.2 * scale, cy + 5.2 * scale),
+                ],
+                false,
+            );
+        }
+    } else {
+        sheet.add_rect("PV_WELD", rx + 6.5 * scale, cy + 0.8 * scale, 2.2 * scale, 4.6 * scale);
+    }
+
+    let top_note = if let Some(m) = mh {
+        format!("DN{:.0} {bolt_n}孔 H1={:.0} {mech}", m.dn_mm, m.h1_mm)
+    } else {
+        "回转盖/吊柱开向按方位图施工".to_string()
+    };
     sheet.add_text(
         "PV_TEXT",
         cx,
@@ -1657,7 +1763,7 @@ fn draw_manhole_davit_assembly_detail(
         text_h * 0.60,
         0.0,
         TextAlign::Center,
-        "回转盖/吊柱开向按方位图施工",
+        top_note,
     );
     sheet.add_text(
         "PV_TEXT",
@@ -1666,7 +1772,7 @@ fn draw_manhole_davit_assembly_detail(
         text_h * 0.72,
         0.0,
         TextAlign::Center,
-        "人孔/手孔回转盖简图(HG/T 21515)",
+        format!("人孔/手孔装配详图({std_str})"),
     );
     let _ = h;
 }

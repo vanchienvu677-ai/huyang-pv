@@ -814,6 +814,7 @@ pub(super) fn try_show_export_and_file_io(
                             encoding: dxf_opts.encoding,
                             also_export_dwg: true,
                             dwg_version: pv_engine::DwgVersion::R2018,
+                            selected_part_nos: None,
                         });
                     }
                     PendingAppExport::FabDxf => {

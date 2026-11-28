@@ -31,7 +31,7 @@ pub use hlr_iso::{
 };
 pub use part_drawings::{
     PartDrawingBundleReport, PartDrawingEntry, PartDrawingFileItem, PartDrawingKind,
-    collect_part_drawings, export_all_part_drawings,
+    collect_part_drawings, export_all_part_drawings, export_selected_part_drawings,
 };
 
 use crate::dto::{ExportBomTable, ExportReport, ExportStats, ExportTechSummary};

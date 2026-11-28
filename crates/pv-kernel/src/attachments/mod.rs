@@ -1,5 +1,6 @@
 //! 寄生附属件几何生成入口与核心结构件（接管/人孔委托至 `nozzle`，鞍座、耳座、加强圈、管束、球罐支柱、平台、梯子、预焊件）
 
+mod manhole_mech;
 mod nozzle;
 mod process;
 mod process_ext;

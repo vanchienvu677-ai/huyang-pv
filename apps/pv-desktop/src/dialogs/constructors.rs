@@ -656,6 +656,7 @@ impl ActiveDialog {
             manhole_open_dir: "垂直左开".to_string(),
             manhole_standard: if is_manhole { "HG/T 21518-2014".to_string() } else { String::new() },
             manhole_facing: "RF".to_string(),
+            generate_part_drawing: is_manhole,
         }
     }
 
@@ -699,6 +700,7 @@ impl ActiveDialog {
             manhole_open_dir: "垂直左开".to_string(),
             manhole_standard: if is_manhole { "HG/T 21518-2014".to_string() } else { String::new() },
             manhole_facing: "RF".to_string(),
+            generate_part_drawing: is_manhole,
         }
     }
 

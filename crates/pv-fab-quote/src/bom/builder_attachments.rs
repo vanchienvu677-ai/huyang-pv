@@ -57,7 +57,96 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             ..
         } => {
             let grp_tag = Some(att.name.clone());
-            if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
+            if *is_manhole && !flange_spec.has_elbow && !flange_spec.is_class_series() {
+                // 成套标准人孔（HG/T 21515~21526 / 21596~21599-2014，含常压人孔 PN=0）：按标准原表成套计重与螺栓计数
+                let dn_u = dn_mm.round().max(100.0) as u32;
+                let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                    .then_some(flange_spec.manhole_standard.as_str());
+                let face_f = if !flange_spec.manhole_facing.trim().is_empty() {
+                    Some(flange_spec.manhole_facing.as_str())
+                } else if !flange_spec.facing.trim().is_empty() {
+                    Some(flange_spec.facing.as_str())
+                } else {
+                    None
+                };
+                let p_disp = flange_spec.pressure_display(*pn_mpa);
+                let open_note = if flange_spec.manhole_open_dir.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", flange_spec.manhole_open_dir.trim())
+                };
+                let (wt, wt_src, n_bolts, ext_len, cut_desc, remark_desc) =
+                    if let Some(rec) = StandardsCatalog::find_manhole_handhole_exact(
+                        false,
+                        std_f,
+                        face_f,
+                        dn_u,
+                        *pn_mpa,
+                    ) {
+                        *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
+                        let ext = extend_bolts.then(|| {
+                            compute_extended_bolt_length(
+                                rec.bolt_length_mm,
+                                doc.lining.thickness_mm,
+                                2,
+                            )
+                            .recommended_bolt_length_mm
+                        });
+                        (
+                            rec.mass_kg,
+                            WeightSource::StandardTable {
+                                standard: format!(
+                                    "{} 《{}》 DN{} {}",
+                                    rec.standard, rec.kind_label, rec.dn_mm, rec.facing
+                                ),
+                            },
+                            Some(rec.bolt_count),
+                            ext,
+                            format!(
+                                "{} DN{dn_mm:.0} {p_disp} {} {} L={projection_mm:.0}{open_note} 外购成套",
+                                rec.standard, rec.facing, rec.open_mechanism
+                            ),
+                            format!(
+                                "{} 螺栓{} 垫片{}",
+                                rec.open_mechanism, rec.bolt_spec, rec.gasket_std
+                            ),
+                        )
+                    } else {
+                        (
+                            att_props.weight_kg,
+                            WeightSource::GeometricFallback,
+                            None,
+                            None,
+                            format!(
+                                "DN{dn_mm:.0} {p_disp} L={projection_mm:.0}{open_note} 人孔组件"
+                            ),
+                            String::new(),
+                        )
+                    };
+                ctx.items.push(BomItem {
+                    node_id: att.id,
+                    name: att.name.clone(),
+                    category: BomCategory::StandardFlange,
+                    material: att_cls.normalized_grade,
+                    material_group: att_cls.group,
+                    spec: att.kind.spec_description(),
+                    cutting_size: cut_desc,
+                    quantity: 1,
+                    spare_quantity: 0,
+                    unit_weight_kg: wt,
+                    total_weight_kg: wt,
+                    weight_source: wt_src,
+                    outer_area_m2: att_props.outer_area_m2,
+                    inner_area_m2: att_props.inner_area_m2,
+                    internal_volume_m3: att_props.internal_volume_m3,
+                    process_route: "外购成套→开孔组焊".to_string(),
+                    nozzle_group: grp_tag,
+                    is_standard_purchased: true,
+                    bolt_count: n_bolts,
+                    extended_bolt_length_mm: ext_len,
+                    remarks: remark_desc,
+                });
+            } else if *pn_mpa <= 0.0 && !flange_spec.is_class_series() {
                 // 无焊法兰套管/裙座检查孔/排气孔：不查管法兰标准件，不计螺栓
                 ctx.items.push(BomItem {
                     node_id: att.id,
