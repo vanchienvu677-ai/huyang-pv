@@ -351,7 +351,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 // 右侧：Ribbon 折叠开关
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let toggle_txt = if app.ribbon_collapsed { "▾ 展开" } else { "▴ 折叠" };
+                    let toggle_txt = if app.ribbon_collapsed { "▼ 展开" } else { "▲ 折叠" };
                     if ui
                         .add(
                             egui::Button::new(
@@ -391,6 +391,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
             egui::ScrollArea::horizontal()
                 .id_salt("ribbon_scroll")
                 .auto_shrink([false, true])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;

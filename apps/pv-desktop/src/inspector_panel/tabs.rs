@@ -23,13 +23,15 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     );
     ui.add_space(4.0);
 
+    let panel_avail = ui.available_width();
+    let combo_w = (panel_avail - 108.0).clamp(96.0, 142.0);
     Grid::new("lining_form_grid")
         .num_columns(2)
-        .spacing([10.0, 6.0])
+        .spacing([6.0, 4.0])
         .show(ui, |ui| {
             ui.label("防腐内衬工艺:");
             egui::ComboBox::from_id_salt("lining_kind_combo")
-                .width(145.0)
+                .width(combo_w)
                 .selected_text(lining.kind.label())
                 .show_ui(ui, |ui| {
                     for k in LiningKind::ALL {
@@ -110,9 +112,9 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let cached_quote = app.engine.current().and_then(|t| t.quote_cache.clone());
     let mut trigger_quote = false;
 
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     ui.separator();
-    ui.add_space(4.0);
+    ui.add_space(3.0);
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(if cached_quote.is_some() {
@@ -134,13 +136,13 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(3.0);
 
     Grid::new("quote_summary_grid")
         .num_columns(2)
         .striped(true)
-        .spacing([10.0, 4.0])
-        .min_col_width(115.0)
+        .spacing([6.0, 3.0])
+        .min_col_width(92.0)
         .show(ui, |ui| {
             prop_row(ui, "金属净重 / 下料重", &format!("{:.1} / {:.1} kg", s.dry_weight_kg, s.dry_weight_kg / 0.85));
             prop_row(ui, "内衬总面积", &format!("{:.2} m²", s.total_inner_area_m2));

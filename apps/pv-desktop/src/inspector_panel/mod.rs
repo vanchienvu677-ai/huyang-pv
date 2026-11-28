@@ -55,6 +55,7 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
 
 fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Option<egui::Rect> {
     let body_rect = ui.available_rect_before_wrap();
+    let panel_w = body_rect.width().max(120.0);
     let mut content_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("pv_inspector_body")
@@ -65,7 +66,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
 
     // 顶部 22px 紧凑标题栏：属性页签渲染经典 Property | Value 双列表头，其它页签显示功能标题
     let (hdr_rect, _) = content_ui.allocate_exact_size(
-        egui::vec2(content_ui.available_width(), 22.0),
+        egui::vec2(panel_w, 22.0),
         egui::Sense::hover(),
     );
     content_ui
@@ -168,9 +169,10 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
 
     if app.inspector_tab == InspectorTab::AiModeling {
         content_ui.allocate_ui_with_layout(
-            egui::vec2(content_ui.available_width(), body_max_h),
+            egui::vec2(panel_w, body_max_h),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
+                ui.set_max_width(panel_w);
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 Frame::new()
                     .inner_margin(Margin::symmetric(8, 6))
@@ -183,38 +185,60 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         let is_props = app.inspector_tab == InspectorTab::Properties;
         ScrollArea::vertical()
             .id_salt("ghpv_inspector_scroll")
+            .max_width(panel_w)
             .max_height(body_max_h)
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(&mut content_ui, |ui| {
+                ui.set_max_width(panel_w);
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 let margin = if is_props {
                     Margin::ZERO
                 } else {
-                    Margin::symmetric(8, 6)
+                    Margin {
+                        left: 8,
+                        right: 8,
+                        top: 6,
+                        bottom: 8,
+                    }
                 };
                 Frame::new()
                     .inner_margin(margin)
-                    .show(ui, |ui| match app.inspector_tab {
-                        InspectorTab::Properties => properties::render_properties_tab(app, ui),
-                        InspectorTab::AiModeling => {}
-                        InspectorTab::LiningQuote => tabs::render_lining_quote_tab(app, ui),
-                        InspectorTab::WorkshopMfg => tabs::render_workshop_tab(app, ui),
-                        InspectorTab::NotesCheckpoints => {
-                            tabs::render_notes_checkpoints_tab(app, ui)
+                    .show(ui, |ui| {
+                        let inner_w = (panel_w - f32::from(margin.left + margin.right)).max(80.0);
+                        ui.set_max_width(inner_w);
+                        match app.inspector_tab {
+                            InspectorTab::Properties => properties::render_properties_tab(app, ui),
+                            InspectorTab::AiModeling => {}
+                            InspectorTab::LiningQuote => tabs::render_lining_quote_tab(app, ui),
+                            InspectorTab::WorkshopMfg => tabs::render_workshop_tab(app, ui),
+                            InspectorTab::NotesCheckpoints => {
+                                tabs::render_notes_checkpoints_tab(app, ui)
+                            }
                         }
                     });
             });
     }
 
-    // 3~6. 底部停靠区：工程释义条 + 底部横向 5 页签切换栏 + 操作/剖视/视角三联停靠抽屉 + 总重/容积汇总条
+    // 3~6. 底部停靠区：用锁定为 panel_w 的独立子容器隔离上方宽表格撑宽，防止右缘按钮/汇总条被裁切
     let bottom_top_y = content_ui.cursor().top();
+    let bottom_rect = egui::Rect::from_min_max(
+        egui::pos2(body_rect.left(), bottom_top_y),
+        egui::pos2(body_rect.left() + panel_w, body_rect.bottom().max(bottom_top_y)),
+    );
+    let mut bottom_ui = content_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("pv_inspector_bottom_dock")
+            .max_rect(bottom_rect),
+    );
+    bottom_ui.spacing_mut().item_spacing.y = 0.0;
     if app.inspector_tab == InspectorTab::Properties {
-        show_field_glossary_strip(app, &mut content_ui);
+        show_field_glossary_strip(app, &mut bottom_ui, panel_w);
     }
-    show_inspector_bottom_tab_bar(app, &mut content_ui);
-    show_docked_tools_panel(app, &mut content_ui, dock_open_id, dock_tab_id);
-    let summary_rect = show_inspector_summary_strip(app, &mut content_ui);
-    let actual_bottom_h = (content_ui.cursor().top() - bottom_top_y).max(24.0);
+    show_inspector_bottom_tab_bar(app, &mut bottom_ui, panel_w);
+    show_docked_tools_panel(app, &mut bottom_ui, panel_w, dock_open_id, dock_tab_id);
+    let summary_rect = show_inspector_summary_strip(app, &mut bottom_ui, panel_w);
+    let actual_bottom_h = (bottom_ui.cursor().top() - bottom_top_y).max(24.0);
     if (actual_bottom_h - cached_bottom_h).abs() > 0.5 {
         content_ui
             .ctx()
@@ -225,8 +249,8 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
 }
 
 /// 渲染底部 22px 横向 5 页签切换条（属性 / AI建模 / 报价 / 报工 / 批注）
-fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui) {
-    let w = ui.available_width();
+fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f32) {
+    let w = panel_w.max(120.0);
     let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(bar_rect, 0.0, theme::SURFACE_SUBHEADER);
@@ -324,7 +348,7 @@ const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_t
 }
 
 /// 渲染属性面板底部的工程属性国标/行标释义条
-fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui) {
+fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui, panel_w: f32) {
     let sub_fallback = app.selected_sub_part.as_ref().and_then(|(pid, name, spec)| {
         app.engine
             .current()
@@ -336,8 +360,8 @@ fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui) {
         .fill(Color32::from_rgb(246, 249, 253))
         .inner_margin(Margin::symmetric(7, 3))
         .show(ui, |ui| {
-            let strip_w = ui.available_width();
-            ui.set_min_width(strip_w);
+            let strip_w = (panel_w - 14.0).max(80.0);
+            ui.set_width(strip_w);
             ScrollArea::vertical()
                 .id_salt("pv_field_glossary_scroll")
                 .max_height(28.0)
@@ -408,14 +432,19 @@ fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui) {
     );
 }
 
-fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) -> Option<egui::Rect> {
+fn show_inspector_summary_strip(
+    app: &PvStudioApp,
+    ui: &mut Ui,
+    panel_w: f32,
+) -> Option<egui::Rect> {
     let tab = app.engine.current()?;
     let s = &tab.scene.summary;
     let strip = Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+            let inner_w = (panel_w - 16.0).max(80.0);
+            ui.set_width(inner_w);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("总重: {:.1} kg", s.dry_weight_kg))
@@ -452,6 +481,7 @@ fn show_inspector_summary_strip(app: &PvStudioApp, ui: &mut Ui) -> Option<egui::
 fn show_docked_tools_panel(
     app: &mut PvStudioApp,
     ui: &mut Ui,
+    panel_w: f32,
     open_id: egui::Id,
     tab_id: egui::Id,
 ) {
@@ -477,10 +507,11 @@ fn show_docked_tools_panel(
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(7, 4))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+            let hdr_w = (panel_w - 14.0).max(80.0);
+            ui.set_width(hdr_w);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                let arrow = if is_open { "▾" } else { "▸" };
+                let arrow = if is_open { "▼" } else { "▲" };
                 if ui
                     .add(
                         egui::Button::new(
@@ -594,7 +625,8 @@ fn show_docked_tools_panel(
             .fill(theme::SURFACE_WHITE)
             .inner_margin(Margin::symmetric(8, 5))
             .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
+                let drawer_w = (panel_w - 16.0).max(80.0);
+                ui.set_width(drawer_w);
                 if dock_tab == 0 {
                     // 操作视图：三维爆炸开关 + 滑块 + 管束抽芯 + 装配复位
                     let mut explode_on = tab.viewport.explode_factor > 0.005;
@@ -1397,6 +1429,58 @@ mod tests {
         assert!(app.active_field_hint.is_none());
         assert!(app.inspector_meta_draft.is_none());
         assert!(app.inspector_assembly_draft.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_lining_quote_and_clip_drawer_never_overflow_right_at_default_width()
+    -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut app = PvStudioApp::new_for_test();
+        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(276.0, 680.0));
+        let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
+        let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
+
+        for (tab, dock_tab) in [
+            (InspectorTab::LiningQuote, 0_u8),
+            (InspectorTab::LiningQuote, 1_u8),
+            (InspectorTab::LiningQuote, 2_u8),
+            (InspectorTab::Properties, 1_u8),
+        ] {
+            app.inspector_tab = tab;
+            ctx.data_mut(|d| {
+                d.insert_temp(dock_open_id, true);
+                d.insert_temp(dock_tab_id, dock_tab);
+            });
+            let mut summary_rect = None;
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(panel_rect),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ui, |ui| {
+                            summary_rect = show_inspector_panel_with_metrics(&mut app, ui);
+                        });
+                });
+                out.textures_delta.clear();
+            }
+            let rect = summary_rect.ok_or_else(|| "应渲染底部汇总条".to_string())?;
+            assert!(
+                rect.right() <= panel_rect.right() + 1.0,
+                "页签 {tab:?} + 抽屉 {dock_tab} 底部汇总条右缘溢出：right={:.1} > {:.1}",
+                rect.right(),
+                panel_rect.right()
+            );
+            assert!(
+                rect.bottom() <= panel_rect.bottom() + 1.0,
+                "页签 {tab:?} + 抽屉 {dock_tab} 底部汇总条下缘溢出：bottom={:.1} > {:.1}",
+                rect.bottom(),
+                panel_rect.bottom()
+            );
+        }
         Ok(())
     }
 }
