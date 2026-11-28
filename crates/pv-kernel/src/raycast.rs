@@ -2,7 +2,7 @@
 
 use crate::{ClashAlert, EvaluatedScene, RenderPart};
 use glam::{Mat4, Vec3};
-use pv_geom::{Aabb, CadMesh, InstanceRaw};
+use pv_geom::{Aabb, MeshBvh, SharedInstances, SharedMesh, ray_intersects_aabb_t_min};
 use pv_model::NodeId;
 
 /// 射线拾取命中结果
@@ -264,7 +264,10 @@ pub fn pick_ray_with_clip_equations(
     }
 
     let mut best: Option<RayHit> = None;
-    for part in &scene.parts {
+
+    // 1. 普通网格按 AABB 射线进入距离从近到远排序，命中更近者后立即对更远部件早退剪枝
+    let mut cand_parts: Vec<(f32, usize, Vec3)> = Vec::with_capacity(scene.parts.len());
+    for (idx, part) in scene.parts.iter().enumerate() {
         if !part.visual.visible {
             continue;
         }
@@ -282,35 +285,80 @@ pub fn pick_ray_with_clip_equations(
                 part.aabb.max[2] + offset.z,
             ],
         };
-        if !ray_intersects_aabb(ray_origin, dir, &shifted_aabb) {
-            continue;
+        if let Some(t_enter) = ray_intersects_aabb_t_min(ray_origin, dir, &shifted_aabb) {
+            cand_parts.push((t_enter, idx, offset));
         }
+    }
+    cand_parts.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+    for (t_enter, part_idx, offset) in cand_parts {
+        let best_t = best.map_or(f32::INFINITY, |b| b.distance_mm);
+        if t_enter >= best_t {
+            break;
+        }
+        let Some(part) = scene.parts.get(part_idx) else {
+            continue;
+        };
         let verts = &part.mesh.vertices;
-        for tri in part.mesh.indices.as_chunks::<3>().0 {
-            let (Some(v0), Some(v1), Some(v2)) = (
-                verts.get(tri[0] as usize),
-                verts.get(tri[1] as usize),
-                verts.get(tri[2] as usize),
-            ) else {
-                continue;
-            };
-            let p0 = Vec3::from(v0.position) + offset;
-            let p1 = Vec3::from(v1.position) + offset;
-            let p2 = Vec3::from(v2.position) + offset;
-
-            if let Some(t) = ray_triangle_intersect(ray_origin, dir, p0, p1, p2) {
+        let tri_chunks = part.mesh.indices.as_chunks::<3>().0;
+        let local_origin = ray_origin - offset;
+        if tri_chunks.len() >= 48 {
+            let bvh: &MeshBvh = part.mesh.bvh();
+            let _ = bvh.raw().nearest(local_origin, dir, best_t, |tri_idx, max_t| {
+                let tri = tri_chunks.get(tri_idx as usize)?;
+                let (v0, v1, v2) = (
+                    verts.get(tri[0] as usize)?,
+                    verts.get(tri[1] as usize)?,
+                    verts.get(tri[2] as usize)?,
+                );
+                let t = ray_triangle_intersect(
+                    local_origin,
+                    dir,
+                    Vec3::from(v0.position),
+                    Vec3::from(v1.position),
+                    Vec3::from(v2.position),
+                )?;
+                if t >= max_t {
+                    return None;
+                }
                 let hit_pt = ray_origin + dir * t;
                 if is_point_clipped(hit_pt, clip_equations) {
-                    continue;
+                    return None;
                 }
-                let is_closer = best.is_none_or(|b| t < b.distance_mm);
-                if is_closer {
+                if best.is_none_or(|b| t < b.distance_mm) {
                     best = Some(RayHit {
                         node_id: part.node_id,
                         distance_mm: t,
                         point_mm: hit_pt,
                     });
+                }
+                Some(t)
+            });
+        } else {
+            for tri in tri_chunks {
+                let (Some(v0), Some(v1), Some(v2)) = (
+                    verts.get(tri[0] as usize),
+                    verts.get(tri[1] as usize),
+                    verts.get(tri[2] as usize),
+                ) else {
+                    continue;
+                };
+                if let Some(t) = ray_triangle_intersect(
+                    local_origin,
+                    dir,
+                    Vec3::from(v0.position),
+                    Vec3::from(v1.position),
+                    Vec3::from(v2.position),
+                ) && best.is_none_or(|b| t < b.distance_mm)
+                {
+                    let hit_pt = ray_origin + dir * t;
+                    if !is_point_clipped(hit_pt, clip_equations) {
+                        best = Some(RayHit {
+                            node_id: part.node_id,
+                            distance_mm: t,
+                            point_mm: hit_pt,
+                        });
+                    }
                 }
             }
         }
@@ -365,8 +413,8 @@ fn is_point_clipped(hit_pt: Vec3, clip_equations: &[[f32; 4]]) -> bool {
 
 fn pick_instanced_mesh(
     node_id: NodeId,
-    unit_mesh: &CadMesh,
-    instances: &[InstanceRaw],
+    unit_mesh: &SharedMesh,
+    instances: &SharedInstances,
     batch_aabb: &Aabb,
     offset: Vec3,
     ray_origin: Vec3,
@@ -386,49 +434,142 @@ fn pick_instanced_mesh(
             batch_aabb.max[2] + offset.z,
         ],
     };
-    if !ray_intersects_aabb(ray_origin, dir, &shifted_aabb) {
+    let best_t = best.map_or(f32::INFINITY, |b| b.distance_mm);
+    let Some(batch_enter) = ray_intersects_aabb_t_min(ray_origin, dir, &shifted_aabb) else {
+        return;
+    };
+    if batch_enter >= best_t {
         return;
     }
-    let unit_aabb = unit_mesh.compute_aabb();
+
+    // 复用惰性缓存的实例级 BVH 与单位网格 BVH，2 万管拾取严格 O(log N)
+    let unit_aabb = unit_mesh.cached_aabb();
     let verts = &unit_mesh.vertices;
-    for inst in instances {
+    let tri_chunks = unit_mesh.indices.as_chunks::<3>().0;
+    let use_unit_bvh = tri_chunks.len() >= 48;
+    let unit_bvh = use_unit_bvh.then(|| unit_mesh.bvh());
+    let ray_no_offset = ray_origin - offset;
+
+    let test_instance = |inst_idx: usize, cur_best: f32| -> Option<RayHit> {
+        let inst = instances.get(inst_idx)?;
         let model = Mat4::from_cols_array_2d(&inst.model);
         if model.determinant().abs() < 1e-8 {
-            continue;
+            return None;
         }
         let inv = model.inverse();
-        let local_origin = inv.transform_point3(ray_origin - offset);
-        let local_dir = inv.transform_vector3(dir);
-        if !ray_intersects_aabb(local_origin, local_dir, &unit_aabb) {
-            continue;
+        let local_origin = inv.transform_point3(ray_no_offset);
+        let local_dir_raw = inv.transform_vector3(dir);
+        let local_dir_len = local_dir_raw.length();
+        if !local_dir_len.is_finite() || local_dir_len <= 1e-12 {
+            return None;
         }
-        for tri in unit_mesh.indices.as_chunks::<3>().0 {
-            let (Some(v0), Some(v1), Some(v2)) = (
-                verts.get(tri[0] as usize),
-                verts.get(tri[1] as usize),
-                verts.get(tri[2] as usize),
-            ) else {
-                continue;
-            };
-            if let Some(t) = ray_triangle_intersect(
-                local_origin,
-                local_dir,
-                Vec3::from(v0.position),
-                Vec3::from(v1.position),
-                Vec3::from(v2.position),
-            ) {
-                let hit_pt = ray_origin + dir * t;
-                if is_point_clipped(hit_pt, clip_equations) {
+        let inv_local_len = 1.0 / local_dir_len;
+        // 严格归一化局部射线方向，消除极端非均匀缩放（如 R=10mm, L=10000mm 管束）导致的行列式/平行门槛退化
+        let local_dir = local_dir_raw * inv_local_len;
+        let max_t_local = if cur_best.is_finite() {
+            cur_best * local_dir_len
+        } else {
+            f32::INFINITY
+        };
+        let min_t_local = (1e-3 * local_dir_len).max(1e-7);
+        let mut hit_found: Option<RayHit> = None;
+        if let Some(bvh) = unit_bvh {
+            let _ = bvh
+                .raw()
+                .nearest(local_origin, local_dir, max_t_local, |tri_idx, max_t| {
+                    let tri = tri_chunks.get(tri_idx as usize)?;
+                    let (v0, v1, v2) = (
+                        verts.get(tri[0] as usize)?,
+                        verts.get(tri[1] as usize)?,
+                        verts.get(tri[2] as usize)?,
+                    );
+                    let t_local = ray_triangle_intersect_with_min_t(
+                        local_origin,
+                        local_dir,
+                        Vec3::from(v0.position),
+                        Vec3::from(v1.position),
+                        Vec3::from(v2.position),
+                        min_t_local,
+                    )?;
+                    if t_local >= max_t {
+                        return None;
+                    }
+                    let t_world = t_local * inv_local_len;
+                    if t_world <= 1e-3 || t_world >= cur_best {
+                        return None;
+                    }
+                    let hit_pt = ray_origin + dir * t_world;
+                    if is_point_clipped(hit_pt, clip_equations) {
+                        return None;
+                    }
+                    if hit_found.is_none_or(|h| t_world < h.distance_mm) {
+                        hit_found = Some(RayHit {
+                            node_id,
+                            distance_mm: t_world,
+                            point_mm: hit_pt,
+                        });
+                    }
+                    Some(t_local)
+                });
+        } else {
+            if !ray_intersects_aabb(local_origin, local_dir, &unit_aabb) {
+                return None;
+            }
+            let mut local_best = max_t_local;
+            for tri in tri_chunks {
+                let (Some(v0), Some(v1), Some(v2)) = (
+                    verts.get(tri[0] as usize),
+                    verts.get(tri[1] as usize),
+                    verts.get(tri[2] as usize),
+                ) else {
                     continue;
+                };
+                if let Some(t_local) = ray_triangle_intersect_with_min_t(
+                    local_origin,
+                    local_dir,
+                    Vec3::from(v0.position),
+                    Vec3::from(v1.position),
+                    Vec3::from(v2.position),
+                    min_t_local,
+                ) && t_local < local_best
+                {
+                    let t_world = t_local * inv_local_len;
+                    if t_world <= 1e-3 || t_world >= cur_best {
+                        continue;
+                    }
+                    let hit_pt = ray_origin + dir * t_world;
+                    if !is_point_clipped(hit_pt, clip_equations) {
+                        local_best = t_local;
+                        hit_found = Some(RayHit {
+                            node_id,
+                            distance_mm: t_world,
+                            point_mm: hit_pt,
+                        });
+                    }
                 }
-                let is_closer = best.is_none_or(|b| t < b.distance_mm);
-                if is_closer {
-                    *best = Some(RayHit {
-                        node_id,
-                        distance_mm: t,
-                        point_mm: hit_pt,
-                    });
-                }
+            }
+        }
+        hit_found
+    };
+
+    if instances.len() >= 16 {
+        let inst_bvh = instances.instance_bvh(&unit_aabb);
+        let _ = inst_bvh.nearest(ray_no_offset, dir, best_t, |inst_idx, cur_best| {
+            let hit = test_instance(inst_idx as usize, cur_best)?;
+            if best.is_none_or(|b| hit.distance_mm < b.distance_mm) {
+                *best = Some(hit);
+            }
+            Some(hit.distance_mm)
+        });
+    } else {
+        let world_aabbs = instances.world_aabbs(&unit_aabb);
+        for (inst_idx, wb) in world_aabbs.iter().enumerate() {
+            let cur_best = best.map_or(f32::INFINITY, |b| b.distance_mm);
+            if ray_intersects_aabb_t_min(ray_no_offset, dir, wb).is_some_and(|t| t < cur_best)
+                && let Some(hit) = test_instance(inst_idx, cur_best)
+                && best.is_none_or(|b| hit.distance_mm < b.distance_mm)
+            {
+                *best = Some(hit);
             }
         }
     }
@@ -462,6 +603,17 @@ fn ray_intersects_aabb(origin: Vec3, dir: Vec3, aabb: &Aabb) -> bool {
 }
 
 fn ray_triangle_intersect(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
+    ray_triangle_intersect_with_min_t(origin, dir, v0, v1, v2, 1e-3)
+}
+
+fn ray_triangle_intersect_with_min_t(
+    origin: Vec3,
+    dir: Vec3,
+    v0: Vec3,
+    v1: Vec3,
+    v2: Vec3,
+    min_t: f32,
+) -> Option<f32> {
     let e1 = v1 - v0;
     let e2 = v2 - v0;
     let h = dir.cross(e2);
@@ -481,6 +633,6 @@ fn ray_triangle_intersect(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3)
         return None;
     }
     let t = f * e2.dot(q);
-    if t > 1e-3 { Some(t) } else { None }
+    if t > min_t { Some(t) } else { None }
 }
 

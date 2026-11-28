@@ -1149,3 +1149,227 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
         "孤立单片设备法兰不应生成悬空螺栓"
     );
 }
+
+#[ignore]
+#[test]
+fn perf_baseline_kernel_and_raycast() {
+    let mut heavy_doc = preset_3e_128_kettle_exchanger();
+    for ap in &mut heavy_doc.assemblies {
+        for mc in &mut ap.main_chain {
+            for att in &mut mc.attachments {
+                if let AttachmentKind::TubeBundle {
+                    tube_od_mm,
+                    pitch_mm,
+                    outer_limit_dia_mm,
+                    ..
+                } = &mut att.kind
+                {
+                    *tube_od_mm = 19.0;
+                    *pitch_mm = 24.0;
+                    *outer_limit_dia_mm = 3000.0;
+                }
+            }
+        }
+    }
+
+    let t0 = std::time::Instant::now();
+    let mut cache = GeometryCache::default();
+    let scene0 = evaluate_document_cached(&heavy_doc, &mut cache);
+    let cold_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let tube_count: usize = scene0.instanced_batches.iter().map(|b| b.instances.len()).sum();
+
+    // 微编辑 1：改单个接管的视觉颜色（所有主壳体与万管管束应命中缓存）
+    let mut target_att_id = None;
+    for ap in &heavy_doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if matches!(att.kind, AttachmentKind::Nozzle { .. }) {
+                    target_att_id = Some(att.id);
+                    break;
+                }
+            }
+        }
+    }
+    let mut hit_samples = Vec::new();
+    for step in 0..5 {
+        if let Some(nid) = target_att_id
+            && let Some(att) = heavy_doc.find_attachment_mut(nid)
+        {
+            att.visual.r = 100 + step as u8 * 10;
+        }
+        let ts = std::time::Instant::now();
+        let _ = evaluate_document_cached(&heavy_doc, &mut cache);
+        hit_samples.push(ts.elapsed().as_secs_f64() * 1000.0);
+    }
+    hit_samples.sort_by(f64::total_cmp);
+
+    // 微编辑 2：改一个非穿孔普通附件名称/宽度（鞍座），检测父壳体和管束是否无谓重算
+    let mut saddle_id = None;
+    for ap in &heavy_doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if matches!(att.kind, AttachmentKind::Saddle { .. }) {
+                    saddle_id = Some(att.id);
+                    break;
+                }
+            }
+        }
+    }
+    let mut saddle_samples = Vec::new();
+    for step in 0..5 {
+        if let Some(sid) = saddle_id
+            && let Some(att) = heavy_doc.find_attachment_mut(sid)
+            && let AttachmentKind::Saddle { width_mm, .. } = &mut att.kind
+        {
+            *width_mm = 200.0 + step as f64 * 10.0;
+        }
+        let ts = std::time::Instant::now();
+        let _ = evaluate_document_cached(&heavy_doc, &mut cache);
+        saddle_samples.push(ts.elapsed().as_secs_f64() * 1000.0);
+    }
+    saddle_samples.sort_by(f64::total_cmp);
+
+    // 100 次射线拾取（混合管束命中、主壳体命中、空背景）
+    let center = scene0.total_aabb.center();
+    let tr = std::time::Instant::now();
+    let mut hit_cnt = 0usize;
+    for i in 0..100 {
+        let phase = (i % 3) as f32;
+        let (origin, dir) = if phase == 0.0 {
+            (center + Vec3::new(0.0, -5000.0, (i as f32 - 50.0) * 5.0), Vec3::Y)
+        } else if phase == 1.0 {
+            (center + Vec3::new((i as f32 - 50.0) * 15.0, -5000.0, 200.0), Vec3::Y)
+        } else {
+            (center + Vec3::new(0.0, -5000.0, 9000.0), Vec3::Y)
+        };
+        if pick_ray(&scene0, origin, dir, 0.0, 0.0, None).is_some() {
+            hit_cnt += 1;
+        }
+    }
+    let ray100_ms = tr.elapsed().as_secs_f64() * 1000.0;
+
+    // 净距碰撞自检耗时
+    let tc = std::time::Instant::now();
+    let clashes = detect_nozzle_clearances(&scene0.parts);
+    let clearance_ms = tc.elapsed().as_secs_f64() * 1000.0;
+
+    println!(
+        "[PERF_KERNEL] parts={} tubes={} cold_ms={:.2} hit_edit_med_ms={:.2} saddle_edit_med_ms={:.2} ray100_ms={:.2} hits={} clearance_ms={:.2} clashes={} last_stats={:?}",
+        scene0.parts.len(),
+        tube_count,
+        cold_ms,
+        hit_samples[2],
+        saddle_samples[2],
+        ray100_ms,
+        hit_cnt,
+        clearance_ms,
+        clashes.len(),
+        cache.last_stats,
+    );
+}
+
+#[test]
+fn raycast_instanced_extreme_nonuniform_scale_succeeds() {
+    use pv_geom::{InstanceRaw, MeshVertex};
+
+    // 构造不同网格尺寸的单位管：先测小网格无 BVH 路径，再测 >=48 三角形走 Unit BVH 路径
+    for radial_segs in [8_usize, 32_usize] {
+        let mut verts = Vec::new();
+        let mut indices = Vec::new();
+        // 底圆 z=0 环 + 顶圆 z=1 环 + 两端中心极点封盖
+        let center_bot = 0_u32;
+        let center_top = 1_u32;
+        verts.push(MeshVertex {
+            position: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+        });
+        verts.push(MeshVertex {
+            position: [0.0, 0.0, 1.0],
+            normal: [0.0, 0.0, 1.0],
+        });
+        for i in 0..radial_segs {
+            let a = (i as f32) * std::f32::consts::TAU / (radial_segs as f32);
+            let (s, c) = a.sin_cos();
+            verts.push(MeshVertex {
+                position: [c, s, 0.0],
+                normal: [c, s, 0.0],
+            });
+            verts.push(MeshVertex {
+                position: [c, s, 1.0],
+                normal: [c, s, 0.0],
+            });
+        }
+        for i in 0..radial_segs {
+            let next = (i + 1) % radial_segs;
+            let b0 = 2 + (i * 2) as u32;
+            let t0 = b0 + 1;
+            let b1 = 2 + (next * 2) as u32;
+            let t1 = b1 + 1;
+            // 侧面双三角形
+            indices.extend_from_slice(&[b0, b1, t1, b0, t1, t0]);
+            // 底盖与顶盖
+            indices.extend_from_slice(&[center_bot, b1, b0]);
+            indices.extend_from_slice(&[center_top, t0, t1]);
+        }
+
+        let unit_mesh = SharedMesh::new(CadMesh {
+            vertices: verts,
+            indices,
+            ..Default::default()
+        });
+        // 极端非均匀缩放：半径 10mm，管长 10000mm（local_dir_len_Z = 1e-4）
+        let model = Mat4::from_scale(Vec3::new(10.0, 10.0, 10000.0)).to_cols_array_2d();
+        let batch = InstancedTubeBatch {
+            node_id: 1,
+            unit_mesh,
+            instances: SharedInstances::new(vec![InstanceRaw {
+                model,
+                color: [0.8, 0.5, 0.2, 1.0],
+            }]),
+            aabb: Aabb {
+                min: [-10.0, -10.0, 0.0],
+                max: [10.0, 10.0, 10000.0],
+            },
+            visible: true,
+            explode_offset_mm: Vec3::ZERO,
+            bundle_pull_offset_mm: Vec3::ZERO,
+            mfg_stage: MfgStage::NotStarted,
+        };
+        let mut scene = EvaluatedScene::default();
+        scene.instanced_batches.push(batch);
+
+        // 1. 沿 Z 轴正向直射端盖：之前未归一化 local_dir 时 |local_dir|=1e-4 导致 a.abs()<1e-6 全部漏拾取
+        let hit_axial = pick_ray(
+            &scene,
+            Vec3::new(2.5, 1.5, -500.0),
+            Vec3::Z,
+            0.0,
+            0.0,
+            None,
+        );
+        assert!(
+            hit_axial.is_some(),
+            "radial_segs={radial_segs}: 极端非均匀缩放沿轴线拾取端盖不应漏掉"
+        );
+        if let Some(h1) = hit_axial {
+            assert!((h1.distance_mm - 500.0).abs() < 1e-1, "dist={}", h1.distance_mm);
+        }
+
+        // 2. 沿 Y 轴侧向命中中段管壁（z = 5000mm）
+        let hit_side = pick_ray(
+            &scene,
+            Vec3::new(0.0, -200.0, 5000.0),
+            Vec3::Y,
+            0.0,
+            0.0,
+            None,
+        );
+        assert!(
+            hit_side.is_some(),
+            "radial_segs={radial_segs}: 侧向拾取长管壁不应漏掉"
+        );
+        if let Some(h2) = hit_side {
+            assert!((h2.distance_mm - 190.0).abs() < 1.5, "dist={}", h2.distance_mm);
+        }
+    }
+}

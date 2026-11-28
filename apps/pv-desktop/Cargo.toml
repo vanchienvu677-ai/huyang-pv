@@ -14,6 +14,7 @@ default = ["solidcore-brep"]
 solidcore-brep = ["pv-engine/solidcore-brep"]
 
 [dependencies]
+getrandom = "0.3.4"
 pv-geom = { workspace = true }
 pv-standards = { workspace = true }
 pv-model = { workspace = true }

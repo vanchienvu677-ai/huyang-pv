@@ -67,8 +67,39 @@ pub fn run_stdio_mcp_with_bridge(
     Ok(())
 }
 
+fn load_desktop_control_token(port: u16) -> Option<String> {
+    if let Ok(env_tok) = std::env::var("PVSTUDIO_CONTROL_TOKEN") {
+        let trimmed = env_tok.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let dir = {
+        #[cfg(windows)]
+        {
+            std::env::var("LOCALAPPDATA")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| PathBuf::from(s).join("PVStudio").join("control"))
+                .unwrap_or_else(|| std::env::temp_dir().join("pvstudio-control"))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| PathBuf::from(s).join(".pvstudio").join("control"))
+                .unwrap_or_else(|| std::env::temp_dir().join("pvstudio-control"))
+        }
+    };
+    let raw = std::fs::read_to_string(dir.join(format!("{port}.token"))).ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 fn try_forward_to_desktop(addr: &str, req: &Value) -> Option<Option<Value>> {
-    let sock_addr: SocketAddr = addr.parse().ok()?;
+    let sock_addr = parse_loopback_addr(addr)?;
+    let token = load_desktop_control_token(sock_addr.port())?;
     // 150ms 快速探活，未打开桌面端时零卡顿回退 headless
     let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(150)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -76,7 +107,7 @@ fn try_forward_to_desktop(addr: &str, req: &Value) -> Option<Option<Value>> {
 
     let body = req.to_string();
     let http_req = format!(
-        "POST /rpc HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /rpc HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(http_req.as_bytes()).ok()?;
@@ -111,6 +142,11 @@ fn try_forward_to_desktop(addr: &str, req: &Value) -> Option<Option<Value>> {
     reader.read_exact(&mut resp_buf).ok()?;
     let resp_val: Value = serde_json::from_slice(&resp_buf).ok()?;
     Some(Some(resp_val))
+}
+
+fn parse_loopback_addr(addr: &str) -> Option<SocketAddr> {
+    let sock_addr: SocketAddr = addr.parse().ok()?;
+    sock_addr.ip().is_loopback().then_some(sock_addr)
 }
 
 /// 工作区白名单根：`PVSTUDIO_WORKSPACE` 显式指定，否则进程启动目录
@@ -186,6 +222,13 @@ pub fn handle_mcp_request(engine: &mut PvEngine, req: &Value) -> Option<Value> {
 mod workspace_tests {
     use super::*;
     use pv_engine::EngineCommand;
+
+    #[test]
+    fn desktop_bridge_addresses_must_be_loopback() {
+        assert!(parse_loopback_addr("127.0.0.1:27888").is_some());
+        assert!(parse_loopback_addr("[::1]:27888").is_some());
+        assert!(parse_loopback_addr("192.0.2.1:27888").is_none());
+    }
 
     fn temp_root(tag: &str) -> Result<PathBuf, String> {
         let dir = std::env::temp_dir().join(format!("pv_ws_{tag}_{}", std::process::id()));
