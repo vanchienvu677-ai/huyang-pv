@@ -6,7 +6,8 @@
 
 | 文档 | 内容说明 |
 |---|---|
-| [ARCHITECTURE_BLUEPRINT.md](./ARCHITECTURE_BLUEPRINT.md) | 总体架构蓝图（L0–L5 严格 6 层依赖、双轨几何内核、统一命令注册表与演进里程碑） |
+| [ARCHITECTURE_BLUEPRINT.md](./ARCHITECTURE_BLUEPRINT.md) | 总体架构蓝图（V3.3 最终定稿：20 成员稳态、`pv-ai`/`pv-ext` 收口、File-First + `AppPaths` 与 2D 单真源） |
+| [ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md](./ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md) | 软件架构深度解耦与存储演进方案（v1.3 最终定稿：Phase 0–3 拆单路线、棘轮门禁与验收标准） |
 | [M1.4_FAB_QUOTE_AND_EXPORT_DESIGN.md](./M1.4_FAB_QUOTE_AND_EXPORT_DESIGN.md) | 工艺制造、焊材定额、14 列精细化报价、STEP AP214 与 AC1009 DXF 导出设计 |
 | [AI_MODELING_AND_SELF_IMPROVEMENT_DESIGN.md](./AI_MODELING_AND_SELF_IMPROVEMENT_DESIGN.md) | `DesignSpec` 双向规格模型、自检闭环、模板规划器与评测基准架构 |
 | [AI_MODELING_SKILL.md](./AI_MODELING_SKILL.md) | 外部智能体调用 PVStudio 建模闭环的操作手册 |

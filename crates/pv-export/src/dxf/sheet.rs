@@ -2,6 +2,8 @@
 //!
 //! 为 AC1009 DXF 写出及未来桌面端所见即所得 2D 预览 / PDF 导出提供统一矢量原语层。
 
+use std::collections::BTreeMap;
+
 /// 2D 轴对齐包围盒（mm）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoundingBox2D {
@@ -116,6 +118,20 @@ pub enum Entity2D {
         align: TextAlign,
         content: String,
     },
+}
+
+impl Entity2D {
+    /// 返回图元所属 CAD 图层名称
+    #[must_use]
+    pub const fn layer(&self) -> &'static str {
+        match self {
+            Self::Line { layer, .. }
+            | Self::Circle { layer, .. }
+            | Self::Arc { layer, .. }
+            | Self::Polyline { layer, .. }
+            | Self::Text { layer, .. } => layer,
+        }
+    }
 }
 
 /// 单张 2D 工程图纸中间表示
@@ -371,5 +387,118 @@ impl DrawingSheet {
             TextAlign::Center,
             label,
         );
+    }
+
+    /// 图纸中的 2D 图元总数
+    #[must_use]
+    pub fn entity_count(&self) -> usize {
+        self.entities.len()
+    }
+
+    /// 按图层汇总图元数量（便于出图自检与图面覆盖审计）
+    #[must_use]
+    pub fn layer_counts(&self) -> BTreeMap<&'static str, usize> {
+        let mut counts = BTreeMap::new();
+        for entity in &self.entities {
+            *counts.entry(entity.layer()).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    /// 校验图纸 2D 几何合法性（过滤 NaN/Inf 坐标、非正半径、空多段线与非法字高，对标 SolidCraft 2D 出图自检）
+    #[must_use]
+    pub fn validate_geometry(&self) -> Vec<String> {
+        let mut issues = Vec::new();
+        for (idx, entity) in self.entities.iter().enumerate() {
+            match entity {
+                Entity2D::Line { layer, x1, y1, x2, y2 } => {
+                    if ![x1, y1, x2, y2].into_iter().all(|v| v.is_finite()) {
+                        issues.push(format!("图元 #{idx} ({layer} LINE) 包含非有限坐标"));
+                    }
+                }
+                Entity2D::Circle { layer, cx, cy, radius } => {
+                    if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || *radius <= 0.0 {
+                        issues.push(format!("图元 #{idx} ({layer} CIRCLE) 存在非法圆心或半径"));
+                    }
+                }
+                Entity2D::Arc {
+                    layer,
+                    cx,
+                    cy,
+                    radius,
+                    start_angle_deg,
+                    end_angle_deg,
+                } => {
+                    if ![cx, cy, radius, start_angle_deg, end_angle_deg]
+                        .into_iter()
+                        .all(|v| v.is_finite())
+                        || *radius <= 0.0
+                    {
+                        issues.push(format!("图元 #{idx} ({layer} ARC) 存在非法几何参数"));
+                    }
+                }
+                Entity2D::Polyline { layer, points, .. } => {
+                    if points.len() < 2
+                        || !points.iter().all(|(x, y)| x.is_finite() && y.is_finite())
+                    {
+                        issues.push(format!("图元 #{idx} ({layer} POLYLINE) 顶点不足或含非有限坐标"));
+                    }
+                }
+                Entity2D::Text {
+                    layer,
+                    x,
+                    y,
+                    height,
+                    rotation_deg,
+                    ..
+                } => {
+                    if ![x, y, height, rotation_deg].into_iter().all(|v| v.is_finite())
+                        || *height <= 0.0
+                    {
+                        issues.push(format!("图元 #{idx} ({layer} TEXT) 存在非法定位或字高"));
+                    }
+                }
+            }
+        }
+        issues
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheet_layer_counts_and_entity_count_track_primitives() {
+        let mut sheet = DrawingSheet::new(841.0, 594.0, 20.0);
+        sheet.add_rect("PV_OUTLINE", 0.0, 0.0, 100.0, 50.0);
+        sheet.add_circle("PV_CENTER", 50.0, 25.0, 10.0);
+        sheet.add_horizontal_dim(0.0, 100.0, 0.0, -20.0, 3.5, "100");
+        assert!(sheet.entity_count() >= 11);
+        let counts = sheet.layer_counts();
+        assert_eq!(counts.get("PV_OUTLINE").copied(), Some(4));
+        assert_eq!(counts.get("PV_CENTER").copied(), Some(1));
+        assert!(counts.get("PV_DIM").copied().unwrap_or(0) >= 6);
+        assert!(sheet.validate_geometry().is_empty());
+    }
+
+    #[test]
+    fn sheet_validate_geometry_flags_non_finite_and_invalid_primitives() {
+        let mut sheet = DrawingSheet::new(420.0, 297.0, 10.0);
+        sheet.entities.push(Entity2D::Line {
+            layer: "PV_OUTLINE",
+            x1: f64::NAN,
+            y1: 0.0,
+            x2: 10.0,
+            y2: 0.0,
+        });
+        sheet.entities.push(Entity2D::Circle {
+            layer: "PV_OUTLINE",
+            cx: 0.0,
+            cy: 0.0,
+            radius: -5.0,
+        });
+        let issues = sheet.validate_geometry();
+        assert_eq!(issues.len(), 2);
     }
 }

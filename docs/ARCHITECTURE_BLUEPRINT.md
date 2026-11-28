@@ -1,77 +1,86 @@
-# PVStudio — 压力容器 Rust 原生桌面端 + 无头服务器端架构设计蓝图（V2.2）
+# PVStudio (`huyang-pv`) 总体软件架构蓝图（V3.3 最终定稿）
 
-> 状态：已按 `v2.2.0` 工作区代码与 `xtask/src/main.rs` 实际门禁同步修订（2026-11-24，Rust Edition 2024）  
-> 仓库形态：纯 Rust Workspace（14 crates + 3 apps + `xtask`）  
-> 目标平台：**macOS (Apple Silicon 首跑)** + **Windows x64** + **Linux 无头服务器端**  
-> 配套文档：[文档总索引](./README.md) ｜ [开发者指南](./DEVELOPER_GUIDE.md) ｜ [API 与 MCP 契约](./API_AND_MCP.md) ｜ [制造与交付设计](./M1.4_FAB_QUOTE_AND_EXPORT_DESIGN.md)
+- **版本基线**：`v2.3.0`（Rust 2024 Edition，`resolver = "3"`，现行 18 成员 → 解耦收口后约 20 成员）
+- **修订日期**：2026-11-28（经三路多代理对抗审核，完成部门编制务实收口与长期升级接口定型）
+- **目标平台**：macOS（Apple Silicon 优先）｜ Windows x64 ｜ Linux 无头服务器端
+- **配套文档**：[文档总索引](./README.md) ｜ [深度解耦实施方案](./ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md) ｜ [代码与工程审核报告](./AUDIT_REPORT_2026-11-27.md) ｜ [API 与 MCP 契约](./API_AND_MCP.md) ｜ [高惠PV 对标矩阵](./GAOHUI_PV_RESEARCH_MATRIX.md)
 
----
+## 一、15 项核心架构决策（唯一架构基准）
 
-## 一、已锁定的 11 项核心架构决策
+| # | 架构维度 | 锁定决策 |
+| :---: | :--- | :--- |
+| 1 | **工作区形态（外粗内细）** | 单仓库纯 Rust Workspace，严格执行 **L0 → L5 六层单向依赖**，由 `cargo xtask layers`（升级 `cargo metadata` 传递依赖图校验）自动守卫；避免 crate 过碎，仅新设 **`pv-ai`** 与 **`pv-ext`** 两个无头部门（内部按子目录严格隔离，预留未来裂变口） |
+| 2 | **原生桌面栈** | `egui 0.37`（`eframe` + `egui-wgpu`）+ 原生 `wgpu 30`，零 WebView，支持 20,000+ 换热管 GPU Instancing 与 6 平面实时剖切 |
+| 3 | **3D 几何与 B-Rep 边界** | **主轨**：纯 Rust 参数化解析几何 + `SharedMesh`/`SharedInstances` 零拷贝 COW + `Bvh` 拾取；**B-Rep 轨**：`SolidCore` 建模/布尔/三角化收口在 L2 `pv-kernel::brep`（最外层包 `catch_unwind` 防第三方 panic 杀进程），L3 `pv-export` 仅在 `solidcore-brep` feature 下保留 `solidcore-step` 写出胶水 |
+| 4 | **2D 图元单真源** | L0 `pv-geom::drafting` 定义 `CadLayer { Builtin(BuiltinLayer), Custom(LayerId) }`（4 字节 `Copy` + `DrawingSheet.layer_table` 驻留表，原生 `Serialize/Deserialize` 且外部 DWG 无损往返）、`Entity2D`（含 `pick_tag: Option<u64>`）与 `LayerMask`；L5 `pv-ui-kit::canvas_2d` 在 `f64` 空间完成相机平移缩放再降 `f32` 绘制，消除大坐标抖动 |
+| 5 | **存储策略（File-First）** | **桌面端无项目库、不引入数据库（零 SQLite / 零 C 库依赖）**：单台设备为独立 `.pvdoc` / `.ghpv` 文件；`pv-storage` 预埋容器魔数嗅探（`{` = v1 JSON，`PK\x03\x04` = v2+ ZIP 容器）、`major.minor` 版本与 `#[serde(flatten)] extra` 未知字段保活 |
+| 6 | **安装目录与用户数据隔离** | 在 `pv-storage` 统一建立 `AppPaths` 模块，**严禁将配置、企业库、备份和日志写死在程序相对路径**；全部路由至系统标准用户目录（Windows `%APPDATA%`/`%LOCALAPPDATA%\PVStudio`、macOS `~/Library/Application Support/PVStudio`、Linux `$XDG_DATA_HOME/pvstudio`），确保 `.app` 与 `Program Files` 覆盖升级零数据丢失 |
+| 7 | **跨机协作与崩溃恢复** | `atomic_fs` 使用 `{hostname_hash}_{pid}_{uuidv7}.tmp` + `sync_all()` + Windows 退避重试；`.pvdoc` 头部固化 `doc_uuid`，本地私有目录按停手 5~10 秒写一致态崩溃恢复快照；`.pvedb` 损坏先原样备份并锁定只读保护，未来多人共享 NAS 时再按需演进目录分片 + `blake3` 乐观并发 |
+| 8 | **标准演进与历史可复现** | L0 `pv-standards` 保持编译期静态只读，预留三层只读叠加注册表接口（内置国标 < 企业扩展 < 单文件覆盖，显式标 `provenance`）；`.pvdoc` 固化 `baseline_snapshot`（`app_version`、`standards_bundle_sha256` 与关键查表/结果摘要），打开旧文件遇标准升级默认进**基线锁定预览态**，禁止静默漂移 |
+| 9 | **L1 纯净与双语键名规范** | `pv-model` 仅承载纯领域数据结构（允许轻量查 L0 只读真值表，**严禁 `std::fs` I/O 与多构件合规审计**），`presets` 先以可选 feature 管理；`PvDocument` 按子树拆 `Arc`、固化 `coordinate_convention`（方位/标高基准）；**所有新增内部字段与扩展键名统一用稳定英文代号**，中英文仅在 UI 与出图渲染层映射（为双语/ASME 出口设备铺路） |
+| 10 | **L4 纯文档原语 + CoW 事务** | L4 `EngineCommand` **只保留纯文档变更原语**（剥离导出与 AI 规划变体），通过强类型 `try_dispatch -> Result<CommandOutcome, EngineError>` 执行；`BatchTransaction` 采用 **Copy-on-Write 草稿提交**（隔离 `staged: PvDocument` 零副作用，全成功一次性提交并仅触发 1 次 `rebuild_scene`，滑块输入支持 Undo 合并） |
+| 11 | **L5 无头双部 + 薄桌面壳** | L5 无头共享层精简收口为 **`pv-ai`**（内分 `planner/`、`runtime/`、`ingest/`）与 **`pv-ext`**（内分 `mcp/`、`plugins/`），纳入 `xtask::is_headless_critical` 禁 GUI/GPU，对外提供 `AppCommand` 统一封装；`pv-desktop` 拆为 5 个子状态顶层解构 + 自由函数最小借用传参 |
+| 12 | **主线程 50ms 铁律与防乱序** | 凡耗时可能超 50ms 的重活（复杂 B-Rep 布尔、整套交付包导出、大图 DXF、大文件解析、AI 请求、定时备份）一律走带进度条与 `CancellationToken` 的后台管线（**Revision-Stamped Job Pipeline**），主线程严格丢弃 `result.revision < current_revision` 迟到结果 |
+| 13 | **跨平台字体与签发拦截门** | 随包内置可商用开源工程字体栈，在 `pv-ui-kit` 与 `pv-export` 共享 `hztxt.shx (0.7)` 宽度系数表；DXF R12 严格转码 GBK 与 `%%c`/`%%p`/`%%d`；`pv-export` 前置**签发拦截门**（未闭合 `TBD`/`None` 仅允许带草稿水印导出，支持结构化工程豁免留痕） |
+| 14 | **纵深安全与可观测性** | `pv-ext` 本地 MCP 优先使用 OS 命名 IPC（macOS/Linux `0700` UDS、Windows 绑定当前用户 SID DACL 的 Named Pipe）与 `ReadOnly` / `MutatingUndoable` / `SideEffect` 三级权限；子进程插件/ACP 强制 `env_clear()` + Windows Job Object / macOS `sandbox-exec`；全链路接入 `tracing` + `op_id` 滚动脱敏日志与“一键导出脱敏诊断包” |
+| 15 | **视觉、红线与商业化演进** | 经典工业 CAD 亮色浅蓝风格；全仓 `unsafe_code = "forbid"`，clippy 零 `unwrap`/`expect`/`panic`/`todo`/`unimplemented`/`dbg_macro`；`pv-server` 仅在多工位报工/100+ 台台账阶段按需启用 SQLite WAL；商业内网发布预留独立 Ed25519 离线签名许可模块（`.pvlic`）并剥离 Release 调试符号 |
 
-| # | 决策分支 | 锁定方案与当前实现状态 |
-|---|---|---|
-| 1 | 仓库载体 | 独立维护纯 Rust Workspace（14 crates + 3 apps + `xtask`），全仓模块按 L0–L5 严格分层组织 |
-| 2 | 桌面端技术栈 | **`egui 0.37` (`eframe` + `egui-wgpu`) + 原生 `wgpu 30`**（未使用 `egui_dock`，采用原生多面板与标签页布局），零 WebView 纯原生，GPU Instancing 支撑 2 万+ 换热管 |
-| 3 | 3D 几何内核（双轨） | **主轨**：纯 Rust 专用参数化解析几何 + GPU Instancing（零 C++ 依赖、精确解析体积重心 + 3D 干涉检测）；**可选 B-Rep 轨**：在 `pv-export::step::backend` 预留 `StepGeometryBackend` / `SolidcoreBrepBackend`（`feature = "solidcore-brep"`，当前仍回退至 `BuiltinStepBackend`，待实证门禁通过后接入） |
-| 4 | 产品形态与融合 | **专业工业 CAD 桌面工作台骨架**（9 大 Ribbon + 多文档 + 装配点树 + 三段式弹窗）+ **内置车间制造进度看板** + **融合 8 大工业特种防腐内衬工艺（PTFE/PFA/FEP/PO/衬胶/玻璃鳞片）与 14 列精细化报价体系** |
-| 5 | 文档与存储 | 单设备独立文档包 `.pvdoc`（JSON/ZIP 开放格式）与行业兼容 `.ghpv` 双向工程归档包；`pv-storage` 默认采用**纯 Rust 零 C 依赖原子 JSON 目录库**（含项目库、报工流水、`template_store` 参考底模库、`correction_store` 修正记录），`sqlite` feature 目前为空占位待按需启用 |
-| 6 | 分期与演进 | `v2.2.0` 已打通立/卧/塔器、固定管板/U形管/浮头/绕管换热器、GB 50341 储罐、GB/T 12337 球罐、Janssen 料仓、批量塔器梯子平台、特种防腐内衬/14 列报价、CAPP、STEP/DXF/FEA/PDMS/SW6/离线 HTML 看图包、制造看板、MCP 自检闭环与 `plugins/` 双轨插件；下一阶段重点转向服务端异步化、插件隔离、核心大文件拆分与增量缓存 |
-| 7 | 标准与算法沉淀 | 标准原表、内衬工艺、WPS/CAPP、DXF 与国标强度公式均经原表核验后沉淀在 L0–L3 纯 Rust 库中，与自由装配点模型和原生 GUI/3D 引擎彻底解耦 |
-| 8 | 视觉风格 | **经典工业 CAD 亮色浅蓝专业风格**（浅灰白 Ribbon + 上白下青蓝渐变 3D 视口 + 黑色工程边线 + 构件多色区分），不维护深色主题 |
-| 9 | 命令、AI 与插件扩展 | 借鉴 SolidCraft **“Everything is a Command”**：在 `pv-engine` 建立静态 `PvEngine::registered_commands()`（含 `palette_visible` 区分面板可见与 API-only 命令）与 `schemars` 强类型 `EngineCommand`，统一驱动 GUI、Undo/Redo、Server API、CLI/MCP（含 `build_from_spec / extract_spec / selfcheck / plan_from_template / screenshot / check_clash` 自检闭环）及 `plugins/` 双轨插件（JSON 单价数据包 + 子进程命令插件）；桌面端不内嵌 LLM 密钥 |
-| 10 | 视口与服务端无头出图 | 视口三层拆解：`pv-viewport`（L3，含纯 Rust **CPU 软光栅化器**，支持 Linux 无显卡出图与视觉回归）+ `pv-viewport-gpu`（L5，`wgpu`）+ `pv-viewport-egui`（L5，`egui` 画布桥接） |
-| 11 | 架构治理与工程红线 | **L0→L5 严格 6 层架构 + `cargo xtask layers` 自动化依赖门禁**（覆盖 `[dependencies]`/`[dev-dependencies]`/`[target.*.dependencies]` 与改名依赖、无头纯净覆盖 `L0~L4` 及 `pv-server`/`pv-cli`、并附带命令面板接线门禁）；**全 Workspace（含 L5 与 `xtask`）**强制 `unsafe_code = "forbid"` 与 `unwrap_used`/`expect_used`/`panic`/`todo`/`unimplemented`/`dbg_macro = "deny"` |
-
----
-
-## 二、L0 → L5 严格 6 层 Workspace 架构（由 `cargo xtask layers` 强制守卫）
-
-> **硬性规则**：任何 Crate 只允许依赖**更低层**（仅 L5 中除 `pv-ui-kit` 外的成员允许同层协作）。`L0~L4` 以及 L5 中的无头服务端/CLI（`pv-server`、`pv-cli`）绝对禁止引入 `egui`、`eframe`、`egui-wgpu`、`wgpu`、`winit`、`rfd` 等桌面 GUI/GPU 依赖，确保 Linux 无头服务器单命令零污染编译。
+## 二、L0 → L5 总体分层架构图（20 Crate 精简稳态）
 
 ```mermaid
 flowchart TB
-    subgraph L5["L5：应用宿主、GPU 渲染与共享 UI 层"]
-        Desktop["apps/pv-desktop<br/>原生工业 CAD 桌面端"]
-        Server["apps/pv-server<br/>Linux 无头协同/报工/出图服务 (当前同步 TcpListener，待迁 axum)"]
-        Cli["apps/pv-cli<br/>工业流水线 CLI + MCP Server + AI Bench"]
-        VpGpu["crates/pv-viewport-gpu<br/>wgpu 渲染管线 + 万管 Instancing + 剖切"]
-        VpEgui["crates/pv-viewport-egui<br/>egui 视口画布 + ViewCube + 交互桥"]
-        UiKit["crates/pv-ui-kit (Shared)<br/>工业亮色控件/SVG 图标/示意图（零业务依赖）"]
+    subgraph L5_APP["L5：薄应用壳层（桌面 / 服务端 / 命令行）"]
+        Desktop["apps/pv-desktop<br/>eframe 原生工业 CAD 工作台<br/>5 子状态顶层解构 + 自由函数 + 后台任务 + 诊断包"]
+        Server["apps/pv-server<br/>Linux 无头协同/报工/出图 HTTP 服务"]
+        Cli["apps/pv-cli<br/>批处理流水线 / AI Bench / stdio MCP"]
     end
 
-    subgraph L4["L4：中央引擎与统一命令注册表（Everything is a Command）"]
-        Engine["crates/pv-engine<br/>PvEngine / DocumentTab / EngineCommand(schemars) / 64步 Undo-Redo / 自检与规划"]
+    subgraph L5_GUI["L5：桌面渲染与共享 UI"]
+        VpEgui["crates/pv-viewport-egui<br/>egui 3D 视口画布 / ViewCube / 标注"]
+        VpGpu["crates/pv-viewport-gpu<br/>wgpu 管线 / 万管 Instancing / 剖切"]
+        UiKit["crates/pv-ui-kit (仅允许依赖 pv-geom)<br/>亮色主题 / 图标 / f64 Canvas2D 渲染器"]
     end
 
-    subgraph L3["L3：无头视口、持久化、工艺报价与交付导出层（严禁同层互依）"]
-        Viewport["crates/pv-viewport<br/>相机/场景状态/剖切爆炸 + 纯 Rust CPU 软光栅化器"]
-        Storage["crates/pv-storage<br/>.pvdoc/.ghpv 双向读写 + 原子 JSON 项目/报工/底模/修正库"]
-        FabQuote["crates/pv-fab-quote<br/>焊缝提取 / 焊材 / PQR-RT-PWHT / CAPP / 标准化 BOM / 14 列报价"]
-        Export["crates/pv-export<br/>STEP AP214 / AC1009 DXF(施工+制造排板) / FEA .inp / PDMS .mac / HTML 3D 看图包"]
+    subgraph L5_HEADLESS["L5：精简无头共享层（零 GUI/GPU，内部模块化预留裂变口）"]
+        PvAi["crates/pv-ai（合并原 planner + runtime）<br/>src/planner/ + src/runtime/ + src/ingest/"]
+        PvExt["crates/pv-ext（合并原 mcp + plugin）<br/>src/mcp/(UDS/NamedPipe) + src/plugins/(JobObject/沙箱)"]
     end
 
-    subgraph L2["L2：参数化几何内核与工程规范校核层"]
-        Kernel["crates/pv-kernel<br/>参数化解析建模 + 万管实例阵列 + 体积重心 + 3D 干涉与射线拾取"]
-        Calc["crates/pv-calc<br/>GB/T 150 / TSG 21 划类 / 水压静压 / 液位 / 塔器风震 / 吊耳 / SW6 核对 / 工程门禁"]
+    subgraph L4["L4：纯文档中央引擎（单向无同层互依，只含文档变更原语）"]
+        Engine["crates/pv-engine<br/>PvEngine / DocumentTab(doc_revision) / try_dispatch<br/>CoW BatchTransaction / 64步子树Arc Undo / 注册表"]
     end
 
-    subgraph L1["L1：领域文档模型与特种防腐内衬层"]
-        Model["crates/pv-model<br/>PvDocument / 装配点主链 / 附属件寄生树 / DesignSpec / 预置设备模板"]
-        Lining["crates/pv-lining<br/>8 大工业特种防腐内衬工艺 / 加长螺栓 / 衬里面积与通气孔红线"]
+    subgraph L3["L3：无头领域引擎（同层严格正交，禁止互依）"]
+        Viewport["crates/pv-viewport<br/>轨道相机 / 剖切爆炸状态机 / CPU 软光栅"]
+        Storage["crates/pv-storage<br/>AppPaths / atomic_fs / PvDocContainer / .pvedb / 崩溃恢复 / safe_zip"]
+        FabQuote["crates/pv-fab-quote<br/>焊缝提取 / 焊材 / PQR-RT-PWHT / CAPP / BOM / 14 列报价"]
+        Export["crates/pv-export<br/>STEP(+solidcore-step) / DXF R12 / DWG R2018 / FEA / PDMS / 交付包"]
     end
 
-    subgraph L0["L0：基础数学与国标原表层（零内部依赖）"]
-        Geom["crates/pv-geom<br/>三维数学/坐标系/网格结构 CadMesh & InstanceBatch / AABB / STL-OBJ 底模读取"]
-        Standards["crates/pv-standards<br/>HG/T 20592/20615/20623 / NB/T 47021-23 / GB/T 25198 / NB/T 47065.1 等官方原表"]
+    subgraph L2["L2：参数化几何内核与规范校核"]
+        Kernel["crates/pv-kernel<br/>参数化双表示 / 增量缓存 / SolidCore B-Rep(catch_unwind) / 拾取与干涉"]
+        Calc["crates/pv-calc<br/>GB/T 150-2024 / TSG 21 / 储罐球罐料仓 / 塔器吊耳 / 焊评审计 / DRC"]
     end
 
-    Desktop --> VpEgui & VpGpu & UiKit & Engine & Viewport & Kernel & Model & Standards & Geom
-    Server --> Engine & Viewport & Storage & FabQuote & Export & Kernel & Model
-    Cli --> Engine & Viewport & Storage & FabQuote & Export & Kernel & Model
+    subgraph L1["L1：纯领域模型与特种防腐内衬（零磁盘 I/O）"]
+        Model["crates/pv-model<br/>PvDocument(doc_uuid/datum/baseline_snapshot/子树Arc) / DesignSpec / presets(feature)"]
+        Lining["crates/pv-lining<br/>8 大特种防腐内衬工艺 / 螺栓加长 / 衬里面积与禁开孔红线"]
+    end
+
+    subgraph L0["L0：基础数学、2D 矢量 IR 与国标原表（零内部依赖）"]
+        Geom["crates/pv-geom<br/>单位制 / SharedMesh & Bvh / drafting(CadLayer + LayerTable + pick_tag)"]
+        Standards["crates/pv-standards<br/>国标/行标/企标只读原表 + 未来三层叠加注册表接口"]
+    end
+
+    Desktop --> VpEgui & VpGpu & UiKit & PvAi & PvExt & Engine & Export
+    Server --> Engine & Storage & FabQuote & Export & Viewport
+    Cli --> Engine & PvAi & PvExt & Storage & Export & Viewport
     VpEgui --> VpGpu & UiKit & Viewport & Kernel & Model & Geom
     VpGpu --> Viewport & Kernel & Model & Geom
-    Engine --> Viewport & Storage & FabQuote & Export & Kernel & Calc & Model & Lining & Geom
+    UiKit --> Geom
+    PvAi --> Engine & Storage & Calc & Model
+    PvExt --> Engine & Storage
+    Engine --> Viewport & Storage & Kernel & Calc & Model & Lining & Geom
     Viewport --> Kernel & Model & Geom
     Storage --> Model
     FabQuote --> Kernel & Calc & Model & Lining & Standards & Geom
@@ -82,123 +91,60 @@ flowchart TB
     Lining --> Geom
 ```
 
-### 完整 Crate 目录规划（以 `xtask/src/main.rs` 层表为准）
+## 三、Workspace 模块边界与职责矩阵（20 成员稳态）
 
-| 层级 | 路径 | 实际内部依赖 | 核心职责 |
-|---|---|---|---|
-| **工具** | `xtask/` | 无内部业务依赖 | `cargo run -p xtask -- layers`（L0→L5 分层门禁 + 无头纯净 + 命令面板接线门禁）、`metrics`（机器可采指标）、`bump`（Conventional Commits 自动升版） |
-| **L0** | `crates/pv-geom` | 无 | 物理单位、三维变换、回转/锥/椭球数学原语、`CadMesh` / `InstanceBatch`、`Aabb`、参考底模 `.stl`/`.obj` 读取 |
-| **L0** | `crates/pv-standards` | 无 | 清洗移植的国标/行标官方原表与查询索引（法兰、封头、鞍座、设备法兰、锻件、型钢、吊耳、平台等） |
-| **L1** | `crates/pv-model` | `pv-standards` | `PvDocument` 多装配点搭积木数据结构、四联属性、制造报工状态、`DesignSpec` 双向规格模型、预置设备模板 |
-| **L1** | `crates/pv-lining` | `pv-geom` | 8 大工业特种防腐内衬工艺计算、加长螺栓、衬里排板面积与玻璃鳞片禁开孔红线 |
-| **L2** | `crates/pv-kernel` | `pv-geom`, `pv-standards`, `pv-model` | 专用参数化几何生成、万管/螺栓实例阵列、解析体积/表面积/重心积分、3D 干涉与射线拾取 |
-| **L2** | `crates/pv-calc` | `pv-geom`, `pv-standards`, `pv-model`, `pv-lining` | GB/T 150-2024 强度计算书、TSG 21 划类、水压静压叠加、液位体积、塔器风震、HG/T 21574 吊耳、储罐/球罐/料仓/绕管核算、SW6-2011 双向核对与工程门禁 |
-| **L3** | `crates/pv-viewport` | `pv-geom`, `pv-model`, `pv-kernel` | 工业 CAD 相机控制（左旋/右缩/中移）、6+1 视角、剖切/爆炸/显隐状态机、纯 Rust **CPU 软光栅化器**（服务端无头出图） |
-| **L3** | `crates/pv-storage` | `pv-model` | `.pvdoc` 原子读写、行业 `.ghpv` 双向兼容读写、纯 Rust 原子 JSON 目录库（项目/报工流水/参考底模/修正记录；预留 `sqlite` feature） |
-| **L3** | `crates/pv-fab-quote` | L0~L2 全量 | A~E 类焊缝提取、非线性焊材、PQR/RT/PWHT、规则驱动 CAPP、三视图标准化 BOM、14 列精细化设备成本报价（缺单价严格标 TBD） |
-| **L3** | `crates/pv-export` | L0~L2 全量（**严禁依赖同层 L3**） | 纯 Rust STEP AP214（中文属性树 + 万管复用/配管精简 + `solidcore-brep` 预留桩）、AC1009 DXF（施工图/独立制造排板图/可见投影）、ABAQUS `.inp`、PDMS/E3D `.mac`、离线 HTML 3D 看图包、SEI 门禁 |
-| **L4** | `crates/pv-engine` | L0~L3（除 `pv-standards`） | `PvEngine` 多文档标签管理、`EngineCommand`（`schemars`）、静态命令注册表、64 步快照 `Undo/Redo` 与 `BatchTransaction`、管口表回写、`DesignSpec` 自检与模板规划、8 合 1 工程交付包打包 |
-| **L5 (Shared)** | `crates/pv-ui-kit` | 无（仅 `egui` + `resvg`；门禁允许可选 `pv-geom`） | 经典工业 CAD 亮色浅蓝视觉系统：控件、矢量 SVG 图标集、三段式弹窗工程示意图（零业务依赖） |
-| **L5** | `crates/pv-viewport-gpu` | `pv-geom`, `pv-model`, `pv-kernel`, `pv-viewport` | `wgpu` 硬件渲染管线：上白下青蓝渐变背景、CadMesh + 黑色工程边线双 Pass、万管 GPU Instancing、X/Y/Z 实时剖切、`scene.revision` 缓冲缓存 |
-| **L5** | `crates/pv-viewport-egui` | `pv-viewport-gpu`, `pv-ui-kit`, `pv-viewport`, `pv-kernel`, `pv-model`, `pv-geom` | 将 `wgpu` 纹理嵌入 `egui` 中央画布、中文 ViewCube、3D 管口浮标投影、两点测量标注层 |
-| **L5 (App)** | `apps/pv-desktop` | `pv-engine` + L5 UI/GPU + 下层模型/标准 | `eframe` 原生工业 CAD 桌面主程序（9 大 Ribbon + 多文档 + 车间制造看板 + 2D DXF 实时预览 + AI 工艺建模面板 + `plugins/` 双轨插件） |
-| **L5 (App)** | `apps/pv-server` | `pv-engine` + `pv-viewport` + L1~L3 无头库 | Linux 无头协同服务：项目摘要、14 列报价、报工同步、STEP/DXF/FEA/PDMS/CAPP 导出与 CPU 无头 PNG 预览（当前为同步 `TcpListener`，规划迁至 `axum + tokio`） |
-| **L5 (App)** | `apps/pv-cli` | `pv-engine` + `pv-viewport` + L1~L3 无头库 | 命令行批处理 + `ai-bench` 评测 + **JSON-RPC 2.0 stdio MCP Server**（内置穷举路径白名单与防符号链接逃逸校验） |
+> 口径说明：下表明确区分 **`现行`**（v2.3.0 已落地）与 **`[规划中]`**（待按解耦路线图施工或按业务信号按需启用的预留接口），防止多 AI 并行开发将规划接口误判为现行代码。
 
----
+| 层级 | Crate / App | 当前状态 | 核心职责与禁止边界 |
+| :---: | :--- | :---: | :--- |
+| **Tool** | `xtask` | 现行（增强门禁 **`[规划中]`**） | 现行：`layers` / `ci` / `metrics` / `bump`；**`[规划中]`**：`cargo metadata` 传递依赖校验、旧 API 棘轮与 feature 矩阵检查 |
+| **L0** | `pv-geom` | 现行（`drafting` **`[规划中]`**） | 现行：三维数学、`SharedMesh`/`SharedInstances`/`Bvh`、`mesh_io`；**`[规划中]`**：下沉 `drafting`（`CadLayer`/`LayerTable`/`Entity2D`/`DrawingSheet`/`LayerMask`/`pick_tag`）；零内部依赖 |
+| **L0** | `pv-standards` | 现行（叠加注册表 **`[规划中]`**） | 现行：国标/行标/企标静态只读表（零内部依赖）；**`[规划中]`**：三层只读叠加注册表（`Overlay Registry`）与 `standards_bundle_sha256` 指纹接口 |
+| **L1** | `pv-model` | 现行（净化与升级字段 **`[规划中]`**） | 现行：`PvDocument`、`DesignSpec`、`EnterpriseDatabase`、预置模板；**`[规划中]`**：剥离磁盘 I/O 与审计、`presets` feature 化、子树 `Arc`、`doc_uuid` / `coordinate_convention` / `baseline_snapshot` 与英文代号键名规范 |
+| **L1** | `pv-lining` | 现行 | 8 大特种防腐内衬工艺、排板面积、翻边加长螺栓与检漏孔红线 |
+| **L2** | `pv-kernel` | 现行（`catch_unwind` **`[规划中]`**） | 现行：参数化几何、节点增量缓存、`SolidCore` B-Rep、万管实例化、射线拾取与 3D 净距；**`[规划中]`**：`brep` 外层 `catch_unwind` 保活 |
+| **L2** | `pv-calc` | 现行（迁入焊评审计 **`[规划中]`**） | 现行：GB/T 150-2024 / TSG 21 / 储罐球罐料仓 / 绕管 / 塔器风震 / 吊耳 / SW6 核对 / DRC；**`[规划中]`**：迁入企业焊评与持证审计 |
+| **L3** | `pv-viewport` | 现行 | 轨道相机、7 视角、6 平面剖切/爆炸状态机、CPU 软光栅；严禁依赖同层 L3 |
+| **L3** | `pv-storage` | 现行（目录隔离/容器/SQLite **`[规划中]`**） | 现行：`.pvdoc`/`.ghpv` 读写、`WorkspaceStore`、`template_store`、`correction_store`、`safe_zip`；**`[规划中]`**：`AppPaths` 用户目录隔离、`atomic_fs` 跨平台退避、`PvDocContainer` 魔数嗅探、`.pvedb` 迁入与损坏保护、崩溃恢复、按需分片与服务端 `sqlite` 轨道 |
+| **L3** | `pv-fab-quote` | 现行 | A~E 类焊缝抽取、焊材定额、NDT/PWHT、CAPP、标准化 BOM、14 列报价（缺单价标 TBD） |
+| **L3** | `pv-export` | 现行（feature 化与签发门 **`[规划中]`**） | 现行：STEP、DXF R12、DWG R2018、FEA、PDMS、HTML 3D；**`[规划中]`**：格式 feature 化、仅留 `solidcore-step`、纯参数详图入口、DXF GBK 严格转码与**签发拦截门**；严禁依赖同层 L3 |
+| **L4** | `pv-engine` | 现行（强类型与 CoW **`[规划中]`**） | 现行：`PvEngine`、`DocumentTab`、64 步 Undo/Redo、`EngineCommand` 与注册表；**`[规划中]`**：剥离导出/AI 为纯文档原语、`try_dispatch -> Result`、CoW `BatchTransaction` 与滑块 Undo 合并 |
+| **L5 (Headless)** | `pv-ai` | **`[规划中]`**（新增 1/2） | 无头 AI 建模与运行时（纳入 `is_headless_critical`）：内分 `planner/`、`runtime/`、`ingest/` 子模块，意图编译为 `Vec<EngineCommand>` 喂给 L4 |
+| **L5 (Headless)** | `pv-ext` | **`[规划中]`**（新增 2/2） | 无头外部扩展与桥接（纳入 `is_headless_critical`）：内分 `mcp/`（OS 命名 IPC + 三级权限 + 唤醒闭包）与 `plugins/`（`env_clear` + Job Object / `sandbox-exec` 沙箱） |
+| **L5 (Shared UI)** | `pv-ui-kit` | 现行（`canvas_2d` **`[规划中]`**） | 现行：亮色工业 CAD 主题、矢量图标、工程示意图；**`[规划中]`**：`f64` 视图变换 `canvas_2d` 统一渲染器与开源工程字体度量表；门禁仅允许依赖 `pv-geom` |
+| **L5 (GPU/UI)** | `pv-viewport-gpu` / `pv-viewport-egui` | 现行 | `wgpu` 硬件管线（`buffers.rs`/`pipelines.rs`/`shaders/*.wgsl`）、4x MSAA、万管 Instancing、6 平面剖切与 egui ViewCube/标注桥 |
+| **L5 (App)** | `pv-desktop` / `pv-server` / `pv-cli` | 现行（桌面减重 **`[规划中]`**） | 现行：桌面工作台、无头 HTTP 服务、CLI/MCP；**`[规划中]`**：桌面端 5 子状态顶层解构、自由函数面板、50ms 后台任务管线与 `tracing` 脱敏诊断包 |
 
-## 三、核心数据模型与统一命令面（搭积木 + Everything is a Command）
+## 四、【规划中】未来升级预留接口总表
 
-```rust
-/// 单台或组合设备文档（.pvdoc ZIP/JSON 包，支持多文档并行打开）
-pub struct PvDocument {
-    pub schema_version: u32,
-    pub title: String,                   // 文件名/标签标题（如 3E-128.pvdoc）
-    pub dirty: bool,                     // 是否有未保存修改
-    pub work_mode: WorkMode,             // Design(建模设计) | Workshop(车间制造报工变绿)
-    pub meta: ProjectMeta,               // 位号、客户、规范(GB/T 150)、温压、介质、主材预设与扩展参数
-    pub lining: LiningSpec,              // 8 大工业特种防腐内衬配方
-    pub assemblies: Vec<AssemblyPoint>,  // 多装配点（立/卧/任意倾角，支持重叠式换热器）
-    pub notes: Vec<ReviewNote>,          // 3D 审图批注列表
-    pub checkpoints: Vec<NamedCheckpoint>, // 命名检查点快照列表
-    pub next_node_id: NodeId,            // 下一个分配的节点 ID
-}
-```
+以下接口在架构层已完成边界定义与位置预留，当前处于 **`[规划中]`** 状态，按阶段或真实业务触发信号逐步落地，不在现行 v2.3.0 中提前过度实现：
 
-- **主构件链（`AssemblyPoint.main_chain`）**：筒体、封头、锥壳、设备法兰、垫片、管板、膨胀节、夹套、裙座、球壳、虚拟筒体按顺序首尾顺接，改前件长度/直径后全链自动推移重算。
-- **附属件寄生树（`MainComponent.attachments`）**：接管、人孔、视镜、鞍座、耳座、支腿、吊耳、加强圈、管束、折流板、盘管、平台梯子、保温等通过相对坐标寄生于父主构件，父动子随。
-- **命令注册表与事务机制**：
-  - 所有建模、参数修改、管口表双向回写、报工变绿、导出操作统一定义为 `schemars::JsonSchema` 强类型 `EngineCommand`；
-  - 静态注册表 `PvEngine::registered_commands()` 通过 `palette_visible` 明确区分“桌面命令面板可见项”与“仅 API/MCP 消费项”，并由 `xtask layers` 自动校验接线一致性；
-  - `DocumentTab` 维护**上限 64 步**的全量 `PvDocument` 快照撤销/重做栈，支持 `BatchTransaction` 与 `UndoTransactionToken` 将多步操作合并为单次撤销，并对颜色/透明度/显隐/报工阶段提供原地 `sync_visuals_in_place` 快速同步以跳过整机网格重建。
+| 预留接口 / 能力 | 归属模块 | 状态 | 触发条件 / 实施阶段 |
+| :--- | :--- | :---: | :--- |
+| **`CadLayer` + `LayerTable` + `pick_tag`** | `pv-geom::drafting` | `[规划中]` | Phase 1 落地，为外部 DWG 无损往返与未来 2D 交互拾取留口 |
+| **`AppPaths` 系统用户目录隔离** | `pv-storage::app_paths` | `[规划中]` | Phase 1 落地，为 macOS `.app` 与 Windows `Program Files` 正式发版升级铺路 |
+| **`PvDocContainer` 魔数嗅探与 `major.minor` 演进** | `pv-storage::pvdoc` | `[规划中]` | Phase 1 预埋嗅探与 `extra` 保活；未来内嵌大图/附件时平滑升 ZIP 容器 |
+| **`Revision-Stamped` 后台重计算与取消管线** | `pv-engine` / `pv-desktop` | `[规划中]` | Phase 2 落地，保障复杂布尔、整套导出与定时备份不卡主线程 |
+| **`tracing` 全链路日志 + 一键脱敏诊断包** | 全仓 + `pv-desktop` | `[规划中]` | Phase 2 落地，解决离线内网现场排障 |
+| **出图签发拦截门 + 结构化工程豁免（Waiver）** | `pv-export` / `pv-model` | `[规划中]` | Phase 2 落地，阻断未闭环 `TBD` 流出正式图纸 |
+| **`Overlay Registry`（国标/企标/单文件三层叠加）** | `pv-standards` / `pv-storage` | `[规划中]` | Phase 3 / 客户需无代码扩展自定义材料与企标件时启用 |
+| **`.pvdoc` `baseline_snapshot` 标准指纹防漂移** | `pv-model` / `pv-calc` | `[规划中]` | Phase 3 落地，保障跨大版本升级老图纸结果可复现 |
+| **内部字段英文代号键名 + 中英双语显示映射** | `pv-model` / `pv-ui-kit` / `pv-export` | `[规划中]` | 新字段即刻遵循；历史键名在出口/ASME 双语需求时平滑迁移 |
+| **`.pvedb` 目录分片 + `blake3` 乐观并发（OCC）** | `pv-storage::enterprise_store` | `[规划中]` | 3~10 人小团队共用 NAS/群晖目录编辑企业库时触发 |
+| **SQLite WAL 单文件服务端仓储（`sqlite` feature）** | `pv-storage::sqlite` | `[规划中]` | `pv-server` 上线多工位车间并发报工或 100+ 台项目台账时触发 |
+| **Ed25519 离线签名许可（`.pvlic` / 加密狗）** | 独立薄授权模块（L5） | `[规划中]` | 商业正式对外发版与区分桌面/无头服务端许可时触发 |
 
----
+## 五、核心质量保障、可观测性与升级演进
 
-## 四、双轨内核与万管极速渲染设计
-
-1. **主轨（默认极速）**：
-   - `pv-kernel` 解析式计算回转壳体、管板孔阵、换热管、折流板、鞍座下料体积与质心；
-   - `pv-viewport-gpu` 对换热管、螺栓螺母等启用 **`wgpu` GPU Instancing**，按 `EvaluatedScene::revision` 缓存 GPU 顶点/索引/实例缓冲，支持 **20,000+ 根换热管 60fps 剖切与抽芯爆炸**；
-   - `pv-viewport` 的 **CPU 软光栅化器**让 Linux 无显卡服务器与 CLI/MCP 也能直接渲染高清设备 PNG 预览图。
-2. **可选 B-Rep 轨（`pv-export` 的 `feature = "solidcore-brep"`）**：
-   - 当前已在 `pv-export::step::backend` 预留 `StepGeometryBackend` trait 与 `SolidcoreBrepBackend` 适配桩（默认回退至 `BuiltinStepBackend`）；
-   - 待外部几何内核通过斜接管精确布尔、主流 CAD 互操作与中文树三项实证门禁后，再按需接入全真 B-Rep 求解与 STEP AP242 导出，不拖慢日常万管交互。
-
----
-
-## 五、经典工业 CAD 亮色桌面交互规范（不维护深色主题）
-
-- **顶栏**：菜单栏（文件/编辑/视图/设置/插件/帮助）+ 快速访问栏 + 右上角 `建模设计 | 车间制造` 模式切换。
-- **9 大 Ribbon 页签**：`开始 | 主构件 | 附属件 | 换热器 | 梯子平台 | 料仓 | 储罐 | 球罐 | 输出`。
-- **视口快捷工具条**：缩放适配、7 视角、实体边线/线框/消隐、壳体半透明、X/Y/Z 剖切滑杆、爆炸图滑杆、两点测量、管口位号(TEXT)、重心/液位开关、3D 干涉红线。
-- **左栏（元件树）**：`+ 加装配点` + 顶部搜索/计数 + 多级勾选显隐树（支持构件内子零件级独立显隐），与 3D 视口双向联动。
-- **中栏（多文档标签 + 3D 视口 / 2D 矢量预览）**：上白下青蓝渐变背景 + 黑色工程轮廓边线 + 构件多色区分 + 右上角中文 ViewCube + 工业 CAD 鼠标习惯（左旋/右缩/中移/滚轮指针缩放）；支持切换所见即所得 2D DXF 实时矢量预览窗格。
-- **右栏（模型数据 + 可停靠 AI 工艺建模面板）**：当前选中构件头区（颜色 + 透明度）+ 四联属性（`工程参数 / 内衬与附加 / 重量与物理 / 制造与报工`），改数即算；右侧支持停靠或悬浮打开「AI 工艺建模」面板。
-- **三段式参数弹窗**：左表单 + 右实时矢量尺寸示意图 + 底部规范查询与计算结果。
-
----
-
-## 六、标准与核心算法资产分布
-
-国标/行标官方原表（`pv-standards`）、压力容器强度与合规校核（`pv-calc`）、8 大工业特种防腐内衬（`pv-lining`）、焊材/CAPP/14 列成本报价与标准化 BOM（`pv-fab-quote`），以及 STEP/AC1009 DXF/FEA/PDMS/HTML 数字化交付（`pv-export`）均已沉淀为独立无头库，全部遵循零 `unsafe`/零 `panic` 红线并与桌面 UI 完全解耦。
-
----
-
-## 七、演进里程碑与下一阶段架构清单
-
-### 已闭环能力（`v2.2.0` 现状）
-- **底座与门禁**：L0→L5 分层门禁、全仓零 `unsafe`/零 `panic`、无头纯净校验、面板接线门禁、全仓单元与集成测试（通过 `cargo run -p xtask -- metrics` 实时统计）。
-- **全品系建模与校核**：立/卧/斜容器、塔器与批量 20 层梯子平台、固定管板/U形管/浮头/绕管换热器（万管 GPU Instancing）、GB 50341 常压储罐、GB/T 12337 球罐、Janssen 料仓、8 大工业特种防腐内衬、GB/T 150-2024 强度计算书、HG/T 21574 吊耳与 SW6-2011 双向核对。
-- **数字化交付与扩展**：STEP AP214、AC1009 施工图与独立制造排板 DXF、ABAQUS `.inp`、PDMS/E3D `.mac`、离线 HTML 3D 看图包、8 合 1 工程交付包、`.pvdoc`/`.ghpv` 双向读写、车间制造报工看板、`pv-cli` MCP Server（含 `DesignSpec` 自检闭环与路径安全白名单）以及 `plugins/` 双轨插件（JSON 单价包 + 子进程命令插件）。
-
-### 一期安全加固与核心拆分（已合入 `main`：`867406b`）
-- **服务端并发与安全加固（P0）**：`apps/pv-server` 已升级为有界工作线程池（`--max-conns` 默认 32、满载返回 `503`）、`POST .../workshop-log` 写入互斥锁、10s/30s 读写超时、完整 HTTP/1.1 头/体限长解析（`16 KiB`/`2 MiB`）及可选常量时间 Bearer Token 鉴权（`--auth-token` / `PVSTUDIO_SERVER_TOKEN`）。
-- **插件异步运行与路径隔离（P0）**：`apps/pv-desktop/src/plugins.rs` 已改为后台线程非阻塞轮询（每帧 `poll_pending_plugin`）、30s 超时强杀、双线程管道限长读取（`4 MiB` 防死锁）、穷举命令路径白名单防符号链接逃逸，以及多命令 `BatchTransaction` 单次撤销包装。
-- **存储原子写防冲突（P0）**：`pv-storage::repository::write_json_atomic` 已引入 `PID + AtomicU64` 唯一临时文件名，消除并发写 `.json.tmp` 覆盖冲突。
-- **核心大文件模块化与引擎升级（P1/P2）**：
-  - `pv-engine` 已拆出 `commands.rs`、`registry.rs`、`wizard.rs`、`delivery_bundle.rs`、`dispatch_export.rs` 与 `tests.rs`；`Undo/Redo` 栈升级为 `VecDeque<Arc<PvDocument>>`（O(1) 淘汰 + 零深拷贝交换）；新增结构化 `CommandOutcome` + `dispatch_with_outcome` 并接入 MCP 与桌面拖放；`RibbonTab` 已从 L4 `pv-engine` 移回 L5 `pv-desktop/src/ribbon.rs`。
-  - `pv-kernel` 已拆分为 `main_parts.rs`、`attachments/{mod.rs, process.rs}`、`mesh_builders/{mod.rs, perforated.rs, primitives.rs}`、`raycast.rs`、`cache.rs`、`tests.rs` 与核心调度 `lib.rs`（795 行），并落地零依赖 128-bit 指纹的构件节点级增量几何缓存（`GeometryCache` + `evaluate_document_cached`），接入 `DocumentTab::rebuild_scene`。
-  - `pv-storage/src/ghpv` 已拆分为 `mod.rs`、`audit.rs`、`import.rs`、`import_attachments.rs`、`export.rs`、`tests.rs`。
-  - `pv-model` 已拆分为 `specs.rs`、`attachments.rs`、`document.rs`、`lib.rs` 及按设备品系分包的 `presets/{mod.rs, heat_exchangers.rs, vessels_and_towers.rs, tanks_and_silos.rs}`。
-  - `pv-calc/src/strength_report` 已拆分为 `mod.rs`、`render.rs`、`tower_wind.rs`、`tests.rs`；`pv-fab-quote/src/bom` 已拆分为 `mod.rs`、`render.rs`、`builder.rs`、`helpers.rs`、`tests.rs`。
-  - `pv-desktop` 已将主构件弹窗拆分为 `dialogs/{main_parts.rs, main_parts_ext.rs}`，将附属件弹窗拆分为 `dialogs/{attachments.rs, attachments_process.rs, attachments_special.rs}`，将弹窗构造与单测拆分为 `dialogs/{constructors.rs, constructors_tests.rs}`，将项目业务弹窗拆分为 `project_dialogs/{mod.rs, tech_quote_bom.rs, capp_strength.rs, file_io.rs}`，并将弹窗共享助手拆分为 `dialog_helpers/{mod.rs, skirt_and_parts.rs, supports_and_access.rs}`（**全仓已实现零 2,000 行以上单文件**）。
-  - `xtask` 已同步升级支持全目录扫描与 `registry.rs` 优先接线门禁。
-
-### 二期模块化与底座解耦（`feat/phase2-modular-and-arch`，已验证提交：`a144bf8`）
-- **剩余超长文件与视图/图纸/引擎/弹窗模块拆分**：
-  - `pv-ui-kit/src/diagrams.rs`（原 2,188 行）拆分为 `diagrams/{mod.rs, main_parts.rs, attachments.rs, special_parts.rs}`，全仓保持零 2,000 行以上单文件。
-  - `pv-desktop/src/ribbon.rs`（原 1,965 行）拆分为 `ribbon/{mod.rs, tabs.rs, viewport_bar.rs}`。
-  - `pv-export/src/dxf/fabrication.rs`（原 1,938 行）拆分为 `dxf/fabrication/{mod.rs, collect.rs, render.rs}`；`dxf/projection.rs`（原 1,924 行）拆分为 `dxf/projection/{mod.rs, front_view.rs, aux_views.rs}`。
-  - `pv-engine/src/lib.rs`（原 1,984 行）拆出 `document_tab.rs` 与 `dispatch_modeling.rs`，主文件降至 1,177 行。
-  - `pv-fab-quote/src/bom/builder.rs`（原 1,956 行）拆出 `builder_attachments.rs`（附属件 BOM 聚合器），主构建器降至 554 行。
-  - `pv-desktop/src/dialogs/tools.rs`（原 1,889 行）拆分为 `dialogs/tools/{mod.rs, calc_tools.rs, expr_eval.rs}`；`pv-desktop/src/inspector_panel.rs`（原 1,778 行）拆分为 `inspector_panel/{mod.rs, properties.rs, tabs.rs}`；`pv-desktop/src/handbook_dialog.rs`（原 1,577 行）拆分为 `handbook_dialog/{mod.rs, tables.rs}`。
-  - `pv-desktop/src/main.rs`（原 1,867 行）拆出 `app_commands.rs`（命令分发与快捷键）与 `app_overlays.rs`（3D 右键菜单、关闭确认与关于弹窗），主入口降至 1,134 行；`dialogs/attachments.rs`（原 1,718 行）拆出 `attachments_nozzle.rs`；`dialogs/constructors.rs`（原 1,711 行）拆出 `constructors_from_model.rs`；`dialogs/main_parts.rs`（原 1,654 行）拆出 `main_parts_flange_cone.rs`。
-  - `pv-kernel/src/attachments/process.rs`（原 1,750 行）拆出 `process_ext.rs`，`attachments/mod.rs`（原 1,700 行）拆出 `nozzle.rs`，`tests.rs`（原 1,597 行）拆分为 `tests/{mod.rs, openings_and_clash.rs}`；`pv-calc/src/validation.rs`（原 1,652 行）拆分为 `validation/{mod.rs, tests.rs}`；`pv-storage/src/ghpv/import.rs`（原 1,634 行）拆出 `import_components.rs`，`import_attachments.rs`（原 1,590 行）拆出 `import_attachments_ext.rs`；`pv-model/src/presets/heat_exchangers.rs`（原 1,589 行）拆出 `heat_exchangers_ext.rs`；`pv-export/src/dxf/layout.rs`（原 1,624 行）拆分为 `dxf/layout/{mod.rs, nozzle_and_notes.rs}`，**全仓所有 `.rs` 源文件均已收敛至 1,500 行以下**。
-- **服务端三层解耦与存储后端抽象**：
-  - `pv-storage` 新增 `ProjectRepository` 统一存储抽象 trait 并为 `WorkspaceStore` 实现，解耦上层业务与 JSON 目录库，为 `rusqlite` SQLite 后端热插拔做好接口契约。
-  - `apps/pv-server/src/` 拆分为传输宿主 `main.rs`、HTTP/1.1 编解码与常时鉴权 `http.rs`、传输层无关的 REST 路由 `routes.rs`（基于 `&impl ProjectRepository`），后续迁至 `axum` 仅需替换传输入口。
-
-### 后续需联网依赖或专项实证的演进重点（待办）
-1. **服务端异步框架升级**：联网引入 `axum` 替换 `apps/pv-server/src/main.rs` 的 `std::net` 监听层，直接复用 `routes.rs` 路由契约与 `ProjectRepository` 抽象，重计算走 `tokio::task::spawn_blocking`。
-2. **存储 SQLite 底座落地**：联网启用 `pv-storage` 的 `rusqlite`（`sqlite` feature），实现 `ProjectRepository` trait 以支撑多用户高并发项目与报工事务查询。
-3. **B-Rep 实证接入**：完成 `solidcore-brep` 三项实证门禁并接入实际 B-Rep 后端。
+1. **静态与自动化门禁**：
+   - 根 `Cargo.toml` 强制 `unsafe_code = "forbid"`，clippy 零 `unwrap`/`expect`/`panic`/`todo`/`unimplemented`/`dbg_macro`（逐步治理 `indexing_slicing`）；
+   - `xtask layers` 升级基于 `cargo metadata` 校验传递依赖与 `[dev-dependencies]`，并在重构过渡期启用旧 API 调用计数**棘轮门禁**；
+   - `xtask ci` 遇 `Cargo.toml` / `xtask` / `pub trait` / feature 定义改动强制全量测试 + `--no-default-features` 特征矩阵检查。
+2. **跨平台测试与供应链护栏**：
+   - CI 覆盖 `macos` + `linux` + `windows-latest`（重点验证 `AppPaths`、`atomic_fs` 占用重试、Job Object、Named Pipe 与中文长路径）；
+   - 建立 `insta` 命令注册表/MCP 契约快照、历史 `.pvdoc`/`.ghpv` 向前兼容样本库、2D IR / 3D 剖视黄金图、夜间畸形文件 Fuzz 语料库与 2 万管性能回归基准；
+   - 为上游 `solidcore` 维护私有只读镜像并按需在 Release CI 执行 `cargo vendor` 与 `cargo deny`。
+3. **运行期可观测性与商业发版**：
+   - 全链路接入 `tracing` + `op_id` 滚动脱敏日志 + UI 心跳看门狗（>3s 记录卡顿）+ 桌面端“一键导出脱敏诊断包”；
+   - Release 构建剥离调试符号；商业内网发布通过独立离线授权模块（Ed25519 `.pvlic` / 加密狗）解耦校验。
+4. **落地路线**：具体 3 阶段拆单、独立 Worktree 施工纪律与验收标准（DoD）见 [ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md](./ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md)。

@@ -12,6 +12,7 @@ pub mod error;
 pub mod ghpv;
 pub mod pvdoc;
 pub mod repository;
+pub mod safe_zip;
 pub mod xlsx_text;
 
 pub use docx_text::{extract_docx_plain_text, extract_docx_text_from_bytes};
