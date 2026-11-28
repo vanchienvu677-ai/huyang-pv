@@ -238,7 +238,10 @@ fn execute_rpc_on_desktop(
             }
         })),
         "tools/list" => {
-            let mut defs = ai_tool_definitions().as_array().cloned().unwrap_or_default();
+            let mut defs = ai_tool_definitions()
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             defs.push(json!({
                 "name": "agent_cursor",
                 "description": "配置桌面端视口 AI 协同活动徽标与构件自动高亮聚焦（仅桌面直连模式可用）",
@@ -254,7 +257,10 @@ fn execute_rpc_on_desktop(
         }
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
 
             if tool_name == "agent_cursor" {
                 if let Some(show) = args.get("show").and_then(Value::as_bool) {
@@ -447,7 +453,11 @@ fn handle_http_connection(
     let request_line = match read_bounded_line(&mut reader, MAX_REQUEST_LINE_BYTES) {
         Ok(Some(line)) if line.ends_with('\n') => line,
         Ok(_) => {
-            write_http_json(&mut stream, "400 Bad Request", r#"{"error":"invalid request line"}"#);
+            write_http_json(
+                &mut stream,
+                "400 Bad Request",
+                r#"{"error":"invalid request line"}"#,
+            );
             return;
         }
         Err(_) => {
@@ -473,7 +483,11 @@ fn handle_http_connection(
         let hline = match read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) {
             Ok(Some(line)) if line.ends_with('\n') => line,
             Ok(Some(_)) => {
-                write_http_json(&mut stream, "400 Bad Request", r#"{"error":"incomplete header line"}"#);
+                write_http_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    r#"{"error":"incomplete header line"}"#,
+                );
                 return;
             }
             Ok(None) => return,
@@ -533,11 +547,19 @@ fn handle_http_connection(
         .as_deref()
         .is_some_and(|h| is_allowed_host(h, port))
     {
-        write_http_json(&mut stream, "403 Forbidden", r#"{"error":"missing or disallowed Host header"}"#);
+        write_http_json(
+            &mut stream,
+            "403 Forbidden",
+            r#"{"error":"missing or disallowed Host header"}"#,
+        );
         return;
     }
     if origin_present {
-        write_http_json(&mut stream, "403 Forbidden", r#"{"error":"browser Origin header rejected"}"#);
+        write_http_json(
+            &mut stream,
+            "403 Forbidden",
+            r#"{"error":"browser Origin header rejected"}"#,
+        );
         return;
     }
 
@@ -587,7 +609,11 @@ fn handle_http_connection(
 
     let mut body = vec![0u8; content_len];
     if reader.read_exact(&mut body).is_err() {
-        write_http_json(&mut stream, "400 Bad Request", r#"{"error":"incomplete body"}"#);
+        write_http_json(
+            &mut stream,
+            "400 Bad Request",
+            r#"{"error":"incomplete body"}"#,
+        );
         return;
     }
 
@@ -606,7 +632,13 @@ fn handle_http_connection(
     };
 
     let (reply_tx, reply_rx) = mpsc::sync_channel::<Option<Value>>(1);
-    if tx.send(PendingRpc { request: req, reply_tx }).is_err() {
+    if tx
+        .send(PendingRpc {
+            request: req,
+            reply_tx,
+        })
+        .is_err()
+    {
         write_http_json(
             &mut stream,
             "503 Service Unavailable",
@@ -657,8 +689,14 @@ mod tests {
     #[test]
     fn bounded_line_reader_accepts_limit_and_preserves_next_line() -> std::io::Result<()> {
         let mut reader = BufReader::new(Cursor::new(b"12345678\nnext\n"));
-        assert_eq!(read_bounded_line(&mut reader, 9)?.as_deref(), Some("12345678\n"));
-        assert_eq!(read_bounded_line(&mut reader, 8)?.as_deref(), Some("next\n"));
+        assert_eq!(
+            read_bounded_line(&mut reader, 9)?.as_deref(),
+            Some("12345678\n")
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, 8)?.as_deref(),
+            Some("next\n")
+        );
         Ok(())
     }
 

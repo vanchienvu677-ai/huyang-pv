@@ -115,9 +115,9 @@ pub(crate) fn scale_radial_segs(base: usize) -> usize {
     let num = match lvl {
         1 => base.max(36),
         2 => (base * 3 / 2).max(64),
-        3 => (base * 3).max(128),       // 默认 3 档：base=48 -> 144 段；base=36 -> 128 段
-        4 => (base * 4).max(176),       // 4 档：base=48 -> 192 段；base=36 -> 176 段
-        _ => (base * 5).max(240),       // 5 档：base=48 -> 240 段；base=36 -> 240 段
+        3 => (base * 3).max(128), // 默认 3 档：base=48 -> 144 段；base=36 -> 128 段
+        4 => (base * 4).max(176), // 4 档：base=48 -> 192 段；base=36 -> 176 段
+        _ => (base * 5).max(240), // 5 档：base=48 -> 240 段；base=36 -> 240 段
     };
     num.max(16).div_ceil(4) * 4
 }
@@ -128,9 +128,9 @@ pub(crate) fn scale_meridional_segs(base: usize) -> usize {
     match mesh_precision() {
         1 => base.max(16),
         2 => (base * 3 / 2).max(28),
-        3 => (base * 3).max(48),        // 默认 3 档：经向 48 段（消除封头弧度折角感）
-        4 => (base * 4).max(64),        // 4 档：64 段
-        _ => (base * 5).max(80),        // 5 档：80 段
+        3 => (base * 3).max(48), // 默认 3 档：经向 48 段（消除封头弧度折角感）
+        4 => (base * 4).max(64), // 4 档：64 段
+        _ => (base * 5).max(80), // 5 档：80 段
     }
 }
 
@@ -140,9 +140,9 @@ pub(crate) fn scale_hole_refine(base: usize) -> usize {
     match mesh_precision() {
         1 => base.max(16),
         2 => (base * 3 / 2).max(24),
-        3 => (base * 9 / 4).max(36),  // 默认 3 档：开孔局部 36 段
-        4 => (base * 3).max(48),      // 4 档：48 段
-        _ => (base * 4).max(64),      // 5 档：64 段
+        3 => (base * 9 / 4).max(36), // 默认 3 档：开孔局部 36 段
+        4 => (base * 3).max(48),     // 4 档：48 段
+        _ => (base * 4).max(64),     // 5 档：64 段
     }
 }
 
@@ -1275,8 +1275,6 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
 
     scene
 }
-
-
 
 /// 判断文件路径是否为 SolidCraft 原生工程包（`.sc`）
 #[must_use]

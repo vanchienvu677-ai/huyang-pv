@@ -239,7 +239,8 @@ impl CadMesh {
             1.0
         };
         let mut out = Self::default();
-        let xform = Mat4::from_translation(Vec3::from(offset_mm)) * Mat4::from_scale(Vec3::splat(s));
+        let xform =
+            Mat4::from_translation(Vec3::from(offset_mm)) * Mat4::from_scale(Vec3::splat(s));
         out.append_transformed(self, xform);
         out
     }
@@ -511,7 +512,11 @@ impl SharedInstances {
     #[must_use]
     pub fn instance_bvh(&self, unit_aabb: &Aabb) -> Arc<Bvh> {
         let entry = self.spatial_cache(unit_aabb);
-        Arc::clone(entry.instance_bvh.get_or_init(|| Arc::new(Bvh::new(&entry.world_aabbs))))
+        Arc::clone(
+            entry
+                .instance_bvh
+                .get_or_init(|| Arc::new(Bvh::new(&entry.world_aabbs))),
+        )
     }
 
     /// 基于单位原型网格局部 `unit_aabb` 惰性计算并缓存全部实例的世界空间紧致 AABB（不迫建 BVH）
@@ -657,7 +662,11 @@ pub mod formulas {
 
     /// GB/T 25198 椭圆封头近似展开毛坯直径（mm）
     #[must_use]
-    pub fn elliptical_head_blank_diameter_mm(di_mm: f64, straight_flange_mm: f64, thk_mm: f64) -> f64 {
+    pub fn elliptical_head_blank_diameter_mm(
+        di_mm: f64,
+        straight_flange_mm: f64,
+        thk_mm: f64,
+    ) -> f64 {
         let dm = di_mm + thk_mm;
         (1.38 * dm * dm + 4.0 * dm * straight_flange_mm).sqrt()
     }
@@ -681,12 +690,7 @@ pub mod formulas {
 
     /// 截锥壳实体体积（m³）与内外表面积（m²）
     #[must_use]
-    pub fn cone_props(
-        d1_mm: f64,
-        d2_mm: f64,
-        thk_mm: f64,
-        length_mm: f64,
-    ) -> (f64, f64, f64, f64) {
+    pub fn cone_props(d1_mm: f64, d2_mm: f64, thk_mm: f64, length_mm: f64) -> (f64, f64, f64, f64) {
         let r1 = d1_mm / 2000.0;
         let r2 = d2_mm / 2000.0;
         let t = thk_mm / 1000.0;
@@ -719,9 +723,18 @@ mod tests {
 
         let base = CadMesh {
             vertices: vec![
-                MeshVertex { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0] },
-                MeshVertex { position: [10.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0] },
-                MeshVertex { position: [0.0, 10.0, 0.0], normal: [0.0, 0.0, 1.0] },
+                MeshVertex {
+                    position: [0.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
+                MeshVertex {
+                    position: [10.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
+                MeshVertex {
+                    position: [0.0, 10.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
             ],
             indices: vec![0, 1, 2],
             ..Default::default()
@@ -750,20 +763,30 @@ mod tests {
 
         let unit_aabb = m1.cached_aabb();
         let inst1 = SharedInstances::new(vec![
-            InstanceRaw { model: Mat4::from_translation(glam::Vec3::X * 5.0).to_cols_array_2d(), color: [1.0; 4] },
-            InstanceRaw { model: Mat4::from_translation(glam::Vec3::Y * 15.0).to_cols_array_2d(), color: [1.0; 4] },
+            InstanceRaw {
+                model: Mat4::from_translation(glam::Vec3::X * 5.0).to_cols_array_2d(),
+                color: [1.0; 4],
+            },
+            InstanceRaw {
+                model: Mat4::from_translation(glam::Vec3::Y * 15.0).to_cols_array_2d(),
+                color: [1.0; 4],
+            },
         ]);
         let mut inst2 = inst1.clone();
         assert_eq!(inst1.uid(), inst2.uid());
         assert_eq!(inst1.world_aabbs(&unit_aabb).len(), 2);
-        let hit_inst0 = inst1
-            .instance_bvh(&unit_aabb)
-            .nearest(glam::Vec3::new(0.0, 2.0, 0.0), glam::Vec3::X, 100.0, |idx, _| {
-                Some(idx as f32 + 1.0)
-            });
+        let hit_inst0 = inst1.instance_bvh(&unit_aabb).nearest(
+            glam::Vec3::new(0.0, 2.0, 0.0),
+            glam::Vec3::X,
+            100.0,
+            |idx, _| Some(idx as f32 + 1.0),
+        );
         assert_eq!(hit_inst0, Some((1.0, 0)));
 
-        inst2.make_mut().push(InstanceRaw { model: Mat4::IDENTITY.to_cols_array_2d(), color: [1.0; 4] });
+        inst2.make_mut().push(InstanceRaw {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            color: [1.0; 4],
+        });
         assert_ne!(inst1.uid(), inst2.uid());
         assert_eq!(inst1.len(), 2);
         assert_eq!(inst2.len(), 3);
@@ -792,14 +815,8 @@ mod tests {
         let large_bounds = instances.world_aabbs(&large);
         assert!((small_bounds[0].min[0] - 4.0).abs() < 1e-5);
         assert!((large_bounds[0].min[0] + 5.0).abs() < 1e-5);
-        assert_eq!(
-            instances.instance_bvh(&small).bounds(),
-            small_bounds[0]
-        );
-        assert_eq!(
-            instances.instance_bvh(&large).bounds(),
-            large_bounds[0]
-        );
+        assert_eq!(instances.instance_bvh(&small).bounds(), small_bounds[0]);
+        assert_eq!(instances.instance_bvh(&large).bounds(), large_bounds[0]);
     }
 
     #[test]
@@ -818,17 +835,26 @@ mod tests {
             [0.0, 10.0, 10.0],
         ];
         let tris: [[u32; 3]; 12] = [
-            [0, 2, 1], [0, 3, 2],
-            [4, 5, 6], [4, 6, 7],
-            [0, 1, 5], [0, 5, 4],
-            [2, 3, 7], [2, 7, 6],
-            [0, 4, 7], [0, 7, 3],
-            [1, 2, 6], [1, 6, 5],
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [0, 4, 7],
+            [0, 7, 3],
+            [1, 2, 6],
+            [1, 6, 5],
         ];
         let closed = SharedMesh::new(CadMesh {
             vertices: p
                 .into_iter()
-                .map(|position| MeshVertex { position, normal: [0.0, 0.0, 1.0] })
+                .map(|position| MeshVertex {
+                    position,
+                    normal: [0.0, 0.0, 1.0],
+                })
                 .collect(),
             indices: tris.into_iter().flatten().collect(),
             ..Default::default()

@@ -823,10 +823,7 @@ mod tests {
 
     #[test]
     fn cached_evaluation_matches_uncached_and_hits_100pct_on_second_pass() {
-        for doc in [
-            preset_3e_128_kettle_exchanger(),
-            preset_y101_spray_tower(),
-        ] {
+        for doc in [preset_3e_128_kettle_exchanger(), preset_y101_spray_tower()] {
             let ref_scene = evaluate_document(&doc);
             let mut cache = GeometryCache::default();
 
@@ -844,12 +841,21 @@ mod tests {
 
             assert_eq!(s1.parts.len(), ref_scene.parts.len());
             assert_eq!(s2.parts.len(), ref_scene.parts.len());
-            assert_eq!(s2.instanced_batches.len(), ref_scene.instanced_batches.len());
-            assert_eq!(s2.instanced_fasteners.len(), ref_scene.instanced_fasteners.len());
+            assert_eq!(
+                s2.instanced_batches.len(),
+                ref_scene.instanced_batches.len()
+            );
+            assert_eq!(
+                s2.instanced_fasteners.len(),
+                ref_scene.instanced_fasteners.len()
+            );
             assert_eq!(s2.summary.instance_count, ref_scene.summary.instance_count);
             assert_eq!(s2.summary.triangle_count, ref_scene.summary.triangle_count);
             assert!((s2.summary.dry_weight_kg - ref_scene.summary.dry_weight_kg).abs() < 1e-6);
-            assert!((s2.summary.total_internal_vol_m3 - ref_scene.summary.total_internal_vol_m3).abs() < 1e-6);
+            assert!(
+                (s2.summary.total_internal_vol_m3 - ref_scene.summary.total_internal_vol_m3).abs()
+                    < 1e-6
+            );
         }
     }
 
@@ -885,7 +891,10 @@ mod tests {
         assert_eq!(st.main_misses, 1, "仅含被修改接管的 1 个母壳应重建");
         assert_eq!(st.attachment_misses, 1, "仅被修改的 1 个接管应重建");
         assert!(st.main_hits >= 1, "其余主构件应全部命中缓存");
-        assert!(st.attachment_hits >= 1, "其余附属件（含管束）应全部命中缓存");
+        assert!(
+            st.attachment_hits >= 1,
+            "其余附属件（含管束）应全部命中缓存"
+        );
 
         let fresh = evaluate_document(&doc);
         assert!((updated.summary.dry_weight_kg - fresh.summary.dry_weight_kg).abs() < 1e-6);
@@ -925,12 +934,19 @@ mod tests {
         assert_eq!(st_saddle.attachment_misses, 1);
 
         let fresh_saddle = evaluate_document(&doc);
-        assert!((after_saddle.summary.dry_weight_kg - fresh_saddle.summary.dry_weight_kg).abs() < 1e-6);
         assert!(
-            (after_saddle.summary.total_internal_vol_m3 - fresh_saddle.summary.total_internal_vol_m3).abs()
+            (after_saddle.summary.dry_weight_kg - fresh_saddle.summary.dry_weight_kg).abs() < 1e-6
+        );
+        assert!(
+            (after_saddle.summary.total_internal_vol_m3
+                - fresh_saddle.summary.total_internal_vol_m3)
+                .abs()
                 < 1e-6
         );
-        assert_eq!(after_saddle.summary.instance_count, fresh_saddle.summary.instance_count);
+        assert_eq!(
+            after_saddle.summary.instance_count,
+            fresh_saddle.summary.instance_count
+        );
 
         // 2. 修改换热管束管径：母壳体依然 100% 命中（main_misses == 0），且管束重建结果与全量一致
         let mut mutated_bundle = false;
@@ -959,12 +975,19 @@ mod tests {
         assert_eq!(st_bundle.attachment_misses, 1);
 
         let fresh_bundle = evaluate_document(&doc);
-        assert!((after_bundle.summary.dry_weight_kg - fresh_bundle.summary.dry_weight_kg).abs() < 1e-6);
         assert!(
-            (after_bundle.summary.total_internal_vol_m3 - fresh_bundle.summary.total_internal_vol_m3).abs()
+            (after_bundle.summary.dry_weight_kg - fresh_bundle.summary.dry_weight_kg).abs() < 1e-6
+        );
+        assert!(
+            (after_bundle.summary.total_internal_vol_m3
+                - fresh_bundle.summary.total_internal_vol_m3)
+                .abs()
                 < 1e-6
         );
-        assert_eq!(after_bundle.summary.instance_count, fresh_bundle.summary.instance_count);
+        assert_eq!(
+            after_bundle.summary.instance_count,
+            fresh_bundle.summary.instance_count
+        );
     }
 
     #[test]
@@ -1007,7 +1030,11 @@ mod tests {
 
         let mut cache = GeometryCache::default();
         let s1 = evaluate_document_cached(&doc, &mut cache);
-        let head_verts_polar = s1.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
+        let head_verts_polar = s1
+            .parts
+            .iter()
+            .find(|p| p.node_id == head_id)
+            .map(|p| p.mesh.vertices.len());
 
         // 关闭 has_siphon_or_elbow：下封头从极点开孔切换为径向开孔，必须触发主封头缓存失效并产出与全量重建一致的网格
         if let Some(att) = doc.find_attachment_mut(drain_id)
@@ -1024,8 +1051,16 @@ mod tests {
             "切换 has_siphon_or_elbow 必须使关联封头重建开孔"
         );
         let fresh = evaluate_document(&doc);
-        let head_s2 = s2.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
-        let head_fresh = fresh.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
+        let head_s2 = s2
+            .parts
+            .iter()
+            .find(|p| p.node_id == head_id)
+            .map(|p| p.mesh.vertices.len());
+        let head_fresh = fresh
+            .parts
+            .iter()
+            .find(|p| p.node_id == head_id)
+            .map(|p| p.mesh.vertices.len());
         assert_eq!(head_s2, head_fresh);
         assert_ne!(head_verts_polar, head_s2);
     }
@@ -1089,8 +1124,7 @@ mod tests {
             for mc in &mut ap.main_chain {
                 if mc.id == non_parent_cyl_id
                     && let MainComponentKind::Cylinder {
-                        inner_diameter_mm,
-                        ..
+                        inner_diameter_mm, ..
                     } = &mut mc.kind
                 {
                     *inner_diameter_mm = 2800.0;

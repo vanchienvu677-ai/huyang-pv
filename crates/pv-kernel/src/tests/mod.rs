@@ -7,6 +7,7 @@ use crate::main_parts::*;
 use crate::mesh_builders::*;
 #[allow(unused_imports)]
 use crate::raycast::*;
+use pv_model::presets::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
 #[allow(unused_imports)]
 use pv_model::{
     AssemblyPoint, Attachment, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
@@ -14,7 +15,6 @@ use pv_model::{
 };
 #[allow(unused_imports)]
 use std::f64::consts::PI;
-use pv_model::presets::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
 
 /// SEC-17 回归：任意偶数孔数下，所有螺栓孔必须避开主正交轴（0/90/180/270°）。
 ///
@@ -58,7 +58,11 @@ fn sec17_offset_deg_matches_number_theory_solution() {
     }
     // 奇孔数不适用跨中规范，退化为 0
     for n in [3u32, 5, 7, 9, 11] {
-        assert_eq!(bolt_hole_straddle_offset_deg(n), 0.0, "奇孔数 n={n} 应返回 0");
+        assert_eq!(
+            bolt_hole_straddle_offset_deg(n),
+            0.0,
+            "奇孔数 n={n} 应返回 0"
+        );
     }
 }
 
@@ -72,10 +76,20 @@ fn sec17_known_hole_sets_for_n6_and_n10() {
             "n=6 孔位应含 {expect}°，实际 {holes6:?}"
         );
     }
-    assert!((holes6.iter().map(|h| h.rem_euclid(90.0)).fold(90.0, f64::min) - 15.0).abs() < 1e-9);
+    assert!(
+        (holes6
+            .iter()
+            .map(|h| h.rem_euclid(90.0))
+            .fold(90.0, f64::min)
+            - 15.0)
+            .abs()
+            < 1e-9
+    );
 
     let holes10: Vec<f64> = (0..10).map(|m| bolt_hole_angle_deg(10, m)).collect();
-    for expect in [9.0, 45.0, 81.0, 117.0, 153.0, 189.0, 225.0, 261.0, 297.0, 333.0] {
+    for expect in [
+        9.0, 45.0, 81.0, 117.0, 153.0, 189.0, 225.0, 261.0, 297.0, 333.0,
+    ] {
         assert!(
             holes10.iter().any(|h| (h - expect).abs() < 1e-9),
             "n=10 孔位应含 {expect}°，实际 {holes10:?}"
@@ -97,10 +111,7 @@ fn sec17_degenerate_inputs_stay_finite() {
 /// SEC-17：3D 设备法兰与管法兰螺栓孔数在实盘预置中必须全部通过跨中约束。
 #[test]
 fn sec17_preset_flange_bolt_counts_all_compliant() {
-    for doc in [
-        preset_3e_128_kettle_exchanger(),
-        preset_u_tube_exchanger(),
-    ] {
+    for doc in [preset_3e_128_kettle_exchanger(), preset_u_tube_exchanger()] {
         let mut checked = 0usize;
         for ap in &doc.assemblies {
             for mc in &ap.main_chain {
@@ -114,7 +125,10 @@ fn sec17_preset_flange_bolt_counts_all_compliant() {
                         let phi = bolt_hole_angle_deg(n, m).rem_euclid(360.0);
                         for axis in [0.0, 90.0, 180.0, 270.0] {
                             let d = (phi - axis).abs().min(360.0 - (phi - axis).abs());
-                            assert!(d >= 1.0, "预置法兰 n={n} 第 {m} 孔距主轴 {axis}° 仅 {d:.3}°");
+                            assert!(
+                                d >= 1.0,
+                                "预置法兰 n={n} 第 {m} 孔距主轴 {axis}° 仅 {d:.3}°"
+                            );
                         }
                     }
                     checked += 1;
@@ -134,10 +148,12 @@ fn evaluate_3e_128_builds_parts_and_instanced_tubes() {
     assert!(scene.summary.instance_count >= 400);
     assert!(scene.summary.dry_weight_kg > 5000.0);
     assert!(scene.total_aabb.is_valid());
-    assert!(scene
-        .instanced_batches
-        .iter()
-        .all(|b| b.bundle_pull_offset_mm.length() > 1000.0));
+    assert!(
+        scene
+            .instanced_batches
+            .iter()
+            .all(|b| b.bundle_pull_offset_mm.length() > 1000.0)
+    );
     // 换热管模板网格必须为空心管（无端盖圆心点，且同时包含内壁与外壁顶点）
     for batch in &scene.instanced_batches {
         let mut has_inner = false;
@@ -547,14 +563,20 @@ fn evaluate_y101_spray_tower_builds_saddle_nozzle_elbow_and_realistic_weights() 
         .filter(|p| p.type_label == "螺旋盘梯")
         .map(|p| p.props.weight_kg)
         .sum();
-    assert!(stair_wt > 1800.0 && stair_wt < 2400.0, "spiral stair weight={stair_wt}");
+    assert!(
+        stair_wt > 1800.0 && stair_wt < 2400.0,
+        "spiral stair weight={stair_wt}"
+    );
     let plat_wt: f64 = scene
         .parts
         .iter()
         .filter(|p| p.type_label == "塔器平台")
         .map(|p| p.props.weight_kg)
         .sum();
-    assert!(plat_wt > 1200.0 && plat_wt < 3200.0, "platform weight={plat_wt}");
+    assert!(
+        plat_wt > 1200.0 && plat_wt < 3200.0,
+        "platform weight={plat_wt}"
+    );
 }
 
 #[test]
@@ -769,7 +791,12 @@ fn pick_ray_multi_clip_filters_positive_inverted_and_combined_planes() {
     let hit_unclipped = pick_ray_multi_clip(&scene, ray_origin, ray_dir, 0.0, 0.0, [None; 3]);
     assert!(hit_unclipped.is_some());
     let front_y = hit_unclipped.map_or(0.0, |h| h.point_mm.y);
-    assert!(front_y < center.y, "front_y={} center.y={}", front_y, center.y);
+    assert!(
+        front_y < center.y,
+        "front_y={} center.y={}",
+        front_y,
+        center.y
+    );
 
     // 2. 反向 Y 剖切（剔除 Y < center.y）：跳过前壁，穿透命中后壁（Y >= center.y）
     let hit_inv_y = pick_ray_multi_clip(
@@ -853,12 +880,18 @@ fn standard_fasteners_build_hex_nuts_washers_and_standard_specs() {
     // 3. 标准等长双头螺柱组件（NB/T 47027 重型六角螺母 H=d 无垫圈）与地脚双螺母组件外包络验证
     let stud = make_standard_stud_bolt_assembly(20, 0.0, 24.0, true, false);
     let stud_aabb = stud.compute_aabb();
-    assert!(stud_aabb.max[0] > 16.5, "M20 重型六角螺母外接圆半径应 ≈ 17.32mm");
+    assert!(
+        stud_aabb.max[0] > 16.5,
+        "M20 重型六角螺母外接圆半径应 ≈ 17.32mm"
+    );
     assert!(stud_aabb.min[2] < -25.0 && stud_aabb.max[2] > 49.0);
 
     let anchor = make_standard_anchor_bolt_assembly(36, 250.0, 0.0);
     let anchor_aabb = anchor.compute_aabb();
-    assert!(anchor_aabb.max[0] > 32.0, "M36 地脚螺栓含垫圈/双螺母外半径应 > 32mm");
+    assert!(
+        anchor_aabb.max[0] > 32.0,
+        "M36 地脚螺栓含垫圈/双螺母外半径应 > 32mm"
+    );
     assert!(anchor_aabb.max[2] > 250.0 + 62.0);
 
     // M10×35 接地板成套六角头螺栓（GB/T 5783 + GB/T 97.1 + GB/T 93 + GB/T 6170）
@@ -876,9 +909,9 @@ fn standard_fasteners_build_hex_nuts_washers_and_standard_specs() {
         .filter(|b| b.type_label == "法兰紧固件")
         .collect();
     assert!(!eq_bolts.is_empty());
-    assert!(eq_bolts
-        .iter()
-        .all(|b| b.spec.contains("NB/T 47027-2012") && b.spec.contains("重型六角螺母") && !b.instances.is_empty()));
+    assert!(eq_bolts.iter().all(|b| b.spec.contains("NB/T 47027-2012")
+        && b.spec.contains("重型六角螺母")
+        && !b.instances.is_empty()));
 
     let noz_bolts: Vec<&InstancedFastenerBatch> = scene
         .instanced_fasteners
@@ -886,9 +919,11 @@ fn standard_fasteners_build_hex_nuts_washers_and_standard_specs() {
         .filter(|b| b.sub_part_key.as_deref() == Some("螺柱/螺母组") && b.type_label == "紧固件")
         .collect();
     assert!(!noz_bolts.is_empty());
-    assert!(noz_bolts
-        .iter()
-        .all(|b| b.spec.contains("重型六角螺母") && !b.instances.is_empty()));
+    assert!(
+        noz_bolts
+            .iter()
+            .all(|b| b.spec.contains("重型六角螺母") && !b.instances.is_empty())
+    );
 
     // 5. 射线拾取应当支持直接点选命中实例化螺栓并返回所属接管 NodeId
     let sample_batch = noz_bolts[0];
@@ -931,7 +966,14 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
     let elbow_manhole_id = doc.alloc_id();
     let open_manhole_id = doc.alloc_id();
 
-    let make_noz = |id, name: &str, angle: f64, axial: f64, is_mh: bool, blind: bool, mating: bool, elbow: bool| {
+    let make_noz = |id,
+                    name: &str,
+                    angle: f64,
+                    axial: f64,
+                    is_mh: bool,
+                    blind: bool,
+                    mating: bool,
+                    elbow: bool| {
         Attachment {
             id,
             name: name.to_string(),
@@ -973,10 +1015,46 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
         visual: PartVisual::default(),
         mfg: MfgStatus::default(),
         attachments: vec![
-            make_noz(open_noz_id, "N1敞口", 0.0, 500.0, false, false, false, false),
-            make_noz(mating_noz_id, "N2单配", 90.0, 1000.0, false, false, true, false),
-            make_noz(elbow_manhole_id, "M1弯头互斥", 180.0, 1500.0, true, true, true, true),
-            make_noz(open_manhole_id, "M2人孔成套", 270.0, 2200.0, true, false, false, false),
+            make_noz(
+                open_noz_id,
+                "N1敞口",
+                0.0,
+                500.0,
+                false,
+                false,
+                false,
+                false,
+            ),
+            make_noz(
+                mating_noz_id,
+                "N2单配",
+                90.0,
+                1000.0,
+                false,
+                false,
+                true,
+                false,
+            ),
+            make_noz(
+                elbow_manhole_id,
+                "M1弯头互斥",
+                180.0,
+                1500.0,
+                true,
+                true,
+                true,
+                true,
+            ),
+            make_noz(
+                open_manhole_id,
+                "M2人孔成套",
+                270.0,
+                2200.0,
+                true,
+                false,
+                false,
+                false,
+            ),
         ],
     };
 
@@ -992,16 +1070,56 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
 
     let mut cache = GeometryCache::default();
     let s1 = evaluate_document_cached(&doc, &mut cache);
-    assert!(!s1.parts.iter().any(|p| p.node_id == open_noz_id && p.sub_part_key.as_deref() == Some("垫片")));
-    assert!(!s1.instanced_fasteners.iter().any(|b| b.node_id == open_noz_id));
-    assert!(s1.parts.iter().any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("垫片")));
-    assert!(s1.instanced_fasteners.iter().any(|b| b.node_id == mating_noz_id));
-    assert!(!s1.parts.iter().any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)")));
-    assert!(!s1.parts.iter().any(|p| p.node_id == elbow_manhole_id && p.sub_part_key.as_deref() == Some("垫片")));
-    assert!(!s1.instanced_fasteners.iter().any(|b| b.node_id == elbow_manhole_id));
-    assert!(s1.parts.iter().any(|p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)")));
-    assert!(s1.parts.iter().any(|p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("垫片")));
-    assert!(s1.instanced_fasteners.iter().any(|b| b.node_id == open_manhole_id));
+    assert!(
+        !s1.parts
+            .iter()
+            .any(|p| p.node_id == open_noz_id && p.sub_part_key.as_deref() == Some("垫片"))
+    );
+    assert!(
+        !s1.instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == open_noz_id)
+    );
+    assert!(
+        s1.parts
+            .iter()
+            .any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("垫片"))
+    );
+    assert!(
+        s1.instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == mating_noz_id)
+    );
+    assert!(
+        !s1.parts
+            .iter()
+            .any(|p| p.node_id == mating_noz_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)"))
+    );
+    assert!(
+        !s1.parts
+            .iter()
+            .any(|p| p.node_id == elbow_manhole_id && p.sub_part_key.as_deref() == Some("垫片"))
+    );
+    assert!(
+        !s1.instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == elbow_manhole_id)
+    );
+    assert!(
+        s1.parts.iter().any(
+            |p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("法兰盖(BL)")
+        )
+    );
+    assert!(
+        s1.parts
+            .iter()
+            .any(|p| p.node_id == open_manhole_id && p.sub_part_key.as_deref() == Some("垫片"))
+    );
+    assert!(
+        s1.instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == open_manhole_id)
+    );
 
     let stud_len_before = s1
         .instanced_fasteners
@@ -1145,7 +1263,10 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
         "5件夹管板被配对的第二片法兰不应重复生成第二套螺栓"
     );
     assert!(
-        !eq_scene.instanced_fasteners.iter().any(|b| b.node_id == f_iso),
+        !eq_scene
+            .instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == f_iso),
         "孤立单片设备法兰不应生成悬空螺栓"
     );
 }
@@ -1176,7 +1297,11 @@ fn perf_baseline_kernel_and_raycast() {
     let mut cache = GeometryCache::default();
     let scene0 = evaluate_document_cached(&heavy_doc, &mut cache);
     let cold_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let tube_count: usize = scene0.instanced_batches.iter().map(|b| b.instances.len()).sum();
+    let tube_count: usize = scene0
+        .instanced_batches
+        .iter()
+        .map(|b| b.instances.len())
+        .sum();
 
     // 微编辑 1：改单个接管的视觉颜色（所有主壳体与万管管束应命中缓存）
     let mut target_att_id = None;
@@ -1236,9 +1361,15 @@ fn perf_baseline_kernel_and_raycast() {
     for i in 0..100 {
         let phase = (i % 3) as f32;
         let (origin, dir) = if phase == 0.0 {
-            (center + Vec3::new(0.0, -5000.0, (i as f32 - 50.0) * 5.0), Vec3::Y)
+            (
+                center + Vec3::new(0.0, -5000.0, (i as f32 - 50.0) * 5.0),
+                Vec3::Y,
+            )
         } else if phase == 1.0 {
-            (center + Vec3::new((i as f32 - 50.0) * 15.0, -5000.0, 200.0), Vec3::Y)
+            (
+                center + Vec3::new((i as f32 - 50.0) * 15.0, -5000.0, 200.0),
+                Vec3::Y,
+            )
         } else {
             (center + Vec3::new(0.0, -5000.0, 9000.0), Vec3::Y)
         };
@@ -1339,20 +1470,17 @@ fn raycast_instanced_extreme_nonuniform_scale_succeeds() {
         scene.instanced_batches.push(batch);
 
         // 1. 沿 Z 轴正向直射端盖：之前未归一化 local_dir 时 |local_dir|=1e-4 导致 a.abs()<1e-6 全部漏拾取
-        let hit_axial = pick_ray(
-            &scene,
-            Vec3::new(2.5, 1.5, -500.0),
-            Vec3::Z,
-            0.0,
-            0.0,
-            None,
-        );
+        let hit_axial = pick_ray(&scene, Vec3::new(2.5, 1.5, -500.0), Vec3::Z, 0.0, 0.0, None);
         assert!(
             hit_axial.is_some(),
             "radial_segs={radial_segs}: 极端非均匀缩放沿轴线拾取端盖不应漏掉"
         );
         if let Some(h1) = hit_axial {
-            assert!((h1.distance_mm - 500.0).abs() < 1e-1, "dist={}", h1.distance_mm);
+            assert!(
+                (h1.distance_mm - 500.0).abs() < 1e-1,
+                "dist={}",
+                h1.distance_mm
+            );
         }
 
         // 2. 沿 Y 轴侧向命中中段管壁（z = 5000mm）
@@ -1369,7 +1497,11 @@ fn raycast_instanced_extreme_nonuniform_scale_succeeds() {
             "radial_segs={radial_segs}: 侧向拾取长管壁不应漏掉"
         );
         if let Some(h2) = hit_side {
-            assert!((h2.distance_mm - 190.0).abs() < 1.5, "dist={}", h2.distance_mm);
+            assert!(
+                (h2.distance_mm - 190.0).abs() < 1.5,
+                "dist={}",
+                h2.distance_mm
+            );
         }
     }
 }

@@ -2,27 +2,15 @@
 
 use crate::main_parts::shell_local_inner_radius_mm;
 use crate::mesh_builders::{
-    make_box,
-    make_hollow_frustum,
-    make_perforated_blind_flange,
-    make_perforated_flange_ring,
-    make_solid_cylinder,
-    make_standard_hex_bolt_assembly,
+    make_box, make_hollow_frustum, make_perforated_blind_flange, make_perforated_flange_ring,
+    make_solid_cylinder, make_standard_hex_bolt_assembly,
 };
 use crate::{EvaluatedScene, RenderPart};
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
 use pv_model::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    LegType,
-    LiftingLugKind,
-    MainComponent,
-    MainComponentKind,
-    PvDocument,
-    SightGlassKind,
-    TowerInternalKind,
+    AssemblyPoint, Attachment, AttachmentKind, LegType, LiftingLugKind, MainComponent,
+    MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind,
 };
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
@@ -73,26 +61,42 @@ pub(super) fn build_process_attachment(
                         let foot = make_box(sec * 1.9, sec * 1.9, 20.0);
                         local_mesh.append_transformed(
                             &foot,
-                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.35, 0.0, z_bot + 10.0)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r + sec * 0.35,
+                                0.0,
+                                z_bot + 10.0,
+                            )),
                         );
                     }
                     LegType::TypeC => {
                         let web = make_box(sec, 14.0, h);
                         local_mesh.append_transformed(
                             &web,
-                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, 0.0, z_bot + h * 0.5)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r + sec * 0.52,
+                                0.0,
+                                z_bot + h * 0.5,
+                            )),
                         );
                         for dy in [-sec * 0.38, sec * 0.38] {
                             let flange = make_box(sec * 0.92, 16.0, h);
                             local_mesh.append_transformed(
                                 &flange,
-                                rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, dy, z_bot + h * 0.5)),
+                                rot * Mat4::from_translation(Vec3::new(
+                                    r + sec * 0.52,
+                                    dy,
+                                    z_bot + h * 0.5,
+                                )),
                             );
                         }
                         let foot = make_box(sec * 2.1, sec * 1.8, 24.0);
                         local_mesh.append_transformed(
                             &foot,
-                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.52, 0.0, z_bot + 12.0)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r + sec * 0.52,
+                                0.0,
+                                z_bot + 12.0,
+                            )),
                         );
                     }
                 }
@@ -100,7 +104,11 @@ pub(super) fn build_process_attachment(
                     let pad = make_box(16.0, sec * 1.6, (h * 0.32).clamp(180.0, 420.0));
                     local_mesh.append_transformed(
                         &pad,
-                        rot * Mat4::from_translation(Vec3::new(r + 6.0, 0.0, z_top - (h * 0.14).min(180.0))),
+                        rot * Mat4::from_translation(Vec3::new(
+                            r + 6.0,
+                            0.0,
+                            z_top - (h * 0.14).min(180.0),
+                        )),
                     );
                 }
             }
@@ -119,7 +127,8 @@ pub(super) fn build_process_attachment(
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n) * (PI * (*section_size_mm / 1000.0) * (*leg_height_mm / 1000.0)),
+                outer_area_m2: f64::from(n)
+                    * (PI * (*section_size_mm / 1000.0) * (*leg_height_mm / 1000.0)),
                 inner_area_m2: 0.0,
                 cg_offset_mm: *axial_offset_mm - *leg_height_mm * 0.5,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
@@ -190,19 +199,25 @@ pub(super) fn build_process_attachment(
                         let to_radial = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
                         local_mesh.append_transformed(
                             &shaft,
-                            rot * Mat4::from_translation(Vec3::new(r, 0.0, z_pos)) * Mat4::from_quat(to_radial),
+                            rot * Mat4::from_translation(Vec3::new(r, 0.0, z_pos))
+                                * Mat4::from_quat(to_radial),
                         );
                         let keeper = make_solid_cylinder(shaft_r * 1.32, 18.0, 18);
                         local_mesh.append_transformed(
                             &keeper,
-                            rot * Mat4::from_translation(Vec3::new(r + proj, 0.0, z_pos)) * Mat4::from_quat(to_radial),
+                            rot * Mat4::from_translation(Vec3::new(r + proj, 0.0, z_pos))
+                                * Mat4::from_quat(to_radial),
                         );
                     }
                     LiftingLugKind::TopPlate => {
                         let ear = make_box(proj * 0.9, thk, proj * 1.25);
                         local_mesh.append_transformed(
                             &ear,
-                            rot * Mat4::from_translation(Vec3::new(r * 0.55, 0.0, z_pos + proj * 0.6)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r * 0.55,
+                                0.0,
+                                z_pos + proj * 0.6,
+                            )),
                         );
                     }
                     LiftingLugKind::TailLug => {
@@ -283,7 +298,8 @@ pub(super) fn build_process_attachment(
             angle_deg,
             ..
         } => {
-            let local_r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
+            let local_r =
+                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
             let r_in = (*dn_mm * 0.5).max(25.0) as f32;
             let r_out = r_in + 10.0;
             let proj = (*projection_mm as f32).max(local_r as f32 + 95.0);
@@ -291,7 +307,16 @@ pub(super) fn build_process_attachment(
             let mut local_mesh = CadMesh::default();
             match glass_kind {
                 SightGlassKind::Circular => {
-                    let neck = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 24.0, 28, true);
+                    let neck = make_hollow_frustum(
+                        r_in,
+                        r_out,
+                        r_in,
+                        r_out,
+                        start_r,
+                        proj - 24.0,
+                        28,
+                        true,
+                    );
                     local_mesh.append_transformed(&neck, Mat4::IDENTITY);
                     let flg_ro = r_out + (r_out * 0.52).clamp(32.0, 75.0);
                     let sg_bcd = (r_out + flg_ro) * 0.52;
@@ -308,7 +333,10 @@ pub(super) fn build_process_attachment(
                     );
                     local_mesh.append_transformed(&cover, Mat4::IDENTITY);
                     let lens = make_solid_cylinder(r_in * 0.82, 12.0, 24);
-                    local_mesh.append_transformed(&lens, Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 16.0)));
+                    local_mesh.append_transformed(
+                        &lens,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, proj - 16.0)),
+                    );
                 }
                 SightGlassKind::Oblong => {
                     let slot_l = (*slot_length_mm as f32).clamp(160.0, 800.0);
@@ -391,19 +419,23 @@ pub(super) fn build_process_attachment(
             diameter_mm,
             ..
         } => {
-            let r = ((*diameter_mm * 0.5) as f32).clamp(150.0, (parent_radius_mm as f32 - 8.0).max(160.0));
+            let r = ((*diameter_mm * 0.5) as f32)
+                .clamp(150.0, (parent_radius_mm as f32 - 8.0).max(160.0));
             let layers = (*layer_count).clamp(1, 60);
             let spacing = (*tray_spacing_mm as f32).max(120.0);
             let thk = match internal_kind {
                 TowerInternalKind::SieveTray => (*layer_thickness_mm as f32).clamp(10.0, 60.0),
-                TowerInternalKind::StructuredPacking => (*layer_thickness_mm as f32).clamp(150.0, spacing),
+                TowerInternalKind::StructuredPacking => {
+                    (*layer_thickness_mm as f32).clamp(150.0, spacing)
+                }
                 TowerInternalKind::MeshDemister => (*layer_thickness_mm as f32).clamp(100.0, 300.0),
             };
             let mut local_mesh = CadMesh::default();
             for i in 0..layers {
                 let z = *axial_start_mm as f32 + (i as f32) * spacing;
                 let disc = make_solid_cylinder(r, thk, 32);
-                local_mesh.append_transformed(&disc, Mat4::from_translation(Vec3::new(0.0, 0.0, z)));
+                local_mesh
+                    .append_transformed(&disc, Mat4::from_translation(Vec3::new(0.0, 0.0, z)));
                 if *internal_kind == TowerInternalKind::SieveTray {
                     let side = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
                     let weir = make_box(24.0, r * 1.45, spacing * 0.72);
@@ -542,7 +574,11 @@ pub(super) fn build_process_attachment(
                     local_mesh.append_transformed(
                         &lug,
                         lug_rot
-                            * Mat4::from_translation(Vec3::new(r + lug_len * 0.5, 0.0, z_pos - 220.0)),
+                            * Mat4::from_translation(Vec3::new(
+                                r + lug_len * 0.5,
+                                0.0,
+                                z_pos - 220.0,
+                            )),
                     );
                     local_mesh.append_transformed(
                         &bolt,
@@ -625,12 +661,14 @@ pub(super) fn build_process_attachment(
                 let stub = make_solid_cylinder(pipe_r, proj - r * 0.88, 14);
                 local_mesh.append_transformed(
                     &stub,
-                    rot * Mat4::from_translation(Vec3::new(r * 0.88, 0.0, z)) * Mat4::from_quat(to_radial),
+                    rot * Mat4::from_translation(Vec3::new(r * 0.88, 0.0, z))
+                        * Mat4::from_quat(to_radial),
                 );
                 let flg = make_solid_cylinder(pipe_r * 2.1, 22.0, 16);
                 local_mesh.append_transformed(
                     &flg,
-                    rot * Mat4::from_translation(Vec3::new(proj - 55.0, 0.0, z)) * Mat4::from_quat(to_radial),
+                    rot * Mat4::from_translation(Vec3::new(proj - 55.0, 0.0, z))
+                        * Mat4::from_quat(to_radial),
                 );
             }
             if *is_magnetic {
@@ -655,9 +693,12 @@ pub(super) fn build_process_attachment(
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            let tip_world = parent_to_world
-                .transform_point3((rot * Vec3::new(proj + 85.0, 0.0, z0 + span * 0.5).extend(1.0)).truncate());
-            let weight = (12.0 + (*center_distance_mm / 1000.0) * if *is_magnetic { 11.5 } else { 18.0 }).max(14.0);
+            let tip_world = parent_to_world.transform_point3(
+                (rot * Vec3::new(proj + 85.0, 0.0, z0 + span * 0.5).extend(1.0)).truncate(),
+            );
+            let weight = (12.0
+                + (*center_distance_mm / 1000.0) * if *is_magnetic { 11.5 } else { 18.0 })
+            .max(14.0);
             let solid_vol = weight / (if rho > 100.0 { rho } else { 7850.0 });
             let cg = aabb.center();
             let props = PhysicalProps {
@@ -702,12 +743,14 @@ pub(super) fn build_process_attachment(
             is_quick_open,
             ..
         } => {
-            let local_r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
+            let local_r =
+                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
             let r_in = (*dn_mm * 0.5).clamp(50.0, 250.0) as f32;
             let r_out = r_in + 8.0;
             let proj = (*projection_mm as f32).max(local_r as f32 + 120.0);
             let start_r = (local_r as f32 * 0.86).max(10.0);
-            let mut local_mesh = make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 26.0, 28, true);
+            let mut local_mesh =
+                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 26.0, 28, true);
             let flg_ro = r_out + (r_out * 0.45).clamp(36.0, 80.0);
             let hh_n_bolts = if *dn_mm >= 200.0 { 12 } else { 8 };
             let hh_bcd = (r_out + flg_ro) * 0.52;
@@ -812,7 +855,8 @@ pub(super) fn build_process_attachment(
             let mut local_mesh = CadMesh::default();
             for i in 0..n {
                 let z = *axial_start_mm as f32 + (i as f32) * (*ring_spacing_mm as f32);
-                let ring = make_hollow_frustum(ri, ro, ri, ro, z - thk * 0.5, z + thk * 0.5, 44, true);
+                let ring =
+                    make_hollow_frustum(ri, ro, ri, ro, z - thk * 0.5, z + thk * 0.5, 44, true);
                 local_mesh.append_transformed(&ring, Mat4::IDENTITY);
             }
             let mut world_mesh = CadMesh::default();
@@ -829,9 +873,13 @@ pub(super) fn build_process_attachment(
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n) * 2.0 * PI * ((f64::from(ro) / 1000.0).powi(2) - (f64::from(ri) / 1000.0).powi(2)),
+                outer_area_m2: f64::from(n)
+                    * 2.0
+                    * PI
+                    * ((f64::from(ro) / 1000.0).powi(2) - (f64::from(ri) / 1000.0).powi(2)),
                 inner_area_m2: 0.0,
-                cg_offset_mm: *axial_start_mm + 0.5 * f64::from(n.saturating_sub(1)) * *ring_spacing_mm,
+                cg_offset_mm: *axial_start_mm
+                    + 0.5 * f64::from(n.saturating_sub(1)) * *ring_spacing_mm,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
                 unfold_length_mm: PI * f64::from(ri + ro),
             };

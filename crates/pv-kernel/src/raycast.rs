@@ -16,7 +16,6 @@ pub struct RayHit {
     pub point_mm: Vec3,
 }
 
-
 /// 简化 TSG 21 划类提示（第一组/第二组常规介质快速提示）
 pub(crate) fn classify_tsg21(p_mpa: f64, v_m3: f64) -> String {
     if p_mpa < 0.1 || v_m3 < 0.03 {
@@ -108,7 +107,9 @@ pub(crate) fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> 
             }
             let hard_only = a_int || b_int;
             // 若涉内件，只检管口内伸与内件硬碰撞（鞍座/平台/梯子在壳体外不与内件冲突，跳过）
-            if hard_only && ((a_int && b.nozzle_label.is_none()) || (b_int && a.nozzle_label.is_none())) {
+            if hard_only
+                && ((a_int && b.nozzle_label.is_none()) || (b_int && a.nozzle_label.is_none()))
+            {
                 continue;
             }
             let threshold = if hard_only { 1.0 } else { max_clearance };
@@ -167,7 +168,9 @@ pub(crate) fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> 
         std::thread::scope(|scope| {
             let handles: Vec<_> = candidates
                 .chunks(chunk_size)
-                .map(|chunk| scope.spawn(move || chunk.iter().filter_map(eval_pair).collect::<Vec<_>>()))
+                .map(|chunk| {
+                    scope.spawn(move || chunk.iter().filter_map(eval_pair).collect::<Vec<_>>())
+                })
                 .collect();
             for h in handles {
                 if let Ok(mut chunk_res) = h.join() {
@@ -271,8 +274,8 @@ pub fn pick_ray_with_clip_equations(
         if !part.visual.visible {
             continue;
         }
-        let offset =
-            part.explode_offset_mm * explode_factor + part.bundle_pull_offset_mm * bundle_pull_factor;
+        let offset = part.explode_offset_mm * explode_factor
+            + part.bundle_pull_offset_mm * bundle_pull_factor;
         let shifted_aabb = Aabb {
             min: [
                 part.aabb.min[0] + offset.x,
@@ -304,36 +307,38 @@ pub fn pick_ray_with_clip_equations(
         let local_origin = ray_origin - offset;
         if tri_chunks.len() >= 48 {
             let bvh: &MeshBvh = part.mesh.bvh();
-            let _ = bvh.raw().nearest(local_origin, dir, best_t, |tri_idx, max_t| {
-                let tri = tri_chunks.get(tri_idx as usize)?;
-                let (v0, v1, v2) = (
-                    verts.get(tri[0] as usize)?,
-                    verts.get(tri[1] as usize)?,
-                    verts.get(tri[2] as usize)?,
-                );
-                let t = ray_triangle_intersect(
-                    local_origin,
-                    dir,
-                    Vec3::from(v0.position),
-                    Vec3::from(v1.position),
-                    Vec3::from(v2.position),
-                )?;
-                if t >= max_t {
-                    return None;
-                }
-                let hit_pt = ray_origin + dir * t;
-                if is_point_clipped(hit_pt, clip_equations) {
-                    return None;
-                }
-                if best.is_none_or(|b| t < b.distance_mm) {
-                    best = Some(RayHit {
-                        node_id: part.node_id,
-                        distance_mm: t,
-                        point_mm: hit_pt,
-                    });
-                }
-                Some(t)
-            });
+            let _ = bvh
+                .raw()
+                .nearest(local_origin, dir, best_t, |tri_idx, max_t| {
+                    let tri = tri_chunks.get(tri_idx as usize)?;
+                    let (v0, v1, v2) = (
+                        verts.get(tri[0] as usize)?,
+                        verts.get(tri[1] as usize)?,
+                        verts.get(tri[2] as usize)?,
+                    );
+                    let t = ray_triangle_intersect(
+                        local_origin,
+                        dir,
+                        Vec3::from(v0.position),
+                        Vec3::from(v1.position),
+                        Vec3::from(v2.position),
+                    )?;
+                    if t >= max_t {
+                        return None;
+                    }
+                    let hit_pt = ray_origin + dir * t;
+                    if is_point_clipped(hit_pt, clip_equations) {
+                        return None;
+                    }
+                    if best.is_none_or(|b| t < b.distance_mm) {
+                        best = Some(RayHit {
+                            node_id: part.node_id,
+                            distance_mm: t,
+                            point_mm: hit_pt,
+                        });
+                    }
+                    Some(t)
+                });
         } else {
             for tri in tri_chunks {
                 let (Some(v0), Some(v1), Some(v2)) = (
@@ -368,8 +373,8 @@ pub fn pick_ray_with_clip_equations(
         if !batch.visible || batch.instances.is_empty() {
             continue;
         }
-        let offset =
-            batch.explode_offset_mm * explode_factor + batch.bundle_pull_offset_mm * bundle_pull_factor;
+        let offset = batch.explode_offset_mm * explode_factor
+            + batch.bundle_pull_offset_mm * bundle_pull_factor;
         pick_instanced_mesh(
             batch.node_id,
             &batch.unit_mesh,
@@ -635,4 +640,3 @@ fn ray_triangle_intersect_with_min_t(
     let t = f * e2.dot(q);
     if t > min_t { Some(t) } else { None }
 }
-

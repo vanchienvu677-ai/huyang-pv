@@ -92,8 +92,12 @@ impl Bvh {
 
             let mid = span.len() / 2;
             span.select_nth_unstable_by(mid, |&a, &b| {
-                let ka = boxes.get(a as usize).map_or(0.0, |bb| 0.5 * (bb.min[axis] + bb.max[axis]));
-                let kb = boxes.get(b as usize).map_or(0.0, |bb| 0.5 * (bb.min[axis] + bb.max[axis]));
+                let ka = boxes
+                    .get(a as usize)
+                    .map_or(0.0, |bb| 0.5 * (bb.min[axis] + bb.max[axis]));
+                let kb = boxes
+                    .get(b as usize)
+                    .map_or(0.0, |bb| 0.5 * (bb.min[axis] + bb.max[axis]));
                 ka.total_cmp(&kb)
             });
 
@@ -152,9 +156,21 @@ impl Bvh {
             return None;
         }
         let inv_dir = Vec3::new(
-            if dir.x.abs() >= 1e-12 { 1.0 / dir.x } else { f32::INFINITY },
-            if dir.y.abs() >= 1e-12 { 1.0 / dir.y } else { f32::INFINITY },
-            if dir.z.abs() >= 1e-12 { 1.0 / dir.z } else { f32::INFINITY },
+            if dir.x.abs() >= 1e-12 {
+                1.0 / dir.x
+            } else {
+                f32::INFINITY
+            },
+            if dir.y.abs() >= 1e-12 {
+                1.0 / dir.y
+            } else {
+                f32::INFINITY
+            },
+            if dir.z.abs() >= 1e-12 {
+                1.0 / dir.z
+            } else {
+                f32::INFINITY
+            },
         );
         let root_node = self.nodes.first()?;
         let root_t = ray_aabb_t_min_with_inv(origin, dir, inv_dir, &root_node.bounds)?;
@@ -346,20 +362,27 @@ pub fn ray_intersects_aabb_t_min(origin: Vec3, dir: Vec3, aabb: &Aabb) -> Option
         return None;
     }
     let inv_dir = Vec3::new(
-        if dir.x.abs() >= 1e-12 { 1.0 / dir.x } else { f32::INFINITY },
-        if dir.y.abs() >= 1e-12 { 1.0 / dir.y } else { f32::INFINITY },
-        if dir.z.abs() >= 1e-12 { 1.0 / dir.z } else { f32::INFINITY },
+        if dir.x.abs() >= 1e-12 {
+            1.0 / dir.x
+        } else {
+            f32::INFINITY
+        },
+        if dir.y.abs() >= 1e-12 {
+            1.0 / dir.y
+        } else {
+            f32::INFINITY
+        },
+        if dir.z.abs() >= 1e-12 {
+            1.0 / dir.z
+        } else {
+            f32::INFINITY
+        },
     );
     ray_aabb_t_min_with_inv(origin, dir, inv_dir, aabb)
 }
 
 #[inline]
-fn ray_aabb_t_min_with_inv(
-    origin: Vec3,
-    dir: Vec3,
-    inv_dir: Vec3,
-    aabb: &Aabb,
-) -> Option<f32> {
+fn ray_aabb_t_min_with_inv(origin: Vec3, dir: Vec3, inv_dir: Vec3, aabb: &Aabb) -> Option<f32> {
     let mut tmin = 0.0_f32;
     let mut tmax = f32::INFINITY;
     for i in 0..3 {
@@ -407,7 +430,11 @@ mod tests {
     fn empty_bvh_and_invalid_rays_behave_safely() {
         let empty = Bvh::new(&[]);
         assert!(empty.nodes.is_empty());
-        assert!(empty.nearest(Vec3::ZERO, Vec3::X, 1e6, |_, _| Some(1.0)).is_none());
+        assert!(
+            empty
+                .nearest(Vec3::ZERO, Vec3::X, 1e6, |_, _| Some(1.0))
+                .is_none()
+        );
 
         let mut pair_calls = 0usize;
         empty.visit_pairs(
@@ -421,9 +448,18 @@ mod tests {
         assert_eq!(pair_calls, 0);
 
         let one = Bvh::new(&[make_box(10.0, 0.0, 0.0, 1.0)]);
-        assert!(one.nearest(Vec3::NAN, Vec3::X, 1e6, |_, _| Some(1.0)).is_none());
-        assert!(one.nearest(Vec3::ZERO, Vec3::INFINITY, 1e6, |_, _| Some(1.0)).is_none());
-        assert!(one.nearest(Vec3::ZERO, Vec3::NEG_X, 1e6, |_, _| Some(1.0)).is_none());
+        assert!(
+            one.nearest(Vec3::NAN, Vec3::X, 1e6, |_, _| Some(1.0))
+                .is_none()
+        );
+        assert!(
+            one.nearest(Vec3::ZERO, Vec3::INFINITY, 1e6, |_, _| Some(1.0))
+                .is_none()
+        );
+        assert!(
+            one.nearest(Vec3::ZERO, Vec3::NEG_X, 1e6, |_, _| Some(1.0))
+                .is_none()
+        );
     }
 
     #[test]
@@ -453,7 +489,10 @@ mod tests {
 
         assert_eq!(got, expected);
         assert!(got.is_some());
-        assert!(bvh_hit_checks < boxes.len(), "BVH 应裁剪掉远距离无关节点: checked={bvh_hit_checks}");
+        assert!(
+            bvh_hit_checks < boxes.len(),
+            "BVH 应裁剪掉远距离无关节点: checked={bvh_hit_checks}"
+        );
     }
 
     #[test]
@@ -504,16 +543,28 @@ mod tests {
         );
         assert_eq!(best_pair, (23, 23));
         assert!((best_sq.get() - 0.25).abs() < 1e-4);
-        assert!(leaf_pairs < 64 * 64, "双树协同剪枝应跳过绝大部分远距离对: leaf_pairs={leaf_pairs}");
+        assert!(
+            leaf_pairs < 64 * 64,
+            "双树协同剪枝应跳过绝大部分远距离对: leaf_pairs={leaf_pairs}"
+        );
     }
 
     #[test]
     fn mesh_bvh_handles_flat_axis_aligned_and_degenerate_indices() {
         let mesh = CadMesh {
             vertices: vec![
-                MeshVertex { position: [5.0, -2.0, -2.0], normal: [1.0, 0.0, 0.0] },
-                MeshVertex { position: [5.0, 2.0, -2.0], normal: [1.0, 0.0, 0.0] },
-                MeshVertex { position: [5.0, 0.0, 2.0], normal: [1.0, 0.0, 0.0] },
+                MeshVertex {
+                    position: [5.0, -2.0, -2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                MeshVertex {
+                    position: [5.0, 2.0, -2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                MeshVertex {
+                    position: [5.0, 0.0, 2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
             ],
             indices: vec![0, 1, 2, 0, 1, 999],
             ..Default::default()
@@ -521,24 +572,32 @@ mod tests {
         let mbvh = MeshBvh::from_mesh(&mesh);
         let hit = mbvh
             .raw()
-            .nearest(Vec3::new(0.0, 0.0, 0.0), Vec3::X, 100.0, |idx, _| Some(5.0 + idx as f32));
+            .nearest(Vec3::new(0.0, 0.0, 0.0), Vec3::X, 100.0, |idx, _| {
+                Some(5.0 + idx as f32)
+            });
         assert_eq!(hit, Some((5.0, 0)));
 
         // 退化零方向、NaN max_t 与非正 max_t 均安全返回 None，同时支持 f32::INFINITY 初值
         assert_eq!(
-            mbvh.raw().nearest(Vec3::ZERO, Vec3::ZERO, 100.0, |_, _| Some(1.0)),
+            mbvh.raw()
+                .nearest(Vec3::ZERO, Vec3::ZERO, 100.0, |_, _| Some(1.0)),
             None
         );
         assert_eq!(
-            mbvh.raw().nearest(Vec3::ZERO, Vec3::X, f32::NAN, |_, _| Some(1.0)),
+            mbvh.raw()
+                .nearest(Vec3::ZERO, Vec3::X, f32::NAN, |_, _| Some(1.0)),
             None
         );
         assert_eq!(
-            mbvh.raw().nearest(Vec3::ZERO, Vec3::X, 0.0, |_, _| Some(1.0)),
+            mbvh.raw()
+                .nearest(Vec3::ZERO, Vec3::X, 0.0, |_, _| Some(1.0)),
             None
         );
         assert_eq!(
-            mbvh.raw().nearest(Vec3::ZERO, Vec3::X, f32::INFINITY, |idx, _| Some(5.0 + idx as f32)),
+            mbvh.raw()
+                .nearest(Vec3::ZERO, Vec3::X, f32::INFINITY, |idx, _| Some(
+                    5.0 + idx as f32
+                )),
             Some((5.0, 0))
         );
         // 回调若返回负数或 NaN，必须被安全忽略，不能污染最近命中结果
@@ -551,9 +610,18 @@ mod tests {
         // 含两个有效三角形的 BVH：第一个回调返回负数、第二个返回合法正距时，忽略负数并返回第二个
         let two_tri_mesh = CadMesh {
             vertices: vec![
-                MeshVertex { position: [5.0, -2.0, -2.0], normal: [1.0, 0.0, 0.0] },
-                MeshVertex { position: [5.0, 2.0, -2.0], normal: [1.0, 0.0, 0.0] },
-                MeshVertex { position: [5.0, 0.0, 2.0], normal: [1.0, 0.0, 0.0] },
+                MeshVertex {
+                    position: [5.0, -2.0, -2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                MeshVertex {
+                    position: [5.0, 2.0, -2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                MeshVertex {
+                    position: [5.0, 0.0, 2.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
             ],
             indices: vec![0, 1, 2, 0, 1, 2],
             ..Default::default()
