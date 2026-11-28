@@ -63,13 +63,15 @@ pub fn apply_ghpv_light_theme(ctx: &Context) {
     visuals.window_corner_radius = CornerRadius::same(3);
     visuals.selection.bg_fill = ACCENT_FILL;
     visuals.selection.stroke = Stroke::new(1.0, ACCENT_BLUE);
+    visuals.slider_trailing_fill = true;
 
     visuals.widgets.noninteractive.bg_fill = SURFACE_TOP;
     visuals.widgets.noninteractive.weak_bg_fill = SURFACE_TOP;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_LIGHT);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
 
-    visuals.widgets.inactive.bg_fill = SURFACE_WHITE;
+    // 使用淡冷灰蓝作为 inactive 控件轨道底色，避免纯白面板上 Slider 滑槽与底色同色隐身
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(226, 232, 240);
     visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(248, 250, 252);
     visuals.widgets.inactive.bg_stroke = Stroke::new(0.9, BORDER_LIGHT);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);

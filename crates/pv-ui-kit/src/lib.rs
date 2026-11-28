@@ -21,7 +21,7 @@ pub fn ribbon_large_btn(
     active: bool,
     planned_badge: Option<&str>,
 ) -> Response {
-    // 根据中文短标实际宽度自适应扩展（最小 54px，防止 5~7 字按钮文字裁切或挤压）
+    // 根据中文短标实际宽度自适应扩展（最小 50px，兼顾文字完整度与 1480px 宽屏单行全显）
     let text_w = ui
         .painter()
         .layout_no_wrap(
@@ -31,7 +31,7 @@ pub fn ribbon_large_btn(
         )
         .size()
         .x;
-    let desired = Vec2::new((text_w + 10.0).max(54.0), 48.0);
+    let desired = Vec2::new((text_w + 8.0).max(50.0), 48.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -191,7 +191,7 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
     );
 
     // 右侧细竖向分组线（与分组容器严格等高顶对齐）
-    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(9.0, GROUP_HEIGHT), Sense::hover());
+    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(7.0, GROUP_HEIGHT), Sense::hover());
     let x = sep_rect.center().x;
     ui.painter().line_segment(
         [

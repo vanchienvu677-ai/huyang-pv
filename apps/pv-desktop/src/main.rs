@@ -1778,8 +1778,26 @@ impl eframe::App for PvStudioApp {
                             let mut switch_to = None;
                             let mut close_idx = None;
                             let total_tabs = self.engine.tabs.len();
+                            let active_uid = self.engine.current().map_or(0, |t| t.tab_uid);
+                            let last_scrolled_id = egui::Id::NULL.with("pv_doc_tabs_last_uid");
+                            let last_scrolled_uid = ui
+                                .ctx()
+                                .data_mut(|d| d.get_temp::<u64>(last_scrolled_id))
+                                .unwrap_or(0);
+                            let should_scroll_active = last_scrolled_uid != active_uid;
+                            if should_scroll_active {
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(last_scrolled_id, active_uid));
+                            }
+                            let right_reserve = if total_tabs > 1 { 56.0 } else { 12.0 }
+                                + if self.show_inspector_panel { 0.0 } else { 64.0 };
+                            let scroll_max_w = (ui.available_width() - right_reserve).max(120.0);
                             egui::ScrollArea::horizontal()
                                 .id_salt("doc_tabs_scroll")
+                                .max_width(scroll_max_w)
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                                )
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         for (i, tab) in self.engine.tabs.iter().enumerate() {
@@ -1844,6 +1862,11 @@ impl eframe::App for PvStudioApp {
                                                     });
                                                 });
                                             if active {
+                                                if should_scroll_active {
+                                                    tab_resp
+                                                        .response
+                                                        .scroll_to_me(Some(egui::Align::Center));
+                                                }
                                                 let r = tab_resp.response.rect;
                                                 active_doc_rect = Some(r);
                                                 ui.painter().line_segment(
@@ -1864,6 +1887,34 @@ impl eframe::App for PvStudioApp {
                                         }
                                     });
                                 });
+                            if total_tabs > 1 {
+                                ui.menu_button(
+                                    egui::RichText::new(format!("▼ {total_tabs}"))
+                                        .size(10.8)
+                                        .color(theme::TEXT_SECONDARY),
+                                    |ui| {
+                                        for (i, tab) in self.engine.tabs.iter().enumerate() {
+                                            let active = i == self.engine.active_tab;
+                                            let dirty_mark = if tab.doc.dirty
+                                                && !tab.doc.title.ends_with('*')
+                                            {
+                                                "*"
+                                            } else {
+                                                ""
+                                            };
+                                            let prefix = if active { "· " } else { "  " };
+                                            let label =
+                                                format!("{prefix}{}{dirty_mark}", tab.doc.title);
+                                            if ui.selectable_label(active, label).clicked() {
+                                                switch_to = Some(i);
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                )
+                                .response
+                                .on_hover_text("展开全部已打开文档并快速切换");
+                            }
                             if let Some(i) = switch_to
                                 && i != self.engine.active_tab
                             {
@@ -1892,6 +1943,7 @@ impl eframe::App for PvStudioApp {
                                     self.show_inspector_panel = true;
                                 }
                                 // 借鉴 aistudio-x 视口提示细条（复用文档标签栏右侧空间，零额外高度损耗）
+                                let hint_avail = ui.available_width();
                                 if let Some(tab) = self.engine.current() {
                                     let (hint_text, hint_color) = if tab.viewport.measure_mode {
                                         if tab.viewport.pending_measure_start.is_some() {
@@ -1921,10 +1973,15 @@ impl eframe::App for PvStudioApp {
                                             ),
                                             theme::ACCENT_DARK,
                                         )
-                                    } else if central_rect.width() >= 680.0 {
+                                    } else if hint_avail >= 260.0 {
                                         (
                                             "左键旋转 · 滚轮缩放 · 中键平移 · 单击选中 · 双击编辑"
                                                 .to_string(),
+                                            theme::TEXT_MUTED,
+                                        )
+                                    } else if hint_avail >= 130.0 {
+                                        (
+                                            "左键旋转 · 滚轮缩放".to_string(),
                                             theme::TEXT_MUTED,
                                         )
                                     } else {
