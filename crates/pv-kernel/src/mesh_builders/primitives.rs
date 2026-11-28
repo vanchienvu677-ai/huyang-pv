@@ -494,8 +494,23 @@ pub(crate) fn make_perforated_flange_ring(
                 let ni1 = Vec3::new(-c1, -s1, 0.0);
                 push_quad(&mut sector, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
 
-                push_quad(&mut sector, i00, i01, o01, o00, n_bot, n_bot, n_bot, n_bot);
-                push_quad(&mut sector, o10, o11, i11, i10, n_top, n_top, n_top, n_top);
+                for rs in 0..rad_segs {
+                    let f0 = rs as f32 / rad_segs as f32;
+                    let f1 = (rs + 1) as f32 / rad_segs as f32;
+                    let ra = r_in + (r_out - r_in) * f0;
+                    let rb = r_in + (r_out - r_in) * f1;
+                    let a_lo = Vec3::new(ra * c0, ra * s0, z_lo);
+                    let b_lo = Vec3::new(ra * c1, ra * s1, z_lo);
+                    let c_lo = Vec3::new(rb * c1, rb * s1, z_lo);
+                    let d_lo = Vec3::new(rb * c0, rb * s0, z_lo);
+                    push_quad(&mut sector, a_lo, b_lo, c_lo, d_lo, n_bot, n_bot, n_bot, n_bot);
+
+                    let a_hi = Vec3::new(ra * c0, ra * s0, z_hi);
+                    let b_hi = Vec3::new(ra * c1, ra * s1, z_hi);
+                    let c_hi = Vec3::new(rb * c1, rb * s1, z_hi);
+                    let d_hi = Vec3::new(rb * c0, rb * s0, z_hi);
+                    push_quad(&mut sector, d_hi, c_hi, b_hi, a_hi, n_top, n_top, n_top, n_top);
+                }
 
                 if with_edges {
                     sector.edge_positions.extend_from_slice(&[

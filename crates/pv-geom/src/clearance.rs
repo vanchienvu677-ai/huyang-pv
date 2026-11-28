@@ -5,7 +5,7 @@
 
 use glam::DVec3;
 
-use crate::{Aabb, CadMesh};
+use crate::{Aabb, Bvh, CadMesh};
 
 /// 带包围盒的三维三角形图元（双精度运算以消除大坐标下的数值抵消）
 #[derive(Debug, Clone, Copy)]
@@ -79,18 +79,56 @@ pub fn mesh_pair_clearance_mm(
     let mut best_sq = max_d * max_d;
     let mut found = false;
 
-    for ta in &cands_a {
-        for tb in &cands_b {
-            if aabb_min_dist_sq(&ta.aabb, &tb.aabb) > best_sq {
-                continue;
-            }
-            let d_sq = triangle_triangle_distance_sq(&ta.v, &tb.v);
-            if d_sq <= 1e-4 {
-                return Some(0.0);
-            }
-            if d_sq <= best_sq {
-                best_sq = d_sq;
-                found = true;
+    if cands_a.len().saturating_mul(cands_b.len()) > 256 {
+        let boxes_a: Vec<Aabb> = cands_a.iter().map(|t| t.aabb).collect();
+        let boxes_b: Vec<Aabb> = cands_b.iter().map(|t| t.aabb).collect();
+        let bvh_a = Bvh::new(&boxes_a);
+        let bvh_b = Bvh::new(&boxes_b);
+        let best_cell = std::cell::Cell::new(best_sq);
+        let found_cell = std::cell::Cell::new(false);
+        bvh_a.visit_pairs(
+            &bvh_b,
+            |ba, bb| aabb_min_dist_sq(ba, bb) <= best_cell.get(),
+            |ia, ib| {
+                let (Some(ta), Some(tb)) = (cands_a.get(ia as usize), cands_b.get(ib as usize))
+                else {
+                    return true;
+                };
+                if aabb_min_dist_sq(&ta.aabb, &tb.aabb) > best_cell.get() {
+                    return true;
+                }
+                let d_sq = triangle_triangle_distance_sq(&ta.v, &tb.v);
+                if d_sq <= 1e-4 {
+                    best_cell.set(0.0);
+                    found_cell.set(true);
+                    return false;
+                }
+                if d_sq <= best_cell.get() {
+                    best_cell.set(d_sq);
+                    found_cell.set(true);
+                }
+                true
+            },
+        );
+        best_sq = best_cell.get();
+        found = found_cell.get();
+        if found && best_sq <= 1e-4 {
+            return Some(0.0);
+        }
+    } else {
+        for ta in &cands_a {
+            for tb in &cands_b {
+                if aabb_min_dist_sq(&ta.aabb, &tb.aabb) > best_sq {
+                    continue;
+                }
+                let d_sq = triangle_triangle_distance_sq(&ta.v, &tb.v);
+                if d_sq <= 1e-4 {
+                    return Some(0.0);
+                }
+                if d_sq <= best_sq {
+                    best_sq = d_sq;
+                    found = true;
+                }
             }
         }
     }

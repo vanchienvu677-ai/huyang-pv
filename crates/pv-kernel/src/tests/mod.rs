@@ -1505,3 +1505,58 @@ fn raycast_instanced_extreme_nonuniform_scale_succeeds() {
         }
     }
 }
+
+#[test]
+fn perforated_shells_and_flanges_are_watertight_closed_solids() {
+    let doc = preset_3e_128_kettle_exchanger();
+    let scene = evaluate_document(&doc);
+    for part in &scene.parts {
+        assert!(
+            part.mesh.is_closed_solid(),
+            "3E-128 实体部件「{}」网格必须保持严格水密闭合，否则 GPU 剖切会漏封口",
+            part.name
+        );
+    }
+
+    // 验证包含贴近端面开孔的筒体网格依然保持严格水密闭合
+    let edge_openings = [
+        ShellOpening {
+            angle_rad: 0.4,
+            axial_z: 90.0,
+            hole_r: 110.0,
+            eccentricity: 0.0,
+            tilt_rad: 0.0,
+        },
+        ShellOpening {
+            angle_rad: 2.8,
+            axial_z: 920.0,
+            hole_r: 100.0,
+            eccentricity: 40.0,
+            tilt_rad: 0.15,
+        },
+    ];
+    let edge_shell = make_hollow_frustum_with_openings(
+        400.0,
+        416.0,
+        450.0,
+        466.0,
+        0.0,
+        1000.0,
+        36,
+        true,
+        &edge_openings,
+    );
+    assert!(
+        edge_shell.is_watertight_closed(),
+        "贴近端面的双开孔锥筒壳体必须保持水密闭合"
+    );
+
+    // 验证大孔距比触发桥接带 (beta < half_sector) 的打孔法兰环同样水密闭合
+    let bridged_flange = make_perforated_flange_ring(
+        520.0, 620.0, 0.0, 45.0, 575.0, 14.0, 8, true,
+    );
+    assert!(
+        bridged_flange.is_watertight_closed(),
+        "带扇区桥接带的少螺栓打孔法兰环必须保持水密闭合"
+    );
+}

@@ -247,12 +247,60 @@ pub fn show_cad_viewport(
             events.context_menu = Some((hit_id, pos));
         }
 
-        // 测量模式悬停实时射线预览：计算起点到当前悬停点的 3D 预览坐标
+        // 测量模式悬停实时射线预览：带相机/场景/光标位置缓存，且拖拽缩放期间跳过悬停拾取
+        let camera_moving = response.dragged()
+            || (zoom_delta - 1.0).abs() > 1e-4
+            || scroll.length_sq() > 0.01;
         if vp_state.measure_mode
             && vp_state.pending_measure_start.is_some()
+            && !camera_moving
             && let Some(hpos) = response.hover_pos()
         {
-            let hit_pt = pick_at(hpos).map(|h| h.point_mm);
+            #[derive(Clone, Copy)]
+            struct MeasureHoverCache {
+                key: u64,
+                hpos_bits: [u32; 2],
+                hit_pt: Option<Vec3>,
+            }
+            use std::hash::{Hash, Hasher};
+            let aspect = rect.width() / rect.height().max(1.0);
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            scene.revision.hash(&mut hasher);
+            pick_explode.to_bits().hash(&mut hasher);
+            pick_bundle_pull.to_bits().hash(&mut hasher);
+            rect.left().to_bits().hash(&mut hasher);
+            rect.top().to_bits().hash(&mut hasher);
+            rect.width().to_bits().hash(&mut hasher);
+            rect.height().to_bits().hash(&mut hasher);
+            for eq in &pick_clip_eqs {
+                for &v in eq {
+                    v.to_bits().hash(&mut hasher);
+                }
+            }
+            for &m in &pick_camera.view_proj(aspect).to_cols_array() {
+                m.to_bits().hash(&mut hasher);
+            }
+            let key = hasher.finish();
+            let hpos_bits = [hpos.x.to_bits(), hpos.y.to_bits()];
+            let cache_id = response.id.with("measure_hover_cache");
+            let cached = ui.data_mut(|d| d.get_temp::<MeasureHoverCache>(cache_id));
+            let hit_pt = match cached {
+                Some(c) if c.key == key && c.hpos_bits == hpos_bits => c.hit_pt,
+                _ => {
+                    let pt = pick_at(hpos).map(|h| h.point_mm);
+                    ui.data_mut(|d| {
+                        d.insert_temp(
+                            cache_id,
+                            MeasureHoverCache {
+                                key,
+                                hpos_bits,
+                                hit_pt: pt,
+                            },
+                        );
+                    });
+                    pt
+                }
+            };
             live_measure_hover = Some((hit_pt, hpos));
         }
     }
@@ -310,23 +358,35 @@ pub fn show_cad_viewport(
                     let base_font = vp_state.nozzle_label_font_size.clamp(8.0, 24.0);
                     let is_sel = selected == Some(part.node_id);
                     let pill_font_size = (base_font - 1.5).clamp(8.0, 24.0);
-                    let hit_galley = painter.layout_no_wrap(
-                        label.clone(),
-                        FontId::proportional(if vp_state.nozzle_label_pill || is_sel {
-                            pill_font_size
+                    let default_pill = vp_state.nozzle_label_pill || is_sel;
+
+                    // 测距模式下跳过标签交互探测；否则先按目标样式单次排版并复用至后续绘制，消去 2× 重复排版
+                    let (pre_galley, tag_rect_opt) = if vp_state.measure_mode && !default_pill {
+                        (None, None)
+                    } else {
+                        let pre_font = if default_pill { pill_font_size } else { base_font };
+                        let pre_col = if is_sel {
+                            Color32::WHITE
                         } else {
-                            base_font
-                        }),
-                        Color32::BLACK,
-                    );
-                    let tag_rect = Rect::from_center_size(
-                        pos2(sx, sy),
-                        hit_galley.size() + Vec2::new(10.0, 4.0),
-                    );
+                            Color32::from_rgb(32, 38, 48)
+                        };
+                        let g = painter.layout_no_wrap(
+                            label.clone(),
+                            FontId::proportional(pre_font),
+                            pre_col,
+                        );
+                        let r = Rect::from_center_size(
+                            pos2(sx, sy),
+                            g.size() + Vec2::new(10.0, 4.0),
+                        );
+                        (Some(g), Some(r))
+                    };
 
                     // 非测距模式下支持点击管口浮标直接选中、双击打开参数弹窗
                     let mut is_hovered = false;
-                    if !vp_state.measure_mode {
+                    if !vp_state.measure_mode
+                        && let Some(tag_rect) = tag_rect_opt
+                    {
                         let tag_resp = ui
                             .interact(
                                 tag_rect,
@@ -346,23 +406,32 @@ pub fn show_cad_viewport(
                         }
                     }
 
-                    if vp_state.nozzle_label_pill || is_sel || is_hovered {
-                        let text_col = if is_sel {
-                            Color32::WHITE
-                        } else if is_hovered {
-                            theme::ACCENT_DARK
+                    if default_pill || is_hovered {
+                        // 仅当未选中的标签被实时悬停时才需重排版以切换 ACCENT_DARK 字体色，其余 100% 复用 pre_galley
+                        let (galley, draw_rect) = if !is_hovered
+                            && default_pill
+                            && let (Some(g), Some(r)) = (pre_galley, tag_rect_opt)
+                        {
+                            (g, r)
                         } else {
-                            Color32::from_rgb(32, 38, 48)
+                            let text_col = if is_sel {
+                                Color32::WHITE
+                            } else if is_hovered {
+                                theme::ACCENT_DARK
+                            } else {
+                                Color32::from_rgb(32, 38, 48)
+                            };
+                            let g = painter.layout_no_wrap(
+                                label.clone(),
+                                FontId::proportional(pill_font_size),
+                                text_col,
+                            );
+                            let r = Rect::from_center_size(
+                                pos2(sx, sy),
+                                g.size() + Vec2::new(10.0, 4.0),
+                            );
+                            (g, r)
                         };
-                        let galley = painter.layout_no_wrap(
-                            label.clone(),
-                            FontId::proportional(pill_font_size),
-                            text_col,
-                        );
-                        let draw_rect = Rect::from_center_size(
-                            pos2(sx, sy),
-                            galley.size() + Vec2::new(10.0, 4.0),
-                        );
                         let fill = if is_sel {
                             theme::ACCENT_BLUE
                         } else if is_hovered {

@@ -1341,9 +1341,10 @@ mod tests {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = None;
         }
+        let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
         app.selected_assembly_idx = Some(1);
         app.inspector_assembly_draft =
-            Some((0, 1, "草稿名".to_string(), [0.0, 2600.0, 0.0], Orientation::Horizontal));
+            Some((tab_uid, 1, "草稿名".to_string(), [0.0, 2600.0, 0.0], Orientation::Horizontal));
         assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 1);
 
         // 删除第 2 个装配点后，reconcile 自动清理越界索引与失效草稿
@@ -1375,6 +1376,27 @@ mod tests {
         }
         app.reconcile_ui_selection_state();
         assert!(app.selected_sub_part.is_none());
+
+        // 打开新标签页，在 Tab 0 留存草稿后关闭 Tab 0（使后序标签全部前移一格），验证 tab_uid 能识别并清理脏状态
+        let before_len = app.engine.tabs.len();
+        app.engine.dispatch(EngineCommand::NewEmptyDocument);
+        assert_eq!(app.engine.tabs.len(), before_len + 1);
+        app.engine.active_tab = 0;
+        app.reconcile_ui_selection_state();
+        let tab0_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+        app.selected_assembly_idx = Some(0);
+        app.active_field_hint = Some(("设备位号".to_string(), "旧标签提示".to_string()));
+        app.inspector_meta_draft = Some((tab0_uid, app.engine.tabs[0].doc.meta.clone()));
+        app.inspector_assembly_draft =
+            Some((tab0_uid, 0, "旧装配点".to_string(), [0.0; 3], Orientation::Horizontal));
+
+        app.engine.tabs.remove(0);
+        app.engine.active_tab = 0;
+        app.reconcile_ui_selection_state();
+        assert_eq!(app.selected_assembly_idx, None);
+        assert!(app.active_field_hint.is_none());
+        assert!(app.inspector_meta_draft.is_none());
+        assert!(app.inspector_assembly_draft.is_none());
         Ok(())
     }
 }

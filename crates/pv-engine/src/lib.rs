@@ -23,7 +23,7 @@ pub use pv_calc::{
     MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
     PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
     StrengthCalcReport, StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine,
-    TowerPlatformBatchConfig, TowerWindSeismicInput, TowerWindSeismicResult,
+    TowerPlatformBatchConfig, TowerWindSeismicInput, TowerWindSeismicResult, ValidationIssue,
     check_coil_nozzle_avoidance,
     estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
     lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,

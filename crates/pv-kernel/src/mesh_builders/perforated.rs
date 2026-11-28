@@ -633,8 +633,30 @@ pub(crate) fn make_hollow_frustum_with_openings(
     z_raw.push(z0);
     z_raw.push(z1);
 
-    let theta_lines = dedup_sorted(theta_raw, 1e-4);
-    let z_lines = dedup_sorted(z_raw, 0.25);
+    let mut theta_lines = dedup_sorted(theta_raw, 1e-4);
+    if let Some(first) = theta_lines.first_mut() {
+        *first = 0.0;
+    }
+    if theta_lines.len() >= 2 {
+        if let Some(last) = theta_lines.last_mut()
+            && (TAU - *last).abs() < 2e-4
+        {
+            *last = TAU;
+        }
+        if theta_lines.last().copied().unwrap_or(0.0) < TAU - 1e-4 {
+            theta_lines.push(TAU);
+        }
+    }
+    let mut z_lines = dedup_sorted(z_raw, 0.25);
+    if let Some(first) = z_lines.first_mut() {
+        *first = z0;
+    }
+    if z_lines.len() >= 2
+        && let Some(last) = z_lines.last_mut()
+        && (z1 - *last).abs() < 0.5
+    {
+        *last = z1;
+    }
     if theta_lines.len() < 2 || z_lines.len() < 2 {
         return make_hollow_frustum(r1_in, r1_out, r2_in, r2_out, z0, z1, orig_segs, with_edges);
     }
@@ -713,50 +735,112 @@ pub(crate) fn make_hollow_frustum_with_openings(
         for i in 0..nt {
             sd_grid[j * nt + i] = eval_sd(theta_lines[i], z);
         }
+        if nt >= 2 {
+            sd_grid[j * nt + (nt - 1)] = sd_grid[j * nt];
+        }
+    }
+
+    // 预计算各网格单元是否完全位于未开孔实体区（四角均 >= 0.0）
+    let cols = nt - 1;
+    let rows = nz - 1;
+    let mut full = vec![false; cols * rows];
+    for i in 0..cols {
+        for j in 0..rows {
+            full[i * rows + j] = sd_grid[j * nt + i] >= 0.0
+                && sd_grid[j * nt + (i + 1)] >= 0.0
+                && sd_grid[(j + 1) * nt + (i + 1)] >= 0.0
+                && sd_grid[(j + 1) * nt + i] >= 0.0;
+        }
     }
 
     let mut mesh = CadMesh::default();
+    let mut perim_tz: Vec<(f32, f32)> = Vec::new();
+    let mut outer_ring: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut inner_ring: Vec<(Vec3, Vec3)> = Vec::new();
 
-    for i in 0..(nt - 1) {
+    for i in 0..cols {
         let ta = theta_lines[i];
         let tb = theta_lines[i + 1];
+        let left = (i + cols - 1) % cols;
+        let right = (i + 1) % cols;
         let mut j = 0_usize;
-        while j < nz - 1 {
-            let cell_sds = |jj: usize| -> [f32; 4] {
-                [
-                    sd_grid[jj * nt + i],
-                    sd_grid[jj * nt + (i + 1)],
-                    sd_grid[(jj + 1) * nt + (i + 1)],
-                    sd_grid[(jj + 1) * nt + i],
-                ]
-            };
-            let sds = cell_sds(j);
-            let all_out = sds.iter().all(|&s| s >= 0.0);
-            let all_in = sds.iter().all(|&s| s < 0.0);
-            if all_in {
-                j += 1;
-                continue;
-            }
-            if all_out {
-                // 沿零曲率轴向自动合并连续的未开孔单元，消减多管口笛卡尔积冗余三角形
+        while j < rows {
+            if full[i * rows + j] {
+                // 边界一致单列轴向合并：仅当左右相邻列在中间节点实际产生顶点时才注入边界拆分点，
+                // 既在全壳体上将未开孔列合并为极低面数，又严格消除与开孔列相邻处的 T-junction。
                 let mut j_end = j + 1;
-                while j_end < nz - 1 && cell_sds(j_end).iter().all(|&s| s >= 0.0) {
+                while j_end < rows && full[i * rows + j_end] {
                     j_end += 1;
                 }
                 let za = z_lines[j];
                 let zb = z_lines[j_end];
-                let (o00, no00) = pt_out(ta, za);
-                let (o01, no01) = pt_out(tb, za);
-                let (o11, no11) = pt_out(tb, zb);
-                let (o10, no10) = pt_out(ta, zb);
-                push_quad(&mut mesh, o00, o01, o11, o10, no00, no01, no11, no10);
 
-                let (i00, ni00) = pt_in(ta, za);
-                let (i01, ni01) = pt_in(tb, za);
-                let (i11, ni11) = pt_in(tb, zb);
-                let (i10, ni10) = pt_in(ta, zb);
-                push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
+                perim_tz.clear();
+                perim_tz.push((ta, za));
+                perim_tz.push((tb, za));
+                let mut has_extra_verts = false;
+                for (k, &zk) in z_lines.iter().enumerate().take(j_end).skip(j + 1) {
+                    if !(full[right * rows + (k - 1)] && full[right * rows + k]) {
+                        perim_tz.push((tb, zk));
+                        has_extra_verts = true;
+                    }
+                }
+                perim_tz.push((tb, zb));
+                perim_tz.push((ta, zb));
+                for (k, &zk) in z_lines.iter().enumerate().take(j_end).skip(j + 1).rev() {
+                    if !(full[left * rows + (k - 1)] && full[left * rows + k]) {
+                        perim_tz.push((ta, zk));
+                        has_extra_verts = true;
+                    }
+                }
+
+                if !has_extra_verts {
+                    let (o00, no00) = pt_out(ta, za);
+                    let (o01, no01) = pt_out(tb, za);
+                    let (o11, no11) = pt_out(tb, zb);
+                    let (o10, no10) = pt_out(ta, zb);
+                    push_quad(&mut mesh, o00, o01, o11, o10, no00, no01, no11, no10);
+
+                    let (i00, ni00) = pt_in(ta, za);
+                    let (i01, ni01) = pt_in(tb, za);
+                    let (i11, ni11) = pt_in(tb, zb);
+                    let (i10, ni10) = pt_in(ta, zb);
+                    push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
+                } else {
+                    let tc = 0.5 * (ta + tb);
+                    let zc = 0.5 * (za + zb);
+                    let (oc, noc) = pt_out(tc, zc);
+                    let (ic, nic) = pt_in(tc, zc);
+                    outer_ring.clear();
+                    inner_ring.clear();
+                    for &(t, z) in &perim_tz {
+                        outer_ring.push(pt_out(t, z));
+                        inner_ring.push(pt_in(t, z));
+                    }
+                    let m = outer_ring.len();
+                    for u in 0..m {
+                        let v = (u + 1) % m;
+                        let (oa, noa) = outer_ring[u];
+                        let (ob, nob) = outer_ring[v];
+                        push_tri(&mut mesh, oc, oa, ob, noc, noa, nob);
+
+                        let (ia, nia) = inner_ring[u];
+                        let (ib, nib) = inner_ring[v];
+                        push_tri(&mut mesh, ic, ib, ia, nic, nib, nia);
+                    }
+                }
                 j = j_end;
+                continue;
+            }
+            let sds = [
+                sd_grid[j * nt + i],
+                sd_grid[j * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + (i + 1)],
+                sd_grid[(j + 1) * nt + i],
+            ];
+            let all_in = sds.iter().all(|&s| s < 0.0);
+            if all_in {
+                j += 1;
                 continue;
             }
 
@@ -833,27 +917,62 @@ pub(crate) fn make_hollow_frustum_with_openings(
         }
     }
 
-    // 两端环面（跳过被开孔截断的边缘段）
+    // 两端环面（与侧面 cut-cell 共享同一 sd_grid 插值切点，确保边缘贴合开孔完全水密）
+    let clipped_span = |ta: f32, tb: f32, sa: f32, sb: f32, forward: bool| -> Option<(f32, f32)> {
+        match (sa >= 0.0, sb >= 0.0) {
+            (true, true) => Some((ta, tb)),
+            (false, false) => None,
+            (true, false) | (false, true) => {
+                let t_cut = if forward {
+                    let denom = sa - sb;
+                    let frac = if denom.abs() > 1e-6 {
+                        (sa / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    ta + (tb - ta) * frac
+                } else {
+                    let denom = sb - sa;
+                    let frac = if denom.abs() > 1e-6 {
+                        (sb / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    tb + (ta - tb) * frac
+                };
+                if sa >= 0.0 {
+                    Some((ta, t_cut))
+                } else {
+                    Some((t_cut, tb))
+                }
+            }
+        }
+    };
     for i in 0..(nt - 1) {
         let ta = theta_lines[i];
         let tb = theta_lines[i + 1];
-        let tm = 0.5 * (ta + tb);
-        if eval_sd(tm, z0) >= 0.0 {
-            let (o0, _) = pt_out(ta, z0);
-            let (o1, _) = pt_out(tb, z0);
-            let (i0, _) = pt_in(ta, z0);
-            let (i1, _) = pt_in(tb, z0);
+        if let Some((t0, t1)) = clipped_span(ta, tb, sd_grid[i], sd_grid[i + 1], true)
+            && (t1 - t0).abs() > 1e-6
+        {
+            let (o0, _) = pt_out(t0, z0);
+            let (o1, _) = pt_out(t1, z0);
+            let (i0, _) = pt_in(t0, z0);
+            let (i1, _) = pt_in(t1, z0);
             let nb = -Vec3::Z;
             push_quad(&mut mesh, i0, i1, o1, o0, nb, nb, nb, nb);
             if with_edges {
                 mesh.edge_positions.extend_from_slice(&[o0.to_array(), o1.to_array()]);
             }
         }
-        if eval_sd(tm, z1) >= 0.0 {
-            let (o0, _) = pt_out(ta, z1);
-            let (o1, _) = pt_out(tb, z1);
-            let (i0, _) = pt_in(ta, z1);
-            let (i1, _) = pt_in(tb, z1);
+        let top_row = (nz - 1) * nt;
+        if let Some((t0, t1)) =
+            clipped_span(ta, tb, sd_grid[top_row + i], sd_grid[top_row + i + 1], false)
+            && (t1 - t0).abs() > 1e-6
+        {
+            let (o0, _) = pt_out(t0, z1);
+            let (o1, _) = pt_out(t1, z1);
+            let (i0, _) = pt_in(t0, z1);
+            let (i1, _) = pt_in(t1, z1);
             let nt_n = Vec3::Z;
             push_quad(&mut mesh, o0, o1, i1, i0, nt_n, nt_n, nt_n, nt_n);
             if with_edges {

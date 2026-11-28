@@ -251,23 +251,12 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut open_tech_spec = false;
     let mut clear_sub_part = false;
     let mut quick_att_update: Option<(NodeId, String, String, AttachmentKind)> = None;
-    let mut tube_wt_draft_next: Option<(NodeId, f64)> = None;
+    let mut tube_wt_draft_next: Option<(u64, NodeId, f64)> = None;
     let mut hovered_hint: Option<(String, String)> = None;
-    let active_tab_idx = app.engine.active_tab;
+    let active_tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
     let active_hint_key = app.active_field_hint.as_ref().map(|(k, _)| k.clone());
 
-    let (drc_err_cnt, drc_total_cnt) = app
-        .engine
-        .current()
-        .map(|tab| {
-            let issues = tab.validate_engineering_gates();
-            let errs = issues
-                .iter()
-                .filter(|i| i.severity == IssueSeverity::Error)
-                .count();
-            (errs, issues.len())
-        })
-        .unwrap_or((0, 0));
+    let (drc_err_cnt, drc_total_cnt) = app.cached_drc_counts();
 
     // 顶部紧凑四联子页签条：构件属性 / 整机参数 / 附加与用户 / DRC 门禁
     let mut subtab = app.prop_subtab;
@@ -309,7 +298,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
 
     // 1. 「构件属性」子页签（支持：4级子零件详情卡 / 单体属性表 / 装配点快速属性编辑）
     let mut ap_update_cmd: Option<EngineCommand> = None;
-    let mut ap_draft_next: Option<(usize, usize, String, [f64; 3], Orientation)> = None;
+    let mut ap_draft_next: Option<(u64, usize, String, [f64; 3], Orientation)> = None;
     let mut ap_draft_touched = false;
 
     if subtab == 0
@@ -392,7 +381,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                       hovered_hint: &mut Option<(String, String)>,
                                       open_edit: &mut bool,
                                       quick_att_update: &mut Option<(NodeId, String, String, AttachmentKind)>,
-                                      tube_wt_draft_next: &mut Option<(NodeId, f64)>| {
+                                      tube_wt_draft_next: &mut Option<(u64, NodeId, f64)>| {
                 cad_prop_grid(ui, "ghpv_prop_grid", |ui| {
                     if let Some(mc) = tab.doc.find_main(sel_id) {
                         let clad = tab.doc.get_clad(mc.id);
@@ -1307,7 +1296,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     *tube_wall_thickness_mm,
                                 );
                                 let mut wt = match app.inspector_tube_wt_draft {
-                                    Some((nid, v)) if nid == att.id => v,
+                                    Some((tuid, nid, v)) if tuid == active_tab_uid && nid == att.id => v,
                                     _ => current_wt,
                                 };
                                 let tube_id = (tube_od_mm - 2.0 * wt).max(0.0);
@@ -1344,7 +1333,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                             );
                                         track_field_hover(&wt_resp, "管壁厚 δ(mm)", hovered_hint);
                                         if wt_resp.dragged() || wt_resp.has_focus() {
-                                            *tube_wt_draft_next = Some((att.id, wt));
+                                            *tube_wt_draft_next = Some((active_tab_uid, att.id, wt));
                                         }
                                         let commit_wt = wt_resp.drag_stopped()
                                             || wt_resp.lost_focus()
@@ -2174,7 +2163,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             ap_draft_touched = true;
             let ak = active_hint_key.as_deref();
             let (mut ap_name, mut ap_origin, mut ap_orient) = match &app.inspector_assembly_draft {
-                Some((tidx, aidx, n, o, ori)) if *tidx == active_tab_idx && *aidx == ap_idx => {
+                Some((tuid, aidx, n, o, ori)) if *tuid == active_tab_uid && *aidx == ap_idx => {
                     (n.clone(), *o, *ori)
                 }
                 _ => (ap.name.clone(), ap.origin_mm, ap.orientation),
@@ -2306,7 +2295,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     orientation: ap_orient,
                 });
             } else if ap_editing {
-                ap_draft_next = Some((active_tab_idx, ap_idx, ap_name, ap_origin, ap_orient));
+                ap_draft_next = Some((active_tab_uid, ap_idx, ap_name, ap_origin, ap_orient));
             }
         } else {
             Frame::new()
@@ -2378,7 +2367,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             });
 
         let mut meta = match &app.inspector_meta_draft {
-            Some((tidx, draft)) if *tidx == active_tab_idx => draft.clone(),
+            Some((tuid, draft)) if *tuid == active_tab_uid => draft.clone(),
             _ => tab.doc.meta.clone(),
         };
         let mut meta_editing = false;
@@ -2645,7 +2634,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         if meta_commit && meta_actually_differs {
             meta_to_dispatch = Some(meta);
         } else if meta_editing {
-            meta_draft_next = Some((active_tab_idx, meta));
+            meta_draft_next = Some((active_tab_uid, meta));
         }
     }
     if let Some(meta) = meta_to_dispatch {
@@ -2670,17 +2659,13 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     // 4. 「DRC 门禁」子页签
     let mut focus_drc_node: Option<NodeId> = None;
     let mut fix_drc_cmd: Option<EngineCommand> = None;
-    if subtab == 3
+    let cached_drc = (subtab == 3).then(|| app.cached_drc_issues());
+    if let Some((err_cnt, issues)) = cached_drc
         && let Some(tab) = app.engine.current()
     {
         Frame::new()
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
-                let issues = tab.validate_engineering_gates();
-        let err_cnt = issues
-            .iter()
-            .filter(|i| i.severity == IssueSeverity::Error)
-            .count();
         let warn_cnt = issues
             .iter()
             .filter(|i| i.severity == IssueSeverity::Warning)
@@ -2717,7 +2702,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .id_salt("inspector_drc_gates_hdr")
             .default_open(true)
             .show(ui, |ui| {
-                for issue in &issues {
+                for issue in issues.iter() {
                     let (bg, border, col) = match issue.severity {
                         IssueSeverity::Error => (
                             Color32::from_rgb(255, 242, 242),

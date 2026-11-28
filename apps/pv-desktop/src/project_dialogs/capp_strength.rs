@@ -80,8 +80,7 @@ pub(super) fn try_show_capp_strength(
                 |ui| {
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
-                            c.active_tab != app.engine.active_tab
-                                || c.scene_revision != tab.scene.revision
+                            c.tab_uid != tab.tab_uid || c.scene_revision != tab.scene.revision
                         });
                         if need_rebuild {
                             let data = (|| {
@@ -103,7 +102,7 @@ pub(super) fn try_show_capp_strength(
                                 Some((Arc::new(card), rep))
                             })();
                             *cache = Some(Box::new(CappWeldsCache {
-                                active_tab: app.engine.active_tab,
+                                tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
                                 data,
                             }));
@@ -352,7 +351,7 @@ pub(super) fn try_show_capp_strength(
 
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
-                            c.active_tab != app.engine.active_tab
+                            c.tab_uid != tab.tab_uid
                                 || c.scene_revision != tab.scene.revision
                                 || c.hazard_group != *hazard_group
                                 || c.check_full_vacuum != *check_full_vacuum
@@ -364,7 +363,7 @@ pub(super) fn try_show_capp_strength(
                                 *check_full_vacuum,
                             ));
                             *cache = Some(Box::new(StrengthCalcCache {
-                                active_tab: app.engine.active_tab,
+                                tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
                                 hazard_group: *hazard_group,
                                 check_full_vacuum: *check_full_vacuum,
