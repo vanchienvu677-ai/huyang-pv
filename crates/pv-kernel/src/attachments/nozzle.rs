@@ -2,20 +2,18 @@
 
 use crate::main_parts::{axial_head_outer_surface_z_mm, shell_local_inner_radius_mm};
 use crate::mesh_builders::{
-    infer_standard_metric_dia_from_hole_mm,
-    make_hollow_elbow_90,
-    make_hollow_frustum,
-    make_perforated_blind_flange,
-    make_perforated_flange_ring,
-    make_saddle_cut_nozzle_pipe,
-    make_saddle_cut_repad,
-    make_standard_stud_bolt_assembly_with_len,
-    parse_metric_bolt_dia_mm,
+    infer_standard_metric_dia_from_hole_mm, make_hollow_elbow_90, make_hollow_frustum,
+    make_perforated_blind_flange, make_perforated_flange_ring, make_saddle_cut_nozzle_pipe,
+    make_saddle_cut_repad, make_standard_stud_bolt_assembly_with_len, parse_metric_bolt_dia_mm,
 };
-use crate::{EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb};
+use crate::{
+    EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb,
+};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps, formulas};
-use pv_model::{Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual, PvDocument};
+use pv_model::{
+    Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual, PvDocument,
+};
 use std::f64::consts::PI;
 
 #[allow(clippy::too_many_arguments)]
@@ -46,191 +44,199 @@ pub(super) fn build_nozzle_attachment(
         ..
     } = &att.kind
     {
-            let r_in = (*dn_mm * 0.5) as f32;
-            let r_out = r_in + (*wall_thickness_mm as f32);
-            let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
+        let r_in = (*dn_mm * 0.5) as f32;
+        let r_out = r_in + (*wall_thickness_mm as f32);
+        let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
 
-            // 方位判定：封头/罐顶/平盖极轴或带偏心平行接管按轴向伸出，其余按母壳局部外半径径向发射
-            let ang_norm = angle_deg.rem_euclid(360.0);
-            let is_polar_angle =
-                ang_norm < 1.0 || (360.0 - ang_norm) < 1.0 || (ang_norm - 180.0).abs() < 1.0;
-            let ecc_max = (parent_radius_mm * 0.90).max(0.0);
-            let ecc_signed = flange_spec.eccentricity_mm.clamp(-ecc_max, ecc_max);
-            let ecc_r = ecc_signed.abs();
-            let is_flat_cover = matches!(parent.kind, MainComponentKind::FlatCover { .. });
-            let head_axial = if axial_offset_mm.abs() <= 80.0
-                && (is_polar_angle || flange_spec.eccentricity_mm.abs() > 1.0 || is_flat_cover)
-            {
-                axial_head_outer_surface_z_mm(&parent.kind, ecc_r)
-            } else {
-                None
-            };
-            let is_sphere_axial =
-                matches!(parent.kind, MainComponentKind::SphereShell { .. }) && is_polar_angle;
-            let is_axial_head_nozzle = head_axial.is_some() || is_sphere_axial;
-            let is_radial_cyl_shell = !is_axial_head_nozzle
-                && matches!(
-                    parent.kind,
-                    MainComponentKind::Cylinder { .. } | MainComponentKind::Skirt { .. }
-                );
-            let shell_thk = match &parent.kind {
-                MainComponentKind::Cylinder { thickness_mm, .. }
-                | MainComponentKind::Skirt { thickness_mm, .. }
-                | MainComponentKind::Cone { thickness_mm, .. }
-                | MainComponentKind::EllipticalHead { thickness_mm, .. }
-                | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
-                | MainComponentKind::SphereShell { thickness_mm, .. } => *thickness_mm as f32,
-                _ => 10.0,
-            };
-            let local_parent_r =
-                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
-            let shell_r_in = local_parent_r as f32;
-            let shell_r_out = shell_r_in + shell_thk;
+        // 方位判定：封头/罐顶/平盖极轴或带偏心平行接管按轴向伸出，其余按母壳局部外半径径向发射
+        let ang_norm = angle_deg.rem_euclid(360.0);
+        let is_polar_angle =
+            ang_norm < 1.0 || (360.0 - ang_norm) < 1.0 || (ang_norm - 180.0).abs() < 1.0;
+        let ecc_max = (parent_radius_mm * 0.90).max(0.0);
+        let ecc_signed = flange_spec.eccentricity_mm.clamp(-ecc_max, ecc_max);
+        let ecc_r = ecc_signed.abs();
+        let is_flat_cover = matches!(parent.kind, MainComponentKind::FlatCover { .. });
+        let head_axial = if axial_offset_mm.abs() <= 80.0
+            && (is_polar_angle || flange_spec.eccentricity_mm.abs() > 1.0 || is_flat_cover)
+        {
+            axial_head_outer_surface_z_mm(&parent.kind, ecc_r)
+        } else {
+            None
+        };
+        let is_sphere_axial =
+            matches!(parent.kind, MainComponentKind::SphereShell { .. }) && is_polar_angle;
+        let is_axial_head_nozzle = head_axial.is_some() || is_sphere_axial;
+        let is_radial_cyl_shell = !is_axial_head_nozzle
+            && matches!(
+                parent.kind,
+                MainComponentKind::Cylinder { .. } | MainComponentKind::Skirt { .. }
+            );
+        let shell_thk = match &parent.kind {
+            MainComponentKind::Cylinder { thickness_mm, .. }
+            | MainComponentKind::Skirt { thickness_mm, .. }
+            | MainComponentKind::Cone { thickness_mm, .. }
+            | MainComponentKind::EllipticalHead { thickness_mm, .. }
+            | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+            | MainComponentKind::SphereShell { thickness_mm, .. } => *thickness_mm as f32,
+            _ => 10.0,
+        };
+        let local_parent_r =
+            shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
+        let shell_r_in = local_parent_r as f32;
+        let shell_r_out = shell_r_in + shell_thk;
 
-            let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
-                if let Some((head_surf_z, _, _)) = head_axial {
-                    let p = (*projection_mm as f32).max(head_surf_z + 100.0);
-                    let sr = (head_surf_z - 45.0).max(0.0);
-                    let len = (f64::from(p) - f64::from(head_surf_z) + 25.0).max(100.0);
-                    (
-                        p,
-                        sr,
-                        head_surf_z,
-                        head_surf_z + shell_thk.clamp(8.0, 20.0),
-                        parent_radius_mm as f32 + shell_thk,
-                        len,
-                    )
-                } else if is_sphere_axial {
-                    let sphere_r_out = parent_radius_mm as f32 + shell_thk;
-                    let p = (*projection_mm as f32).max(sphere_r_out + 120.0);
-                    let sr = (parent_radius_mm as f32 * 0.92).max(10.0);
-                    let len = (f64::from(p) - parent_radius_mm).max(120.0);
-                    (
-                        p,
-                        sr,
-                        sphere_r_out,
-                        sphere_r_out + shell_thk.clamp(8.0, 20.0),
-                        sphere_r_out,
-                        len,
-                    )
-                } else {
-                    let p = (*projection_mm as f32).max(shell_r_in + 120.0);
-                    let sr = (shell_r_in * 0.85).max(10.0);
-                    let saddle_extra = if is_radial_cyl_shell {
-                        let r_clamped = (*dn_mm * 0.5).min(local_parent_r * 0.95);
-                        (local_parent_r
-                            - (local_parent_r * local_parent_r - r_clamped * r_clamped)
-                                .max(0.0)
-                                .sqrt())
-                            * 0.5
-                    } else {
-                        0.0
-                    };
-                    let len = (f64::from(p) - local_parent_r + saddle_extra).max(120.0);
-                    (
-                        p,
-                        sr,
-                        shell_r_out,
-                        shell_r_out + shell_thk.clamp(8.0, 20.0),
-                        shell_r_out,
-                        len,
-                    )
-                };
-
-            // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
-            let std_flange = if has_flange {
-                let fstd = if flange_spec.standard.contains("20623B") {
-                    pv_standards::FlangeStandard::Hgt20623B_2009
-                } else if flange_spec.standard.contains("20623A") {
-                    pv_standards::FlangeStandard::Hgt20623A_2009
-                } else if flange_spec.is_class_series() {
-                    pv_standards::FlangeStandard::Hgt20615_2009
-                } else {
-                    pv_standards::FlangeStandard::Hgt20592_2009
-                };
-                let ftype = match flange_spec.flange_type.as_str() {
-                    "SO" => pv_standards::FlangeType::SlipOn,
-                    "PL" => pv_standards::FlangeType::PlateWeld,
-                    "BL" => pv_standards::FlangeType::Blind,
-                    "IF" => pv_standards::FlangeType::Integral,
-                    "SW" => pv_standards::FlangeType::SocketWeld,
-                    "LWN" => pv_standards::FlangeType::LongWeldNeck,
-                    _ => pv_standards::FlangeType::WeldNeck,
-                };
-                let p_val = if flange_spec.is_class_series() {
-                    f64::from(flange_spec.class_rating.unwrap_or(150))
-                } else {
-                    (*pn_mpa * 10.0).max(2.5)
-                };
-                pv_standards::StandardsCatalog::find_flange(fstd, ftype, p_val, *dn_mm)
-                    .or_else(|| pv_standards::StandardsCatalog::find_flange(fstd, pv_standards::FlangeType::WeldNeck, p_val, *dn_mm))
-            } else {
-                None
-            };
-            let flg_ro = std_flange
-                .map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0))
-                .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
-            let flg_thk = std_flange
-                .map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0))
-                .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
-            // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰背面，平齐对接绝无重叠
-            let pipe_end = if has_flange {
-                (proj - flg_thk).max(start_r)
-            } else {
-                proj
-            };
-
-            // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
-            let l2_mm = flange_spec.internal_projection_mm.max(0.0);
-            let pipe_len = pipe_len + l2_mm;
-            let segs = if *dn_mm >= 600.0 { 48 } else { 36 };
-            let saddle_ecc = (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
-            let saddle_tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
-            let saddle_tilt_rad = if saddle_tilt_delta.abs() > 0.5 {
-                (saddle_tilt_delta as f32).to_radians()
-            } else {
-                0.0
-            };
-            let pipe_local = if l2_mm > 1.0 {
-                let inner_base = if is_axial_head_nozzle {
-                    (repad_z0 - shell_thk).max(0.0)
-                } else {
-                    shell_r_in
-                };
-                let inner_start = (inner_base - l2_mm as f32).max(0.0);
-                make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, pipe_end, segs, true)
-            } else if is_radial_cyl_shell {
-                make_saddle_cut_nozzle_pipe(
-                    r_in,
-                    r_out,
-                    shell_r_in,
-                    pipe_end,
-                    saddle_ecc,
-                    saddle_tilt_rad,
-                    segs,
-                    true,
+        let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
+            if let Some((head_surf_z, _, _)) = head_axial {
+                let p = (*projection_mm as f32).max(head_surf_z + 100.0);
+                let sr = (head_surf_z - 45.0).max(0.0);
+                let len = (f64::from(p) - f64::from(head_surf_z) + 25.0).max(100.0);
+                (
+                    p,
+                    sr,
+                    head_surf_z,
+                    head_surf_z + shell_thk.clamp(8.0, 20.0),
+                    parent_radius_mm as f32 + shell_thk,
+                    len,
+                )
+            } else if is_sphere_axial {
+                let sphere_r_out = parent_radius_mm as f32 + shell_thk;
+                let p = (*projection_mm as f32).max(sphere_r_out + 120.0);
+                let sr = (parent_radius_mm as f32 * 0.92).max(10.0);
+                let len = (f64::from(p) - parent_radius_mm).max(120.0);
+                (
+                    p,
+                    sr,
+                    sphere_r_out,
+                    sphere_r_out + shell_thk.clamp(8.0, 20.0),
+                    sphere_r_out,
+                    len,
                 )
             } else {
-                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, pipe_end, segs, true)
+                let p = (*projection_mm as f32).max(shell_r_in + 120.0);
+                let sr = (shell_r_in * 0.85).max(10.0);
+                let saddle_extra = if is_radial_cyl_shell {
+                    let r_clamped = (*dn_mm * 0.5).min(local_parent_r * 0.95);
+                    (local_parent_r
+                        - (local_parent_r * local_parent_r - r_clamped * r_clamped)
+                            .max(0.0)
+                            .sqrt())
+                        * 0.5
+                } else {
+                    0.0
+                };
+                let len = (f64::from(p) - local_parent_r + saddle_extra).max(120.0);
+                (
+                    p,
+                    sr,
+                    shell_r_out,
+                    shell_r_out + shell_thk.clamp(8.0, 20.0),
+                    shell_r_out,
+                    len,
+                )
             };
-            // 若配对 90° 弯头（GB/T 12459-2017），拆分独立子件以支持子零件级独立显隐
-            let (elbow_local, elbow_len_mm) = if flange_spec.has_elbow {
-                let elbow_r = pv_standards::elbow_bend_radius_mm(
-                    *dn_mm,
-                    &flange_spec.elbow_radius_kind,
-                ) as f32;
-                let elbow_seg = make_hollow_elbow_90(r_in, r_out, elbow_r, 16, 20, true);
-                let orient_rad = (flange_spec.elbow_orient_deg as f32).to_radians();
-                let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
-                    * Mat4::from_rotation_z(orient_rad);
-                let mut em = CadMesh::default();
-                em.append_transformed(&elbow_seg, elbow_xform);
-                (Some(em), std::f64::consts::FRAC_PI_2 * f64::from(elbow_r))
+
+        // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
+        let std_flange = if has_flange {
+            let fstd = if flange_spec.standard.contains("20623B") {
+                pv_standards::FlangeStandard::Hgt20623B_2009
+            } else if flange_spec.standard.contains("20623A") {
+                pv_standards::FlangeStandard::Hgt20623A_2009
+            } else if flange_spec.is_class_series() {
+                pv_standards::FlangeStandard::Hgt20615_2009
             } else {
-                (None, 0.0)
+                pv_standards::FlangeStandard::Hgt20592_2009
             };
-            let (flange_local, gasket_local, blind_local, bolts_local) = if has_flange {
-                let n_bolts = std_flange.map(|r| r.bolt_count).filter(|&n| n >= 4).unwrap_or({
+            let ftype = match flange_spec.flange_type.as_str() {
+                "SO" => pv_standards::FlangeType::SlipOn,
+                "PL" => pv_standards::FlangeType::PlateWeld,
+                "BL" => pv_standards::FlangeType::Blind,
+                "IF" => pv_standards::FlangeType::Integral,
+                "SW" => pv_standards::FlangeType::SocketWeld,
+                "LWN" => pv_standards::FlangeType::LongWeldNeck,
+                _ => pv_standards::FlangeType::WeldNeck,
+            };
+            let p_val = if flange_spec.is_class_series() {
+                f64::from(flange_spec.class_rating.unwrap_or(150))
+            } else {
+                (*pn_mpa * 10.0).max(2.5)
+            };
+            pv_standards::StandardsCatalog::find_flange(fstd, ftype, p_val, *dn_mm).or_else(|| {
+                pv_standards::StandardsCatalog::find_flange(
+                    fstd,
+                    pv_standards::FlangeType::WeldNeck,
+                    p_val,
+                    *dn_mm,
+                )
+            })
+        } else {
+            None
+        };
+        let flg_ro = std_flange
+            .map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0))
+            .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
+        let flg_thk = std_flange
+            .map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0))
+            .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
+        // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰背面，平齐对接绝无重叠
+        let pipe_end = if has_flange {
+            (proj - flg_thk).max(start_r)
+        } else {
+            proj
+        };
+
+        // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
+        let l2_mm = flange_spec.internal_projection_mm.max(0.0);
+        let pipe_len = pipe_len + l2_mm;
+        let segs = if *dn_mm >= 600.0 { 48 } else { 36 };
+        let saddle_ecc =
+            (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
+        let saddle_tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+        let saddle_tilt_rad = if saddle_tilt_delta.abs() > 0.5 {
+            (saddle_tilt_delta as f32).to_radians()
+        } else {
+            0.0
+        };
+        let pipe_local = if l2_mm > 1.0 {
+            let inner_base = if is_axial_head_nozzle {
+                (repad_z0 - shell_thk).max(0.0)
+            } else {
+                shell_r_in
+            };
+            let inner_start = (inner_base - l2_mm as f32).max(0.0);
+            make_hollow_frustum(r_in, r_out, r_in, r_out, inner_start, pipe_end, segs, true)
+        } else if is_radial_cyl_shell {
+            make_saddle_cut_nozzle_pipe(
+                r_in,
+                r_out,
+                shell_r_in,
+                pipe_end,
+                saddle_ecc,
+                saddle_tilt_rad,
+                segs,
+                true,
+            )
+        } else {
+            make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, pipe_end, segs, true)
+        };
+        // 若配对 90° 弯头（GB/T 12459-2017），拆分独立子件以支持子零件级独立显隐
+        let (elbow_local, elbow_len_mm) = if flange_spec.has_elbow {
+            let elbow_r =
+                pv_standards::elbow_bend_radius_mm(*dn_mm, &flange_spec.elbow_radius_kind) as f32;
+            let elbow_seg = make_hollow_elbow_90(r_in, r_out, elbow_r, 16, 20, true);
+            let orient_rad = (flange_spec.elbow_orient_deg as f32).to_radians();
+            let elbow_xform = Mat4::from_translation(Vec3::new(0.0, 0.0, proj))
+                * Mat4::from_rotation_z(orient_rad);
+            let mut em = CadMesh::default();
+            em.append_transformed(&elbow_seg, elbow_xform);
+            (Some(em), std::f64::consts::FRAC_PI_2 * f64::from(elbow_r))
+        } else {
+            (None, 0.0)
+        };
+        let (flange_local, gasket_local, blind_local, bolts_local) = if has_flange {
+            let n_bolts = std_flange
+                .map(|r| r.bolt_count)
+                .filter(|&n| n >= 4)
+                .unwrap_or({
                     if *dn_mm >= 1200.0 {
                         36
                     } else if *dn_mm >= 800.0 {
@@ -245,464 +251,454 @@ pub(super) fn build_nozzle_attachment(
                         8
                     }
                 });
-                let hole_r = std_flange
-                    .map(|r| (r.bolt_hole_dia as f32 * 0.5).clamp(5.0, 26.0))
-                    .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.5, 16.0));
-                let bcd_lo = r_out + hole_r + 2.0;
-                let bcd_hi = (flg_ro - hole_r - 2.0).max(bcd_lo);
-                let bcd = std_flange
-                    .map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi))
-                    .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
-                // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于接管端 pipe_end，终止于 proj）
-                let flg = make_perforated_flange_ring(
-                    r_in,
+            let hole_r = std_flange
+                .map(|r| (r.bolt_hole_dia as f32 * 0.5).clamp(5.0, 26.0))
+                .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.5, 16.0));
+            let bcd_lo = r_out + hole_r + 2.0;
+            let bcd_hi = (flg_ro - hole_r - 2.0).max(bcd_lo);
+            let bcd = std_flange
+                .map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+                .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
+            // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于接管端 pipe_end，终止于 proj）
+            let flg = make_perforated_flange_ring(
+                r_in, flg_ro, pipe_end, proj, bcd, hole_r, n_bolts, true,
+            );
+            // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
+            let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
+            let gasket_mesh = make_hollow_frustum(
+                r_in + 1.0,
+                gasket_ro,
+                r_in + 1.0,
+                gasket_ro,
+                proj + 0.15,
+                proj + 2.85,
+                segs,
+                true,
+            );
+            // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
+            let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
+            let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
+            let blind_opt = if has_blind {
+                Some(make_perforated_blind_flange(
                     flg_ro,
-                    pipe_end,
-                    proj,
+                    proj + 3.0,
+                    proj + 3.0 + flg_thk,
                     bcd,
                     hole_r,
                     n_bolts,
                     true,
-                );
-                // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
-                let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
-                let gasket_mesh = make_hollow_frustum(
-                    r_in + 1.0,
-                    gasket_ro,
-                    r_in + 1.0,
-                    gasket_ro,
-                    proj + 0.15,
-                    proj + 2.85,
-                    segs,
-                    true,
-                );
-                // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
-                let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
-                let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
-                let blind_opt = if has_blind {
-                    Some(make_perforated_blind_flange(
-                        flg_ro,
-                        proj + 3.0,
-                        proj + 3.0 + flg_thk,
-                        bcd,
-                        hole_r,
-                        n_bolts,
-                        true,
-                    ))
-                } else {
-                    None
-                };
-                let (gasket_opt, bolts_opt) = if has_mating {
-                    let series = if flange_spec.is_class_series() { "Class" } else { "PN" };
-                    let p_rating = if flange_spec.is_class_series() {
-                        flange_spec.class_rating.unwrap_or(150)
-                    } else {
-                        (*pn_mpa * 10.0).round().max(6.0) as u32
-                    };
-                    let dn_u32 = dn_mm.round().max(15.0) as u32;
-                    let std_bolt_set = pv_standards::StandardsCatalog::find_flange_bolt_set(
-                        series, p_rating, dn_u32,
-                    );
-                    let bolt_dia_mm = std_flange
-                        .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
-                        .or_else(|| {
-                            std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size))
-                        })
-                        .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
-                    let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
-                    let base_stud_len = std_bolt_set
-                        .map(|s| s.stud_length_for_facing(&flange_spec.facing))
-                        .unwrap_or_else(|| {
-                            pv_standards::StandardsCatalog::calc_nbt47027_stud(
-                                f64::from(bolt_dia_mm),
-                                f64::from(flg_thk),
-                                3.0,
-                                0.0,
-                            )
-                            .standard_length_mm
-                        });
-                    let std_stud_len =
-                        if doc.lining.extend_bolts && doc.lining.kind != pv_model::LiningKind::None {
-                            pv_standards::StandardsCatalog::calc_lined_bolt_length_mm(
-                                base_stud_len,
-                                dn_u32,
-                            )
-                        } else {
-                            base_stud_len
-                        };
-                    let bolts_spec_str = format!(
-                        "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
-                    );
-                    let grip_z0 = pipe_end;
-                    let grip_z1 = if has_blind {
-                        proj + 3.0 + flg_thk
-                    } else {
-                        proj
-                    };
-                    let bolt_unit = make_standard_stud_bolt_assembly_with_len(
-                        bolt_dia_mm,
-                        grip_z0,
-                        grip_z1,
-                        true,
-                        false,
-                        Some(std_stud_len as f32),
-                    );
-                    (
-                        Some(gasket_mesh),
-                        Some((bolt_unit, n_bolts, bcd, bolts_spec_str)),
-                    )
-                } else {
-                    (None, None)
-                };
-                (Some(flg), gasket_opt, blind_opt, bolts_opt)
-            } else {
-                (None, None, None, None)
-            };
-            // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
-            // 解决补强圈与接管/壳体串色（Z-fighting）：
-            // 1. 依据 JB/T 4736 标准，内孔预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
-            // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
-            let repad_local = if *has_repad {
-                let repad_ri = r_out + 1.5;
-                let repad_ro = (repad_ri * 1.48)
-                    .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
-                    .max(repad_ri + 45.0);
-                let repad_thk = shell_thk.clamp(8.0, 20.0);
-                let repad = if is_radial_cyl_shell {
-                    make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
-                } else {
-                    let rz0 = repad_z0.max(start_r) + 0.35;
-                    let rz1 = rz0 + repad_thk;
-                    make_hollow_frustum(
-                        repad_ri,
-                        repad_ro,
-                        repad_ri,
-                        repad_ro,
-                        rz0,
-                        rz1,
-                        segs,
-                        true,
-                    )
-                };
-                Some(repad)
+                ))
             } else {
                 None
             };
-
-            let local_xform = if let Some((_, total_adv, head_flipped)) = head_axial {
-                let ang_rad = (*angle_deg as f32).to_radians();
-                let (ex, ey) = if ecc_r > 1.0 {
-                    (
-                        ecc_signed as f32 * ang_rad.cos(),
-                        ecc_signed as f32 * ang_rad.sin(),
-                    )
+            let (gasket_opt, bolts_opt) = if has_mating {
+                let series = if flange_spec.is_class_series() {
+                    "Class"
                 } else {
-                    (0.0, 0.0)
+                    "PN"
                 };
-                if head_flipped {
-                    Mat4::from_translation(Vec3::new(ex, ey, total_adv))
-                        * Mat4::from_rotation_x(std::f32::consts::PI)
+                let p_rating = if flange_spec.is_class_series() {
+                    flange_spec.class_rating.unwrap_or(150)
                 } else {
-                    Mat4::from_translation(Vec3::new(ex, ey, 0.0))
-                }
-            } else if is_sphere_axial {
-                let sphere_center_z = parent_radius_mm as f32 + shell_thk;
-                if (ang_norm - 180.0).abs() < 1.0 {
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
-                        * Mat4::from_rotation_x(std::f32::consts::PI)
-                } else {
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
-                }
-            } else {
-                let ang = (*angle_deg as f32).to_radians();
-                let (ca, sa) = (ang.cos(), ang.sin());
-                let ecc = (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
-                // 显式右手正交基：局部 X = 母壳切向 (-sin, cos, 0)，局部 Y = 母壳轴向 (0, 0, 1)，局部 Z = 径向 (cos, sin, 0)
-                // 偏心距 E 沿切向局部 X 偏移，斜接管夹角 α 绕切向局部 X 偏转
-                let base_frame = Mat4::from_cols(
-                    glam::Vec4::new(-sa, ca, 0.0, 0.0),
-                    glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
-                    glam::Vec4::new(ca, sa, 0.0, 0.0),
-                    glam::Vec4::new(-sa * ecc, ca * ecc, *axial_offset_mm as f32, 1.0),
-                );
-                let tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
-                if tilt_delta.abs() > 0.5 {
-                    base_frame * Mat4::from_rotation_x((tilt_delta as f32).to_radians())
-                } else {
-                    base_frame
-                }
-            };
-
-            let xform = parent_to_world * local_xform;
-            #[cfg(feature = "solidcore-brep")]
-            let (brep_pipe_parent, brep_repad_parent) = if use_brep {
-                crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision())
-            } else {
-                (None, None)
-            };
-            #[cfg(not(feature = "solidcore-brep"))]
-            let (brep_pipe_parent, brep_repad_parent): (Option<CadMesh>, Option<CadMesh>) = {
-                let _ = use_brep;
-                (None, None)
-            };
-
-            let mut world_mesh = CadMesh::default();
-            if let Some(ref bp) = brep_pipe_parent {
-                world_mesh.append_transformed(bp, parent_to_world);
-            } else {
-                world_mesh.append_transformed(&pipe_local, xform);
-            }
-            let mut aabb = world_mesh.compute_aabb();
-            let radial_unit = xform.transform_vector3(Vec3::Z).normalize_or_zero();
-            let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 85.0));
-            let explode_pipe = parent_explode + radial_unit * 260.0;
-
-            let pipe_vol = formulas::cylinder_solid_volume_m3(*dn_mm, *wall_thickness_mm, pipe_len + elbow_len_mm);
-            let flg_vol = if has_flange {
-                PI * ((f64::from(flg_ro) / 1000.0).powi(2) - (*dn_mm / 2000.0).powi(2))
-                    * (f64::from(flg_thk) / 1000.0)
-            } else {
-                0.0
-            };
-            let solid_vol = pipe_vol + flg_vol;
-            let weight = solid_vol * rho;
-            let outer_area = PI * ((*dn_mm + 2.0 * *wall_thickness_mm) / 1000.0) * (pipe_len / 1000.0);
-            let cg = aabb.center();
-
-            let props = PhysicalProps {
-                weight_kg: weight,
-                solid_volume_m3: solid_vol,
-                internal_volume_m3: formulas::cylinder_internal_volume_m3(*dn_mm, pipe_len),
-                outer_area_m2: outer_area,
-                inner_area_m2: PI * (*dn_mm / 1000.0) * (pipe_len / 1000.0),
-                cg_offset_mm: *axial_offset_mm,
-                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: PI * (*dn_mm + *wall_thickness_mm),
-            };
-            *dry_weight += weight;
-            *total_outer += outer_area;
-            for i in 0..3 {
-                weighted_cg[i] += props.cg_world_mm[i] * weight;
-            }
-            scene.props_by_id.insert(att.id, props);
-            scene.summary.triangle_count += world_mesh.indices.len() / 3;
-
-            if let Some(flg) = flange_local {
-                let mut flg_world = CadMesh::default();
-                flg_world.append_transformed(&flg, xform);
-                let flg_aabb = flg_world.compute_aabb();
-                aabb.union(&flg_aabb);
-                scene.summary.triangle_count += flg_world.indices.len() / 3;
-                let sk = "管法兰";
-                scene.parts.push(RenderPart {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-管法兰", att.name),
-                    type_label: att.kind.nozzle_flange_label().to_string(),
-                    spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: 78,
-                        g: 188,
-                        b: 118,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
-                    explode_offset_mm: parent_explode + radial_unit * 430.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: flg_world.into(),
-                    aabb: flg_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
-                });
-            }
-
-            if let Some(gasket) = gasket_local {
-                let mut gasket_world = CadMesh::default();
-                gasket_world.append_transformed(&gasket, xform);
-                let gasket_aabb = gasket_world.compute_aabb();
-                aabb.union(&gasket_aabb);
-                scene.summary.triangle_count += gasket_world.indices.len() / 3;
-                let sk = "垫片";
-                scene.parts.push(RenderPart {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-垫片", att.name),
-                    type_label: "垫片".to_string(),
-                    spec: format!("DN{dn_mm:.0} 垫片"),
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: 226,
-                        g: 174,
-                        b: 58,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
-                    explode_offset_mm: parent_explode + radial_unit * 485.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: gasket_world.into(),
-                    aabb: gasket_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
-                });
-            }
-
-            if let Some(blind) = blind_local {
-                let mut blind_world = CadMesh::default();
-                blind_world.append_transformed(&blind, xform);
-                let blind_aabb = blind_world.compute_aabb();
-                aabb.union(&blind_aabb);
-                scene.summary.triangle_count += blind_world.indices.len() / 3;
-                let sk = "法兰盖(BL)";
-                scene.parts.push(RenderPart {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-法兰盖(BL)", att.name),
-                    type_label: "法兰盖".to_string(),
-                    spec: format!("BL DN{dn_mm:.0} PN{pn_mpa:.1}"),
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: 96,
-                        g: 162,
-                        b: 204,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
-                    explode_offset_mm: parent_explode + radial_unit * 540.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: blind_world.into(),
-                    aabb: blind_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
-                });
-            }
-
-            if let Some((bolt_unit, n_bolts, bcd, bolts_spec_str)) = bolts_local {
-                let unit_aabb = bolt_unit.compute_aabb();
-                let mut bolts_aabb = Aabb::empty();
-                let mut instances = Vec::with_capacity(n_bolts as usize);
-                let rgba = [
-                    224.0 / 255.0,
-                    196.0 / 255.0,
-                    66.0 / 255.0,
-                    f32::from(att.visual.alpha) / 255.0,
-                ];
-                for i in 0..n_bolts {
-                    let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                    let bxform = xform * Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
-                    bolts_aabb.union(&transform_aabb(&unit_aabb, bxform));
-                    instances.push(InstanceRaw {
-                        model: bxform.to_cols_array_2d(),
-                        color: rgba,
+                    (*pn_mpa * 10.0).round().max(6.0) as u32
+                };
+                let dn_u32 = dn_mm.round().max(15.0) as u32;
+                let std_bolt_set =
+                    pv_standards::StandardsCatalog::find_flange_bolt_set(series, p_rating, dn_u32);
+                let bolt_dia_mm = std_flange
+                    .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
+                    .or_else(|| std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size)))
+                    .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
+                let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
+                let base_stud_len = std_bolt_set
+                    .map(|s| s.stud_length_for_facing(&flange_spec.facing))
+                    .unwrap_or_else(|| {
+                        pv_standards::StandardsCatalog::calc_nbt47027_stud(
+                            f64::from(bolt_dia_mm),
+                            f64::from(flg_thk),
+                            3.0,
+                            0.0,
+                        )
+                        .standard_length_mm
                     });
-                }
-                aabb.union(&bolts_aabb);
-                scene.summary.instance_count += instances.len();
-                let sk = "螺柱/螺母组";
-                scene.instanced_fasteners.push(InstancedFastenerBatch {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-螺柱/螺母组", att.name),
-                    type_label: "紧固件".to_string(),
-                    spec: bolts_spec_str,
-                    assembly_stage: 3,
-                    unit_mesh: bolt_unit.into(),
-                    instances: instances.into(),
-                    explode_offset_mm: parent_explode + radial_unit * 595.0,
-                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    mfg_stage: att.mfg.stage,
-                    aabb: bolts_aabb,
-                });
-            }
-
-            if let Some(elbow) = elbow_local {
-                let mut elbow_world = CadMesh::default();
-                elbow_world.append_transformed(&elbow, xform);
-                let elbow_aabb = elbow_world.compute_aabb();
-                aabb.union(&elbow_aabb);
-                scene.summary.triangle_count += elbow_world.indices.len() / 3;
-                let sk = "90°弯头";
-                scene.parts.push(RenderPart {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-90°弯头", att.name),
-                    type_label: "90°弯头".to_string(),
-                    spec: format!("DN{dn_mm:.0} {}", flange_spec.elbow_radius_kind),
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: att.visual.r,
-                        g: att.visual.g,
-                        b: att.visual.b,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
-                    explode_offset_mm: parent_explode + radial_unit * 380.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: elbow_world.into(),
-                    aabb: elbow_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
-                });
-            }
-
-            if let Some(repad) = repad_local {
-                let mut repad_world = CadMesh::default();
-                if let Some(ref br) = brep_repad_parent {
-                    repad_world.append_transformed(br, parent_to_world);
+                let std_stud_len = if doc.lining.extend_bolts
+                    && doc.lining.kind != pv_model::LiningKind::None
+                {
+                    pv_standards::StandardsCatalog::calc_lined_bolt_length_mm(base_stud_len, dn_u32)
                 } else {
-                    repad_world.append_transformed(&repad, xform);
-                }
-                let repad_aabb = repad_world.compute_aabb();
-                aabb.union(&repad_aabb);
-                scene.summary.triangle_count += repad_world.indices.len() / 3;
-                let sk = "补强圈";
-                scene.parts.push(RenderPart {
-                    node_id: att.id,
-                    sub_part_key: Some(sk.to_string()),
-                    name: format!("{}-补强圈", att.name),
-                    type_label: "补强圈".to_string(),
-                    spec: format!("NB/T 11025-2022 DN{dn_mm:.0}"),
-                    is_shell: false,
-                    visual: PartVisual {
-                        r: 72,
-                        g: 168,
-                        b: 232,
-                        alpha: att.visual.alpha,
-                        visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
-                    },
-                    mfg_stage: att.mfg.stage,
-                    explode_offset_mm: parent_explode + radial_unit * 135.0,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh: repad_world.into(),
-                    aabb: repad_aabb,
-                    props: PhysicalProps::default(),
-                    nozzle_label: None,
-                });
-            }
+                    base_stud_len
+                };
+                let bolts_spec_str = format!(
+                    "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
+                );
+                let grip_z0 = pipe_end;
+                let grip_z1 = if has_blind {
+                    proj + 3.0 + flg_thk
+                } else {
+                    proj
+                };
+                let bolt_unit = make_standard_stud_bolt_assembly_with_len(
+                    bolt_dia_mm,
+                    grip_z0,
+                    grip_z1,
+                    true,
+                    false,
+                    Some(std_stud_len as f32),
+                );
+                (
+                    Some(gasket_mesh),
+                    Some((bolt_unit, n_bolts, bcd, bolts_spec_str)),
+                )
+            } else {
+                (None, None)
+            };
+            (Some(flg), gasket_opt, blind_opt, bolts_opt)
+        } else {
+            (None, None, None, None)
+        };
+        // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
+        // 解决补强圈与接管/壳体串色（Z-fighting）：
+        // 1. 依据 JB/T 4736 标准，内孔预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
+        // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
+        let repad_local = if *has_repad {
+            let repad_ri = r_out + 1.5;
+            let repad_ro = (repad_ri * 1.48)
+                .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                .max(repad_ri + 45.0);
+            let repad_thk = shell_thk.clamp(8.0, 20.0);
+            let repad = if is_radial_cyl_shell {
+                make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
+            } else {
+                let rz0 = repad_z0.max(start_r) + 0.35;
+                let rz1 = rz0 + repad_thk;
+                make_hollow_frustum(repad_ri, repad_ro, repad_ri, repad_ro, rz0, rz1, segs, true)
+            };
+            Some(repad)
+        } else {
+            None
+        };
 
-            scene.total_aabb.union(&aabb);
-            let pipe_sk = if *is_manhole { "人孔筒节" } else { "接管" };
-            let mut pipe_vis = att.visual;
-            pipe_vis.visible = att.visual.visible && doc.is_subpart_visible(att.id, pipe_sk);
+        let local_xform = if let Some((_, total_adv, head_flipped)) = head_axial {
+            let ang_rad = (*angle_deg as f32).to_radians();
+            let (ex, ey) = if ecc_r > 1.0 {
+                (
+                    ecc_signed as f32 * ang_rad.cos(),
+                    ecc_signed as f32 * ang_rad.sin(),
+                )
+            } else {
+                (0.0, 0.0)
+            };
+            if head_flipped {
+                Mat4::from_translation(Vec3::new(ex, ey, total_adv))
+                    * Mat4::from_rotation_x(std::f32::consts::PI)
+            } else {
+                Mat4::from_translation(Vec3::new(ex, ey, 0.0))
+            }
+        } else if is_sphere_axial {
+            let sphere_center_z = parent_radius_mm as f32 + shell_thk;
+            if (ang_norm - 180.0).abs() < 1.0 {
+                Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
+                    * Mat4::from_rotation_x(std::f32::consts::PI)
+            } else {
+                Mat4::from_translation(Vec3::new(0.0, 0.0, sphere_center_z))
+            }
+        } else {
+            let ang = (*angle_deg as f32).to_radians();
+            let (ca, sa) = (ang.cos(), ang.sin());
+            let ecc =
+                (flange_spec.eccentricity_mm as f32).clamp(-shell_r_in * 0.85, shell_r_in * 0.85);
+            // 显式右手正交基：局部 X = 母壳切向 (-sin, cos, 0)，局部 Y = 母壳轴向 (0, 0, 1)，局部 Z = 径向 (cos, sin, 0)
+            // 偏心距 E 沿切向局部 X 偏移，斜接管夹角 α 绕切向局部 X 偏转
+            let base_frame = Mat4::from_cols(
+                glam::Vec4::new(-sa, ca, 0.0, 0.0),
+                glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
+                glam::Vec4::new(ca, sa, 0.0, 0.0),
+                glam::Vec4::new(-sa * ecc, ca * ecc, *axial_offset_mm as f32, 1.0),
+            );
+            let tilt_delta = (flange_spec.tilt_angle_deg - 90.0).clamp(-60.0, 60.0);
+            if tilt_delta.abs() > 0.5 {
+                base_frame * Mat4::from_rotation_x((tilt_delta as f32).to_radians())
+            } else {
+                base_frame
+            }
+        };
+
+        let xform = parent_to_world * local_xform;
+        #[cfg(feature = "solidcore-brep")]
+        let (brep_pipe_parent, brep_repad_parent) = if use_brep {
+            crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision())
+        } else {
+            (None, None)
+        };
+        #[cfg(not(feature = "solidcore-brep"))]
+        let (brep_pipe_parent, brep_repad_parent): (Option<CadMesh>, Option<CadMesh>) = {
+            let _ = use_brep;
+            (None, None)
+        };
+
+        let mut world_mesh = CadMesh::default();
+        if let Some(ref bp) = brep_pipe_parent {
+            world_mesh.append_transformed(bp, parent_to_world);
+        } else {
+            world_mesh.append_transformed(&pipe_local, xform);
+        }
+        let mut aabb = world_mesh.compute_aabb();
+        let radial_unit = xform.transform_vector3(Vec3::Z).normalize_or_zero();
+        let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 85.0));
+        let explode_pipe = parent_explode + radial_unit * 260.0;
+
+        let pipe_vol =
+            formulas::cylinder_solid_volume_m3(*dn_mm, *wall_thickness_mm, pipe_len + elbow_len_mm);
+        let flg_vol = if has_flange {
+            PI * ((f64::from(flg_ro) / 1000.0).powi(2) - (*dn_mm / 2000.0).powi(2))
+                * (f64::from(flg_thk) / 1000.0)
+        } else {
+            0.0
+        };
+        let solid_vol = pipe_vol + flg_vol;
+        let weight = solid_vol * rho;
+        let outer_area = PI * ((*dn_mm + 2.0 * *wall_thickness_mm) / 1000.0) * (pipe_len / 1000.0);
+        let cg = aabb.center();
+
+        let props = PhysicalProps {
+            weight_kg: weight,
+            solid_volume_m3: solid_vol,
+            internal_volume_m3: formulas::cylinder_internal_volume_m3(*dn_mm, pipe_len),
+            outer_area_m2: outer_area,
+            inner_area_m2: PI * (*dn_mm / 1000.0) * (pipe_len / 1000.0),
+            cg_offset_mm: *axial_offset_mm,
+            cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+            unfold_length_mm: PI * (*dn_mm + *wall_thickness_mm),
+        };
+        *dry_weight += weight;
+        *total_outer += outer_area;
+        for i in 0..3 {
+            weighted_cg[i] += props.cg_world_mm[i] * weight;
+        }
+        scene.props_by_id.insert(att.id, props);
+        scene.summary.triangle_count += world_mesh.indices.len() / 3;
+
+        if let Some(flg) = flange_local {
+            let mut flg_world = CadMesh::default();
+            flg_world.append_transformed(&flg, xform);
+            let flg_aabb = flg_world.compute_aabb();
+            aabb.union(&flg_aabb);
+            scene.summary.triangle_count += flg_world.indices.len() / 3;
+            let sk = "管法兰";
             scene.parts.push(RenderPart {
                 node_id: att.id,
-                sub_part_key: Some(pipe_sk.to_string()),
-                name: att.name.clone(),
-                type_label: att.kind.type_label().to_string(),
-                spec: att.kind.spec_description(),
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-管法兰", att.name),
+                type_label: att.kind.nozzle_flange_label().to_string(),
+                spec: format!("DN{dn_mm:.0} PN{pn_mpa:.1}"),
                 is_shell: false,
-                visual: pipe_vis,
+                visual: PartVisual {
+                    r: 78,
+                    g: 188,
+                    b: 118,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
                 mfg_stage: att.mfg.stage,
-                explode_offset_mm: explode_pipe,
+                explode_offset_mm: parent_explode + radial_unit * 430.0,
                 bundle_pull_offset_mm: Vec3::ZERO,
-                mesh: world_mesh.into(),
-                aabb,
-                props,
-                nozzle_label: Some((tip_world, att.name.clone())),
+                mesh: flg_world.into(),
+                aabb: flg_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
             });
+        }
+
+        if let Some(gasket) = gasket_local {
+            let mut gasket_world = CadMesh::default();
+            gasket_world.append_transformed(&gasket, xform);
+            let gasket_aabb = gasket_world.compute_aabb();
+            aabb.union(&gasket_aabb);
+            scene.summary.triangle_count += gasket_world.indices.len() / 3;
+            let sk = "垫片";
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-垫片", att.name),
+                type_label: "垫片".to_string(),
+                spec: format!("DN{dn_mm:.0} 垫片"),
+                is_shell: false,
+                visual: PartVisual {
+                    r: 226,
+                    g: 174,
+                    b: 58,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + radial_unit * 485.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: gasket_world.into(),
+                aabb: gasket_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        if let Some(blind) = blind_local {
+            let mut blind_world = CadMesh::default();
+            blind_world.append_transformed(&blind, xform);
+            let blind_aabb = blind_world.compute_aabb();
+            aabb.union(&blind_aabb);
+            scene.summary.triangle_count += blind_world.indices.len() / 3;
+            let sk = "法兰盖(BL)";
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-法兰盖(BL)", att.name),
+                type_label: "法兰盖".to_string(),
+                spec: format!("BL DN{dn_mm:.0} PN{pn_mpa:.1}"),
+                is_shell: false,
+                visual: PartVisual {
+                    r: 96,
+                    g: 162,
+                    b: 204,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + radial_unit * 540.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: blind_world.into(),
+                aabb: blind_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        if let Some((bolt_unit, n_bolts, bcd, bolts_spec_str)) = bolts_local {
+            let unit_aabb = bolt_unit.compute_aabb();
+            let mut bolts_aabb = Aabb::empty();
+            let mut instances = Vec::with_capacity(n_bolts as usize);
+            let rgba = [
+                224.0 / 255.0,
+                196.0 / 255.0,
+                66.0 / 255.0,
+                f32::from(att.visual.alpha) / 255.0,
+            ];
+            for i in 0..n_bolts {
+                let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+                let bxform =
+                    xform * Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
+                bolts_aabb.union(&transform_aabb(&unit_aabb, bxform));
+                instances.push(InstanceRaw {
+                    model: bxform.to_cols_array_2d(),
+                    color: rgba,
+                });
+            }
+            aabb.union(&bolts_aabb);
+            scene.summary.instance_count += instances.len();
+            let sk = "螺柱/螺母组";
+            scene.instanced_fasteners.push(InstancedFastenerBatch {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-螺柱/螺母组", att.name),
+                type_label: "紧固件".to_string(),
+                spec: bolts_spec_str,
+                assembly_stage: 3,
+                unit_mesh: bolt_unit.into(),
+                instances: instances.into(),
+                explode_offset_mm: parent_explode + radial_unit * 595.0,
+                visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                mfg_stage: att.mfg.stage,
+                aabb: bolts_aabb,
+            });
+        }
+
+        if let Some(elbow) = elbow_local {
+            let mut elbow_world = CadMesh::default();
+            elbow_world.append_transformed(&elbow, xform);
+            let elbow_aabb = elbow_world.compute_aabb();
+            aabb.union(&elbow_aabb);
+            scene.summary.triangle_count += elbow_world.indices.len() / 3;
+            let sk = "90°弯头";
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-90°弯头", att.name),
+                type_label: "90°弯头".to_string(),
+                spec: format!("DN{dn_mm:.0} {}", flange_spec.elbow_radius_kind),
+                is_shell: false,
+                visual: PartVisual {
+                    r: att.visual.r,
+                    g: att.visual.g,
+                    b: att.visual.b,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + radial_unit * 380.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: elbow_world.into(),
+                aabb: elbow_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        if let Some(repad) = repad_local {
+            let mut repad_world = CadMesh::default();
+            if let Some(ref br) = brep_repad_parent {
+                repad_world.append_transformed(br, parent_to_world);
+            } else {
+                repad_world.append_transformed(&repad, xform);
+            }
+            let repad_aabb = repad_world.compute_aabb();
+            aabb.union(&repad_aabb);
+            scene.summary.triangle_count += repad_world.indices.len() / 3;
+            let sk = "补强圈";
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-补强圈", att.name),
+                type_label: "补强圈".to_string(),
+                spec: format!("NB/T 11025-2022 DN{dn_mm:.0}"),
+                is_shell: false,
+                visual: PartVisual {
+                    r: 72,
+                    g: 168,
+                    b: 232,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + radial_unit * 135.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: repad_world.into(),
+                aabb: repad_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        scene.total_aabb.union(&aabb);
+        let pipe_sk = if *is_manhole {
+            "人孔筒节"
+        } else {
+            "接管"
+        };
+        let mut pipe_vis = att.visual;
+        pipe_vis.visible = att.visual.visible && doc.is_subpart_visible(att.id, pipe_sk);
+        scene.parts.push(RenderPart {
+            node_id: att.id,
+            sub_part_key: Some(pipe_sk.to_string()),
+            name: att.name.clone(),
+            type_label: att.kind.type_label().to_string(),
+            spec: att.kind.spec_description(),
+            is_shell: false,
+            visual: pipe_vis,
+            mfg_stage: att.mfg.stage,
+            explode_offset_mm: explode_pipe,
+            bundle_pull_offset_mm: Vec3::ZERO,
+            mesh: world_mesh.into(),
+            aabb,
+            props,
+            nozzle_label: Some((tip_world, att.name.clone())),
+        });
     }
 }

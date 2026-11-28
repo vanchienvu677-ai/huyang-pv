@@ -5,8 +5,8 @@
 //! - 若指定桌面控制地址（默认 `127.0.0.1:27888`）在线，自动透传请求至桌面实时视口；
 //! - 若桌面未运行或传 `--headless`，无缝以本地无头 `PvEngine` 执行并严格执行工作区路径白名单。
 
-use pv_engine::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use pv_engine::PvEngine;
+use pv_engine::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -180,7 +180,10 @@ pub fn handle_mcp_request(engine: &mut PvEngine, req: &Value) -> Option<Value> {
         "tools/list" => Ok(json!({ "tools": ai_tool_definitions() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let root = match workspace_root() {
                 Ok(r) => r,
                 Err(e) => {
@@ -243,7 +246,11 @@ mod workspace_tests {
         let canon = root.canonicalize().map_err(|e| e.to_string())?;
         for raw in ["out/a.step", "out/../out/b.step", "out/./c.step"] {
             let got = resolve_workspace_path_in(&root, raw)?;
-            assert!(got.starts_with(&canon), "{raw} → {} 不在根内", got.display());
+            assert!(
+                got.starts_with(&canon),
+                "{raw} → {} 不在根内",
+                got.display()
+            );
         }
         let abs = root.join("out").join("d.step").display().to_string();
         let got = resolve_workspace_path_in(&root, &abs)?;
@@ -255,7 +262,10 @@ mod workspace_tests {
     fn escapes_are_rejected() -> Result<(), String> {
         let root = temp_root("esc")?;
         for raw in ["../evil.step", "out/../../../evil.step", "/tmp/evil.step"] {
-            assert!(resolve_workspace_path_in(&root, raw).is_err(), "{raw} 应被拒绝");
+            assert!(
+                resolve_workspace_path_in(&root, raw).is_err(),
+                "{raw} 应被拒绝"
+            );
         }
         Ok(())
     }
@@ -264,7 +274,8 @@ mod workspace_tests {
     #[test]
     fn symlinked_directory_escape_is_rejected_even_for_new_files() -> Result<(), String> {
         let root = temp_root("sym")?;
-        let outside = std::env::temp_dir().join(format!("pv_ws_sym_{}_outside", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("pv_ws_sym_{}_outside", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).map_err(|e| e.to_string())?;
         std::fs::write(outside.join("existing.step"), "x").map_err(|e| e.to_string())?;
@@ -274,10 +285,12 @@ mod workspace_tests {
         assert!(resolve_workspace_path_in(&root, "link/new.step").is_err());
         assert!(resolve_workspace_path_in(&root, "link").is_err());
 
-        std::os::unix::fs::symlink(root.join("out"), root.join("alias")).map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(root.join("out"), root.join("alias"))
+            .map_err(|e| e.to_string())?;
         assert!(resolve_workspace_path_in(&root, "alias/new.step").is_ok());
 
-        std::os::unix::fs::symlink(outside.join("missing"), root.join("dangling")).map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(outside.join("missing"), root.join("dangling"))
+            .map_err(|e| e.to_string())?;
         assert!(resolve_workspace_path_in(&root, "dangling/new.step").is_err());
         let _ = std::fs::remove_dir_all(&outside);
         Ok(())

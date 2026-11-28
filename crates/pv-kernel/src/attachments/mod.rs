@@ -4,19 +4,16 @@ mod nozzle;
 mod process;
 mod process_ext;
 
-use crate::heat_exchanger::{TubeBundleSpec, TubeLayoutOverrides, build_tube_bundle_assembly_with_overrides};
+use crate::heat_exchanger::{
+    TubeBundleSpec, TubeLayoutOverrides, build_tube_bundle_assembly_with_overrides,
+};
 use crate::main_parts::{assembly_frame_quat, shell_local_inner_radius_mm};
 use crate::mesh_builders::{make_box, make_hollow_frustum, make_solid_cylinder};
 use crate::{EvaluatedScene, InstancedTubeBatch, RenderPart, scale_radial_segs};
 use glam::{Mat4, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
 use pv_model::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    MainComponent,
-    MainComponentKind,
-    PartVisual,
+    AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual,
     PvDocument,
 };
 use std::f32::consts::TAU;
@@ -179,7 +176,9 @@ pub(crate) fn build_attachment(
                 + base_world.indices.len())
                 / 3;
 
-            let down = saddle_to_world.transform_vector3(-Vec3::X).normalize_or_zero();
+            let down = saddle_to_world
+                .transform_vector3(-Vec3::X)
+                .normalize_or_zero();
             scene.parts.push(RenderPart {
                 node_id: att.id,
                 sub_part_key: Some("垫板".to_string()),
@@ -354,7 +353,8 @@ pub(crate) fn build_attachment(
             section,
         } => {
             let shell_ri =
-                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm) as f32;
+                shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                    as f32;
             let (ri, ro) = if section.on_inside {
                 let inner_r = (shell_ri - *height_mm as f32).max(20.0);
                 (inner_r, shell_ri)
@@ -463,8 +463,16 @@ pub(crate) fn build_attachment(
             let inner_ratio =
                 ((*tube_od_mm - 2.0 * wall_t) / (*tube_od_mm).max(1.0)).clamp(0.20, 0.95) as f32;
             let tube_segs = if *tube_od_mm >= 16.0 { 12 } else { 8 };
-            let unit_mesh =
-                make_hollow_frustum(inner_ratio, 1.0, inner_ratio, 1.0, 0.0, 1.0, tube_segs, false);
+            let unit_mesh = make_hollow_frustum(
+                inner_ratio,
+                1.0,
+                inner_ratio,
+                1.0,
+                0.0,
+                1.0,
+                tube_segs,
+                false,
+            );
             let built = build_tube_bundle_assembly_with_overrides(
                 &spec,
                 &overrides,
@@ -508,7 +516,10 @@ pub(crate) fn build_attachment(
             scene.parts.push(RenderPart {
                 node_id: att.id,
                 sub_part_key: None,
-                name: format!("{} ({count_tag})", att.name.split('(').next().unwrap_or(&att.name)),
+                name: format!(
+                    "{} ({count_tag})",
+                    att.name.split('(').next().unwrap_or(&att.name)
+                ),
                 type_label: att.kind.type_label().to_string(),
                 spec: format!(
                     "{} Φ{tube_od_mm:.0}×{wall_t:.1}×{count_tag} L={length_mm:.0}",
@@ -565,7 +576,10 @@ pub(crate) fn build_attachment(
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n) * PI * (*column_od_mm / 1000.0) * (*drop_height_mm / 1000.0),
+                outer_area_m2: f64::from(n)
+                    * PI
+                    * (*column_od_mm / 1000.0)
+                    * (*drop_height_mm / 1000.0),
                 inner_area_m2: 0.0,
                 cg_offset_mm: 0.0,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
@@ -618,8 +632,12 @@ pub(crate) fn build_attachment(
                 };
                 let parent_len = parent.kind.axial_advance_mm() as f32;
                 let (z_min, z_max, y_min, y_max) = if plat_spec.horiz_has_bounds {
-                    let z0 = plat_spec.horiz_axial_start_mm.min(plat_spec.horiz_axial_end_mm) as f32;
-                    let z1 = plat_spec.horiz_axial_start_mm.max(plat_spec.horiz_axial_end_mm) as f32;
+                    let z0 = plat_spec
+                        .horiz_axial_start_mm
+                        .min(plat_spec.horiz_axial_end_mm) as f32;
+                    let z1 = plat_spec
+                        .horiz_axial_start_mm
+                        .max(plat_spec.horiz_axial_end_mm) as f32;
                     let y0 = plat_spec.horiz_y_min_mm.min(plat_spec.horiz_y_max_mm) as f32;
                     let y1 = plat_spec.horiz_y_min_mm.max(plat_spec.horiz_y_max_mm) as f32;
                     (z0, z1.max(z0 + 400.0), y0, y1.max(y0 + 400.0))
@@ -706,7 +724,9 @@ pub(crate) fn build_attachment(
                 ];
                 let n_legs = ((plat_l / 1400.0).ceil() as usize).clamp(2, 6);
                 for li in 0..n_legs {
-                    let lz = z_min + 140.0 + (plat_l - 280.0).max(40.0) * (li as f32 / (n_legs - 1).max(1) as f32);
+                    let lz = z_min
+                        + 140.0
+                        + (plat_l - 280.0).max(40.0) * (li as f32 / (n_legs - 1).max(1) as f32);
                     for &ly in &leg_ys {
                         let shoulder_x = if ly.abs() < r_shell {
                             (r_shell * r_shell - ly * ly).max(0.0).sqrt()
@@ -763,9 +783,10 @@ pub(crate) fn build_attachment(
                     if is_top_ring {
                         // 顶平台内环孔侧同样配备护栏保障检修安全
                         let inner_post = make_box(36.0, 36.0, rail_h);
-                        let xf_ip = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
-                            * Mat4::from_rotation_z(a0)
-                            * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
+                        let xf_ip =
+                            Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
+                                * Mat4::from_rotation_z(a0)
+                                * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
                         local_mesh.append_transformed(&inner_post, xf_ip);
                         let inner_chord = (r_in * (a1 - a0).abs()).max(60.0);
                         let inner_top = make_box(34.0, inner_chord * 1.04, 34.0);
@@ -832,7 +853,11 @@ pub(crate) fn build_attachment(
                         let col = make_box(75.0, 75.0, drop_h);
                         local_mesh.append_transformed(
                             &col,
-                            rot * Mat4::from_translation(Vec3::new(col_r, 0.0, elev - drop_h * 0.5)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                col_r,
+                                0.0,
+                                elev - drop_h * 0.5,
+                            )),
                         );
                     }
                 } else {
@@ -849,13 +874,20 @@ pub(crate) fn build_attachment(
                         let v_pad = make_box(18.0, 120.0, brk_drop);
                         local_mesh.append_transformed(
                             &v_pad,
-                            rot * Mat4::from_translation(Vec3::new(r_shell + 12.0, 0.0, elev - brk_drop * 0.5)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r_shell + 12.0,
+                                0.0,
+                                elev - brk_drop * 0.5,
+                            )),
                         );
                         let diag = make_box(brace_len, 55.0, 65.0);
                         local_mesh.append_transformed(
                             &diag,
-                            rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - brk_drop * 0.5))
-                                * Mat4::from_rotation_y(-brace_pitch),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r_mid,
+                                0.0,
+                                elev - brk_drop * 0.5,
+                            )) * Mat4::from_rotation_y(-brace_pitch),
                         );
                     }
                 }
@@ -933,7 +965,11 @@ pub(crate) fn build_attachment(
                 // 卧式独立直梯（3270）：在卧式容器局部系下沿 +X 轴竖直爬升至平台，不再沿壳轴躺平
                 let z_pos = lad_spec.horiz_z_mm as f32;
                 let y_pos = lad_spec.horiz_y_mm as f32;
-                let dir_y = if lad_spec.horiz_dir < 0 { -1.0_f32 } else { 1.0_f32 };
+                let dir_y = if lad_spec.horiz_dir < 0 {
+                    -1.0_f32
+                } else {
+                    1.0_f32
+                };
                 let x_mid = 0.5 * (z0 + z1);
                 for side in [-0.5_f32, 0.5] {
                     let rail = make_box(height, 28.0, 48.0);
@@ -956,10 +992,12 @@ pub(crate) fn build_attachment(
                     let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
                     for i in 0..=hoops {
                         let rx = z0 + 2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32);
-                        let hoop = make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
+                        let hoop =
+                            make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
                         local_mesh.append_transformed(
                             &hoop,
-                            Mat4::from_translation(Vec3::new(rx, y_pos + dir_y * 320.0, z_pos)) * rot_to_x,
+                            Mat4::from_translation(Vec3::new(rx, y_pos + dir_y * 320.0, z_pos))
+                                * rot_to_x,
                         );
                     }
                 }
@@ -980,7 +1018,11 @@ pub(crate) fn build_attachment(
                     } else {
                         (start_deg - end_deg).rem_euclid(360.0)
                     };
-                    let sweep_deg = if raw_deg < 25.0 { raw_deg + 360.0 } else { raw_deg };
+                    let sweep_deg = if raw_deg < 25.0 {
+                        raw_deg + 360.0
+                    } else {
+                        raw_deg
+                    };
                     sweep_deg.to_radians()
                 } else {
                     (height / (r_mid * 0.825)).min(TAU * 1.5)
@@ -1074,10 +1116,12 @@ pub(crate) fn build_attachment(
                 if *has_safety_cage && height > 2200.0 {
                     let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
                     for i in 0..=hoops {
-                        let h_frac = (2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32)) / height.max(1.0);
+                        let h_frac = (2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32))
+                            / height.max(1.0);
                         let z = z0 + h_frac * height;
                         let r_cur = r_base + h_frac * dr;
-                        let hoop = make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
+                        let hoop =
+                            make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
                         local_mesh.append_transformed(
                             &hoop,
                             rot * Mat4::from_translation(Vec3::new(r_cur + 320.0, 0.0, z)),
