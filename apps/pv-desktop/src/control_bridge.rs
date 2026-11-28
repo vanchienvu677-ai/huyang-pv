@@ -10,14 +10,19 @@ use pv_model::NodeId;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// 默认桌面控制端口
 pub const DEFAULT_CONTROL_PORT: u16 = 27888;
 const MAX_RPC_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CONCURRENT_CONNS: usize = 16;
+const MAX_HEADER_LINES: usize = 64;
+const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_BYTES: usize = 32 * 1024;
 
 /// 桌面端 AI 协同实时活动与游标状态（内置 Agent 与外部 MCP 共享更新）
 #[derive(Debug, Clone)]
@@ -95,21 +100,35 @@ struct PendingRpc {
     reply_tx: mpsc::SyncSender<Option<Value>>,
 }
 
+struct ActiveConnGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// 桌面端后台回环控制桥接器
 pub struct ControlBridge {
     rx: mpsc::Receiver<PendingRpc>,
     shutdown: Arc<AtomicBool>,
+    token_path: Option<PathBuf>,
     pub bound_port: u16,
 }
 
 impl Drop for ControlBridge {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        if let Some(p) = &self.token_path {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 
 impl ControlBridge {
-    /// 启动本地回环监听线程（仅绑 `127.0.0.1`）
+    /// 启动本地回环监听线程（仅绑 `127.0.0.1`，并签发 256-bit 随机 Bearer Token）
     pub fn start(port: u16, repaint_ctx: egui::Context) -> Result<Self, String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let listener = TcpListener::bind(addr)
@@ -117,20 +136,46 @@ impl ControlBridge {
         let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
         let _ = listener.set_nonblocking(true);
 
+        let token = generate_session_token_hex()?;
+        let token_path = write_control_token_file(actual_port, &token)?;
+        let expected_token = Arc::new(token);
+
         let (tx, rx) = mpsc::channel::<PendingRpc>();
         let shutdown = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&shutdown);
+        let active_conns = Arc::new(AtomicUsize::new(0));
 
         std::thread::Builder::new()
             .name("pv-control-bridge".to_string())
             .spawn(move || {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match listener.accept() {
-                        Ok((stream, _peer)) => {
+                        Ok((mut stream, _peer)) => {
+                            let prev = active_conns.fetch_add(1, Ordering::AcqRel);
+                            if prev >= MAX_CONCURRENT_CONNS {
+                                active_conns.fetch_sub(1, Ordering::AcqRel);
+                                write_http_json(
+                                    &mut stream,
+                                    "503 Service Unavailable",
+                                    r#"{"error":"too many concurrent control connections"}"#,
+                                );
+                                continue;
+                            }
+                            let guard = ActiveConnGuard {
+                                counter: Arc::clone(&active_conns),
+                            };
                             let tx_clone = tx.clone();
                             let ctx_clone = repaint_ctx.clone();
+                            let token_clone = Arc::clone(&expected_token);
                             std::thread::spawn(move || {
-                                handle_http_connection(stream, &tx_clone, &ctx_clone, actual_port);
+                                let _guard = guard;
+                                handle_http_connection(
+                                    stream,
+                                    &tx_clone,
+                                    &ctx_clone,
+                                    actual_port,
+                                    &token_clone,
+                                );
                             });
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -142,11 +187,15 @@ impl ControlBridge {
                     }
                 }
             })
-            .map_err(|e| format!("启动控制桥接线程失败: {e}"))?;
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&token_path);
+                format!("启动控制桥接线程失败: {e}")
+            })?;
 
         Ok(Self {
             rx,
             shutdown,
+            token_path: Some(token_path),
             bound_port: actual_port,
         })
     }
@@ -260,11 +309,132 @@ fn execute_rpc_on_desktop(
     }
 }
 
+fn control_token_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.trim().is_empty()
+    {
+        return PathBuf::from(local).join("PVStudio").join("control");
+    }
+    #[cfg(not(windows))]
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return PathBuf::from(home).join(".pvstudio").join("control");
+    }
+    std::env::temp_dir().join("pvstudio-control")
+}
+
+fn write_control_token_file(port: u16, token: &str) -> Result<PathBuf, String> {
+    let dir = control_token_dir();
+    write_token_to_path(&dir, &dir.join(format!("{port}.token")), token)
+}
+
+fn write_token_to_path(dir: &Path, path: &Path, token: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("创建控制通道密钥目录失败 {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("写入控制通道 Token 失败 {}: {e}", path.display()))?;
+        f.write_all(token.as_bytes())
+            .map_err(|e| format!("写入控制通道 Token 失败 {}: {e}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, token.as_bytes())
+            .map_err(|e| format!("写入控制通道 Token 失败 {}: {e}", path.display()))?;
+    }
+    Ok(path.to_path_buf())
+}
+
+fn generate_session_token_hex() -> Result<String, String> {
+    let mut random_bytes = [0u8; 32];
+    getrandom::fill(&mut random_bytes)
+        .map_err(|error| format!("生成控制通道随机令牌失败: {error}"))?;
+    let mut out = String::with_capacity(random_bytes.len() * 2);
+    for byte in random_bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut bytes = Vec::with_capacity(128);
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+        }
+
+        let line_end = available
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(available.len(), |index| index + 1);
+        if bytes.len().saturating_add(line_end) > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "HTTP 行超出长度上限",
+            ));
+        }
+        bytes.extend_from_slice(&available[..line_end]);
+        reader.consume(line_end);
+        if bytes.last() == Some(&b'\n') {
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+        }
+    }
+}
+
+#[must_use]
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[must_use]
+fn is_allowed_host(host: &str, port: u16) -> bool {
+    let h = host.trim();
+    h.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+        || h.eq_ignore_ascii_case(&format!("localhost:{port}"))
+        || h.eq_ignore_ascii_case(&format!("[::1]:{port}"))
+        || h.eq_ignore_ascii_case("127.0.0.1")
+        || h.eq_ignore_ascii_case("localhost")
+}
+
 fn handle_http_connection(
     mut stream: TcpStream,
     tx: &mpsc::Sender<PendingRpc>,
     repaint_ctx: &egui::Context,
     port: u16,
+    expected_token: &str,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -274,30 +444,101 @@ fn handle_http_connection(
         Err(_) => return,
     });
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
-        return;
-    }
+    let request_line = match read_bounded_line(&mut reader, MAX_REQUEST_LINE_BYTES) {
+        Ok(Some(line)) if line.ends_with('\n') => line,
+        Ok(_) => {
+            write_http_json(&mut stream, "400 Bad Request", r#"{"error":"invalid request line"}"#);
+            return;
+        }
+        Err(_) => {
+            write_http_json(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                r#"{"error":"request line too large"}"#,
+            );
+            return;
+        }
+    };
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("/");
 
     let mut content_len: usize = 0;
+    let mut host_header: Option<String> = None;
+    let mut origin_present = false;
+    let mut bearer_token: Option<String> = None;
+    let mut header_count = 0usize;
+    let mut header_bytes = 0usize;
     loop {
-        let mut hline = String::new();
-        if reader.read_line(&mut hline).is_err() {
-            return;
-        }
+        let hline = match read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) {
+            Ok(Some(line)) if line.ends_with('\n') => line,
+            Ok(Some(_)) => {
+                write_http_json(&mut stream, "400 Bad Request", r#"{"error":"incomplete header line"}"#);
+                return;
+            }
+            Ok(None) => return,
+            Err(_) => {
+                write_http_json(
+                    &mut stream,
+                    "431 Request Header Fields Too Large",
+                    r#"{"error":"header line too large"}"#,
+                );
+                return;
+            }
+        };
         let trimmed = hline.trim();
         if trimmed.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-            && let Ok(len) = v.trim().parse::<usize>()
-        {
-            content_len = len;
+        header_bytes = header_bytes.saturating_add(hline.len());
+        if header_bytes > MAX_HEADER_BYTES {
+            write_http_json(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                r#"{"error":"headers too large"}"#,
+            );
+            return;
         }
+        header_count += 1;
+        if header_count > MAX_HEADER_LINES {
+            write_http_json(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                r#"{"error":"too many headers"}"#,
+            );
+            return;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("content-length") {
+                if let Ok(len) = val.parse::<usize>() {
+                    content_len = len;
+                }
+            } else if key.eq_ignore_ascii_case("host") {
+                host_header = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("origin") {
+                origin_present = true;
+            } else if key.eq_ignore_ascii_case("authorization")
+                && let Some(tok) = val
+                    .strip_prefix("Bearer ")
+                    .or_else(|| val.strip_prefix("bearer "))
+            {
+                bearer_token = Some(tok.trim().to_string());
+            }
+        }
+    }
+
+    if !host_header
+        .as_deref()
+        .is_some_and(|h| is_allowed_host(h, port))
+    {
+        write_http_json(&mut stream, "403 Forbidden", r#"{"error":"missing or disallowed Host header"}"#);
+        return;
+    }
+    if origin_present {
+        write_http_json(&mut stream, "403 Forbidden", r#"{"error":"browser Origin header rejected"}"#);
+        return;
     }
 
     if method.eq_ignore_ascii_case("GET") && path == "/health" {
@@ -307,6 +548,7 @@ fn handle_http_connection(
             "version": env!("CARGO_PKG_VERSION"),
             "pid": std::process::id(),
             "port": port,
+            "auth": "bearer",
         })
         .to_string();
         write_http_json(&mut stream, "200 OK", &body);
@@ -318,6 +560,18 @@ fn handle_http_connection(
             &mut stream,
             "404 Not Found",
             r#"{"error":"use GET /health or POST /rpc"}"#,
+        );
+        return;
+    }
+
+    let authorized = bearer_token
+        .as_deref()
+        .is_some_and(|tok| constant_time_eq(tok.as_bytes(), expected_token.as_bytes()));
+    if !authorized {
+        write_http_json(
+            &mut stream,
+            "401 Unauthorized",
+            r#"{"error":"missing or invalid Bearer token"}"#,
         );
         return;
     }
@@ -387,4 +641,68 @@ fn write_http_json(stream: &mut TcpStream, status: &str, body: &str) {
         let _ = stream.write_all(body.as_bytes());
     }
     let _ = stream.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn bounded_line_reader_rejects_overlong_lines() {
+        let mut reader = BufReader::new(Cursor::new(b"0123456789\n"));
+        assert!(read_bounded_line(&mut reader, 8).is_err());
+    }
+
+    #[test]
+    fn bounded_line_reader_accepts_limit_and_preserves_next_line() -> std::io::Result<()> {
+        let mut reader = BufReader::new(Cursor::new(b"12345678\nnext\n"));
+        assert_eq!(read_bounded_line(&mut reader, 9)?.as_deref(), Some("12345678\n"));
+        assert_eq!(read_bounded_line(&mut reader, 8)?.as_deref(), Some("next\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn session_token_is_64_hex_chars_and_unique() -> Result<(), String> {
+        let t1 = generate_session_token_hex()?;
+        let t2 = generate_session_token_hex()?;
+        assert_eq!(t1.len(), 64);
+        assert_eq!(t2.len(), 64);
+        assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(t1, t2);
+        Ok(())
+    }
+
+    #[test]
+    fn constant_time_eq_checks_exact_bytes_and_length() {
+        assert!(constant_time_eq(b"abcdef012345", b"abcdef012345"));
+        assert!(!constant_time_eq(b"abcdef012345", b"abcdef012346"));
+        assert!(!constant_time_eq(b"short", b"longer"));
+        assert!(!constant_time_eq(b"", b"a"));
+    }
+
+    #[test]
+    fn host_allowlist_accepts_loopback_and_blocks_non_loopback() {
+        assert!(is_allowed_host("127.0.0.1:27888", 27888));
+        assert!(is_allowed_host("localhost:27888", 27888));
+        assert!(is_allowed_host("[::1]:27888", 27888));
+        assert!(is_allowed_host("127.0.0.1", 27888));
+        assert!(!is_allowed_host("remote.invalid:27888", 27888));
+        assert!(!is_allowed_host("other-host.local:27888", 27888));
+        assert!(!is_allowed_host("127.0.0.1:9999", 27888));
+    }
+
+    #[test]
+    fn write_token_to_path_persists_exact_token() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pv_ctrl_tok_test_{}", std::process::id()));
+        let tok_path = dir.join("27888.token");
+        let token = generate_session_token_hex()?;
+        let written = write_token_to_path(&dir, &tok_path, &token)?;
+        let read_back = std::fs::read_to_string(&written)
+            .map_err(|e| format!("读取测试 Token 文件失败: {e}"))?;
+        assert_eq!(read_back, token);
+        let _ = std::fs::remove_file(&written);
+        let _ = std::fs::remove_dir(&dir);
+        Ok(())
+    }
 }

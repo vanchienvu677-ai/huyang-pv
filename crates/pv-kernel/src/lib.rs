@@ -35,14 +35,14 @@ use mesh_builders::{
     compute_equipment_flange_bolt_plan, equipment_flange_bolt_layout,
     infer_standard_metric_dia_from_hole_mm, make_standard_stud_bolt_assembly_with_len,
 };
-use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps};
+use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps, SharedInstances, SharedMesh};
 use pv_model::{
     AttachmentKind, LiningKind, MainComponentKind, MfgStage, NodeId, Orientation, PartVisual,
     PvDocument,
 };
 use raycast::{classify_tsg21, detect_nozzle_clearances};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 static NEXT_SCENE_REVISION: AtomicU64 = AtomicU64::new(1);
 
@@ -215,8 +215,8 @@ pub struct RenderPart {
     pub explode_offset_mm: Vec3,
     /// 换热器管束独立抽芯位移（mm，受 `bundle_pull_factor` 控制）
     pub bundle_pull_offset_mm: Vec3,
-    /// 实体与硬边网格
-    pub mesh: CadMesh,
+    /// 实体与硬边网格（Arc 零拷贝共享 + 惰性 BVH 加速索引）
+    pub mesh: SharedMesh,
     /// 世界空间包围盒
     pub aabb: Aabb,
     /// 精确物理计算结果
@@ -230,10 +230,10 @@ pub struct RenderPart {
 pub struct InstancedTubeBatch {
     /// 所属换热管束节点 ID
     pub node_id: NodeId,
-    /// 单位管段模板网格（半径 1、长度 1 沿 +Z）
-    pub unit_mesh: CadMesh,
-    /// 全部实例矩阵与颜色
-    pub instances: Vec<InstanceRaw>,
+    /// 单位管段模板网格（半径 1、长度 1 沿 +Z，Arc 共享）
+    pub unit_mesh: SharedMesh,
+    /// 全部实例矩阵与颜色（Arc 共享 + 惰性 per-instance 世界包围盒缓存）
+    pub instances: SharedInstances,
     /// 爆炸抽芯偏移（mm）
     pub explode_offset_mm: Vec3,
     /// 换热器管束独立抽芯位移（mm，受 `bundle_pull_factor` 控制）
@@ -261,10 +261,10 @@ pub struct InstancedFastenerBatch {
     pub spec: String,
     /// 装配动画阶段序号（0..=4，紧固件对应第 3 阶段）
     pub assembly_stage: u8,
-    /// 单套螺柱与重型六角螺母原型网格
-    pub unit_mesh: CadMesh,
-    /// 全部螺栓实例的世界空间刚体矩阵与各自颜色
-    pub instances: Vec<InstanceRaw>,
+    /// 单套螺柱与重型六角螺母原型网格（Arc 共享）
+    pub unit_mesh: SharedMesh,
+    /// 全部螺栓实例的世界空间刚体矩阵与各自颜色（Arc 共享）
+    pub instances: SharedInstances,
     /// 爆炸图位移基准（mm）
     pub explode_offset_mm: Vec3,
     /// 是否可见
@@ -389,7 +389,7 @@ pub fn build_imported_brep_render_part(
         mfg_stage,
         explode_offset_mm: Vec3::from_array(explode_offset_mm),
         bundle_pull_offset_mm: Vec3::ZERO,
-        mesh,
+        mesh: mesh.into(),
         aabb,
         props,
         nozzle_label: None,
@@ -424,7 +424,7 @@ pub fn build_reference_render_part(
         mfg_stage: MfgStage::NotStarted,
         explode_offset_mm: Vec3::ZERO,
         bundle_pull_offset_mm: Vec3::ZERO,
-        mesh,
+        mesh: mesh.into(),
         aabb,
         props: PhysicalProps::default(),
         nozzle_label: None,
@@ -458,11 +458,55 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     let mut live_main = HashSet::new();
     let mut live_att = HashSet::new();
 
-    let mut weighted_cg = [0.0_f64; 3];
-    let mut dry_weight = 0.0_f64;
-    let mut total_vol = 0.0_f64;
-    let mut total_outer = 0.0_f64;
-    let mut total_inner = 0.0_f64;
+    enum MainSlot {
+        Hit(NodeId),
+        Miss {
+            mc_id: NodeId,
+            node: Box<CachedMainNode>,
+        },
+    }
+    enum AttSlot {
+        Hit(NodeId),
+        Miss {
+            att_id: NodeId,
+            node: Box<CachedAttachmentNode>,
+        },
+    }
+
+    struct MainPlan {
+        slot: Option<MainSlot>,
+        att_slots: Vec<Option<AttSlot>>,
+    }
+
+    struct MainMissTask<'a> {
+        plan_idx: usize,
+        mc: &'a pv_model::MainComponent,
+        axis_dir: Vec3,
+        local_to_world: Mat4,
+        explode_offset_mm: Vec3,
+        end_radial_offset_mm: [f64; 2],
+        eq_bolt_plan: Option<(f32, f32)>,
+        #[cfg_attr(not(feature = "solidcore-brep"), allow(dead_code))]
+        use_mc_brep: bool,
+        main_fp: (u64, u64),
+    }
+
+    struct AttMissTask<'a> {
+        plan_idx: usize,
+        att_idx: usize,
+        ap: &'a pv_model::AssemblyPoint,
+        mc: &'a pv_model::MainComponent,
+        att: &'a pv_model::Attachment,
+        local_to_world: Mat4,
+        parent_radius_mm: f64,
+        explode_offset_mm: Vec3,
+        att_fp: (u64, u64),
+        use_att_brep: bool,
+    }
+
+    let mut main_plans: Vec<MainPlan> = Vec::new();
+    let mut main_miss_tasks: Vec<MainMissTask<'_>> = Vec::new();
+    let mut att_miss_tasks: Vec<AttMissTask<'_>> = Vec::new();
 
     for ap in &doc.assemblies {
         let base_rot = assembly_frame_quat(ap);
@@ -543,6 +587,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             #[cfg(not(feature = "solidcore-brep"))]
             let use_mc_brep = false;
 
+            let plan_bolt = eq_flange_bolt_plan.get(mc_idx).copied().flatten();
             let main_fp = fingerprint_main_node(
                 doc,
                 mc,
@@ -550,336 +595,36 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 explode_offset_mm,
                 precision,
                 use_mc_brep,
-                eq_flange_bolt_plan.get(mc_idx).copied().flatten(),
+                plan_bolt,
             );
-            if let Some(cached) = cache.main_nodes.get(&mc.id).filter(|e| e.fingerprint == main_fp) {
+
+            let plan_idx = main_plans.len();
+            let main_slot = if cache
+                .main_nodes
+                .get(&mc.id)
+                .is_some_and(|e| e.fingerprint == main_fp)
+            {
                 stats.main_hits += 1;
-                let props = cached.props;
-                scene.total_aabb.union(&cached.aabb);
-                dry_weight += props.weight_kg;
-                total_vol += props.internal_volume_m3;
-                total_outer += props.outer_area_m2;
-                total_inner += props.inner_area_m2;
-                for i in 0..3 {
-                    weighted_cg[i] += props.cg_world_mm[i] * props.weight_kg;
-                }
-                scene.props_by_id.insert(mc.id, props);
-                scene.summary.triangle_count += cached.triangle_count;
-                scene.summary.instance_count += cached.instance_count;
-                scene.parts.extend(cached.parts.iter().cloned());
-                scene
-                    .instanced_fasteners
-                    .extend(cached.instanced_fasteners.iter().cloned());
+                Some(MainSlot::Hit(mc.id))
             } else {
                 stats.main_misses += 1;
-                let has_eccentric_cone = matches!(mc.kind, MainComponentKind::Cone { .. })
-                    && (placement.end_radial_offset_mm[0].abs() > 0.5
-                        || placement.end_radial_offset_mm[1].abs() > 0.5);
-                let (mut mesh, mut props, is_shell) =
-                    build_main_component_with_placement(mc, placement.end_radial_offset_mm);
-                #[cfg(feature = "solidcore-brep")]
-                if use_mc_brep && !has_eccentric_cone {
-                    let (brep_mesh, brep_props, _cuts) =
-                        brep::build_main_component_brep(mc, precision, mesh, props);
-                    mesh = brep_mesh;
-                    props = brep_props;
-                }
-                #[cfg(not(feature = "solidcore-brep"))]
-                let _ = has_eccentric_cone;
-                let mut world_mesh = CadMesh::default();
-                world_mesh.append_transformed(&mesh, local_to_world);
-                mesh = world_mesh;
-
-                let cg_local = Vec3::new(0.0, 0.0, props.cg_offset_mm as f32);
-                let cg_world = local_to_world.transform_point3(cg_local);
-                props.cg_world_mm = [
-                    f64::from(cg_world.x),
-                    f64::from(cg_world.y),
-                    f64::from(cg_world.z),
-                ];
-
-                // 复合板/堆焊内复层双密度算重 + 3D 紫色内复层独立渲染件（对标高惠 PV 复层显示）
-                let clad = doc.get_clad(mc.id);
-                let clad_wt = clad.clad_weight_kg(props.inner_area_m2);
-                if clad.is_active() && clad_wt > 0.0 {
-                    props.weight_kg += clad_wt;
-                    props.solid_volume_m3 += clad_wt / clad.clad_density_kg_m3.max(7000.0);
-                }
-
-                let aabb = mesh.compute_aabb();
-                let mut node_aabb = aabb;
-                let mut node_tris = mesh.indices.len() / 3;
-                let mut node_instances = 0usize;
-                let mut node_parts = Vec::new();
-                let mut node_fasteners = Vec::new();
-
-                let render_spec = if clad.is_active() {
-                    if let MainComponentKind::EllipticalHead {
-                        inner_diameter_mm,
-                        thickness_mm,
-                        min_formed_thickness_mm,
-                        straight_flange_mm,
-                        ..
-                    } = &mc.kind
-                    {
-                        clad.head_spec_description(
-                            *inner_diameter_mm,
-                            *thickness_mm,
-                            *min_formed_thickness_mm,
-                            *straight_flange_mm,
-                        )
-                    } else {
-                        format!(
-                            "{} [{}+{} δc={:.0}]",
-                            mc.kind.spec_description(),
-                            clad.clad_material,
-                            mc.material,
-                            clad.clad_thickness_mm
-                        )
-                    }
-                } else {
-                    mc.kind.spec_description()
-                };
-
-                let main_sub_key: Option<String> = match &mc.kind {
-                    MainComponentKind::EquipmentFlange { .. } => Some("法兰本体".to_string()),
-                    MainComponentKind::Skirt { .. } => Some("裙座筒体".to_string()),
-                    _ => None,
-                };
-                let mut main_visual = mc.visual;
-                if let Some(sk) = main_sub_key.as_deref() {
-                    main_visual.visible = mc.visual.visible && doc.is_subpart_visible(mc.id, sk);
-                }
-                node_parts.push(RenderPart {
-                    node_id: mc.id,
-                    sub_part_key: main_sub_key,
-                    name: mc.name.clone(),
-                    type_label: mc.kind.type_label().to_string(),
-                    spec: render_spec,
-                    is_shell,
-                    visual: main_visual,
-                    mfg_stage: mc.mfg.stage,
+                main_miss_tasks.push(MainMissTask {
+                    plan_idx,
+                    mc,
+                    axis_dir,
+                    local_to_world,
                     explode_offset_mm,
-                    bundle_pull_offset_mm: Vec3::ZERO,
-                    mesh,
-                    aabb,
-                    props,
-                    nozzle_label: None,
+                    end_radial_offset_mm: placement.end_radial_offset_mm,
+                    eq_bolt_plan: plan_bolt,
+                    use_mc_brep,
+                    main_fp,
                 });
+                None
+            };
 
-                // 裙座基础环 + 螺栓座 + 筋板作为独立子零件输出，支持子零件级独立显隐
-                if let Some(chair_local) = build_skirt_chair_mesh(mc) {
-                    let mut chair_world = CadMesh::default();
-                    chair_world.append_transformed(&chair_local, local_to_world);
-                    let chair_aabb = chair_world.compute_aabb();
-                    node_aabb.union(&chair_aabb);
-                    node_tris += chair_world.indices.len() / 3;
-                    let chair_sub_key = "螺栓座（基础环/筋板/盖板）";
-                    let mut chair_visual = mc.visual;
-                    chair_visual.visible =
-                        mc.visual.visible && doc.is_subpart_visible(mc.id, chair_sub_key);
-                    node_parts.push(RenderPart {
-                        node_id: mc.id,
-                        sub_part_key: Some(chair_sub_key.to_string()),
-                        name: format!("{}-螺栓座", mc.name),
-                        type_label: "裙座螺栓座".to_string(),
-                        spec: mc.kind.spec_description(),
-                        is_shell: false,
-                        visual: chair_visual,
-                        mfg_stage: mc.mfg.stage,
-                        explode_offset_mm,
-                        bundle_pull_offset_mm: Vec3::ZERO,
-                        mesh: chair_world,
-                        aabb: chair_aabb,
-                        props: PhysicalProps::default(),
-                        nozzle_label: None,
-                    });
-                }
-
-                if clad.is_active()
-                    && let Some(clad_local) = build_clad_inner_mesh(mc, clad.clad_thickness_mm)
-                {
-                    let mut clad_world = CadMesh::default();
-                    clad_world.append_transformed(&clad_local, local_to_world);
-                    let clad_aabb = clad_world.compute_aabb();
-                    node_tris += clad_world.indices.len() / 3;
-                    node_parts.push(RenderPart {
-                        node_id: mc.id,
-                        sub_part_key: None,
-                        name: format!("{}-复(覆)层", mc.name),
-                        type_label: clad.process_kind.clone(),
-                        spec: format!(
-                            "{} δc={:.1}mm ({:.2}kg)",
-                            clad.clad_material, clad.clad_thickness_mm, clad_wt
-                        ),
-                        is_shell: false,
-                        visual: PartVisual {
-                            r: 112,
-                            g: 42,
-                            b: 168,
-                            alpha: 255,
-                            visible: mc.visual.visible,
-                        },
-                        mfg_stage: mc.mfg.stage,
-                        explode_offset_mm,
-                        bundle_pull_offset_mm: Vec3::ZERO,
-                        mesh: clad_world,
-                        aabb: clad_aabb,
-                        props: PhysicalProps::default(),
-                        nozzle_label: None,
-                    });
-                }
-
-                // 高惠 2.1 对齐：设备法兰按 NB/T 47027-2012 生成重型六角螺母(H=d，无平垫圈) + 配对法兰贯通单套螺柱
-                if let MainComponentKind::EquipmentFlange {
-                    inner_diameter_mm,
-                    outer_diameter_mm,
-                    bolt_count,
-                    pn_mpa,
-                    ..
-                } = &mc.kind
-                    && let Some((grip_z0, grip_z1)) = eq_flange_bolt_plan.get(mc_idx).copied().flatten()
-                {
-                    let ri = (*inner_diameter_mm * 0.5) as f32;
-                    let ro = (*outer_diameter_mm * 0.5) as f32;
-                    let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
-                    let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
-                    let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
-                    let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
-                        pv_standards::VesselFlangeType::LongWeldNeck,
-                        pn_bar,
-                        dn_u32,
-                    )
-                    .or_else(|| {
-                        pv_standards::StandardsCatalog::find_vessel_flange(
-                            pv_standards::VesselFlangeType::TypeBFlatWeld,
-                            pn_bar,
-                            dn_u32,
-                        )
-                    })
-                    .or_else(|| {
-                        pv_standards::StandardsCatalog::find_vessel_flange(
-                            pv_standards::VesselFlangeType::TypeAFlatWeld,
-                            pn_bar,
-                            dn_u32,
-                        )
-                    });
-                    let hole_dia_mm = std_vf
-                        .map(|vf| vf.bolt_hole_dia as f32)
-                        .unwrap_or(hole_r * 2.0);
-                    let bolt_dia_mm = infer_standard_metric_dia_from_hole_mm(hole_dia_mm);
-                    let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
-                    let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
-                        doc.lining.thickness_mm * 2.0
-                    } else {
-                        0.0
-                    };
-                    let stud_calc = pv_standards::StandardsCatalog::calc_nbt47027_stud(
-                        f64::from(bolt_dia_mm),
-                        f64::from(grip_span) * 0.5,
-                        0.0,
-                        lining_extra,
-                    );
-                    let bolt_unit = make_standard_stud_bolt_assembly_with_len(
-                        stud_calc.bolt_dia_mm,
-                        grip_z0,
-                        grip_z1,
-                        true,
-                        false,
-                        Some(stud_calc.standard_length_mm as f32),
-                    );
-                    let bolt_spec_label = format!(
-                        "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
-                        stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
-                    );
-                    let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
-                    let unit_aabb = bolt_unit.compute_aabb();
-                    let mut bolts_aabb = Aabb::empty();
-                    let mut bolt_instances = Vec::with_capacity(n_bolts as usize);
-                    let rgba = [
-                        224.0 / 255.0,
-                        196.0 / 255.0,
-                        66.0 / 255.0,
-                        f32::from(mc.visual.alpha) / 255.0,
-                    ];
-                    for bi in 0..n_bolts {
-                        // SEC-17 / HG/T 20592-2009 4.0.3：设备法兰螺栓孔严格跨对称轴均布
-                        let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
-                        let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
-                        let bx = bcd_r * local_dir.x;
-                        let by = bcd_r * local_dir.y;
-                        let bolt_xform =
-                            local_to_world * Mat4::from_translation(Vec3::new(bx, by, 0.0));
-                        bolts_aabb.union(&transform_aabb(&unit_aabb, bolt_xform));
-                        bolt_instances.push(InstanceRaw {
-                            model: bolt_xform.to_cols_array_2d(),
-                            color: rgba,
-                        });
-                    }
-                    let bolt_sub_key = "螺柱/螺母组";
-                    node_aabb.union(&bolts_aabb);
-                    node_instances += bolt_instances.len();
-                    let _ = radial_explode;
-                    node_fasteners.push(InstancedFastenerBatch {
-                        node_id: mc.id,
-                        sub_part_key: Some(bolt_sub_key.to_string()),
-                        name: format!("{}-螺栓组", mc.name),
-                        type_label: "法兰紧固件".to_string(),
-                        spec: bolt_spec_label,
-                        assembly_stage: 3,
-                        unit_mesh: bolt_unit,
-                        instances: bolt_instances,
-                        explode_offset_mm: explode_offset_mm + axis_dir * 95.0,
-                        visible: mc.visual.visible && doc.is_subpart_visible(mc.id, bolt_sub_key),
-                        mfg_stage: mc.mfg.stage,
-                        aabb: bolts_aabb,
-                    });
-                }
-
-                scene.total_aabb.union(&node_aabb);
-                dry_weight += props.weight_kg;
-                total_vol += props.internal_volume_m3;
-                total_outer += props.outer_area_m2;
-                total_inner += props.inner_area_m2;
-                for i in 0..3 {
-                    weighted_cg[i] += props.cg_world_mm[i] * props.weight_kg;
-                }
-                scene.props_by_id.insert(mc.id, props);
-                scene.summary.triangle_count += node_tris;
-                scene.summary.instance_count += node_instances;
-                scene.parts.extend(node_parts.iter().cloned());
-                scene
-                    .instanced_fasteners
-                    .extend(node_fasteners.iter().cloned());
-
-                cache.main_nodes.insert(
-                    mc.id,
-                    CachedMainNode {
-                        fingerprint: main_fp,
-                        parts: node_parts,
-                        instanced_fasteners: node_fasteners,
-                        props,
-                        aabb: node_aabb,
-                        triangle_count: node_tris,
-                        instance_count: node_instances,
-                    },
-                );
-            }
-
-            // 构建或复用寄生在此主构件上的全部附属件（≥2 个未命中缓存时多核并行预求值，按原序提交）
             let parent_radius_mm = mc.kind.end_diameter_mm() * 0.5;
-            enum AttSlot {
-                Hit(u64),
-                Miss {
-                    att_id: NodeId,
-                    fp: (u64, u64),
-                    node: Box<CachedAttachmentNode>,
-                },
-            }
-
-            let mut prepared_atts = Vec::with_capacity(mc.attachments.len());
-            let mut miss_tasks = Vec::new();
-            for (slot_idx, att) in mc.attachments.iter().enumerate() {
+            let mut att_slots = Vec::with_capacity(mc.attachments.len());
+            for (att_idx, att) in mc.attachments.iter().enumerate() {
                 live_att.insert(att.id);
                 #[cfg(feature = "solidcore-brep")]
                 let use_att_brep = doc_brep
@@ -906,142 +651,580 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     .is_some_and(|e| e.fingerprint == att_fp)
                 {
                     stats.attachment_hits += 1;
-                    prepared_atts.push(Some(AttSlot::Hit(att.id)));
+                    att_slots.push(Some(AttSlot::Hit(att.id)));
                 } else {
                     stats.attachment_misses += 1;
-                    prepared_atts.push(None);
-                    miss_tasks.push((slot_idx, att, att_fp, use_att_brep));
+                    att_slots.push(None);
+                    att_miss_tasks.push(AttMissTask {
+                        plan_idx,
+                        att_idx,
+                        ap,
+                        mc,
+                        att,
+                        local_to_world,
+                        parent_radius_mm,
+                        explode_offset_mm,
+                        att_fp,
+                        use_att_brep,
+                    });
                 }
             }
 
-            let eval_one_att = |att: &pv_model::Attachment, att_fp: (u64, u64), use_att_brep: bool| -> AttSlot {
-                let mut scratch = EvaluatedScene {
-                    total_aabb: Aabb::empty(),
-                    ..Default::default()
-                };
-                let mut att_dry = 0.0_f64;
-                let mut att_outer = 0.0_f64;
-                let mut att_wcg = [0.0_f64; 3];
-                build_attachment(
-                    doc,
-                    att,
-                    ap,
-                    mc,
-                    local_to_world,
-                    parent_radius_mm,
-                    explode_offset_mm,
-                    use_att_brep,
-                    &mut scratch,
-                    &mut att_dry,
-                    &mut att_outer,
-                    &mut att_wcg,
-                );
-                for p in &scratch.parts {
-                    scratch.total_aabb.union(&p.aabb);
-                }
-                for b in &scratch.instanced_batches {
-                    scratch.total_aabb.union(&b.aabb);
-                }
-                for f in &scratch.instanced_fasteners {
-                    scratch.total_aabb.union(&f.aabb);
-                }
-                let att_props = scratch.props_by_id.get(&att.id).copied();
-                AttSlot::Miss {
-                    att_id: att.id,
-                    fp: att_fp,
-                    node: Box::new(CachedAttachmentNode {
-                        fingerprint: att_fp,
-                        parts: scratch.parts,
-                        instanced_batches: scratch.instanced_batches,
-                        instanced_fasteners: scratch.instanced_fasteners,
-                        props: att_props,
-                        aabb: scratch.total_aabb,
-                        dry_weight_delta: att_dry,
-                        total_outer_delta: att_outer,
-                        weighted_cg_delta: att_wcg,
-                        triangle_count: scratch.summary.triangle_count,
-                        instance_count: scratch.summary.instance_count,
-                    }),
-                }
-            };
-
-            if miss_tasks.len() >= 2 {
-                let built: Vec<(usize, AttSlot)> = std::thread::scope(|scope| {
-                    let handles: Vec<_> = miss_tasks
-                        .iter()
-                        .map(|&(slot_idx, att, att_fp, use_att_brep)| {
-                            scope.spawn(move || (slot_idx, eval_one_att(att, att_fp, use_att_brep)))
-                        })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .filter_map(|h| h.join().ok())
-                        .collect()
-                });
-                for (slot_idx, built_slot) in built {
-                    if let Some(target) = prepared_atts.get_mut(slot_idx) {
-                        *target = Some(built_slot);
-                    }
-                }
-            } else {
-                for (slot_idx, att, att_fp, use_att_brep) in miss_tasks {
-                    if let Some(target) = prepared_atts.get_mut(slot_idx) {
-                        *target = Some(eval_one_att(att, att_fp, use_att_brep));
-                    }
-                }
-            }
-
-            for slot in prepared_atts.into_iter().flatten() {
-                match slot {
-                    AttSlot::Hit(att_id) => {
-                        if let Some(cached) = cache.attachment_nodes.get(&att_id) {
-                            scene.total_aabb.union(&cached.aabb);
-                            dry_weight += cached.dry_weight_delta;
-                            total_outer += cached.total_outer_delta;
-                            for i in 0..3 {
-                                weighted_cg[i] += cached.weighted_cg_delta[i];
-                            }
-                            if let Some(p) = cached.props {
-                                scene.props_by_id.insert(att_id, p);
-                            }
-                            scene.summary.triangle_count += cached.triangle_count;
-                            scene.summary.instance_count += cached.instance_count;
-                            scene.parts.extend(cached.parts.iter().cloned());
-                            scene
-                                .instanced_batches
-                                .extend(cached.instanced_batches.iter().cloned());
-                            scene
-                                .instanced_fasteners
-                                .extend(cached.instanced_fasteners.iter().cloned());
-                        }
-                    }
-                    AttSlot::Miss { att_id, fp, node } => {
-                        let _ = fp;
-                        scene.total_aabb.union(&node.aabb);
-                        dry_weight += node.dry_weight_delta;
-                        total_outer += node.total_outer_delta;
-                        for i in 0..3 {
-                            weighted_cg[i] += node.weighted_cg_delta[i];
-                        }
-                        if let Some(p) = node.props {
-                            scene.props_by_id.insert(att_id, p);
-                        }
-                        scene.summary.triangle_count += node.triangle_count;
-                        scene.summary.instance_count += node.instance_count;
-                        scene.parts.extend(node.parts.iter().cloned());
-                        scene
-                            .instanced_batches
-                            .extend(node.instanced_batches.iter().cloned());
-                        scene
-                            .instanced_fasteners
-                            .extend(node.instanced_fasteners.iter().cloned());
-                        cache.attachment_nodes.insert(att_id, *node);
-                    }
-                }
-            }
+            main_plans.push(MainPlan {
+                slot: main_slot,
+                att_slots,
+            });
 
             if !nested_in_skirt {
                 cursor_mm = seg_cursor_mm + advance;
+            }
+        }
+    }
+
+    let eval_one_main = |task: &MainMissTask<'_>| -> (usize, MainSlot) {
+        let mc = task.mc;
+        let has_eccentric_cone = matches!(mc.kind, MainComponentKind::Cone { .. })
+            && (task.end_radial_offset_mm[0].abs() > 0.5
+                || task.end_radial_offset_mm[1].abs() > 0.5);
+        let (mut mesh, mut props, is_shell) =
+            build_main_component_with_placement(mc, task.end_radial_offset_mm);
+        #[cfg(feature = "solidcore-brep")]
+        if task.use_mc_brep && !has_eccentric_cone {
+            let (brep_mesh, brep_props, _cuts) =
+                brep::build_main_component_brep(mc, precision, mesh, props);
+            mesh = brep_mesh;
+            props = brep_props;
+        }
+        #[cfg(not(feature = "solidcore-brep"))]
+        let _ = has_eccentric_cone;
+        let mut world_mesh = CadMesh::default();
+        world_mesh.append_transformed(&mesh, task.local_to_world);
+        mesh = world_mesh;
+
+        let cg_local = Vec3::new(0.0, 0.0, props.cg_offset_mm as f32);
+        let cg_world = task.local_to_world.transform_point3(cg_local);
+        props.cg_world_mm = [
+            f64::from(cg_world.x),
+            f64::from(cg_world.y),
+            f64::from(cg_world.z),
+        ];
+
+        // 复合板/堆焊内复层双密度算重 + 3D 紫色内复层独立渲染件（对标高惠 PV 复层显示）
+        let clad = doc.get_clad(mc.id);
+        let clad_wt = clad.clad_weight_kg(props.inner_area_m2);
+        if clad.is_active() && clad_wt > 0.0 {
+            props.weight_kg += clad_wt;
+            props.solid_volume_m3 += clad_wt / clad.clad_density_kg_m3.max(7000.0);
+        }
+
+        let aabb = mesh.compute_aabb();
+        let mut node_aabb = aabb;
+        let mut node_tris = mesh.indices.len() / 3;
+        let mut node_instances = 0usize;
+        let mut node_parts = Vec::new();
+        let mut node_fasteners = Vec::new();
+
+        let render_spec = if clad.is_active() {
+            if let MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                thickness_mm,
+                min_formed_thickness_mm,
+                straight_flange_mm,
+                ..
+            } = &mc.kind
+            {
+                clad.head_spec_description(
+                    *inner_diameter_mm,
+                    *thickness_mm,
+                    *min_formed_thickness_mm,
+                    *straight_flange_mm,
+                )
+            } else {
+                format!(
+                    "{} [{}+{} δc={:.0}]",
+                    mc.kind.spec_description(),
+                    clad.clad_material,
+                    mc.material,
+                    clad.clad_thickness_mm
+                )
+            }
+        } else {
+            mc.kind.spec_description()
+        };
+
+        let main_sub_key: Option<String> = match &mc.kind {
+            MainComponentKind::EquipmentFlange { .. } => Some("法兰本体".to_string()),
+            MainComponentKind::Skirt { .. } => Some("裙座筒体".to_string()),
+            _ => None,
+        };
+        let mut main_visual = mc.visual;
+        if let Some(sk) = main_sub_key.as_deref() {
+            main_visual.visible = mc.visual.visible && doc.is_subpart_visible(mc.id, sk);
+        }
+        node_parts.push(RenderPart {
+            node_id: mc.id,
+            sub_part_key: main_sub_key,
+            name: mc.name.clone(),
+            type_label: mc.kind.type_label().to_string(),
+            spec: render_spec,
+            is_shell,
+            visual: main_visual,
+            mfg_stage: mc.mfg.stage,
+            explode_offset_mm: task.explode_offset_mm,
+            bundle_pull_offset_mm: Vec3::ZERO,
+            mesh: mesh.into(),
+            aabb,
+            props,
+            nozzle_label: None,
+        });
+
+        // 裙座基础环 + 螺栓座 + 筋板作为独立子零件输出，支持子零件级独立显隐
+        if let Some(chair_local) = build_skirt_chair_mesh(mc) {
+            let mut chair_world = CadMesh::default();
+            chair_world.append_transformed(&chair_local, task.local_to_world);
+            let chair_aabb = chair_world.compute_aabb();
+            node_aabb.union(&chair_aabb);
+            node_tris += chair_world.indices.len() / 3;
+            let chair_sub_key = "螺栓座（基础环/筋板/盖板）";
+            let mut chair_visual = mc.visual;
+            chair_visual.visible =
+                mc.visual.visible && doc.is_subpart_visible(mc.id, chair_sub_key);
+            node_parts.push(RenderPart {
+                node_id: mc.id,
+                sub_part_key: Some(chair_sub_key.to_string()),
+                name: format!("{}-螺栓座", mc.name),
+                type_label: "裙座螺栓座".to_string(),
+                spec: mc.kind.spec_description(),
+                is_shell: false,
+                visual: chair_visual,
+                mfg_stage: mc.mfg.stage,
+                explode_offset_mm: task.explode_offset_mm,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: chair_world.into(),
+                aabb: chair_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        if clad.is_active()
+            && let Some(clad_local) = build_clad_inner_mesh(mc, clad.clad_thickness_mm)
+        {
+            let mut clad_world = CadMesh::default();
+            clad_world.append_transformed(&clad_local, task.local_to_world);
+            let clad_aabb = clad_world.compute_aabb();
+            node_tris += clad_world.indices.len() / 3;
+            node_parts.push(RenderPart {
+                node_id: mc.id,
+                sub_part_key: None,
+                name: format!("{}-复(覆)层", mc.name),
+                type_label: clad.process_kind.clone(),
+                spec: format!(
+                    "{} δc={:.1}mm ({:.2}kg)",
+                    clad.clad_material, clad.clad_thickness_mm, clad_wt
+                ),
+                is_shell: false,
+                visual: PartVisual {
+                    r: 112,
+                    g: 42,
+                    b: 168,
+                    alpha: 255,
+                    visible: mc.visual.visible,
+                },
+                mfg_stage: mc.mfg.stage,
+                explode_offset_mm: task.explode_offset_mm,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: clad_world.into(),
+                aabb: clad_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
+        // 高惠 2.1 对齐：设备法兰按 NB/T 47027-2012 生成重型六角螺母(H=d，无平垫圈) + 配对法兰贯通单套螺柱
+        if let MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            bolt_count,
+            pn_mpa,
+            ..
+        } = &mc.kind
+            && let Some((grip_z0, grip_z1)) = task.eq_bolt_plan
+        {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let ro = (*outer_diameter_mm * 0.5) as f32;
+            let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
+            let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
+            let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
+                pv_standards::VesselFlangeType::LongWeldNeck,
+                pn_bar,
+                dn_u32,
+            )
+            .or_else(|| {
+                pv_standards::StandardsCatalog::find_vessel_flange(
+                    pv_standards::VesselFlangeType::TypeBFlatWeld,
+                    pn_bar,
+                    dn_u32,
+                )
+            })
+            .or_else(|| {
+                pv_standards::StandardsCatalog::find_vessel_flange(
+                    pv_standards::VesselFlangeType::TypeAFlatWeld,
+                    pn_bar,
+                    dn_u32,
+                )
+            });
+            let hole_dia_mm = std_vf
+                .map(|vf| vf.bolt_hole_dia as f32)
+                .unwrap_or(hole_r * 2.0);
+            let bolt_dia_mm = infer_standard_metric_dia_from_hole_mm(hole_dia_mm);
+            let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
+            let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
+                doc.lining.thickness_mm * 2.0
+            } else {
+                0.0
+            };
+            let stud_calc = pv_standards::StandardsCatalog::calc_nbt47027_stud(
+                f64::from(bolt_dia_mm),
+                f64::from(grip_span) * 0.5,
+                0.0,
+                lining_extra,
+            );
+            let bolt_unit = make_standard_stud_bolt_assembly_with_len(
+                stud_calc.bolt_dia_mm,
+                grip_z0,
+                grip_z1,
+                true,
+                false,
+                Some(stud_calc.standard_length_mm as f32),
+            );
+            let bolt_spec_label = format!(
+                "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
+                stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
+            );
+            let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
+            let unit_aabb = bolt_unit.compute_aabb();
+            let mut bolts_aabb = Aabb::empty();
+            let mut bolt_instances = Vec::with_capacity(n_bolts as usize);
+            let rgba = [
+                224.0 / 255.0,
+                196.0 / 255.0,
+                66.0 / 255.0,
+                f32::from(mc.visual.alpha) / 255.0,
+            ];
+            for bi in 0..n_bolts {
+                let ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
+                let local_dir = Vec3::new(ang.cos(), ang.sin(), 0.0);
+                let bx = bcd_r * local_dir.x;
+                let by = bcd_r * local_dir.y;
+                let bolt_xform =
+                    task.local_to_world * Mat4::from_translation(Vec3::new(bx, by, 0.0));
+                bolts_aabb.union(&transform_aabb(&unit_aabb, bolt_xform));
+                bolt_instances.push(InstanceRaw {
+                    model: bolt_xform.to_cols_array_2d(),
+                    color: rgba,
+                });
+            }
+            let bolt_sub_key = "螺柱/螺母组";
+            node_aabb.union(&bolts_aabb);
+            node_instances += bolt_instances.len();
+            let _ = radial_explode;
+            node_fasteners.push(InstancedFastenerBatch {
+                node_id: mc.id,
+                sub_part_key: Some(bolt_sub_key.to_string()),
+                name: format!("{}-螺栓组", mc.name),
+                type_label: "法兰紧固件".to_string(),
+                spec: bolt_spec_label,
+                assembly_stage: 3,
+                unit_mesh: bolt_unit.into(),
+                instances: bolt_instances.into(),
+                explode_offset_mm: task.explode_offset_mm + task.axis_dir * 95.0,
+                visible: mc.visual.visible && doc.is_subpart_visible(mc.id, bolt_sub_key),
+                mfg_stage: mc.mfg.stage,
+                aabb: bolts_aabb,
+            });
+        }
+
+        (
+            task.plan_idx,
+            MainSlot::Miss {
+                mc_id: mc.id,
+                node: Box::new(CachedMainNode {
+                    fingerprint: task.main_fp,
+                    parts: node_parts,
+                    instanced_fasteners: node_fasteners,
+                    props,
+                    aabb: node_aabb,
+                    triangle_count: node_tris,
+                    instance_count: node_instances,
+                }),
+            },
+        )
+    };
+
+    let eval_one_att = |task: &AttMissTask<'_>| -> (usize, usize, AttSlot) {
+        let mut scratch = EvaluatedScene {
+            total_aabb: Aabb::empty(),
+            ..Default::default()
+        };
+        let mut att_dry = 0.0_f64;
+        let mut att_outer = 0.0_f64;
+        let mut att_wcg = [0.0_f64; 3];
+        build_attachment(
+            doc,
+            task.att,
+            task.ap,
+            task.mc,
+            task.local_to_world,
+            task.parent_radius_mm,
+            task.explode_offset_mm,
+            task.use_att_brep,
+            &mut scratch,
+            &mut att_dry,
+            &mut att_outer,
+            &mut att_wcg,
+        );
+        for p in &scratch.parts {
+            scratch.total_aabb.union(&p.aabb);
+        }
+        for b in &scratch.instanced_batches {
+            scratch.total_aabb.union(&b.aabb);
+        }
+        for f in &scratch.instanced_fasteners {
+            scratch.total_aabb.union(&f.aabb);
+        }
+        let att_props = scratch.props_by_id.get(&task.att.id).copied();
+        (
+            task.plan_idx,
+            task.att_idx,
+            AttSlot::Miss {
+                att_id: task.att.id,
+                node: Box::new(CachedAttachmentNode {
+                    fingerprint: task.att_fp,
+                    parts: scratch.parts,
+                    instanced_batches: scratch.instanced_batches,
+                    instanced_fasteners: scratch.instanced_fasteners,
+                    props: att_props,
+                    aabb: scratch.total_aabb,
+                    dry_weight_delta: att_dry,
+                    total_outer_delta: att_outer,
+                    weighted_cg_delta: att_wcg,
+                    triangle_count: scratch.summary.triangle_count,
+                    instance_count: scratch.summary.instance_count,
+                }),
+            },
+        )
+    };
+
+    // 全文档有界工作窃取池并行计算（并发数钳位至 1..=8），避免大型文档冷加载派生数百线程；
+    // 若工作线程异常退出，告警并在主线程兜底补算未完成构件，杜绝静默丢件
+    let total_tasks = main_miss_tasks.len() + att_miss_tasks.len();
+    if total_tasks >= 2 {
+        let workers = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZeroUsize::get)
+            .min(total_tasks)
+            .clamp(1, 8);
+        let next_idx = AtomicUsize::new(0);
+        let main_len = main_miss_tasks.len();
+        let main_tasks_ref = &main_miss_tasks;
+        let att_tasks_ref = &att_miss_tasks;
+
+        let (built_mains, built_atts, any_worker_failed) = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut local_mains = Vec::new();
+                        let mut local_atts = Vec::new();
+                        loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if idx >= total_tasks {
+                                break;
+                            }
+                            if let Some(task) = main_tasks_ref.get(idx) {
+                                local_mains.push(eval_one_main(task));
+                            } else if let Some(task) = att_tasks_ref.get(idx - main_len) {
+                                local_atts.push(eval_one_att(task));
+                            }
+                        }
+                        (local_mains, local_atts)
+                    })
+                })
+                .collect();
+
+            let mut all_mains = Vec::with_capacity(main_miss_tasks.len());
+            let mut all_atts = Vec::with_capacity(att_miss_tasks.len());
+            let mut worker_failed = false;
+            for h in handles {
+                match h.join() {
+                    Ok((m, a)) => {
+                        all_mains.extend(m);
+                        all_atts.extend(a);
+                    }
+                    Err(_) => {
+                        worker_failed = true;
+                    }
+                }
+            }
+            (all_mains, all_atts, worker_failed)
+        });
+
+        for (plan_idx, slot) in built_mains {
+            if let Some(plan) = main_plans.get_mut(plan_idx) {
+                plan.slot = Some(slot);
+            }
+        }
+        for (plan_idx, att_idx, slot) in built_atts {
+            if let Some(plan) = main_plans.get_mut(plan_idx)
+                && let Some(target) = plan.att_slots.get_mut(att_idx)
+            {
+                *target = Some(slot);
+            }
+        }
+
+        if any_worker_failed {
+            eprintln!(
+                "[pv-kernel] 警告: 并行几何重建工作线程异常退出，已在主线程兜底补算未完成构件"
+            );
+            for task in &main_miss_tasks {
+                if main_plans
+                    .get(task.plan_idx)
+                    .is_some_and(|p| p.slot.is_none())
+                {
+                    let (plan_idx, slot) = eval_one_main(task);
+                    if let Some(plan) = main_plans.get_mut(plan_idx) {
+                        plan.slot = Some(slot);
+                    }
+                }
+            }
+            for task in &att_miss_tasks {
+                if main_plans
+                    .get(task.plan_idx)
+                    .and_then(|p| p.att_slots.get(task.att_idx))
+                    .is_some_and(Option::is_none)
+                {
+                    let (plan_idx, att_idx, slot) = eval_one_att(task);
+                    if let Some(plan) = main_plans.get_mut(plan_idx)
+                        && let Some(target) = plan.att_slots.get_mut(att_idx)
+                    {
+                        *target = Some(slot);
+                    }
+                }
+            }
+        }
+    } else {
+        for task in &main_miss_tasks {
+            let (plan_idx, slot) = eval_one_main(task);
+            if let Some(plan) = main_plans.get_mut(plan_idx) {
+                plan.slot = Some(slot);
+            }
+        }
+        for task in &att_miss_tasks {
+            let (plan_idx, att_idx, slot) = eval_one_att(task);
+            if let Some(plan) = main_plans.get_mut(plan_idx)
+                && let Some(target) = plan.att_slots.get_mut(att_idx)
+            {
+                *target = Some(slot);
+            }
+        }
+    }
+
+    let mut weighted_cg = [0.0_f64; 3];
+    let mut dry_weight = 0.0_f64;
+    let mut total_vol = 0.0_f64;
+    let mut total_outer = 0.0_f64;
+    let mut total_inner = 0.0_f64;
+
+    for plan in main_plans {
+        if let Some(main_slot) = plan.slot {
+            match main_slot {
+                MainSlot::Hit(mc_id) => {
+                    if let Some(cached) = cache.main_nodes.get(&mc_id) {
+                        let props = cached.props;
+                        scene.total_aabb.union(&cached.aabb);
+                        dry_weight += props.weight_kg;
+                        total_vol += props.internal_volume_m3;
+                        total_outer += props.outer_area_m2;
+                        total_inner += props.inner_area_m2;
+                        for i in 0..3 {
+                            weighted_cg[i] += props.cg_world_mm[i] * props.weight_kg;
+                        }
+                        scene.props_by_id.insert(mc_id, props);
+                        scene.summary.triangle_count += cached.triangle_count;
+                        scene.summary.instance_count += cached.instance_count;
+                        scene.parts.extend(cached.parts.iter().cloned());
+                        scene
+                            .instanced_fasteners
+                            .extend(cached.instanced_fasteners.iter().cloned());
+                    }
+                }
+                MainSlot::Miss { mc_id, node } => {
+                    let props = node.props;
+                    scene.total_aabb.union(&node.aabb);
+                    dry_weight += props.weight_kg;
+                    total_vol += props.internal_volume_m3;
+                    total_outer += props.outer_area_m2;
+                    total_inner += props.inner_area_m2;
+                    for i in 0..3 {
+                        weighted_cg[i] += props.cg_world_mm[i] * props.weight_kg;
+                    }
+                    scene.props_by_id.insert(mc_id, props);
+                    scene.summary.triangle_count += node.triangle_count;
+                    scene.summary.instance_count += node.instance_count;
+                    scene.parts.extend(node.parts.iter().cloned());
+                    scene
+                        .instanced_fasteners
+                        .extend(node.instanced_fasteners.iter().cloned());
+                    cache.main_nodes.insert(mc_id, *node);
+                }
+            }
+        }
+
+        for slot in plan.att_slots.into_iter().flatten() {
+            match slot {
+                AttSlot::Hit(att_id) => {
+                    if let Some(cached) = cache.attachment_nodes.get(&att_id) {
+                        scene.total_aabb.union(&cached.aabb);
+                        dry_weight += cached.dry_weight_delta;
+                        total_outer += cached.total_outer_delta;
+                        for i in 0..3 {
+                            weighted_cg[i] += cached.weighted_cg_delta[i];
+                        }
+                        if let Some(p) = cached.props {
+                            scene.props_by_id.insert(att_id, p);
+                        }
+                        scene.summary.triangle_count += cached.triangle_count;
+                        scene.summary.instance_count += cached.instance_count;
+                        scene.parts.extend(cached.parts.iter().cloned());
+                        scene
+                            .instanced_batches
+                            .extend(cached.instanced_batches.iter().cloned());
+                        scene
+                            .instanced_fasteners
+                            .extend(cached.instanced_fasteners.iter().cloned());
+                    }
+                }
+                AttSlot::Miss { att_id, node } => {
+                    scene.total_aabb.union(&node.aabb);
+                    dry_weight += node.dry_weight_delta;
+                    total_outer += node.total_outer_delta;
+                    for i in 0..3 {
+                        weighted_cg[i] += node.weighted_cg_delta[i];
+                    }
+                    if let Some(p) = node.props {
+                        scene.props_by_id.insert(att_id, p);
+                    }
+                    scene.summary.triangle_count += node.triangle_count;
+                    scene.summary.instance_count += node.instance_count;
+                    scene.parts.extend(node.parts.iter().cloned());
+                    scene
+                        .instanced_batches
+                        .extend(node.instanced_batches.iter().cloned());
+                    scene
+                        .instanced_fasteners
+                        .extend(node.instanced_fasteners.iter().cloned());
+                    cache.attachment_nodes.insert(att_id, *node);
+                }
             }
         }
     }

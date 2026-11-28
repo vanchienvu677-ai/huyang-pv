@@ -10,7 +10,9 @@
 use crate::{InstancedFastenerBatch, InstancedTubeBatch, RenderPart};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, PhysicalProps};
-use pv_model::{AssemblyPoint, Attachment, MainComponent, NodeId, PvDocument};
+use pv_model::{
+    AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, NodeId, PvDocument,
+};
 use serde::Serialize;
 use serde::ser::{
     self, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
@@ -102,6 +104,159 @@ impl GeometryCache {
     }
 }
 
+/// 零堆分配查询 `__subhide.<node_id>` 扩展配置键
+fn lookup_subhide(doc: &PvDocument, node_id: NodeId) -> Option<&str> {
+    if doc.meta.extra_params.is_empty() {
+        return None;
+    }
+    let mut buf = [0u8; 40];
+    let prefix = b"__subhide.";
+    let plen = prefix.len();
+    buf[..plen].copy_from_slice(prefix);
+
+    let mut digits = [0u8; 24];
+    let mut n = node_id;
+    let mut dlen = 0usize;
+    if n == 0 {
+        digits[0] = b'0';
+        dlen = 1;
+    } else {
+        while n > 0 && dlen < digits.len() {
+            digits[dlen] = b'0' + (n % 10) as u8;
+            n /= 10;
+            dlen += 1;
+        }
+    }
+    for i in 0..dlen {
+        if let Some(slot) = buf.get_mut(plen + i) {
+            *slot = digits[dlen - 1 - i];
+        }
+    }
+    let key = std::str::from_utf8(buf.get(..plen + dlen)?).ok()?;
+    doc.meta.extra_params.get(key).map(String::as_str)
+}
+
+/// 仅向主构件指纹喂入真正影响壳体/封头/裙座/管板开孔几何或爆炸位移的附属件签名
+fn feed_main_attachment_signature(h: &mut FingerprintHasher, att: &Attachment) {
+    match &att.kind {
+        AttachmentKind::Nozzle {
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            flange_spec,
+            ..
+        } => {
+            h.feed_tag(1);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*projection_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+            h.feed_f64(flange_spec.eccentricity_mm);
+            h.feed_f64(flange_spec.tilt_angle_deg);
+        }
+        AttachmentKind::Handhole {
+            dn_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            h.feed_tag(2);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+        }
+        AttachmentKind::SightGlass {
+            dn_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            h.feed_tag(3);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+        }
+        AttachmentKind::SafetyReliefDevice {
+            dn_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            h.feed_tag(4);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+        }
+        AttachmentKind::DrainAndVentSet {
+            dn_mm,
+            axial_offset_mm,
+            angle_deg,
+            has_siphon_or_elbow,
+            ..
+        } => {
+            h.feed_tag(5);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+            h.feed_u8(u8::from(*has_siphon_or_elbow));
+        }
+        AttachmentKind::LevelGauge {
+            dn_mm,
+            center_distance_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            h.feed_tag(6);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*center_distance_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+        }
+        AttachmentKind::BreatherAndArrestor {
+            dn_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            h.feed_tag(7);
+            h.feed_f64(*dn_mm);
+            h.feed_f64(*axial_offset_mm);
+            h.feed_f64(*angle_deg);
+        }
+        AttachmentKind::AgitatorAssembly {
+            shaft_diameter_mm, ..
+        } => {
+            h.feed_tag(8);
+            h.feed_f64(*shaft_diameter_mm);
+        }
+        AttachmentKind::TubeBundle { .. } => {
+            // 主壳体爆炸系数仅感知是否存在管束，管径/排管变化不再拖累壳体重建
+            h.feed_tag(9);
+        }
+        // 非开孔附件：主构件三角网与位置不依赖以下任何类型；显式穷举以防未来新增开孔附件漏签
+        AttachmentKind::Saddle { .. }
+        | AttachmentKind::SupportLug { .. }
+        | AttachmentKind::SphereColumns { .. }
+        | AttachmentKind::StiffeningRing { .. }
+        | AttachmentKind::Platform { .. }
+        | AttachmentKind::Ladder { .. }
+        | AttachmentKind::PreWeldClip { .. }
+        | AttachmentKind::SupportLeg { .. }
+        | AttachmentKind::LiftingLug { .. }
+        | AttachmentKind::TowerInternal { .. }
+        | AttachmentKind::NameplateAndGround { .. }
+        | AttachmentKind::InsulationSupportRing { .. }
+        | AttachmentKind::HelicalStrake { .. }
+        | AttachmentKind::InternalBaffleOrPipe { .. }
+        | AttachmentKind::BracketSupport { .. }
+        | AttachmentKind::ExternalJacketOrCoil { .. }
+        | AttachmentKind::CathodicAnode { .. }
+        | AttachmentKind::CustomPart { .. } => {}
+    }
+}
+
 /// 计算主构件段（含壳体开孔、裙座螺栓座、复层与法兰螺栓圈）的 128-bit 指纹
 #[must_use]
 pub(crate) fn fingerprint_main_node(
@@ -118,15 +273,24 @@ pub(crate) fn fingerprint_main_node(
     h.feed_u8(u8::from(use_brep));
     h.feed_f32_slice(&local_to_world.to_cols_array());
     h.feed_f32_slice(&explode_offset_mm.to_array());
-    h.feed_serializable(mc);
+    h.feed_serializable(&mc.id);
+    h.feed_serializable(&mc.name);
+    h.feed_serializable(&mc.material);
+    h.feed_f64(mc.density_kg_m3);
+    h.feed_serializable(&mc.kind);
+    h.feed_serializable(&mc.visual);
+    h.feed_serializable(&mc.mfg);
+    // 仅收集影响主壳体开孔/拓扑的轻量签名，避免改动鞍座、平台、梯子、管束明细或接管颜色/标签时重建母壳
+    for att in &mc.attachments {
+        feed_main_attachment_signature(&mut h, att);
+    }
     let clad = doc.get_clad(mc.id);
     h.feed_serializable(&clad);
     let placement = doc.get_main_placement(mc.id);
     h.feed_serializable(&placement);
     h.feed_serializable(&doc.lining);
     h.feed_serializable(&eq_bolt_plan);
-    let subhide_key = format!("__subhide.{}", mc.id);
-    h.feed_opt_str(doc.meta.extra_params.get(&subhide_key).map(String::as_str));
+    h.feed_opt_str(lookup_subhide(doc, mc.id));
     h.finish()
 }
 
@@ -154,14 +318,56 @@ pub(crate) fn fingerprint_attachment_node(
     h.feed_serializable(&parent.kind);
     h.feed_serializable(att);
     h.feed_serializable(&doc.lining);
+    if matches!(att.kind, AttachmentKind::NameplateAndGround { .. }) {
+        // 铭牌接地极依据同装配点整链的最大直径与估算容积决定大设备(D>=2.5m/V>=50m3)接地数量与伸出长度
+        // 必须与 `attachments::process` 保持严格同源，避免修改同链其它主段跨阈值时命中脏缓存
+        let mut max_dia_mm = parent_radius_mm * 2.0;
+        let mut est_vol_m3 = 0.0_f64;
+        for mc in &ap.main_chain {
+            max_dia_mm = max_dia_mm.max(mc.kind.end_diameter_mm());
+            match &mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    length_mm,
+                    ..
+                } => {
+                    let r_m = *inner_diameter_mm / 2000.0;
+                    est_vol_m3 += std::f64::consts::PI * r_m * r_m * (*length_mm / 1000.0);
+                }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    length_mm,
+                    ..
+                } => {
+                    let r_m = (*d1_mm + *d2_mm) / 4000.0;
+                    est_vol_m3 += std::f64::consts::PI * r_m * r_m * (*length_mm / 1000.0);
+                }
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm, ..
+                } => {
+                    let r_m = *inner_diameter_mm / 2000.0;
+                    est_vol_m3 += (4.0 / 3.0) * std::f64::consts::PI * r_m.powi(3);
+                }
+                _ => {}
+            }
+        }
+        let is_large_vessel = max_dia_mm >= 2500.0 || est_vol_m3 >= 50.0;
+        h.feed_u8(u8::from(is_large_vessel));
+        if is_large_vessel {
+            let perim_count = ((std::f64::consts::PI * max_dia_mm) / 30_000.0)
+                .ceil()
+                .max(2.0);
+            h.feed_f64(perim_count);
+        }
+    }
     let plat_spec = doc.get_platform_spec(att.id);
     h.feed_serializable(&plat_spec);
     let ladder_spec = doc.get_ladder_spec(att.id);
     h.feed_serializable(&ladder_spec);
     let att_extra = doc.get_attachment_extra(att.id);
     h.feed_serializable(&att_extra);
-    let subhide_key = format!("__subhide.{}", att.id);
-    h.feed_opt_str(doc.meta.extra_params.get(&subhide_key).map(String::as_str));
+    h.feed_opt_str(lookup_subhide(doc, att.id));
     h.finish()
 }
 
@@ -206,7 +412,15 @@ impl FingerprintHasher {
 
     #[inline]
     fn write_bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            let word = u64::from_le_bytes(chunk);
+            self.h1 ^= word;
+            self.h1 = self.h1.wrapping_mul(Self::FNV_PRIME_1).rotate_left(13);
+            self.h2 ^= word.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            self.h2 = self.h2.wrapping_mul(Self::FNV_PRIME_2).rotate_left(7);
+        }
+        for &b in rem {
             self.h1 ^= u64::from(b);
             self.h1 = self.h1.wrapping_mul(Self::FNV_PRIME_1);
             self.h2 ^= u64::from(b).wrapping_add(0x9e);
@@ -676,5 +890,227 @@ mod tests {
         let fresh = evaluate_document(&doc);
         assert!((updated.summary.dry_weight_kg - fresh.summary.dry_weight_kg).abs() < 1e-6);
         assert_eq!(updated.summary.instance_count, fresh.summary.instance_count);
+    }
+
+    #[test]
+    fn mutating_non_opening_saddle_or_tube_bundle_reuses_all_main_shells() {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        let mut cache = GeometryCache::default();
+        let _ = evaluate_document_cached(&doc, &mut cache);
+
+        // 1. 修改非开孔鞍座宽度：所有主构件应 100% 命中缓存（main_misses == 0）
+        let mut mutated_saddle = false;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Saddle { width_mm, .. } = &mut att.kind {
+                        *width_mm += 40.0;
+                        mutated_saddle = true;
+                        break;
+                    }
+                }
+                if mutated_saddle {
+                    break;
+                }
+            }
+            if mutated_saddle {
+                break;
+            }
+        }
+        assert!(mutated_saddle);
+        let after_saddle = evaluate_document_cached(&doc, &mut cache);
+        let st_saddle = cache.last_stats();
+        assert_eq!(st_saddle.main_misses, 0, "鞍座变更不应触发任何母壳体重建");
+        assert!(st_saddle.main_hits >= 1);
+        assert_eq!(st_saddle.attachment_misses, 1);
+
+        let fresh_saddle = evaluate_document(&doc);
+        assert!((after_saddle.summary.dry_weight_kg - fresh_saddle.summary.dry_weight_kg).abs() < 1e-6);
+        assert!(
+            (after_saddle.summary.total_internal_vol_m3 - fresh_saddle.summary.total_internal_vol_m3).abs()
+                < 1e-6
+        );
+        assert_eq!(after_saddle.summary.instance_count, fresh_saddle.summary.instance_count);
+
+        // 2. 修改换热管束管径：母壳体依然 100% 命中（main_misses == 0），且管束重建结果与全量一致
+        let mut mutated_bundle = false;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::TubeBundle { tube_od_mm, .. } = &mut att.kind {
+                        *tube_od_mm += 6.0;
+                        mutated_bundle = true;
+                        break;
+                    }
+                }
+                if mutated_bundle {
+                    break;
+                }
+            }
+            if mutated_bundle {
+                break;
+            }
+        }
+        assert!(mutated_bundle);
+        let after_bundle = evaluate_document_cached(&doc, &mut cache);
+        let st_bundle = cache.last_stats();
+        assert_eq!(st_bundle.main_misses, 0, "换热管参数变更不应触发母壳体重建");
+        assert!(st_bundle.main_hits >= 1);
+        assert_eq!(st_bundle.attachment_misses, 1);
+
+        let fresh_bundle = evaluate_document(&doc);
+        assert!((after_bundle.summary.dry_weight_kg - fresh_bundle.summary.dry_weight_kg).abs() < 1e-6);
+        assert!(
+            (after_bundle.summary.total_internal_vol_m3 - fresh_bundle.summary.total_internal_vol_m3).abs()
+                < 1e-6
+        );
+        assert_eq!(after_bundle.summary.instance_count, fresh_bundle.summary.instance_count);
+    }
+
+    #[test]
+    fn toggling_drain_siphon_on_bottom_head_invalidates_head_opening_cache() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let drain_id = doc.alloc_id();
+        let mut head_id = 0;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                if matches!(
+                    mc.kind,
+                    MainComponentKind::EllipticalHead { flipped: true, .. }
+                ) {
+                    head_id = mc.id;
+                    mc.attachments.clear();
+                    mc.attachments.push(Attachment {
+                        id: drain_id,
+                        name: "DN80 排净口".to_string(),
+                        material: "Q345R".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::DrainAndVentSet {
+                            dn_mm: 80.0,
+                            projection_mm: 200.0,
+                            axial_offset_mm: 0.0,
+                            angle_deg: 90.0,
+                            pn_mpa: 1.6,
+                            has_siphon_or_elbow: true,
+                        },
+                        visual: pv_model::PartVisual::default(),
+                        mfg: pv_model::MfgStatus::default(),
+                    });
+                    break;
+                }
+            }
+            if head_id != 0 {
+                break;
+            }
+        }
+        assert_ne!(head_id, 0);
+
+        let mut cache = GeometryCache::default();
+        let s1 = evaluate_document_cached(&doc, &mut cache);
+        let head_verts_polar = s1.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
+
+        // 关闭 has_siphon_or_elbow：下封头从极点开孔切换为径向开孔，必须触发主封头缓存失效并产出与全量重建一致的网格
+        if let Some(att) = doc.find_attachment_mut(drain_id)
+            && let AttachmentKind::DrainAndVentSet {
+                has_siphon_or_elbow,
+                ..
+            } = &mut att.kind
+        {
+            *has_siphon_or_elbow = false;
+        }
+        let s2 = evaluate_document_cached(&doc, &mut cache);
+        assert!(
+            cache.last_stats().main_misses >= 1,
+            "切换 has_siphon_or_elbow 必须使关联封头重建开孔"
+        );
+        let fresh = evaluate_document(&doc);
+        let head_s2 = s2.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
+        let head_fresh = fresh.parts.iter().find(|p| p.node_id == head_id).map(|p| p.mesh.vertices.len());
+        assert_eq!(head_s2, head_fresh);
+        assert_ne!(head_verts_polar, head_s2);
+    }
+
+    #[test]
+    fn changing_non_parent_main_component_across_ground_threshold_invalidates_nameplate_cache() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let plate_id = doc.alloc_id();
+        let mut head_id = 0_u64;
+        let mut non_parent_cyl_id = 0_u64;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                if let MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    length_mm,
+                    ..
+                } = &mut mc.kind
+                {
+                    *inner_diameter_mm = 1200.0;
+                    *length_mm = 2000.0;
+                    if non_parent_cyl_id == 0 {
+                        non_parent_cyl_id = mc.id;
+                    }
+                }
+            }
+            if let Some(last_mc) = ap.main_chain.last_mut() {
+                head_id = last_mc.id;
+                last_mc.attachments.push(Attachment {
+                    id: plate_id,
+                    name: "设备铭牌与静电接地".to_string(),
+                    material: "Q235B".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::NameplateAndGround {
+                        axial_offset_mm: 0.0,
+                        angle_deg: 0.0,
+                        insulation_thickness_mm: 0.0,
+                        has_ground_lug: true,
+                    },
+                    visual: pv_model::PartVisual::default(),
+                    mfg: pv_model::MfgStatus::default(),
+                });
+            }
+            if head_id != 0 {
+                break;
+            }
+        }
+        assert_ne!(head_id, 0);
+        assert_ne!(non_parent_cyl_id, 0);
+        assert_ne!(head_id, non_parent_cyl_id);
+
+        let mut cache = GeometryCache::default();
+        let s1 = evaluate_document_cached(&doc, &mut cache);
+        let plate_verts_small = s1
+            .parts
+            .iter()
+            .find(|p| p.node_id == plate_id)
+            .map(|p| p.mesh.vertices.len());
+
+        // 放大同装配点中“非铭牌父级”的筒体直径跨过 2500mm 阈值，铭牌接地极数量应从 1 处变为 2 处
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                if mc.id == non_parent_cyl_id
+                    && let MainComponentKind::Cylinder {
+                        inner_diameter_mm,
+                        ..
+                    } = &mut mc.kind
+                {
+                    *inner_diameter_mm = 2800.0;
+                }
+            }
+        }
+
+        let s2 = evaluate_document_cached(&doc, &mut cache);
+        let fresh = evaluate_document(&doc);
+        let plate_s2 = s2
+            .parts
+            .iter()
+            .find(|p| p.node_id == plate_id)
+            .map(|p| p.mesh.vertices.len());
+        let plate_fresh = fresh
+            .parts
+            .iter()
+            .find(|p| p.node_id == plate_id)
+            .map(|p| p.mesh.vertices.len());
+        assert_eq!(plate_s2, plate_fresh);
+        assert_ne!(plate_verts_small, plate_s2);
     }
 }
