@@ -486,6 +486,16 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                 RichText::new("全部免审批").size(10.1),
                             );
                         });
+                        // 审核 P1-S3：全部免审批开启时显示高危提示（文件写删/终端/网络仍需人工确认）
+                        if app.ai_modeling.acp_config.auto_approve_all {
+                            ui.label(
+                                RichText::new(
+                                    "⚠ 高危模式：全部免审批已开启（仅画布内可逆建模操作自动放行，文件写入删除 / 终端 / 网络请求仍需人工确认；该开关不跨会话保留）",
+                                )
+                                .size(10.0)
+                                .color(Color32::from_rgb(217, 119, 6)),
+                            );
+                        }
 
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
@@ -708,6 +718,16 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(4.0);
+
+    // 审核 P1-S3：全部免审批开启期间，对话区顶部常驻高危横幅
+    if app.ai_modeling.acp_config.auto_approve_all {
+        ui.label(
+            RichText::new("⚠ 免审批模式运行中：文件写入删除 / 终端 / 网络请求仍需人工确认")
+                .size(10.0)
+                .color(Color32::from_rgb(217, 119, 6)),
+        );
+        ui.add_space(2.0);
+    }
 
     // 对话记录区
     let mut logged_feedback: Option<String> = None;
