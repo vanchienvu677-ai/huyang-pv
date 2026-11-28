@@ -25,10 +25,12 @@
 | 14 | **纵深安全与可观测性** | `pv-ext` 本地 MCP 优先使用 OS 命名 IPC（macOS/Linux `0700` UDS、Windows 绑定当前用户 SID DACL 的 Named Pipe）与 `ReadOnly` / `MutatingUndoable` / `SideEffect` 三级权限；子进程插件/ACP 强制 `env_clear()` + Windows Job Object / macOS `sandbox-exec`；全链路接入 `tracing` + `op_id` 滚动脱敏日志与“一键导出脱敏诊断包” |
 | 15 | **视觉、红线与商业化演进** | 经典工业 CAD 亮色浅蓝风格；全仓 `unsafe_code = "forbid"`，clippy 零 `unwrap`/`expect`/`panic`/`todo`/`unimplemented`/`dbg_macro`；`pv-server` 仅在多工位报工/100+ 台台账阶段按需启用 SQLite WAL；商业内网发布预留独立 Ed25519 离线签名许可模块（`.pvlic`）并剥离 Release 调试符号 |
 
-## 二、L0 → L5 总体分层架构图（20 Crate 精简稳态）
+## 二、L0 → L5 总体分层架构图（20 Crate 目标稳态；虚线节点为 `[规划中]`）
 
 ```mermaid
 flowchart TB
+    classDef planned stroke-dasharray: 5 5,stroke:#64748b,fill:#f8fafc,color:#334155
+
     subgraph L5_APP["L5：薄应用壳层（桌面 / 服务端 / 命令行）"]
         Desktop["apps/pv-desktop<br/>eframe 原生工业 CAD 工作台<br/>5 子状态顶层解构 + 自由函数 + 后台任务 + 诊断包"]
         Server["apps/pv-server<br/>Linux 无头协同/报工/出图 HTTP 服务"]
@@ -41,9 +43,9 @@ flowchart TB
         UiKit["crates/pv-ui-kit (仅允许依赖 pv-geom)<br/>亮色主题 / 图标 / f64 Canvas2D 渲染器"]
     end
 
-    subgraph L5_HEADLESS["L5：精简无头共享层（零 GUI/GPU，内部模块化预留裂变口）"]
-        PvAi["crates/pv-ai（合并原 planner + runtime）<br/>src/planner/ + src/runtime/ + src/ingest/"]
-        PvExt["crates/pv-ext（合并原 mcp + plugin）<br/>src/mcp/(UDS/NamedPipe) + src/plugins/(JobObject/沙箱)"]
+    subgraph L5_HEADLESS["L5：精简无头共享层 [规划中]（零 GUI/GPU，内部模块化预留裂变口）"]
+        PvAi["[规划中] crates/pv-ai（合并原 planner + runtime）<br/>src/planner/ + src/runtime/ + src/ingest/"]:::planned
+        PvExt["[规划中] crates/pv-ext（合并原 mcp + plugin）<br/>src/mcp/(UDS/NamedPipe) + src/plugins/(JobObject/沙箱)"]:::planned
     end
 
     subgraph L4["L4：纯文档中央引擎（单向无同层互依，只含文档变更原语）"]

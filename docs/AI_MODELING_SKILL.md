@@ -1,13 +1,14 @@
 # PVStudio 建模技能说明（外部智能体规划器操作书）
 
-> 读者：宿主 Agent（Claude/Gemini/Codex 等）通过 pv-cli 的 stdio MCP Server 为 PVStudio 产出设备设计规格。
-> 一句话：**你只产出 DesignSpec（设计意图），不产出几何；几何由 PVStudio 命令引擎构建，并经自检回灌。**
+> 读者：宿主 Agent（Claude/Gemini/Codex 等）通过 `pv-cli mcp`（无头 stdio 或自动透传至桌面在线桥接 `127.0.0.1:27888`）为 PVStudio 产出设备设计规格与协同建模。
+> 一句话：**你只产出 DesignSpec（设计意图）与标准命令，不产出几何；几何由 PVStudio 命令引擎构建，并经自检回灌。**
 
 ## 1. 前置：取契约
 
-1. 启动 `pv-cli mcp`（stdio JSON-RPC 2.0，每行一个请求）。
-2. `tools/call {name:"export_designspec_schema"}` → 拿到 DesignSpec JSON Schema（字段/单位/枚举的唯一真源）。
-3. `tools/call {name:"list_commands"}` → 引擎命令面（如需精细修模再用 `execute`）。
+1. 启动 `pv-cli mcp`（stdio JSON-RPC 2.0，每行一个请求；当桌面端 `pv-desktop` 在 `127.0.0.1:27888` 在线时自动经 Bearer Token 透传至实时 3D 视口，离线时自动回落至无头引擎；完整 35 项工具清单见 [API_AND_MCP.md](./API_AND_MCP.md)）。
+2. `tools/call {name:"skill_reference", arguments:{topic:"overview"}}` → 直接拉取内置建模工作流、命令模板、行业标准与避坑指南。
+3. `tools/call {name:"export_designspec_schema"}` → 拿到 DesignSpec JSON Schema（字段/单位/枚举的唯一真源）。
+4. `tools/call {name:"list_commands"}` → 引擎命令面（如需精细修模再用 `execute` / `batch` / `describe_command`）。
 
 ## 2. 工作流（四步，最多 3 轮修正）
 

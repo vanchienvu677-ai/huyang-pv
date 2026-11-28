@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 跨层性能优化、渲染拆分与水密/多剖面修复（PR #61）
+- **内核空间索引与增量缓存加速**：在 `pv-geom` 新增 `Bvh`/`MeshBvh` 与多槽 `SharedInstances` 空间缓存；`clearance.rs` 接入 BVH 双树剪枝；`pv-kernel` 优化开孔依赖局部缓存签名与 BVH 射线拾取（`3E-128` 52 零件 / 13,999 管实测：冷建 `8.65 ms`、命中编辑 `0.17 ms`、100 射线 `6.05 ms`）。
+- **开孔壳体与法兰环全水密闭合**：修复 `perforated.rs` 接缝同步与边界一致单列合并及 `primitives.rs` 桥接带法兰 `rad_segs` 径向分段，实现 `3E-128` 全部 52 零件 `is_closed_solid() == true` 且压低不必要高面数。
+- **CPU/GPU 渲染模块拆解与性能提速**：从 `pv-viewport` 拆出 `raster.rs`/`raster_tri.rs` 并落地条带并行软光栅与管束 8 边 LOD（`960×600` 提速 `4.41×`、`1600×1000` 提速 `4.25×`）；从 `pv-viewport-gpu` 拆出 `buffers.rs`/`pipelines.rs`/`shaders/cad.wgsl`，采用单调 `uid` 消除 GPU 缓冲池 ABA 碰撞，新增 `fs_stencil_reset()` 与 `fs_section_fill` 的 `@builtin(frag_depth)` 修复多平面嵌套剖切缺口。
+- **桌面端多标签 `tab_uid` 绑定与控制桥安全加固**：将 AI 撤销卡、属性草稿、控件 `id_salt`、工程弹窗缓存全面迁移至稳定 `DocumentTab::tab_uid`；`control_bridge.rs` 与 `pv-cli mcp` 落地 256-bit 随机 Bearer Token、Host 白名单与 Origin 校验。
+- **安全边界、工程门禁与架构基线定稿**：`pv-storage` 新增 `safe_zip.rs` 防 Zip 炸弹配额并在 `.docx`/`.xlsx`/`.ghpv` 解析接入；`pv-export` DXF 增加几何合法性自检；`pv-kernel` 新增 `solidcore_oracle` 8 项 B-Rep 精度基准；`xtask` 新增按变更路径剪枝测试指令 `ci`；定稿全面审核报告 v2.0、总体架构蓝图 V3.3 与深度解耦演进方案 v1.3。
+
 ## [2.3.0] - 2026-11-27
 
 ### 2D 工程图、原生 DWG 与独立部件图集
@@ -18,18 +25,18 @@
 
 ### 文档体系升级与去局限化
 - **统一通用工业产品定位**：将全部现行开发与架构文档统一为 `PVStudio` 通用压力容器数字化平台定位，消除特定厂商与历史迁移的局限性描述，仅保留 `.ghpv` 兼容格式后缀与模块路径。
-- **建立分层文档导航**：新增 [docs/README.md](docs/README.md) 文档总索引、[docs/API_AND_MCP.md](docs/API_AND_MCP.md)（`pv-server` REST 接口与 `pv-cli mcp` 17 项工具契约）以及 [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md)（工具链、四联检门禁与扩展指南）。
-- **历史文档归档与路径清理**：将早期行业调研与已合入阶段验收清单统一归档至 `docs/archive/`，清除全仓文档中的本机绝对路径并校验零失效链接。
+- **建立分层文档导航**：新增 [docs/README.md](docs/README.md) 文档总索引、[docs/API_AND_MCP.md](docs/API_AND_MCP.md)（`pv-server` REST 接口与 `pv-cli mcp` 完整工具契约，现已扩展至 35 项）以及 [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md)（工具链、四联检门禁与扩展指南）。
+- **历史文档归档与路径清理**：将早期行业调研与已合入阶段验收清单统一归档至 `docs/archive/`，并持续校验全仓文档零本机绝对路径与零失效链接。
 
 ### 架构模块化与底座解耦（二期）
-- **全仓单文件收敛至 1,500 行以下**：完成 `pv-ui-kit/diagrams`、`pv-desktop/{ribbon, main, inspector_panel, handbook_dialog, dialogs/*}`、`pv-export/dxf/{fabrication, projection, layout}`、`pv-engine/lib`、`pv-fab-quote/bom/builder`、`pv-kernel/{attachments, tests}`、`pv-calc/validation`、`pv-storage/ghpv/{import, import_attachments}`、`pv-model/presets/heat_exchangers` 的模块化拆分。
+- **核心模块定向拆分**：完成 `pv-ui-kit/diagrams`、`pv-desktop/{ribbon, main, inspector_panel, handbook_dialog, dialogs/*}`、`pv-export/dxf/{fabrication, projection, layout}`、`pv-engine/lib`、`pv-fab-quote/bom/builder`、`pv-kernel/{attachments, tests}`、`pv-calc/validation`、`pv-storage/ghpv/{import, import_attachments}`、`pv-model/presets/heat_exchangers` 的模块化拆分（部分后续持续演进的桌面端大文件如 `inspector_panel/properties.rs`、`ai_modeling_panel.rs`、`main.rs`、`file_io.rs` 已纳入深度解耦方案 Phase 2 治理）。
 - **服务端三层解耦与存储抽象**：在 `pv-storage` 引入 `ProjectRepository` 统一存储 trait 并为 `WorkspaceStore` 实现；将 `apps/pv-server` 拆分为传输宿主 `main.rs`、HTTP/1.1 编解码与常时鉴权 `http.rs`、传输无关路由 `routes.rs`，为后续接入异步框架与 SQLite 后端做好接口契约。
 
 ## [2.2.0] - 2026-11-24
 
 ### 架构加固与性能提升
 - **P0 安全与并发加固**：`pv-server` 升级为有界并发连接调度（`--max-conns` 默认 32、满载返回 `503`）、读写超时、HTTP 头/体限长、报工写锁串行化与可选常量时间 Bearer Token 鉴权；桌面端 `plugins.rs` 改为后台线程非阻塞执行、30s 超时强杀与穷举路径白名单隔离；`pv-storage` 原子写引入 `PID + AtomicU64` 唯一临时文件名消除并发冲突。
-- **引擎与内核升级**：`Undo/Redo` 升级为 `VecDeque<Arc<PvDocument>>`（O(1) 淘汰 + 零深拷贝交换）；新增结构化 `CommandOutcome` 与 `dispatch_with_outcome`；`pv-kernel` 落地 128-bit 指纹构件节点级增量几何缓存（`GeometryCache`）；完成首轮超长文件模块化拆分（全仓实现零 2,000 行以上单文件）。
+- **引擎与内核升级**：`Undo/Redo` 升级为 `VecDeque<Arc<PvDocument>>`（O(1) 淘汰 + 零深拷贝交换）；新增结构化 `CommandOutcome` 与 `dispatch_with_outcome`；`pv-kernel` 落地 128-bit 指纹构件节点级增量几何缓存（`GeometryCache`）；完成首轮超长文件模块化拆分。
 
 ### 新增功能与工程标准深化
 - **标准件与校核闭环**：补齐全套压力容器标准件库并打通计算、报价与桌面端选型；按 `HG/T 21574-2018` 附录 A 全公式链实现吊耳校核；依据官方原版完善吊柱 `HG/T 21639-2005` 与刚性环 `NB/T 47065.5-2018` 数据并完成签核；禁止标准件查表超上限时静默降级。

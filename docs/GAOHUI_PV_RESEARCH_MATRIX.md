@@ -1,7 +1,7 @@
 # 高惠PV（GHPV）全量技术调研与 1:1 功能对标矩阵
 
-> **文档基准**：2026-11-27 复核更新（基线：隔离工作区 `PVStudio` 分支 `feat/aistudio-ui` @ `c97bcbc` 及当前本地增量演进；原 2026-11-23 归档版本见 [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md)）  
-> **调研覆盖**：本地文章库 661 篇（可复现口径：标题命中高惠/GHPV 17 篇、正文提及 58 篇；版本记载止于 V1.6，>1.6 无本地文章依据）、官方 43 页《高惠PV-2024 压力容器数字化交付软件说明》（[高惠PV压力容器数字化交付软件说明 20240606.pdf](file:///Users/apple/Desktop/开发工作区/压力容器/reference/VCAD[2024Autocad试用]/高惠PV压力容器数字化交付软件说明%2020240606.pdf)，属实）、本地 71 页 2025 版说明书两份（扫描版 [20250608](file:///Users/apple/Desktop/开发工作区/高惠PV压力容器数字化交付软件说明-20250608.pdf)、[清晰版](file:///Users/apple/Desktop/开发工作区/高惠PV说明书-清晰版.pdf)——正文来源待核；「Scribd 新版」未检索到）、全网公开资料（知乎 V1.9 转载页等）及 GHPV V2.1 桌面端 / GHPV View 实机截图与 60 个 `.ghpv` 模型（57 个 ZIP，appVersion `2.1.0`×51、`2.0.0`×6 + 3 个旧格式 BINFILE）。原「57 篇/594 张图」不可复现。
+> **文档基准**：2026-11-28 同步更新（基线：`main` @ `ca81e99`；原 2026-11-23 归档版本见 [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md)）  
+> **调研覆盖**：本地文章库 661 篇（可复现口径：标题命中高惠/GHPV 17 篇、正文提及 58 篇；版本记载止于 V1.6，>1.6 无本地文章依据）、官方 43 页《高惠PV-2024 压力容器数字化交付软件说明》（20240606 版，属实）、本地 71 页 2025 版说明书两份（扫描版 `20250608` 与清晰版——正文来源待核；「Scribd 新版」未检索到）、全网公开资料（知乎 V1.9 转载页等）及 GHPV V2.1 桌面端 / GHPV View 实机截图与 60 个 `.ghpv` 模型（57 个 ZIP，appVersion `2.1.0`×51、`2.0.0`×6 + 3 个旧格式 BINFILE）。原「57 篇/594 张图」不可复现。
 
 ---
 
@@ -11,7 +11,7 @@
 |---|---|---|---|
 | **运行形态** | 独立运行（C++ 有据：`20250113_40425853` 文 L33；Qt 仅见招聘启事、OCCT 全库 0 命中待证），零宿主依赖（《清晰版》p3，正文来源待核），安装包安装（《清晰版》p4 安装向导） | 强依赖 SolidWorks / AutoCAD 商业授权，启动慢、版本脆 | 纯 Rust `egui + wgpu` 零 WebView 原生桌面端 + 无头 Linux 服务器端，单二进制极速启动（窗口主程序：`apps/pv-desktop/src/main.rs:1987`） |
 | **建模范式** | **装配点 + 搭积木**：主构件首尾自动接续，附属件寄生于主构件并随父联动 | 逐件建草图/装配约束/布尔裁剪，改一处全链报错 | **Document → 装配点(立/卧/斜/自定义坐标基) → 主构件链 → 附属件寄生树**，参数驱动全自动坐标传递（`crates/pv-model/src/document.rs`） |
-| **极限性能** | 专用行业参数化内核：**5910 根换热管约 3 分钟、一万根近 7 分钟**（`20250317_40399389` 文 L101/L129）；**导入 10 梯 + 9 平台数据 10 秒内生成**（`20250124_40425849` 文 L101） | 换热管超过 1000 根即卡死，只能隐藏管束 | 纯 Rust 双表示内核：**管束 GPU Instancing**（`crates/pv-viewport-gpu/src/lib.rs:589,782`；实例化仅覆盖换热管束 `InstancedTubeBatch`，螺栓逐个建网格；全仓无端到端渲染耗时基准测试） |
+| **极限性能** | 专用行业参数化内核：**5910 根换热管约 3 分钟、一万根近 7 分钟**（`20250317_40399389` 文 L101/L129）；**导入 10 梯 + 9 平台数据 10 秒内生成**（`20250124_40425849` 文 L101） | 换热管超过 1000 根即卡死，只能隐藏管束 | 纯 Rust 双表示内核 + `Bvh` 空间加速：**管束 GPU Instancing 与 8 边平滑 LOD**（`crates/pv-viewport-gpu/src/{lib.rs, buffers.rs, pipelines.rs}`；实例化覆盖换热管束 `InstancedTubeBatch`，螺栓逐个建网格）；已落地 4 组 `--release` 性能基准（`perf_baseline_*`，13,999 管冷建 `8.65 ms`、命中编辑 `0.17 ms`、GPU 绕轨平均 `10.90 ms/帧`、CPU 并行软光栅提速 `4.25×~4.41×`） |
 | **数据理念** | **“有模型就有一切（Model + Data）”**：几何实体直接产出精准重量/体积/重心/表面积/BOM/2D图/报价/工艺卡/交付包 | 2D 图、计算书、报价单、车间进度各自割裂、手工二次录入 | 单一事实源（`.pvdoc` 为单个 JSON 文本文件，非模型包，同时 `crates/pv-storage/src/pvdoc.rs:11-51` 按扩展名/魔数自动分发 `.pvdoc` 与 `.ghpv`）；模型即骨架、工程/内衬/批注/快照/制造报工入包；焊缝运行时由几何抽取（`crates/pv-fab-quote/src/weld_extractor.rs:1-8`）、报价由外部 `PricingProfile` 计算，均不入 `.pvdoc` |
 
 ---
@@ -40,7 +40,7 @@
 
 ## 三、GHPV V2.1 桌面端 9 大 Ribbon 页签与界面区域 1:1 清单
 
-基于 [GHPV V2.1 桌面截图](file:///Users/apple/Desktop/开发工作区/压力容器/高惠资料/72a7341a1d746be85c39870ee60954b0.png)、[GHPV View 截图](file:///Users/apple/Desktop/开发工作区/压力容器/高惠资料/a20ab84e4341fab0cd2e6d06a17ec146.png) 及《高惠PV说明书-清晰版》§3.1~3.9（正文来源待核；扫描版对应「三 详细介绍」p5–11）：
+基于 GHPV V2.1 桌面端实机截图、GHPV View 实机截图（本地归档素材，未入库）及《高惠PV说明书-清晰版》§3.1~3.9（正文来源待核；扫描版对应「三 详细介绍」p5–11）：
 
 ### 1. 八大原生界面分区
 1. **顶部菜单栏 + 快速访问栏**：GHPV 为 `文件 / 编辑 / 视图 / 设置 / 帮助` 5 项 + 快速工具；**PVStudio 已扩展为 7 项一级菜单**（`文件 / 编辑 / 视图 / 元件 / 校核与工具 / 设置 / 帮助`，见 `apps/pv-desktop/src/ribbon/menu_bar.rs:1,159`）+ 快捷工具按钮。
@@ -53,7 +53,7 @@
    - `料仓`：仓壁、锥斗、裙支承/腿支承、料仓强度计算书。——**PVStudio 已部分实现**：`Janssen` 侧压力与多页签料仓专业计算已实现（`crates/pv-calc/src/silo.rs:1-100`）；**仅裙支承入口，无料仓腿支承建模入口**（`tabs.rs:422-454`）。
    - `储罐`：罐底排版与焊缝距检查、罐壁、拱顶/锥顶、盘梯、GB 50341 强度计算。——**PVStudio 已部分实现**：GB 50341 变壁厚、拱/锥顶与罐底面积/重量估算已实现（`crates/pv-calc/src/storage_tank.rs:1-100`）；**罐底焊缝距检查未实现**。
    - `球罐`：球壳板（橘瓣/混合瓣）、支柱、梯子平台、预焊件、批量预焊件、瓜瓣尺寸 Excel、GB/T 12337 校核。——**PVStudio 已实现**：Ribbon 按钮名为 `球罐计算`（`tabs.rs:553`），**PVStudio 全链路明确按 `GB/T 12337-2014` 执行壁厚与瓜瓣分带计算**（`crates/pv-calc/src/spherical_tank.rs:1`、`dialogs/main_parts_ext.rs:547-621`）；注：仅“高惠原版说明书与实机截图”未直接标注 `GB/T 12337` 字样（仅标按钮名「球罐计算」）。
-   - `输出`：3D 导出（STEP AP214 带中文属性树 / 精简配管模型 / STL / OBJ / glTF）、2D 施工图导出（DXF 投影图 / 筒体与封头展开图 / 焊缝排版图 / 法兰与试压盲板图）、BOM 与精确重量报表、**湖阳报价单（Excel/PDF）**、CAPP 工艺过程卡、3D 干涉检查报告、FEA 抽中面导出、离线看图交付包、推送至服务端看板。——**PVStudio 已部分实现**：已提供 **`离线看图包`**（`tabs.rs:685`，原称 `View交付包`）、STEP AP214、PDMS/E3D 宏、AC1009 DXF（投影/制造/基础载荷）、ABAQUS `.inp` FEA 抽中面与 CAPP 工艺卡 HTML；**无 STL/OBJ/glTF 导出**（STL/OBJ 仅作为 `CustomPart` 外部参考只读导入）；报价单与 CAPP 为可由浏览器打印另存 PDF 的 A4 HTML（`crates/pv-fab-quote/src/quote14.rs:541`）；桌面端暂无推送至服务端看板的网络逻辑。
+   - `输出`：3D 导出（STEP AP214 带中文属性树 / 精简配管模型 / STL / OBJ / glTF）、2D 施工图导出（DXF 投影图 / 筒体与封头展开图 / 焊缝排版图 / 法兰与试压盲板图）、BOM 与精确重量报表、**湖阳报价单（Excel/PDF）**、CAPP 工艺过程卡、3D 干涉检查报告、FEA 抽中面导出、离线看图交付包、推送至服务端看板。——**PVStudio 已部分实现**：已提供 **`离线看图包`**（`tabs.rs:685`，原称 `View交付包`）、STEP AP214、PDMS/E3D 宏、AC1009 DXF 与原生 AC1032 DWG（总装/独立部件图集/制造/基础载荷）、**STL (Binary/ASCII) / 3MF / glTF 2.0 (`.glb`) 网格导出**（`crates/pv-export/src/mesh_export.rs` 及 MCP `export_mesh`，暂未含 OBJ 导出）、ABAQUS `.inp` FEA 抽中面与 CAPP 工艺卡 HTML；报价单与 CAPP 为可由浏览器打印另存 PDF 的 A4 HTML（`crates/pv-fab-quote/src/quote14.rs:541`）；桌面端暂无推送至服务端看板的网络逻辑。
 3. **视口快捷工具条**（`apps/pv-desktop/src/ribbon/viewport_bar.rs:1-464`）：缩放适配、7 标准视角、正交/透视切换、**5 种显示模式**（实体着色含黑边 / 纯实体 / 线框 / 投影消隐线框 / 壳体半透明，`crates/pv-viewport/src/lib.rs` `DisplayMode`）、三向剖切（X/Y/Z）、爆炸图/5阶段组装动画/管束抽芯、两点测量、三轴显隐、管口位号标注（无框/胶囊）、重心球（CG）显隐（`pv-viewport-egui/src/lib.rs:397-399`）、整机三维尺寸标尺、3D 批注气泡。——**PVStudio 已部分实现**：`liquid_level` 与 `highlight_clashes` 仅存视口状态字段与数值/弹窗计算（`crates/pv-viewport/src/lib.rs:507,537`），`pv-viewport-gpu` 与 `pv-viewport-egui` 中**尚无 3D 液位面与干涉红线渲染**。
 4. **多文档标签栏**：同时打开多台 `.pvdoc`/`.ghpv` 设备（支持 dirty `*` 标记、关闭与顺序保存闭环，`apps/pv-desktop/src/main.rs:630,1612-1679`）。——**PVStudio 已实现**。
 5. **左侧元件树**（`apps/pv-desktop/src/tree_panel/mod.rs`）：`+ 加装配点` 按钮、搜索框（可搜至 4 级子零件）、`Document → 装配点(立/卧/斜) → 主构件与附属件树`，支持悬停显隐眼睛、右键复制/翻转/隔离/颜色格式刷，与 3D 视口双向选中联动。——**PVStudio 已实现**。
@@ -94,5 +94,9 @@
 依据对最新代码仓与本地磁盘文件的逐条实证复核（保留原归档版 [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md) 不变，在 `docs/` 发布本更新版）：
 1. **纠正 2 项已实现但错标「未实现」的功能**：① `AttachmentKind::CustomPart`（自定义非标部件/外购件）已在模型、UI、3D 渲染、门禁与导出全链路落地；② 配对法兰密封面防错校验 `[DRC-FLG]` 已在 `validation/mod.rs:969-1064` 落地为 `Error` 级强制门禁（不仅有 TG 勘误表提醒）。
 2. **更新失效模块路径与飘移行号**：将已拆分的 `inspector_panel.rs:14-31`、`validation.rs:494-511` 更新为目录模块路径 `inspector_panel/mod.rs`（`20-47, 139-301, 1038-1116`）与 `validation/mod.rs`（`260-276, 576-586, 969-1064`）；同步修订 `pvdoc.rs:24-27` 与 `validation/mod.rs:4` 代码头注释。
-3. **修复失效外部截图链接**：将未解析占位符 `file://<workspace-parent>/高惠资料/*.png` 替换为真实存在路径 `/Users/apple/Desktop/开发工作区/压力容器/高惠资料/72a7341a1d746be85c39870ee60954b0.png` 与 `a20ab84e4341fab0cd2e6d06a17ec146.png`。
+3. **清理外部截图占位链接**：将早期未解析占位符替换为纯文本来源说明（2026-11-28 同步移除本机绝对路径，消除跨机断链与路径泄露）。
 4. **对齐品牌与最新 UI 演进**：主品牌统一由 `HuyangPV` 更新为 `PVStudio（原 HuyangPV）`；右侧属性栏更新为 5 页签（`属性 / AI建模 / 报价 / 报工 / 批注`）；顶部菜单栏更新为 7 项；`View交付包` 更名为 `离线看图包`；补充 `AI 工艺建模` 与绕管模板 `E-301` 的实际落地边界，消除 L55 对 `GB/T 12337` 出处的表达歧义。
+
+### 同步修订（2026-11-28，基线 `main` @ `ca81e99`）
+1. 纠正 2 处与现网代码相反的「假缺口」：① 已落地 4 组 `--release` 性能基准（`perf_baseline_*`）并更新 `pv-viewport-gpu` 拆分模块路径；② 已在 `crates/pv-export/src/mesh_export.rs` 实现 STL/3MF/glTF 2.0 (`.glb`) 网格导出及原生 DWG 导出。
+2. 清除文中全部本机文件 URI 绝对路径，统一改为无本机路径依赖的文字来源标注。

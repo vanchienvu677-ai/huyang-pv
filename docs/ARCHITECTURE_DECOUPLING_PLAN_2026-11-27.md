@@ -3,7 +3,7 @@
 - **编写日期**：2026-11-28（经三路多代理审核，并完成部门编制务实收口：仅新增 `pv-ai` + `pv-ext` 两个无头部门，补齐 `AppPaths` 升级隔离与后台重计算规矩）
 - **适用基线**：`huyang-pv` v2.3.0（现行 18 成员 → 收口稳态约 20 成员，Rust 2024 Edition，`resolver = "3"`）
 - **配套基线**：[ARCHITECTURE_BLUEPRINT.md](./ARCHITECTURE_BLUEPRINT.md)（V3.3）、[AUDIT_REPORT_2026-11-27.md](./AUDIT_REPORT_2026-11-27.md)、[AGENTS.md](../AGENTS.md)
-- **施工前置门禁（P0）**：当前主工作区存在未提交并行改动（`safe_zip.rs`、`bvh.rs`、`pv-viewport-gpu` 拆分等），**必须先将主工作区现有改动整理合入 `main` 并打基线 tag**，再通过 `./scripts/ai-worktree.sh create <名称>` 派生独立 worktree 推进 Phase 1~3；同时加固 `ai-worktree.sh` 对脏主目录拒建。
+- **施工前置门禁（P0）**：主工作区原有并行改动（`safe_zip.rs`、`bvh.rs`、`pv-viewport-gpu` 拆分等）**已于 2026-11-28 经 PR #61（`ca81e99`）整理合入 `main` 且工作区已干净**；推进 Phase 1~3 前仅余 Phase 0 收尾（打基线 tag、加固 `ai-worktree.sh` 对脏主目录拒建，并一律经 `./scripts/ai-worktree.sh create <名称>` 派生独立 worktree 施工）。
 
 ## 一、核心原则与“外粗内细”收口策略
 

@@ -2,9 +2,14 @@
 
 - **审核日期**：2026-11-27（经压力容器国标合规、Rust/wgpu 渲染架构、应用安全与 UI/UX 三方交叉评审定稿）
 - **目标仓库**：`huyang-pv`（`v2.3.0`，Rust 2024 Edition，`resolver = "3"`）
-- **基线提交**：`b72a97c`（Merge PR #60 `feat/lod-smooth-fix`，工作区干净）
-- **代码规模**：18 个工作区成员、278 个 `.rs` 源文件、**171,654 行** Rust 代码
-- **验证边界声明**：本次审核环境未挂载本地 `cargo` 工具链，故四联检门禁（`cargo check --workspace --all-targets`、`cargo xtask layers`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`）标注为 **待本地验证**（遵循 `AGENTS.md` 第 6 条）；报告内所有源码路径与行号均基于仓库原文核查，国标条款引用均经外部标准摘要交叉核验。
+- **基线提交**：`b72a97c`（Merge PR #60 `feat/lod-smooth-fix`，历史静态审核快照；现网代码已推进至 `ca81e99`）
+- **代码规模（快照时点）**：18 个工作区成员、278 个 `.rs` 源文件、**171,654 行** Rust 代码（PR #61 合入 `ca81e99` 后已演进至 287 文件 / 178,694 行）
+- **验证边界声明**：2026-11-27 原始审核环境未挂载本地 `cargo` 工具链，故正文保留原始快照口径；**2026-11-28 已在本地 `main` @ `ca81e99` 补齐四联检与 `--release` 全工作区测试（544 passed / 0 failed / 4 ignored 性能基准单跑全绿）**。
+
+> **PR #61（`ca81e99`，2026-11-28）落地进度对照（防重复施工）**：
+> - ✅ **已落地**：**P1-S1**（`crates/pv-storage/src/safe_zip.rs` 统一防 Zip 炸弹配额并接入 `docx_text`/`xlsx_text`/`ghpv`）、**P1-S4**（`control_bridge.rs` 与 `mcp.rs` 256-bit 随机 Bearer Token + Host/Origin 校验）、**`pv-viewport-gpu/src/lib.rs` 模块拆解**（2,631 → 1,258 行，拆出 `buffers.rs`/`pipelines.rs`/`shaders/cad.wgsl`）、**AI「撤销本轮」版本一致性校验**（全面绑定 `(tab_uid, scene_revision)`）以及 **3E-128 全部 52 零件水密性闭合**（`perforated.rs`/`primitives.rs`）。
+> - ⚠️ **阶段方案演进说明（GPU 剖切 §4.3）**：PR #61 先行以 `fs_stencil_reset()` + `fs_section_fill` 写入 `@builtin(frag_depth)` 修复了三平面嵌套剖切缺口并通过实机与离屏像素回归；下表 §4.3 推荐的「有限大 Plane Quad + 2D AABB 图着色 + Bitmask Stencil」保留为远期性能优化目标（降低三平面全屏复位开销），后续实施前请勿盲目回滚现行修复。
+> - ⏳ **仍待整改**：**P0-1 / P0-2 / P0-3**（衬塑管件表核准冻结、PWHT 多态枚举、外压圆筒 GB/T 150.3 A→B 拦截）、**P1-S2 / S3 / S5**（服务端 500 脱敏、ACP/插件沙箱隔离、HTML XSS/CSP）、高价合金焊缝密度分档、2D 详图单真源与桌面端剩余 UI 布局项。
 
 ---
 

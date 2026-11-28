@@ -26,7 +26,7 @@ PVStudio 是一款基于纯 Rust 与原生 `wgpu` 硬件图形管线构建的压
 
 ## 四、快速构建与运行
 
-需要 Rust `1.88+` 工具链：
+需要支持 **Rust 2024 Edition** 的最新 `stable` 工具链（与 CI `dtolnay/rust-toolchain@stable` 对齐，详见 `Cargo.toml`）：
 
 ```bash
 # 运行全仓单元测试
@@ -43,7 +43,7 @@ cargo run --release -p pv-server
 
 - [文档总索引](docs/README.md) — 全仓架构、设计与规范入口
 - [开发者快速上手指南](docs/DEVELOPER_GUIDE.md) — 工具链配置、Worktree 流程、四联检门禁与扩展路径
-- [服务端 API 与 CLI / MCP 契约](docs/API_AND_MCP.md) — `pv-server` REST 接口与 `pv-cli mcp` 17 项工具清单
+- [服务端 API 与 CLI / MCP 契约](docs/API_AND_MCP.md) — `pv-server` REST 接口、`pv-cli` 批处理与 35 项 MCP 工具清单（含桌面在线桥接）
 - [总体架构蓝图](docs/ARCHITECTURE_BLUEPRINT.md) — L0–L5 依赖分层、双轨内核与演进路线
 - [变更日志](CHANGELOG.md) — 版本演进与主要架构重构记录
 
