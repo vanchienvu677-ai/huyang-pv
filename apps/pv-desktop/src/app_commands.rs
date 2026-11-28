@@ -169,6 +169,7 @@ impl PvStudioApp {
                     encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
                     also_export_dwg: true,
                     dwg_version: pv_engine::DwgVersion::R2018,
+                    selected_part_nos: None,
                 });
             }
             "fea.export_inp" => {

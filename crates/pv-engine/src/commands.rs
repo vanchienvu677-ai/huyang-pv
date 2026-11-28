@@ -220,6 +220,9 @@ pub enum EngineCommand {
         also_export_dwg: bool,
         /// 目标 DWG 版本
         dwg_version: DwgVersion,
+        /// 可选：仅导出用户勾选的零件图号列表（`None` 时导出全部）
+        #[serde(default)]
+        selected_part_nos: Option<Vec<String>>,
     },
     /// 导出独立车间制造排板与开孔下料图 DXF（壳体/裙座按板宽分幅、纵环缝错缝、马鞍开孔与环板下料）
     ExportFabricationDxf {

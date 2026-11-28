@@ -727,6 +727,17 @@ impl DocumentTab {
             .collect()
     }
 
+    /// 生成带类别信息的独立部件图预览列表 `(图号, 名称, 部件类别, 矢量图纸)`
+    #[must_use]
+    pub fn build_part_drawing_preview_entries(
+        &self,
+    ) -> Vec<(String, String, pv_export::PartDrawingKind, Arc<DrawingSheet>)> {
+        pv_export::collect_part_drawings(&self.doc, &self.scene)
+            .into_iter()
+            .map(|e| (e.part_no, e.title, e.kind, Arc::new(e.sheet)))
+            .collect()
+    }
+
     /// 分析当前 3D 设备的筒体环纵焊缝编号、长度与错缝校核报告
     #[must_use]
     pub fn analyze_shell_weld_seams(&self, options: &FabricationDxfOptions) -> ShellWeldSeamReport {

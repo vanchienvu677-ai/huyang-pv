@@ -221,6 +221,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 encoding: DxfTextEncoding::AutoCadUnicode,
                 also_export_dwg,
                 dwg_version: DwgVersion::R2018,
+                selected_part_nos: None,
             });
             println!("{}", engine.status_message);
             Ok(())

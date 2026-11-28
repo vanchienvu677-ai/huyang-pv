@@ -28,7 +28,8 @@ pub use main_parts::{
     draw_platform_plan_preview, draw_spherical_dished_head_diagram,
 };
 pub use nozzle_manhole::{
-    NozzleDetailInput, draw_manhole_handhole_diagram, draw_nozzle_detail_diagram,
+    ManholeDiagramInput, NozzleDetailInput, draw_manhole_handhole_detail,
+    draw_manhole_handhole_diagram, draw_nozzle_detail_diagram,
 };
 pub use primitives::{
     DiagramPalette, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode,

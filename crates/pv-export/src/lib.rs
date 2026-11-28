@@ -28,6 +28,7 @@ pub use dxf::{
     SaddleFoundationPoint, ShellWeldSeamEntry, ShellWeldSeamReport, WeldingDetailKind,
     WeldingDetailParams, analyze_shell_weld_seams, build_foundation_layout_sheet,
     build_hlr_projection_sheet, collect_part_drawings, export_all_part_drawings,
+    export_selected_part_drawings,
     export_dxf_to_file, export_dxf_to_string, export_fabrication_dxf_to_file,
     export_fabrication_dxf_to_string,
     export_foundation_dxf_to_file, export_foundation_dxf_to_string, export_foundation_load_csv,

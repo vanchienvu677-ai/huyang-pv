@@ -22,41 +22,70 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                 pipe_desc.push_str(&format!(" L2={:.0}", flange_spec.internal_projection_mm));
             }
             out.push((pipe_lbl, pipe_desc));
-            if *pn_mpa > 0.0 || flange_spec.is_class_series() {
+            if *pn_mpa > 0.0 || flange_spec.is_class_series() || *is_manhole {
                 let p_str = flange_spec.pressure_display(*pn_mpa);
                 let fmat = flange_spec.effective_flange_material(&att.material);
+                let mh_rec = if *is_manhole && !flange_spec.is_class_series() {
+                    let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                        .then_some(flange_spec.manhole_standard.as_str());
+                    let face_f = if !flange_spec.manhole_facing.trim().is_empty() {
+                        Some(flange_spec.manhole_facing.as_str())
+                    } else if !flange_spec.facing.trim().is_empty() {
+                        Some(flange_spec.facing.as_str())
+                    } else {
+                        None
+                    };
+                    pv_standards::StandardsCatalog::find_manhole_handhole_exact(
+                        false,
+                        std_f,
+                        face_f,
+                        dn_mm.round().max(100.0) as u32,
+                        *pn_mpa,
+                    )
+                } else {
+                    None
+                };
                 out.push((
                     "管法兰",
-                    format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing),
+                    if let Some(m) = mh_rec {
+                        format!("{} {p_str} {} {fmat}", m.standard, m.facing)
+                    } else {
+                        format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing)
+                    },
                 ));
                 if flange_spec.has_effective_gasket_and_bolts(*is_manhole) {
-                    out.push(("垫片", format!("DN{dn_mm:.0} {} 密封垫", flange_spec.facing)));
-                    let std_enum = if flange_spec.standard.contains("20623A") {
-                        pv_standards::FlangeStandard::Hgt20623A_2009
-                    } else if flange_spec.standard.contains("20623B") {
-                        pv_standards::FlangeStandard::Hgt20623B_2009
-                    } else if flange_spec.standard.contains("20615") {
-                        pv_standards::FlangeStandard::Hgt20615_2009
+                    let face_lbl = mh_rec.map_or(flange_spec.facing.as_str(), |m| m.facing);
+                    out.push(("垫片", format!("DN{dn_mm:.0} {face_lbl} 密封垫")));
+                    let bolt_info = if let Some(m) = mh_rec {
+                        format!("{} ({p_str})", m.bolt_spec)
                     } else {
-                        pv_standards::FlangeStandard::Hgt20592_2009
+                        let std_enum = if flange_spec.standard.contains("20623A") {
+                            pv_standards::FlangeStandard::Hgt20623A_2009
+                        } else if flange_spec.standard.contains("20623B") {
+                            pv_standards::FlangeStandard::Hgt20623B_2009
+                        } else if flange_spec.standard.contains("20615") {
+                            pv_standards::FlangeStandard::Hgt20615_2009
+                        } else {
+                            pv_standards::FlangeStandard::Hgt20592_2009
+                        };
+                        let ft_enum = if flange_spec.flange_type.contains("SO") {
+                            pv_standards::FlangeType::SlipOn
+                        } else if flange_spec.flange_type.contains("PL") {
+                            pv_standards::FlangeType::PlateWeld
+                        } else if flange_spec.flange_type.contains("LWN") {
+                            pv_standards::FlangeType::LongWeldNeck
+                        } else {
+                            pv_standards::FlangeType::WeldNeck
+                        };
+                        pv_standards::StandardsCatalog::find_flange(
+                            std_enum,
+                            ft_enum,
+                            flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
+                            dn_mm.round(),
+                        )
+                        .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
+                        .unwrap_or_else(|| format!("{p_str} 配对紧固件"))
                     };
-                    let ft_enum = if flange_spec.flange_type.contains("SO") {
-                        pv_standards::FlangeType::SlipOn
-                    } else if flange_spec.flange_type.contains("PL") {
-                        pv_standards::FlangeType::PlateWeld
-                    } else if flange_spec.flange_type.contains("LWN") {
-                        pv_standards::FlangeType::LongWeldNeck
-                    } else {
-                        pv_standards::FlangeType::WeldNeck
-                    };
-                    let bolt_info = pv_standards::StandardsCatalog::find_flange(
-                        std_enum,
-                        ft_enum,
-                        flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
-                        dn_mm.round(),
-                    )
-                    .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
-                    .unwrap_or_else(|| format!("{p_str} 配对紧固件"));
                     out.push(("螺柱/螺母组", bolt_info));
                 }
             }
@@ -64,6 +93,15 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                 let p_str = flange_spec.pressure_display(*pn_mpa);
                 let fmat = flange_spec.effective_flange_material(&att.material);
                 out.push(("法兰盖(BL)", format!("DN{dn_mm:.0} {p_str} {fmat}")));
+                if *is_manhole {
+                    let dir = flange_spec.manhole_open_dir.trim();
+                    let desc = if dir.is_empty() {
+                        "回转/吊盖启闭机构".to_string()
+                    } else {
+                        format!("启闭机构 ({dir})")
+                    };
+                    out.push(("启闭机构", desc));
+                }
             }
             if *has_repad {
                 let rmat = flange_spec.effective_repad_material(&att.material);

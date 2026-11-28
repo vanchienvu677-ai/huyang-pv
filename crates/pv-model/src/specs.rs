@@ -815,6 +815,9 @@ pub struct NozzleFlangeSpec {
     /// 人孔公称外伸高度 H1（mm，0 表示采用标准默认高度）
     #[serde(default)]
     pub manhole_h1_mm: f64,
+    /// 是否为该管口/人孔生成独立 2D 部件详图（`None` 时人孔默认生成、普通接管默认不生成）
+    #[serde(default)]
+    pub generate_part_drawing: Option<bool>,
 }
 
 impl Default for NozzleFlangeSpec {
@@ -840,11 +843,20 @@ impl Default for NozzleFlangeSpec {
             manhole_standard: String::new(),
             manhole_facing: String::new(),
             manhole_h1_mm: 0.0,
+            generate_part_drawing: None,
         }
     }
 }
 
 impl NozzleFlangeSpec {
+    /// 是否应为该管口/人孔生成独立 2D 部件详图（未显式设置时：人孔默认 true，普通接管默认 false）
+    #[must_use]
+    pub const fn should_generate_part_drawing(&self, is_manhole: bool) -> bool {
+        match self.generate_part_drawing {
+            Some(v) => v,
+            None => is_manhole,
+        }
+    }
     /// 是否为 Class 美标系列管法兰（HG/T 20615 / 20623 / GB/T 9124.2 / ASME B16.5 / B16.47 / SH/T 3406 Class）
     #[must_use]
     pub fn is_class_series(&self) -> bool {

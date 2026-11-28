@@ -4,7 +4,8 @@ use crate::main_parts::{axial_head_outer_surface_z_mm, shell_local_inner_radius_
 use crate::mesh_builders::{
     infer_standard_metric_dia_from_hole_mm, make_hollow_elbow_90, make_hollow_frustum,
     make_perforated_blind_flange, make_perforated_flange_ring, make_saddle_cut_nozzle_pipe,
-    make_saddle_cut_repad, make_standard_stud_bolt_assembly_with_len, parse_metric_bolt_dia_mm,
+    make_saddle_cut_repad, make_solid_cylinder, make_standard_stud_bolt_assembly_with_len,
+    parse_metric_bolt_dia_mm,
 };
 use crate::{
     EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb,
@@ -46,7 +47,35 @@ pub(super) fn build_nozzle_attachment(
     {
         let r_in = (*dn_mm * 0.5) as f32;
         let r_out = r_in + (*wall_thickness_mm as f32);
-        let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
+        // 常压人孔（如 HG/T 21515 / 21525，pn_mpa == 0.0）同样自带成套人孔法兰与盖板
+        let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series() || *is_manhole;
+
+        // 当为人孔且非美标 Class 体系时，优先联动 HG/T 21515~21526 / 21596~21599 标准原表
+        let mh_rec = if *is_manhole && !flange_spec.is_class_series() {
+            let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                .then_some(flange_spec.manhole_standard.as_str());
+            let face_f = if !flange_spec.manhole_facing.trim().is_empty() {
+                Some(flange_spec.manhole_facing.as_str())
+            } else if !flange_spec.facing.trim().is_empty() {
+                Some(flange_spec.facing.as_str())
+            } else {
+                None
+            };
+            pv_standards::StandardsCatalog::find_manhole_handhole_exact(
+                false,
+                std_f,
+                face_f,
+                dn_mm.round().max(100.0) as u32,
+                *pn_mpa,
+            )
+        } else {
+            None
+        };
+        let mh_min_h1 = if *is_manhole && flange_spec.manhole_h1_mm > 1.0 {
+            flange_spec.manhole_h1_mm as f32
+        } else {
+            0.0
+        };
 
         // 方位判定：封头/罐顶/平盖极轴或带偏心平行接管按轴向伸出，其余按母壳局部外半径径向发射
         let ang_norm = angle_deg.rem_euclid(360.0);
@@ -87,7 +116,9 @@ pub(super) fn build_nozzle_attachment(
 
         let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
             if let Some((head_surf_z, _, _)) = head_axial {
-                let p = (*projection_mm as f32).max(head_surf_z + 100.0);
+                let p = (*projection_mm as f32)
+                    .max(head_surf_z + 100.0)
+                    .max(if mh_min_h1 > 0.0 { head_surf_z + mh_min_h1 } else { 0.0 });
                 let sr = (head_surf_z - 45.0).max(0.0);
                 let len = (f64::from(p) - f64::from(head_surf_z) + 25.0).max(100.0);
                 (
@@ -100,7 +131,9 @@ pub(super) fn build_nozzle_attachment(
                 )
             } else if is_sphere_axial {
                 let sphere_r_out = parent_radius_mm as f32 + shell_thk;
-                let p = (*projection_mm as f32).max(sphere_r_out + 120.0);
+                let p = (*projection_mm as f32)
+                    .max(sphere_r_out + 120.0)
+                    .max(if mh_min_h1 > 0.0 { sphere_r_out + mh_min_h1 } else { 0.0 });
                 let sr = (parent_radius_mm as f32 * 0.92).max(10.0);
                 let len = (f64::from(p) - parent_radius_mm).max(120.0);
                 (
@@ -112,7 +145,9 @@ pub(super) fn build_nozzle_attachment(
                     len,
                 )
             } else {
-                let p = (*projection_mm as f32).max(shell_r_in + 120.0);
+                let p = (*projection_mm as f32)
+                    .max(shell_r_in + 120.0)
+                    .max(if mh_min_h1 > 0.0 { shell_r_out + mh_min_h1 } else { 0.0 });
                 let sr = (shell_r_in * 0.85).max(10.0);
                 let saddle_extra = if is_radial_cyl_shell {
                     let r_clamped = (*dn_mm * 0.5).min(local_parent_r * 0.95);
@@ -136,7 +171,7 @@ pub(super) fn build_nozzle_attachment(
             };
 
         // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
-        let std_flange = if has_flange {
+        let std_flange = if has_flange && (*pn_mpa > 0.0 || flange_spec.is_class_series()) {
             let fstd = if flange_spec.standard.contains("20623B") {
                 pv_standards::FlangeStandard::Hgt20623B_2009
             } else if flange_spec.standard.contains("20623A") {
@@ -171,17 +206,32 @@ pub(super) fn build_nozzle_attachment(
         } else {
             None
         };
-        let flg_ro = std_flange
-            .map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0))
+        let flg_ro = mh_rec
+            .map(|m| (m.flange_od_mm as f32 * 0.5).max(r_out + 18.0))
+            .or_else(|| std_flange.map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0)))
             .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
-        let flg_thk = std_flange
-            .map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0))
+        let flg_thk = mh_rec
+            .map(|m| (m.flange_thk_mm as f32).clamp(12.0, 120.0))
+            .or_else(|| std_flange.map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0)))
             .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
-        // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰背面，平齐对接绝无重叠
-        let pipe_end = if has_flange {
+        let cover_thk = mh_rec
+            .map(|m| (m.cover_thk_mm as f32).clamp(8.0, 120.0))
+            .unwrap_or(flg_thk);
+        // 1:1 带颈法兰人孔（WN/SO）：当标准表 h4_face_mm > flg_thk + 6mm 时在法兰背面生成锥形过渡颈
+        let hub_h = mh_rec
+            .map(|m| ((m.h4_face_mm as f32) - flg_thk).clamp(0.0, 90.0))
+            .filter(|&h| h >= 6.0)
+            .unwrap_or(0.0);
+        // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰（或锥颈）背面，平齐对接绝无重叠
+        let flange_back_z = if has_flange {
             (proj - flg_thk).max(start_r)
         } else {
             proj
+        };
+        let pipe_end = if has_flange && hub_h > 0.0 {
+            (flange_back_z - hub_h).max(start_r)
+        } else {
+            flange_back_z
         };
 
         // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
@@ -232,10 +282,12 @@ pub(super) fn build_nozzle_attachment(
         } else {
             (None, 0.0)
         };
-        let (flange_local, gasket_local, blind_local, bolts_local) = if has_flange {
-            let n_bolts = std_flange
-                .map(|r| r.bolt_count)
+        let (flange_local, gasket_local, blind_local, bolts_local, mechanism_local) = if has_flange
+        {
+            let n_bolts = mh_rec
+                .map(|m| m.bolt_count)
                 .filter(|&n| n >= 4)
+                .or_else(|| std_flange.map(|r| r.bolt_count).filter(|&n| n >= 4))
                 .unwrap_or({
                     if *dn_mm >= 1200.0 {
                         36
@@ -251,20 +303,65 @@ pub(super) fn build_nozzle_attachment(
                         8
                     }
                 });
-            let hole_r = std_flange
-                .map(|r| (r.bolt_hole_dia as f32 * 0.5).clamp(5.0, 26.0))
+            let hole_r = mh_rec
+                .map(|m| (m.bolt_hole_dia_mm as f32 * 0.5).clamp(5.0, 26.0))
+                .or_else(|| std_flange.map(|r| (r.bolt_hole_dia as f32 * 0.5).clamp(5.0, 26.0)))
                 .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.5, 16.0));
             let bcd_lo = r_out + hole_r + 2.0;
             let bcd_hi = (flg_ro - hole_r - 2.0).max(bcd_lo);
-            let bcd = std_flange
-                .map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+            let bcd = mh_rec
+                .map(|m| (m.bolt_circle_mm as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+                .or_else(|| std_flange.map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi)))
                 .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
-            // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于接管端 pipe_end，终止于 proj）
-            let flg = make_perforated_flange_ring(
-                r_in, flg_ro, pipe_end, proj, bcd, hole_r, n_bolts, true,
-            );
-            // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
+            // 1:1 密封面凸台高度（RF/MFM/TG 突面 2mm，FF 全平面为 0）
+            let eff_facing = mh_rec.map_or(flange_spec.facing.as_str(), |m| m.facing);
+            let rf_h = if eff_facing.eq_ignore_ascii_case("FF") {
+                0.0_f32
+            } else {
+                2.0_f32
+            };
             let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
+            // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于 flange_back_z，终止于 proj - rf_h）
+            let mut flg = make_perforated_flange_ring(
+                r_in,
+                flg_ro,
+                flange_back_z,
+                proj - rf_h,
+                bcd,
+                hole_r,
+                n_bolts,
+                true,
+            );
+            // 1:1 带颈法兰锥形过渡颈（WN/SO）与 RF/MFM/TG 突面密封台阶
+            if hub_h > 0.0 && flange_back_z > pipe_end + 1.0 {
+                let hub_ro = (r_out + (bcd - hole_r - r_out) * 0.58)
+                    .clamp(r_out + 6.0, (bcd - hole_r - 2.0).max(r_out + 6.0));
+                let hub_mesh = make_hollow_frustum(
+                    r_in,
+                    r_out + 1.0,
+                    r_in,
+                    hub_ro,
+                    pipe_end,
+                    flange_back_z,
+                    segs,
+                    true,
+                );
+                flg.append_transformed(&hub_mesh, Mat4::IDENTITY);
+            }
+            if rf_h > 0.5 {
+                let rf_ring = make_hollow_frustum(
+                    r_in,
+                    gasket_ro,
+                    r_in,
+                    gasket_ro,
+                    proj - rf_h,
+                    proj,
+                    segs,
+                    true,
+                );
+                flg.append_transformed(&rf_ring, Mat4::IDENTITY);
+            }
+            // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
             let gasket_mesh = make_hollow_frustum(
                 r_in + 1.0,
                 gasket_ro,
@@ -278,16 +375,26 @@ pub(super) fn build_nozzle_attachment(
             // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
             let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
             let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
+            let cover_z0 = proj + 3.0;
+            let cover_z1 = cover_z0 + cover_thk;
             let blind_opt = if has_blind {
-                Some(make_perforated_blind_flange(
+                let mut cover_mesh = make_perforated_blind_flange(
                     flg_ro,
-                    proj + 3.0,
-                    proj + 3.0 + flg_thk,
+                    cover_z0 + rf_h,
+                    cover_z1,
                     bcd,
                     hole_r,
                     n_bolts,
                     true,
-                ))
+                );
+                if rf_h > 0.5 {
+                    let cov_rf = make_solid_cylinder(gasket_ro, rf_h, segs);
+                    cover_mesh.append_transformed(
+                        &cov_rf,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z0)),
+                    );
+                }
+                Some(cover_mesh)
             } else {
                 None
             };
@@ -305,13 +412,21 @@ pub(super) fn build_nozzle_attachment(
                 let dn_u32 = dn_mm.round().max(15.0) as u32;
                 let std_bolt_set =
                     pv_standards::StandardsCatalog::find_flange_bolt_set(series, p_rating, dn_u32);
-                let bolt_dia_mm = std_flange
-                    .and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec))
+                let bolt_dia_mm = mh_rec
+                    .and_then(|m| parse_metric_bolt_dia_mm(m.bolt_spec))
+                    .or_else(|| std_flange.and_then(|r| parse_metric_bolt_dia_mm(&r.bolt_spec)))
                     .or_else(|| std_bolt_set.and_then(|s| parse_metric_bolt_dia_mm(s.bolt_size)))
                     .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
-                let bolt_std_name = std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard);
-                let base_stud_len = std_bolt_set
-                    .map(|s| s.stud_length_for_facing(&flange_spec.facing))
+                let bolt_std_name = if let Some(m) = mh_rec {
+                    m.standard
+                } else {
+                    std_bolt_set.map_or("NB/T 47027-2012", |s| s.standard)
+                };
+                let base_stud_len = mh_rec
+                    .map(|m| m.bolt_length_mm)
+                    .or_else(|| {
+                        std_bolt_set.map(|s| s.stud_length_for_facing(&flange_spec.facing))
+                    })
                     .unwrap_or_else(|| {
                         pv_standards::StandardsCatalog::calc_nbt47027_stud(
                             f64::from(bolt_dia_mm),
@@ -331,12 +446,8 @@ pub(super) fn build_nozzle_attachment(
                 let bolts_spec_str = format!(
                     "{bolt_std_name} M{bolt_dia_mm}×{std_stud_len:.0} (重型六角螺母) ×{n_bolts}"
                 );
-                let grip_z0 = pipe_end;
-                let grip_z1 = if has_blind {
-                    proj + 3.0 + flg_thk
-                } else {
-                    proj
-                };
+                let grip_z0 = flange_back_z;
+                let grip_z1 = if has_blind { cover_z1 } else { proj - rf_h };
                 let bolt_unit = make_standard_stud_bolt_assembly_with_len(
                     bolt_dia_mm,
                     grip_z0,
@@ -352,9 +463,44 @@ pub(super) fn build_nozzle_attachment(
             } else {
                 (None, None)
             };
-            (Some(flg), gasket_opt, blind_opt, bolts_opt)
+            // 人孔专属启闭机构（回转盖铰链/垂直吊盖吊柱/水平吊盖转臂/快开手轮/常压吊耳）
+            let mech_opt = if *is_manhole && has_blind {
+                let mech_kind = mh_rec.map_or("回转盖", |m| m.open_mechanism);
+                let arm_rise_mm = mh_rec
+                    .map(|m| ((m.h3_arm_mm - m.total_height_mm) as f32).clamp(65.0, 180.0))
+                    .unwrap_or(95.0);
+                let mech_mesh = super::manhole_mech::build_manhole_mechanism_mesh(
+                    mech_kind,
+                    &flange_spec.manhole_open_dir,
+                    flg_ro,
+                    r_out,
+                    flange_back_z,
+                    proj,
+                    cover_z0,
+                    cover_z1,
+                    arm_rise_mm,
+                );
+                let mech_spec = if flange_spec.manhole_open_dir.trim().is_empty() {
+                    format!(
+                        "{} {}",
+                        mh_rec.map_or("HG/T 21518-2014", |m| m.standard),
+                        mech_kind
+                    )
+                } else {
+                    format!(
+                        "{} {} ({})",
+                        mh_rec.map_or("HG/T 21518-2014", |m| m.standard),
+                        mech_kind,
+                        flange_spec.manhole_open_dir.trim()
+                    )
+                };
+                Some((mech_mesh, mech_spec))
+            } else {
+                None
+            };
+            (Some(flg), gasket_opt, blind_opt, bolts_opt, mech_opt)
         } else {
-            (None, None, None, None)
+            (None, None, None, None, None)
         };
         // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
         // 解决补强圈与接管/壳体串色（Z-fighting）：
@@ -571,6 +717,37 @@ pub(super) fn build_nozzle_attachment(
             });
         }
 
+        if let Some((mech_mesh, mech_spec)) = mechanism_local {
+            let mut mech_world = CadMesh::default();
+            mech_world.append_transformed(&mech_mesh, xform);
+            let mech_aabb = mech_world.compute_aabb();
+            aabb.union(&mech_aabb);
+            scene.summary.triangle_count += mech_world.indices.len() / 3;
+            let sk = "启闭机构";
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: Some(sk.to_string()),
+                name: format!("{}-启闭机构", att.name),
+                type_label: "人孔启闭机构".to_string(),
+                spec: mech_spec,
+                is_shell: false,
+                visual: PartVisual {
+                    r: 132,
+                    g: 146,
+                    b: 162,
+                    alpha: att.visual.alpha,
+                    visible: att.visual.visible && doc.is_subpart_visible(att.id, sk),
+                },
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode + radial_unit * 565.0,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: mech_world.into(),
+                aabb: mech_aabb,
+                props: PhysicalProps::default(),
+                nozzle_label: None,
+            });
+        }
+
         if let Some((bolt_unit, n_bolts, bcd, bolts_spec_str)) = bolts_local {
             let unit_aabb = bolt_unit.compute_aabb();
             let mut bolts_aabb = Aabb::empty();
@@ -702,3 +879,5 @@ pub(super) fn build_nozzle_attachment(
         });
     }
 }
+
+

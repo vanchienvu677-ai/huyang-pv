@@ -355,9 +355,6 @@ pub(crate) fn make_perforated_flange_ring(
         return make_hollow_frustum(r_in, r_out, r_in, r_out, z_lo, z_hi, 36, with_edges);
     }
 
-    // 构建单个基准扇区 [-half_sector, +half_sector]（孔心位于 (+bcd_r, 0)）
-    let mut sector = CadMesh::default();
-    let center = glam::Vec2::new(bcd_r, 0.0);
     let (arc_segs, rad_segs, side_step) = match mesh_precision() {
         1 => (8_usize, 3_usize, 0.10_f32),
         2 => (12_usize, 4_usize, 0.07_f32),
@@ -365,174 +362,211 @@ pub(crate) fn make_perforated_flange_ring(
         4 => (22_usize, 8_usize, 0.030_f32), // 4 档：螺栓孔 60 段
         _ => (28_usize, 10_usize, 0.020_f32), // 5 档：螺栓孔 76 段
     };
-    let mut perim = Vec::with_capacity(2 * (arc_segs + rad_segs));
 
-    // 1. 外圆弧：-beta -> +beta
-    for i in 0..arc_segs {
-        let a = -beta + 2.0 * beta * (i as f32 / arc_segs as f32);
-        perim.push(glam::Vec2::new(r_out * a.cos(), r_out * a.sin()));
+    // 统一径向步长表与相邻扇区共享边界单位方向表：确保跨扇区接缝顶点按位完全一致（消除 0.005mm 量化边界抖动）
+    let mut r_steps = Vec::with_capacity(rad_segs + 1);
+    r_steps.push(r_in);
+    for j in 1..rad_segs {
+        r_steps.push(r_in + (r_out - r_in) * (j as f32 / rad_segs as f32));
     }
-    // 2. 上径向边（+beta）：r_out -> r_in
-    for i in 0..rad_segs {
-        let t = i as f32 / rad_segs as f32;
-        let r = r_out + (r_in - r_out) * t;
-        perim.push(glam::Vec2::new(r * beta.cos(), r * beta.sin()));
-    }
-    // 3. 内圆弧：+beta -> -beta
-    for i in 0..arc_segs {
-        let a = beta - 2.0 * beta * (i as f32 / arc_segs as f32);
-        perim.push(glam::Vec2::new(r_in * a.cos(), r_in * a.sin()));
-    }
-    // 4. 下径向边（-beta）：r_in -> r_out
-    for i in 0..rad_segs {
-        let t = i as f32 / rad_segs as f32;
-        let r = r_in + (r_out - r_in) * t;
-        perim.push(glam::Vec2::new(r * (-beta).cos(), r * (-beta).sin()));
-    }
+    r_steps.push(r_out);
 
-    let m = perim.len();
+    let seam_dirs: Vec<glam::Vec2> = (0..n_bolts)
+        .map(|bi| {
+            let a = (bolt_hole_angle_deg(n_bolts, bi) as f32).to_radians() - half_sector;
+            glam::Vec2::new(a.cos(), a.sin())
+        })
+        .collect();
+
+    let side_span = half_sector - beta;
+    let has_bridge = side_span > 1e-4;
     let n_top = Vec3::Z;
     let n_bot = -Vec3::Z;
-    for k in 0..m {
-        let q0 = perim[k];
-        let q1 = perim[(k + 1) % m];
-        let d0 = (q0 - center).normalize_or_zero();
-        let d1 = (q1 - center).normalize_or_zero();
-        let h0 = center + d0 * hr;
-        let h1 = center + d1 * hr;
+    let mut mesh = CadMesh::default();
 
-        let h0_lo = Vec3::new(h0.x, h0.y, z_lo);
-        let h1_lo = Vec3::new(h1.x, h1.y, z_lo);
-        let h0_hi = Vec3::new(h0.x, h0.y, z_hi);
-        let h1_hi = Vec3::new(h1.x, h1.y, z_hi);
+    for bi in 0..n_bolts {
+        let hole_ang = (bolt_hole_angle_deg(n_bolts, bi) as f32).to_radians();
+        let hole_dir = glam::Vec2::new(hole_ang.cos(), hole_ang.sin());
+        let center = hole_dir * bcd_r;
 
-        let q0_lo = Vec3::new(q0.x, q0.y, z_lo);
-        let q1_lo = Vec3::new(q1.x, q1.y, z_lo);
-        let q0_hi = Vec3::new(q0.x, q0.y, z_hi);
-        let q1_hi = Vec3::new(q1.x, q1.y, z_hi);
+        let dir_seam_lo = seam_dirs[bi as usize];
+        let dir_seam_hi = seam_dirs[((bi + 1) % n_bolts) as usize];
+        let (dir_beta_lo, dir_beta_hi) = if has_bridge {
+            let a_lo = hole_ang - beta;
+            let a_hi = hole_ang + beta;
+            (
+                glam::Vec2::new(a_lo.cos(), a_lo.sin()),
+                glam::Vec2::new(a_hi.cos(), a_hi.sin()),
+            )
+        } else {
+            (dir_seam_lo, dir_seam_hi)
+        };
 
-        // 上端面 (+Z) 与下端面 (-Z)
-        push_quad(&mut sector, h0_hi, q0_hi, q1_hi, h1_hi, n_top, n_top, n_top, n_top);
-        push_quad(&mut sector, h0_lo, h1_lo, q1_lo, q0_lo, n_bot, n_bot, n_bot, n_bot);
-
-        // 螺栓孔圆柱内壁（法向指向孔心）
-        let nh0 = Vec3::new(-d0.x, -d0.y, 0.0);
-        let nh1 = Vec3::new(-d1.x, -d1.y, 0.0);
-        push_quad(&mut sector, h0_lo, h0_hi, h1_hi, h1_lo, nh0, nh0, nh1, nh1);
-
-        if with_edges {
-            sector.edge_positions.extend_from_slice(&[
-                h0_lo.to_array(),
-                h1_lo.to_array(),
-                h0_hi.to_array(),
-                h1_hi.to_array(),
-            ]);
+        let mut arc_dirs = Vec::with_capacity(arc_segs + 1);
+        arc_dirs.push(dir_beta_lo);
+        for i in 1..arc_segs {
+            let a = hole_ang - beta + 2.0 * beta * (i as f32 / arc_segs as f32);
+            arc_dirs.push(glam::Vec2::new(a.cos(), a.sin()));
         }
-    }
+        arc_dirs.push(dir_beta_hi);
 
-    // 孔扇区 [-beta, +beta] 的外柱壁与内柱壁
-    for i in 0..arc_segs {
-        let a0 = -beta + 2.0 * beta * (i as f32 / arc_segs as f32);
-        let a1 = -beta + 2.0 * beta * ((i + 1) as f32 / arc_segs as f32);
-        let (c0, s0) = (a0.cos(), a0.sin());
-        let (c1, s1) = (a1.cos(), a1.sin());
-
-        let o00 = Vec3::new(r_out * c0, r_out * s0, z_lo);
-        let o01 = Vec3::new(r_out * c1, r_out * s1, z_lo);
-        let o11 = Vec3::new(r_out * c1, r_out * s1, z_hi);
-        let o10 = Vec3::new(r_out * c0, r_out * s0, z_hi);
-        let no0 = Vec3::new(c0, s0, 0.0);
-        let no1 = Vec3::new(c1, s1, 0.0);
-        push_quad(&mut sector, o00, o01, o11, o10, no0, no1, no1, no0);
-
-        let i00 = Vec3::new(r_in * c0, r_in * s0, z_lo);
-        let i01 = Vec3::new(r_in * c1, r_in * s1, z_lo);
-        let i11 = Vec3::new(r_in * c1, r_in * s1, z_hi);
-        let i10 = Vec3::new(r_in * c0, r_in * s0, z_hi);
-        let ni0 = Vec3::new(-c0, -s0, 0.0);
-        let ni1 = Vec3::new(-c1, -s1, 0.0);
-        push_quad(&mut sector, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
-
-        if with_edges {
-            sector.edge_positions.extend_from_slice(&[
-                o00.to_array(),
-                o01.to_array(),
-                o10.to_array(),
-                o11.to_array(),
-                i00.to_array(),
-                i01.to_array(),
-                i10.to_array(),
-                i11.to_array(),
-            ]);
+        let mut perim = Vec::with_capacity(2 * (arc_segs + rad_segs));
+        // 1. 外圆弧：-beta -> +beta
+        for &d in &arc_dirs[..arc_segs] {
+            perim.push(d * r_out);
         }
-    }
+        // 2. 上径向边（+beta）：r_out -> r_in
+        for j in 0..rad_segs {
+            perim.push(dir_beta_hi * r_steps[rad_segs - j]);
+        }
+        // 3. 内圆弧：+beta -> -beta
+        for i in 0..arc_segs {
+            perim.push(arc_dirs[arc_segs - i] * r_in);
+        }
+        // 4. 下径向边（-beta）：r_in -> r_out
+        for &r in &r_steps[..rad_segs] {
+            perim.push(dir_beta_lo * r);
+        }
 
-    // 若 beta < half_sector，补齐左右两侧纯环形桥接带 [-half_sector, -beta] 与 [+beta, +half_sector]
-    let side_span = half_sector - beta;
-    if side_span > 1e-4 {
-        let side_segs = ((side_span / side_step).ceil() as usize).clamp(2, 16);
-        for (a_start, a_end) in [(-half_sector, -beta), (beta, half_sector)] {
-            for s in 0..side_segs {
-                let a0 = a_start + (a_end - a_start) * (s as f32 / side_segs as f32);
-                let a1 = a_start + (a_end - a_start) * ((s + 1) as f32 / side_segs as f32);
-                let (c0, s0) = (a0.cos(), a0.sin());
-                let (c1, s1) = (a1.cos(), a1.sin());
+        let m = perim.len();
+        for k in 0..m {
+            let q0 = perim[k];
+            let q1 = perim[(k + 1) % m];
+            let d0 = (q0 - center).normalize_or_zero();
+            let d1 = (q1 - center).normalize_or_zero();
+            let h0 = center + d0 * hr;
+            let h1 = center + d1 * hr;
 
-                let o00 = Vec3::new(r_out * c0, r_out * s0, z_lo);
-                let o01 = Vec3::new(r_out * c1, r_out * s1, z_lo);
-                let o11 = Vec3::new(r_out * c1, r_out * s1, z_hi);
-                let o10 = Vec3::new(r_out * c0, r_out * s0, z_hi);
-                let no0 = Vec3::new(c0, s0, 0.0);
-                let no1 = Vec3::new(c1, s1, 0.0);
-                push_quad(&mut sector, o00, o01, o11, o10, no0, no1, no1, no0);
+            let h0_lo = Vec3::new(h0.x, h0.y, z_lo);
+            let h1_lo = Vec3::new(h1.x, h1.y, z_lo);
+            let h0_hi = Vec3::new(h0.x, h0.y, z_hi);
+            let h1_hi = Vec3::new(h1.x, h1.y, z_hi);
 
-                let i00 = Vec3::new(r_in * c0, r_in * s0, z_lo);
-                let i01 = Vec3::new(r_in * c1, r_in * s1, z_lo);
-                let i11 = Vec3::new(r_in * c1, r_in * s1, z_hi);
-                let i10 = Vec3::new(r_in * c0, r_in * s0, z_hi);
-                let ni0 = Vec3::new(-c0, -s0, 0.0);
-                let ni1 = Vec3::new(-c1, -s1, 0.0);
-                push_quad(&mut sector, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+            let q0_lo = Vec3::new(q0.x, q0.y, z_lo);
+            let q1_lo = Vec3::new(q1.x, q1.y, z_lo);
+            let q0_hi = Vec3::new(q0.x, q0.y, z_hi);
+            let q1_hi = Vec3::new(q1.x, q1.y, z_hi);
 
-                for rs in 0..rad_segs {
-                    let f0 = rs as f32 / rad_segs as f32;
-                    let f1 = (rs + 1) as f32 / rad_segs as f32;
-                    let ra = r_in + (r_out - r_in) * f0;
-                    let rb = r_in + (r_out - r_in) * f1;
-                    let a_lo = Vec3::new(ra * c0, ra * s0, z_lo);
-                    let b_lo = Vec3::new(ra * c1, ra * s1, z_lo);
-                    let c_lo = Vec3::new(rb * c1, rb * s1, z_lo);
-                    let d_lo = Vec3::new(rb * c0, rb * s0, z_lo);
-                    push_quad(&mut sector, a_lo, b_lo, c_lo, d_lo, n_bot, n_bot, n_bot, n_bot);
+            // 上端面 (+Z) 与下端面 (-Z)
+            push_quad(&mut mesh, h0_hi, q0_hi, q1_hi, h1_hi, n_top, n_top, n_top, n_top);
+            push_quad(&mut mesh, h0_lo, h1_lo, q1_lo, q0_lo, n_bot, n_bot, n_bot, n_bot);
 
-                    let a_hi = Vec3::new(ra * c0, ra * s0, z_hi);
-                    let b_hi = Vec3::new(ra * c1, ra * s1, z_hi);
-                    let c_hi = Vec3::new(rb * c1, rb * s1, z_hi);
-                    let d_hi = Vec3::new(rb * c0, rb * s0, z_hi);
-                    push_quad(&mut sector, d_hi, c_hi, b_hi, a_hi, n_top, n_top, n_top, n_top);
+            // 螺栓孔圆柱内壁（法向指向孔心）
+            let nh0 = Vec3::new(-d0.x, -d0.y, 0.0);
+            let nh1 = Vec3::new(-d1.x, -d1.y, 0.0);
+            push_quad(&mut mesh, h0_lo, h0_hi, h1_hi, h1_lo, nh0, nh0, nh1, nh1);
+
+            if with_edges {
+                mesh.edge_positions.extend_from_slice(&[
+                    h0_lo.to_array(),
+                    h1_lo.to_array(),
+                    h0_hi.to_array(),
+                    h1_hi.to_array(),
+                ]);
+            }
+        }
+
+        // 孔扇区 [-beta, +beta] 的外柱壁与内柱壁
+        for i in 0..arc_segs {
+            let d0 = arc_dirs[i];
+            let d1 = arc_dirs[i + 1];
+
+            let o00 = Vec3::new(r_out * d0.x, r_out * d0.y, z_lo);
+            let o01 = Vec3::new(r_out * d1.x, r_out * d1.y, z_lo);
+            let o11 = Vec3::new(r_out * d1.x, r_out * d1.y, z_hi);
+            let o10 = Vec3::new(r_out * d0.x, r_out * d0.y, z_hi);
+            let no0 = Vec3::new(d0.x, d0.y, 0.0);
+            let no1 = Vec3::new(d1.x, d1.y, 0.0);
+            push_quad(&mut mesh, o00, o01, o11, o10, no0, no1, no1, no0);
+
+            let i00 = Vec3::new(r_in * d0.x, r_in * d0.y, z_lo);
+            let i01 = Vec3::new(r_in * d1.x, r_in * d1.y, z_lo);
+            let i11 = Vec3::new(r_in * d1.x, r_in * d1.y, z_hi);
+            let i10 = Vec3::new(r_in * d0.x, r_in * d0.y, z_hi);
+            let ni0 = Vec3::new(-d0.x, -d0.y, 0.0);
+            let ni1 = Vec3::new(-d1.x, -d1.y, 0.0);
+            push_quad(&mut mesh, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+
+            if with_edges {
+                mesh.edge_positions.extend_from_slice(&[
+                    o00.to_array(),
+                    o01.to_array(),
+                    o10.to_array(),
+                    o11.to_array(),
+                    i00.to_array(),
+                    i01.to_array(),
+                    i10.to_array(),
+                    i11.to_array(),
+                ]);
+            }
+        }
+
+        // 若 beta < half_sector，补齐左右两侧纯环形桥接带 [-half_sector, -beta] 与 [+beta, +half_sector]
+        if has_bridge {
+            let side_segs = ((side_span / side_step).ceil() as usize).clamp(2, 16);
+            for (a_start, a_end, d_start, d_end) in [
+                (hole_ang - half_sector, hole_ang - beta, dir_seam_lo, dir_beta_lo),
+                (hole_ang + beta, hole_ang + half_sector, dir_beta_hi, dir_seam_hi),
+            ] {
+                let mut bridge_dirs = Vec::with_capacity(side_segs + 1);
+                bridge_dirs.push(d_start);
+                for s in 1..side_segs {
+                    let a = a_start + (a_end - a_start) * (s as f32 / side_segs as f32);
+                    bridge_dirs.push(glam::Vec2::new(a.cos(), a.sin()));
                 }
+                bridge_dirs.push(d_end);
 
-                if with_edges {
-                    sector.edge_positions.extend_from_slice(&[
-                        o00.to_array(),
-                        o01.to_array(),
-                        o10.to_array(),
-                        o11.to_array(),
-                        i00.to_array(),
-                        i01.to_array(),
-                        i10.to_array(),
-                        i11.to_array(),
-                    ]);
+                for s in 0..side_segs {
+                    let d0 = bridge_dirs[s];
+                    let d1 = bridge_dirs[s + 1];
+
+                    let o00 = Vec3::new(r_out * d0.x, r_out * d0.y, z_lo);
+                    let o01 = Vec3::new(r_out * d1.x, r_out * d1.y, z_lo);
+                    let o11 = Vec3::new(r_out * d1.x, r_out * d1.y, z_hi);
+                    let o10 = Vec3::new(r_out * d0.x, r_out * d0.y, z_hi);
+                    let no0 = Vec3::new(d0.x, d0.y, 0.0);
+                    let no1 = Vec3::new(d1.x, d1.y, 0.0);
+                    push_quad(&mut mesh, o00, o01, o11, o10, no0, no1, no1, no0);
+
+                    let i00 = Vec3::new(r_in * d0.x, r_in * d0.y, z_lo);
+                    let i01 = Vec3::new(r_in * d1.x, r_in * d1.y, z_lo);
+                    let i11 = Vec3::new(r_in * d1.x, r_in * d1.y, z_hi);
+                    let i10 = Vec3::new(r_in * d0.x, r_in * d0.y, z_hi);
+                    let ni0 = Vec3::new(-d0.x, -d0.y, 0.0);
+                    let ni1 = Vec3::new(-d1.x, -d1.y, 0.0);
+                    push_quad(&mut mesh, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+
+                    for rs in 0..rad_segs {
+                        let ra = r_steps[rs];
+                        let rb = r_steps[rs + 1];
+                        let a_lo = Vec3::new(ra * d0.x, ra * d0.y, z_lo);
+                        let b_lo = Vec3::new(ra * d1.x, ra * d1.y, z_lo);
+                        let c_lo = Vec3::new(rb * d1.x, rb * d1.y, z_lo);
+                        let d_lo = Vec3::new(rb * d0.x, rb * d0.y, z_lo);
+                        push_quad(&mut mesh, a_lo, b_lo, c_lo, d_lo, n_bot, n_bot, n_bot, n_bot);
+
+                        let a_hi = Vec3::new(ra * d0.x, ra * d0.y, z_hi);
+                        let b_hi = Vec3::new(ra * d1.x, ra * d1.y, z_hi);
+                        let c_hi = Vec3::new(rb * d1.x, rb * d1.y, z_hi);
+                        let d_hi = Vec3::new(rb * d0.x, rb * d0.y, z_hi);
+                        push_quad(&mut mesh, d_hi, c_hi, b_hi, a_hi, n_top, n_top, n_top, n_top);
+                    }
+
+                    if with_edges {
+                        mesh.edge_positions.extend_from_slice(&[
+                            o00.to_array(),
+                            o01.to_array(),
+                            o10.to_array(),
+                            o11.to_array(),
+                            i00.to_array(),
+                            i01.to_array(),
+                            i10.to_array(),
+                            i11.to_array(),
+                        ]);
+                    }
                 }
             }
         }
-    }
-
-    // 按 SEC-17 跨中角向旋转复制 n_bolts 个扇区，无缝拼成完整带孔法兰环
-    let mut mesh = CadMesh::default();
-    for bi in 0..n_bolts {
-        let hole_ang = bolt_hole_angle_deg(n_bolts, bi).to_radians() as f32;
-        mesh.append_transformed(&sector, Mat4::from_rotation_z(hole_ang));
     }
     mesh
 }
