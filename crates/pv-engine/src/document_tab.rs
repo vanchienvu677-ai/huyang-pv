@@ -22,7 +22,14 @@ use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{MainComponentKind, NodeId, PvDocument};
 use pv_viewport::ViewportState;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+static NEXT_DOCUMENT_TAB_UID: AtomicU64 = AtomicU64::new(1);
+
+fn next_document_tab_uid() -> u64 {
+    NEXT_DOCUMENT_TAB_UID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// 外部导入（如 SolidCraft `.sc`）解码后的高保真 B-Rep 零件渲染与物性记录
 #[derive(Debug, Clone)]
@@ -63,6 +70,8 @@ pub struct ReferenceMeshLayer {
 /// 单个打开的文档会话（文档 + 缓存 3D 场景 + 报价缓存 + 视口状态 + 独立 Undo/Redo 栈）
 #[derive(Debug, Clone)]
 pub struct DocumentTab {
+    /// 标签页全局单调递增标识（避免关闭/替换标签页后同索引 + 同修订号引发 UI 缓存碰撞）
+    pub tab_uid: u64,
     /// 核心设备文档
     pub doc: PvDocument,
     /// 磁盘源文件路径（打开或保存后记录，用于重复打开去重与原位保存）
@@ -116,6 +125,7 @@ impl DocumentTab {
             .and_then(|a| a.main_chain.first())
             .map(|m| m.id);
         Self {
+            tab_uid: next_document_tab_uid(),
             doc,
             source_path: None,
             scene,
@@ -321,6 +331,7 @@ impl DocumentTab {
             .and_then(|a| a.main_chain.first())
             .map(|m| m.id);
         let mut tab = Self {
+            tab_uid: next_document_tab_uid(),
             doc,
             source_path: Some(source_path),
             scene: Arc::new(EvaluatedScene::default()),

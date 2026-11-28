@@ -16,7 +16,7 @@ const USER_PARAM_PREFIX: &str = "__user.";
 /// 附加/用户草稿态（挂于 `egui` 内存缓存，按文档页签与场景修订号自动失效）
 #[derive(Clone, Debug, Default)]
 struct ExtraUserDraft {
-    tab_idx: usize,
+    tab_uid: u64,
     revision: u64,
     values: BTreeMap<String, String>,
     new_extra_key: String,
@@ -29,17 +29,17 @@ fn is_internal_or_source_key(key: &str) -> bool {
     key.starts_with("__") || key.starts_with("GHPV.")
 }
 
-fn load_draft(ctx: &Ui, active_tab_idx: usize, rev: u64, source: &BTreeMap<String, String>) -> ExtraUserDraft {
+fn load_draft(ctx: &Ui, tab_uid: u64, rev: u64, source: &BTreeMap<String, String>) -> ExtraUserDraft {
     let id = egui::Id::NULL.with("pv_extra_user_tab_draft");
     ctx.ctx().data_mut(|d| {
         if let Some(existing) = d.get_temp::<ExtraUserDraft>(id)
-            && existing.tab_idx == active_tab_idx
+            && existing.tab_uid == tab_uid
             && existing.revision == rev
         {
             return existing;
         }
         let fresh = ExtraUserDraft {
-            tab_idx: active_tab_idx,
+            tab_uid,
             revision: rev,
             values: source.clone(),
             ..Default::default()
@@ -66,13 +66,13 @@ pub(super) fn render_extra_user_tab(
     active_hint_key: Option<&str>,
     hovered_hint: &mut Option<(String, String)>,
 ) {
-    let active_tab_idx = app.engine.active_tab;
     let Some(tab) = app.engine.current() else {
         return;
     };
+    let tab_uid = tab.tab_uid;
     let rev = tab.scene.revision;
     let original_meta = tab.doc.meta.clone();
-    let mut draft = load_draft(ui, active_tab_idx, rev, &original_meta.extra_params);
+    let mut draft = load_draft(ui, tab_uid, rev, &original_meta.extra_params);
     let mut commit_meta = false;
 
     let input_w = (ui.available_width() - KEY_COL_W - 36.0).clamp(80.0, 175.0);
@@ -121,7 +121,7 @@ pub(super) fn render_extra_user_tab(
                 );
             });
     } else {
-        cad_prop_grid(ui, ("pv_extra_eng_grid", active_tab_idx), |ui| {
+        cad_prop_grid(ui, ("pv_extra_eng_grid", tab_uid), |ui| {
             for k in &eng_keys {
                 let mut val = draft.values.get(k).cloned().unwrap_or_default();
                 let mut remove_key = false;
@@ -226,7 +226,7 @@ pub(super) fn render_extra_user_tab(
                 );
             });
     } else {
-        cad_prop_grid(ui, ("pv_user_custom_grid", active_tab_idx), |ui| {
+        cad_prop_grid(ui, ("pv_user_custom_grid", tab_uid), |ui| {
             for full_key in &user_keys {
                 let short_key = full_key
                     .strip_prefix(USER_PARAM_PREFIX)
@@ -321,10 +321,10 @@ pub(super) fn render_extra_user_tab(
                         .size(10.8)
                         .color(pv_ui_kit::theme::TEXT_SECONDARY),
                 )
-                .id_salt(("pv_ghpv_trace_hdr", active_tab_idx))
+                .id_salt(("pv_ghpv_trace_hdr", tab_uid))
                 .default_open(false)
                 .show(ui, |ui| {
-                    cad_prop_grid(ui, ("pv_ghpv_trace_grid", active_tab_idx), |ui| {
+                    cad_prop_grid(ui, ("pv_ghpv_trace_grid", tab_uid), |ui| {
                         for (k, v) in &source_keys {
                             let label = k.strip_prefix("GHPV.").unwrap_or(k.as_str());
                             glossary_prop_row(ui, label, v, active_hint_key, hovered_hint);

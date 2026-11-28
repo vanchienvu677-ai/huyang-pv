@@ -7,20 +7,22 @@
 
 pub mod hatch;
 mod overlays;
+mod raster;
+mod raster_tri;
+#[cfg(test)]
+mod tests;
 
 pub use overlays::{
     ClashHighlightSets, apply_clash_highlight, apply_clash_highlight_level,
     build_liquid_level_mesh, collect_clash_sets, part_clash_edge_rgba, part_clash_edge_rgba_level,
     part_clash_level,
 };
+pub use raster::{render_headless_image, render_headless_png_bytes, save_headless_png};
 
 use glam::{Mat4, Vec3, Vec4};
-use image::{Rgba, RgbaImage};
-use pv_geom::{Aabb, CadMesh};
-use pv_kernel::EvaluatedScene;
+use pv_geom::Aabb;
 use pv_model::{MfgStage, NodeId, WorkMode};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// 7 种标准 CAD 视角预设（1:1 对齐 GHPV 视口工具条与中文 ViewCube）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +204,9 @@ impl ArbitraryClipPlane {
     }
 }
 
+/// GPU / CPU 剖切管线支持的最大激活剖切平面数（3 正交轴 + 自定义斜剖面）
+pub const MAX_ACTIVE_CLIP_PLANES: usize = 6;
+
 /// 已保存的三维剖切分析方案（对齐 SolidCraft `inspect.section.save/show`）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedSectionPreset {
@@ -212,9 +217,78 @@ pub struct SavedSectionPreset {
     /// 自定义斜剖面列表
     #[serde(default)]
     pub custom_planes: Vec<ArbitraryClipPlane>,
+    /// 是否启用实心剖面封口
+    #[serde(default = "default_true")]
+    pub show_section_cap: bool,
     /// 是否显示剖面斜线填充
     #[serde(default = "default_true")]
     pub show_section_hatch: bool,
+}
+
+/// 非孤立构件在隔离查看模式下的显示方式（对标 SolidCraft #3503 Isolate）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum IsolateMode {
+    /// 半透明幽灵态保留空间上下文（推荐用于容器内件定位）
+    #[default]
+    GhostTransparent,
+    /// 完全隐藏非目标构件
+    Hidden,
+}
+
+/// 可逆的构件隔离查看状态（不破坏文档节点可见性，随时一键退出还原）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IsolateState {
+    /// 是否处于隔离模式
+    pub active: bool,
+    /// 当前被隔离聚焦的节点集合
+    pub targets: Vec<NodeId>,
+    /// 非目标构件的显示模式
+    pub mode: IsolateMode,
+    /// 幽灵态非目标构件的透明度上限（0.06..=0.45）
+    pub ghost_alpha: f32,
+}
+
+impl Default for IsolateState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            targets: Vec::new(),
+            mode: IsolateMode::GhostTransparent,
+            ghost_alpha: 0.16,
+        }
+    }
+}
+
+impl IsolateState {
+    /// 当前隔离态是否生效
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active && !self.targets.is_empty()
+    }
+
+    /// 判断指定节点是否属于当前隔离聚焦目标
+    #[must_use]
+    pub fn contains(&self, node_id: NodeId) -> bool {
+        self.targets.contains(&node_id)
+    }
+
+    /// 进入隔离模式（自动去重目标节点；目标为空时自动退出）
+    pub fn enter(&mut self, targets: impl IntoIterator<Item = NodeId>, mode: IsolateMode) {
+        self.targets.clear();
+        for id in targets {
+            if !self.targets.contains(&id) {
+                self.targets.push(id);
+            }
+        }
+        self.mode = mode;
+        self.active = !self.targets.is_empty();
+    }
+
+    /// 退出隔离模式并清空目标列表
+    pub fn exit(&mut self) {
+        self.active = false;
+        self.targets.clear();
+    }
 }
 
 const fn default_true() -> bool {
@@ -621,6 +695,8 @@ pub struct ViewportState {
     pub show_silhouettes: bool,
     /// 已保存的剖切视图方案列表
     pub saved_sections: Vec<SavedSectionPreset>,
+    /// 可逆的构件隔离查看状态（不修改文档节点可见性）
+    pub isolate: IsolateState,
 }
 
 /// 右上角 3D ViewCube 导航组件视觉风格（6 款可切换）
@@ -897,6 +973,7 @@ impl Default for ViewportState {
             show_section_hatch: true,
             show_silhouettes: true,
             saved_sections: Vec::new(),
+            isolate: IsolateState::default(),
         }
     }
 }
@@ -971,15 +1048,41 @@ impl ViewportState {
         out
     }
 
+    /// 统计当前激活的剖切平面总数（三向正交 + 有效自定义斜剖面）
+    #[must_use]
+    pub fn active_clip_plane_count(&self) -> usize {
+        let ortho = if self.tri_clip.any_enabled() {
+            self.tri_clip.enabled_count()
+        } else if self.clip_axis != ClipAxis::Off {
+            1
+        } else {
+            0
+        };
+        let custom = self
+            .custom_clip_planes
+            .iter()
+            .filter(|p| p.plane_equation().is_some())
+            .count();
+        ortho + custom
+    }
+
+    /// 添加自定义斜剖面，超出 6 平面硬件上限时显式报错（避免静默丢弃）
+    pub fn try_add_custom_clip_plane(&mut self, plane: ArbitraryClipPlane) -> Result<(), String> {
+        if plane.plane_equation().is_some()
+            && self.active_clip_plane_count() >= MAX_ACTIVE_CLIP_PLANES
+        {
+            return Err(format!(
+                "激活剖切平面已达上限（最多 {MAX_ACTIVE_CLIP_PLANES} 个），请先关闭已有剖面后再添加"
+            ));
+        }
+        self.custom_clip_planes.push(plane);
+        Ok(())
+    }
+
     /// 是否存在任一生效剖切面（含传统三轴与自定义斜剖面）
     #[must_use]
     pub fn has_any_clip(&self) -> bool {
-        self.tri_clip.any_enabled()
-            || self.clip_axis != ClipAxis::Off
-            || self
-                .custom_clip_planes
-                .iter()
-                .any(|p| p.plane_equation().is_some())
+        self.active_clip_plane_count() > 0
     }
 
     /// 复位全部剖切（正交三向、单轴兼容及自定义斜剖面）
@@ -989,6 +1092,22 @@ impl ViewportState {
         for cp in &mut self.custom_clip_planes {
             cp.enabled = false;
         }
+    }
+
+    /// 进入可逆隔离查看模式（不修改文档节点可见性）
+    pub fn enter_isolate(&mut self, targets: impl IntoIterator<Item = NodeId>, mode: IsolateMode) {
+        self.isolate.enter(targets, mode);
+    }
+
+    /// 退出隔离查看模式并恢复全部构件正常显示
+    pub fn exit_isolate(&mut self) {
+        self.isolate.exit();
+    }
+
+    /// 当前是否处于隔离查看模式
+    #[must_use]
+    pub fn is_isolated(&self) -> bool {
+        self.isolate.is_active()
     }
 
     /// 保存当前剖切状态为命名方案（同名自动覆盖）
@@ -1001,6 +1120,7 @@ impl ViewportState {
             name: name.clone(),
             tri_clip: self.tri_clip,
             custom_planes: self.custom_clip_planes.clone(),
+            show_section_cap: self.show_section_cap,
             show_section_hatch: self.show_section_hatch,
         };
         if let Some(existing) = self.saved_sections.iter_mut().find(|s| s.name == name) {
@@ -1018,8 +1138,8 @@ impl ViewportState {
         self.tri_clip = preset.tri_clip;
         self.clip_axis = ClipAxis::Off;
         self.custom_clip_planes = preset.custom_planes;
+        self.show_section_cap = preset.show_section_cap;
         self.show_section_hatch = preset.show_section_hatch;
-        self.show_section_cap = true;
         true
     }
 
@@ -1085,338 +1205,24 @@ pub fn resolve_part_rgba(
     color
 }
 
-/// 纯 Rust 无头 CPU 软光栅化器（借鉴 SolidCraft `viewport` CPU fallback，供无显卡 Linux 服务器与 CI 视觉回归）
+/// 根据隔离模式计算构件最终渲染颜色；返回 `None` 表示该构件在当前隔离态下应被隐藏
 #[must_use]
-pub fn render_headless_image(
-    scene: &EvaluatedScene,
-    state: &ViewportState,
-    work_mode: WorkMode,
-    selected: Option<NodeId>,
-    width: u32,
-    height: u32,
-) -> RgbaImage {
-    let mut img = RgbaImage::new(width, height);
-    let w = width.max(1) as usize;
-    let h = height.max(1) as usize;
-    let mut depth_buf = vec![f32::INFINITY; w * h];
-
-    // 1. 填充高惠经典青蓝渐变背景
-    for y in 0..h {
-        let t = y as f32 / (h.saturating_sub(1).max(1)) as f32;
-        let bg = if state.background.gradient {
-            [
-                lerp_u8(state.background.top_rgb[0], state.background.bottom_rgb[0], t),
-                lerp_u8(state.background.top_rgb[1], state.background.bottom_rgb[1], t),
-                lerp_u8(state.background.top_rgb[2], state.background.bottom_rgb[2], t),
-            ]
-        } else {
-            state.background.bottom_rgb
-        };
-        for x in 0..w {
-            img.put_pixel(x as u32, y as u32, Rgba([bg[0], bg[1], bg[2], 255]));
-        }
-    }
-
-    let aspect = w as f32 / h as f32;
-    let vp = state.camera.view_proj(aspect);
-    let light_dir = Vec3::new(0.45, -0.55, 0.72).normalize();
-    let clip_equations = state.active_clip_equations(&scene.total_aabb);
-    let clashes = collect_clash_sets(scene);
-
-    // 2. 光栅化所有可见普通零件（含碰撞高亮与全局垫片显隐开关）
-    for part in &scene.parts {
-        if !part.visual.visible || (!state.show_fasteners_gaskets && is_gasket_render_part(part)) {
-            continue;
-        }
-        let base_rgba = resolve_part_rgba(
-            part.visual.to_f32_rgba(),
-            part.is_shell,
-            part.node_id,
-            selected,
-            work_mode,
-            part.mfg_stage,
-            state.display_mode,
-        );
-        let rgba = apply_clash_highlight(base_rgba, &part.name, &clashes, state.highlight_clashes);
-        let stage = part_assembly_stage(&part.type_label, part.is_shell);
-        let offset = part.explode_offset_mm * state.effective_explode_for_stage(stage)
-            + part.bundle_pull_offset_mm * state.effective_bundle_pull();
-        rasterize_mesh_transformed(
-            &mut img,
-            &mut depth_buf,
-            w,
-            h,
-            vp,
-            light_dir,
-            &clip_equations,
-            &part.mesh,
-            Mat4::from_translation(offset),
-            rgba,
-        );
-    }
-
-    // 3. 光栅化实例化万管阵列与紧固件批次（补齐无头预览缺失的管束和螺栓）
-    let bundle_exp = state.effective_explode_for_stage(1);
-    let bundle_pull = state.effective_bundle_pull();
-    for batch in &scene.instanced_batches {
-        if !batch.visible || batch.instances.is_empty() {
-            continue;
-        }
-        let offset = batch.explode_offset_mm * bundle_exp + batch.bundle_pull_offset_mm * bundle_pull;
-        let tint = resolve_part_rgba(
-            [1.0, 1.0, 1.0, 1.0],
-            false,
-            batch.node_id,
-            selected,
-            work_mode,
-            batch.mfg_stage,
-            state.display_mode,
-        );
-        for inst in &batch.instances {
-            let inst_xf = Mat4::from_translation(offset) * Mat4::from_cols_array_2d(&inst.model);
-            let rgba = [
-                inst.color[0] * tint[0],
-                inst.color[1] * tint[1],
-                inst.color[2] * tint[2],
-                tint[3],
-            ];
-            rasterize_mesh_transformed(
-                &mut img,
-                &mut depth_buf,
-                w,
-                h,
-                vp,
-                light_dir,
-                &clip_equations,
-                &batch.unit_mesh,
-                inst_xf,
-                rgba,
-            );
-        }
-    }
-
-    for batch in &scene.instanced_fasteners {
-        if !state.show_fasteners_gaskets || !batch.visible || batch.instances.is_empty() {
-            continue;
-        }
-        let offset =
-            batch.explode_offset_mm * state.effective_explode_for_stage(batch.assembly_stage);
-        let tint = resolve_part_rgba(
-            [1.0, 1.0, 1.0, 1.0],
-            false,
-            batch.node_id,
-            selected,
-            work_mode,
-            batch.mfg_stage,
-            state.display_mode,
-        );
-        let clash_tint =
-            apply_clash_highlight(tint, &batch.name, &clashes, state.highlight_clashes);
-        for inst in &batch.instances {
-            let inst_xf = Mat4::from_translation(offset) * Mat4::from_cols_array_2d(&inst.model);
-            let rgba = [
-                inst.color[0] * clash_tint[0],
-                inst.color[1] * clash_tint[1],
-                inst.color[2] * clash_tint[2],
-                inst.color[3].min(clash_tint[3]),
-            ];
-            rasterize_mesh_transformed(
-                &mut img,
-                &mut depth_buf,
-                w,
-                h,
-                vp,
-                light_dir,
-                &clip_equations,
-                &batch.unit_mesh,
-                inst_xf,
-                rgba,
-            );
-        }
-    }
-
-    // 4. 光栅化半透明三维液位介质柱
-    if let Some(liq_mesh) = build_liquid_level_mesh(scene, state.liquid_level) {
-        rasterize_mesh_transformed(
-            &mut img,
-            &mut depth_buf,
-            w,
-            h,
-            vp,
-            light_dir,
-            &clip_equations,
-            &liq_mesh,
-            Mat4::IDENTITY,
-            [0.12, 0.64, 0.94, 0.36],
-        );
-    }
-
-    img
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_mesh_transformed(
-    img: &mut RgbaImage,
-    depth_buf: &mut [f32],
-    w: usize,
-    h: usize,
-    vp: Mat4,
-    light_dir: Vec3,
-    clip_equations: &[[f32; 4]],
-    mesh: &CadMesh,
-    xform: Mat4,
+pub fn apply_isolate_visual(
     rgba: [f32; 4],
-) {
-    let verts = &mesh.vertices;
-    for tri in mesh.indices.as_chunks::<3>().0 {
-        let (Some(v0), Some(v1), Some(v2)) = (
-            verts.get(tri[0] as usize),
-            verts.get(tri[1] as usize),
-            verts.get(tri[2] as usize),
-        ) else {
-            continue;
-        };
-        let p0 = xform.transform_point3(Vec3::from(v0.position));
-        let p1 = xform.transform_point3(Vec3::from(v1.position));
-        let p2 = xform.transform_point3(Vec3::from(v2.position));
-
-        let c = (p0 + p1 + p2) / 3.0;
-        let clipped = clip_equations.iter().any(|eq| {
-            let n = Vec3::new(eq[0], eq[1], eq[2]);
-            n.length_squared() > 0.25 && n.dot(c) > eq[3]
-        });
-        if clipped {
-            continue;
-        }
-
-        let n_local = Vec3::from(v0.normal) + Vec3::from(v1.normal) + Vec3::from(v2.normal);
-        let n = xform.transform_vector3(n_local).normalize_or_zero();
-        let diff = n.dot(light_dir).abs() * 0.62 + 0.38;
-        let shaded = [
-            (rgba[0] * diff * 255.0).clamp(0.0, 255.0) as u8,
-            (rgba[1] * diff * 255.0).clamp(0.0, 255.0) as u8,
-            (rgba[2] * diff * 255.0).clamp(0.0, 255.0) as u8,
-            (rgba[3] * 255.0).clamp(0.0, 255.0) as u8,
-        ];
-
-        let (Some(s0), Some(s1), Some(s2)) = (
-            project_ndc(vp, p0, w as f32, h as f32),
-            project_ndc(vp, p1, w as f32, h as f32),
-            project_ndc(vp, p2, w as f32, h as f32),
-        ) else {
-            continue;
-        };
-
-        rasterize_triangle(img, depth_buf, w, h, s0, s1, s2, shaded);
+    node_id: NodeId,
+    isolate: &IsolateState,
+) -> Option<[f32; 4]> {
+    if !isolate.is_active() || isolate.contains(node_id) {
+        return Some(rgba);
     }
-}
-
-/// 将无头 CPU 渲染结果编码为 PNG 字节流（可用于写入 `.ghpv` `preview/viewport.png` 等）
-pub fn render_headless_png_bytes(
-    scene: &EvaluatedScene,
-    state: &ViewportState,
-    work_mode: WorkMode,
-    selected: Option<NodeId>,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, String> {
-    let img = render_headless_image(scene, state, work_mode, selected, width, height);
-    let mut buf = Vec::new();
-    image::DynamicImage::ImageRgba8(img)
-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
-        .map_err(|e| format!("编码无头渲染 PNG 失败: {e}"))?;
-    Ok(buf)
-}
-
-/// 将无头 CPU 渲染结果落盘为 PNG 文件（供服务器 API 或 CI 回归使用）
-pub fn save_headless_png(
-    scene: &EvaluatedScene,
-    state: &ViewportState,
-    work_mode: WorkMode,
-    selected: Option<NodeId>,
-    width: u32,
-    height: u32,
-    path: &Path,
-) -> Result<(), String> {
-    let img = render_headless_image(scene, state, work_mode, selected, width, height);
-    img.save(path).map_err(|e| format!("保存无头渲染图失败: {e}"))
-}
-
-fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    (f32::from(a) + (f32::from(b) - f32::from(a)) * t).clamp(0.0, 255.0) as u8
-}
-
-fn project_ndc(vp: Mat4, p: Vec3, w: f32, h: f32) -> Option<Vec3> {
-    let c = vp * p.extend(1.0);
-    if c.w <= 1e-4 {
-        return None;
-    }
-    let ndc = c.truncate() / c.w;
-    Some(Vec3::new((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h, ndc.z))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_triangle(
-    img: &mut RgbaImage,
-    depth_buf: &mut [f32],
-    w: usize,
-    h: usize,
-    a: Vec3,
-    b: Vec3,
-    c: Vec3,
-    rgba: [u8; 4],
-) {
-    let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as usize;
-    let max_x = a.x.max(b.x).max(c.x).ceil().min((w - 1) as f32) as usize;
-    let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as usize;
-    let max_y = a.y.max(b.y).max(c.y).ceil().min((h - 1) as f32) as usize;
-
-    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    if area.abs() < 1e-4 {
-        return;
-    }
-    let inv_area = 1.0 / area;
-    let alpha = f32::from(rgba[3]) / 255.0;
-
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv_area;
-            let w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv_area;
-            let w2 = 1.0 - w0 - w1;
-            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                let z = w0 * a.z + w1 * b.z + w2 * c.z;
-                if !(0.0..=1.0).contains(&z) {
-                    continue;
-                }
-                let idx = y * w + x;
-                if let Some(d) = depth_buf.get_mut(idx)
-                    && z < *d
-                {
-                    if alpha >= 0.98 {
-                        *d = z;
-                        img.put_pixel(x as u32, y as u32, Rgba([rgba[0], rgba[1], rgba[2], 255]));
-                    } else {
-                        let dst = img.get_pixel(x as u32, y as u32).0;
-                        let blend = |src_c: u8, dst_c: u8| {
-                            (f32::from(src_c) * alpha + f32::from(dst_c) * (1.0 - alpha))
-                                .clamp(0.0, 255.0) as u8
-                        };
-                        img.put_pixel(
-                            x as u32,
-                            y as u32,
-                            Rgba([
-                                blend(rgba[0], dst[0]),
-                                blend(rgba[1], dst[1]),
-                                blend(rgba[2], dst[2]),
-                                255,
-                            ]),
-                        );
-                    }
-                }
-            }
-        }
+    match isolate.mode {
+        IsolateMode::Hidden => None,
+        IsolateMode::GhostTransparent => Some([
+            (rgba[0] * 0.45 + 0.42).min(1.0),
+            (rgba[1] * 0.45 + 0.45).min(1.0),
+            (rgba[2] * 0.45 + 0.48).min(1.0),
+            rgba[3].min(isolate.ghost_alpha.clamp(0.06, 0.45)),
+        ]),
     }
 }
 
@@ -1425,151 +1231,4 @@ fn rasterize_triangle(
 pub fn is_gasket_render_part(part: &pv_kernel::RenderPart) -> bool {
     part.sub_part_key.as_deref() == Some("垫片")
         || matches!(part.type_label.as_str(), "垫片" | "密封垫片")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pv_kernel::evaluate_document;
-    use pv_model::presets::preset_3e_128_kettle_exchanger;
-
-    #[test]
-    fn headless_cpu_rasterizer_renders_non_empty_image() {
-        let doc = preset_3e_128_kettle_exchanger();
-        let scene = evaluate_document(&doc);
-        let mut state = ViewportState::default();
-        state.camera.fit_aabb(&scene.total_aabb);
-        let img = render_headless_image(&scene, &state, WorkMode::Design, None, 160, 120);
-        assert_eq!(img.dimensions(), (160, 120));
-    }
-
-    #[test]
-    fn tri_clip_computes_independent_xyz_planes_with_invert_and_legacy_fallback() {
-        let aabb = Aabb {
-            min: [0.0, -500.0, -1000.0],
-            max: [2000.0, 500.0, 1000.0],
-        };
-        let mut state = ViewportState::default();
-        // 1. 默认关闭
-        assert_eq!(state.active_clip_planes(&aabb), [None, None, None]);
-
-        // 2. 兼容旧版单轴回退
-        state.clip_axis = ClipAxis::X;
-        state.clip_ratio = 0.25;
-        let legacy = state.active_clip_planes(&aabb);
-        assert_eq!(legacy, [Some((500.0, false)), None, None]);
-
-        // 3. 启用三向独立正反向剖切后优先使用 tri_clip
-        state.tri_clip.x = AxisClipPlane {
-            enabled: true,
-            ratio: 0.75,
-            invert: false,
-        };
-        state.tri_clip.y = AxisClipPlane {
-            enabled: true,
-            ratio: 0.5,
-            invert: true,
-        };
-        state.tri_clip.z = AxisClipPlane {
-            enabled: true,
-            ratio: 0.2,
-            invert: true,
-        };
-        let tri = state.active_clip_planes(&aabb);
-        assert_eq!(
-            tri,
-            [
-                Some((1500.0, false)),
-                Some((0.0, true)),
-                Some((-600.0, true)),
-            ]
-        );
-        assert_eq!(state.tri_clip.enabled_count(), 3);
-        state.tri_clip.reset();
-        assert!(!state.tri_clip.any_enabled());
-    }
-
-    #[test]
-    fn staged_assembly_animation_progresses_monotonically() {
-        let mut state = ViewportState::default();
-        state.assembly_anim.mode = AssemblyAnimMode::StagedAssembly;
-        state.assembly_anim.progress = 0.0;
-        for s in 0..=4 {
-            assert!((state.effective_explode_for_stage(s) - 1.0).abs() < 1e-5);
-        }
-        state.assembly_anim.progress = 0.35;
-        assert!(state.effective_explode_for_stage(0) < 1e-5);
-        assert!(state.effective_explode_for_stage(4) > 0.99);
-        state.assembly_anim.progress = 1.0;
-        for s in 0..=4 {
-            assert!(state.effective_explode_for_stage(s) < 1e-5);
-        }
-        assert_eq!(part_assembly_stage("法兰紧固件", false), 3);
-        assert_eq!(part_assembly_stage("管口法兰", false), 4);
-        assert_eq!(part_assembly_stage("人孔法兰", false), 4);
-        assert_eq!(part_assembly_stage("鞍座底板", false), 0);
-    }
-
-    #[test]
-    fn viewport_color_scheme_roundtrip_and_clamping() {
-        let mut state = ViewportState::default();
-        assert_eq!(state.display_precision, 3);
-        assert!((state.nozzle_label_font_size - 13.0).abs() < 1e-5);
-
-        let scheme = ViewportColorScheme {
-            scheme_name: "深色评审".to_string(),
-            background: BackgroundConfig {
-                gradient: false,
-                top_rgb: [28, 34, 42],
-                bottom_rgb: [28, 34, 42],
-            },
-            nozzle_label_font_size: 18.0,
-            nozzle_label_pill: true,
-            display_precision: 9,
-            part_palette: DEFAULT_PART_PALETTE,
-        };
-        state.apply_color_scheme(&scheme);
-        assert!(!state.background.gradient);
-        assert_eq!(state.display_precision, 5);
-        assert!(state.nozzle_label_pill);
-        assert!((state.nozzle_label_font_size - 18.0).abs() < 1e-5);
-        let exported = state.export_color_scheme("导出验证");
-        assert_eq!(exported.display_precision, 5);
-        assert_eq!(exported.scheme_name, "导出验证");
-    }
-
-    #[test]
-    fn navigation_preset_and_measurement_delta_work_as_expected() {
-        let state = ViewportState::default();
-        assert_eq!(state.nav_preset, NavigationPreset::Classic);
-        assert_eq!(NavigationPreset::ALL.len(), 3);
-        for preset in NavigationPreset::ALL {
-            assert!(!preset.label().is_empty());
-            assert!(!preset.hint().is_empty());
-        }
-
-        let pair = MeasurementPair {
-            start: Vec3::new(100.0, -50.0, 200.0),
-            end: Vec3::new(400.0, 350.0, 200.0),
-        };
-        assert!((pair.distance_mm() - 500.0).abs() < 1e-4);
-        let d = pair.delta_mm();
-        assert!((d.x - 300.0).abs() < 1e-4);
-        assert!((d.y - 400.0).abs() < 1e-4);
-        assert!(d.z.abs() < 1e-4);
-    }
-
-    #[test]
-    fn fastener_gasket_toggle_hides_gaskets_and_bolts_cleanly() {
-        let doc = preset_3e_128_kettle_exchanger();
-        let scene = evaluate_document(&doc);
-        let mut state = ViewportState::default();
-        assert!(state.show_fasteners_gaskets);
-        assert!(scene.parts.iter().any(is_gasket_render_part));
-
-        state.show_fasteners_gaskets = false;
-        state.camera.fit_aabb(&scene.total_aabb);
-        let img = render_headless_image(&scene, &state, WorkMode::Design, None, 120, 90);
-        assert_eq!(img.dimensions(), (120, 90));
-    }
 }

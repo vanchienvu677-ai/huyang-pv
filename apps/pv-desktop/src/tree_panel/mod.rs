@@ -60,7 +60,15 @@ fn toggle_fold_state(ui: &Ui, key: egui::Id, current_open: bool) {
 /// 绘制整行通栏选中/悬停矩形、细箭头、单行截断文字与极简悬停显隐眼睛
 fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
     let avail_w = ui.available_width().max(60.0);
-    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, cfg.row_height), egui::Sense::hover());
+    let (row_rect, row_resp) =
+        ui.allocate_exact_size(egui::vec2(avail_w, cfg.row_height), egui::Sense::hover());
+    if !ui.is_rect_visible(row_rect) {
+        return TreeRowResult {
+            label_resp: row_resp,
+            toggled_expand: false,
+            toggled_eye: false,
+        };
+    }
 
     let indent_w = f32::from(cfg.level) * 14.0;
     let arrow_w = 14.0_f32;

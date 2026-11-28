@@ -98,8 +98,8 @@ pub struct PvStudioApp {
     pub auto_backup_enabled: bool,
     /// 上次自动备份时间戳
     last_auto_backup: std::time::Instant,
-    /// 底部状态栏 DRC 门禁统计缓存 `(active_tab, scene_revision, err_count, total_count)`
-    drc_bar_cache: Option<(usize, u64, usize, usize)>,
+    /// 底部状态栏与 DRC 子页签共享门禁缓存 `(tab_uid, scene_revision, err_count, issues)`
+    drc_bar_cache: Option<(u64, u64, usize, Arc<Vec<pv_engine::ValidationIssue>>)>,
     /// 右侧停靠「AI 工艺建模」会话与本地指令状态
     pub ai_modeling: ai_modeling_panel::AiModelingState,
     /// 桌面端本地回环 MCP / JSON-RPC 控制桥接器（默认 127.0.0.1:27888）
@@ -122,12 +122,12 @@ pub struct PvStudioApp {
     pub inspector_panel_width: f32,
     /// 最近一次导出的目标目录（供状态栏一键打开目录）
     pub last_export_dir: Option<std::path::PathBuf>,
-    /// 右侧属性栏整机元数据输入草稿（失焦/松手时一次性提交 Undo 快照）
-    pub inspector_meta_draft: Option<(usize, pv_model::ProjectMeta)>,
-    /// 右侧属性栏装配点快速编辑草稿（失焦/松手时一次性提交 Undo 快照）
-    pub inspector_assembly_draft: Option<(usize, usize, String, [f64; 3], pv_model::Orientation)>,
-    /// 右侧属性栏换热管壁厚拖拽草稿（松手/失焦时提交）
-    pub inspector_tube_wt_draft: Option<(pv_model::NodeId, f64)>,
+    /// 右侧属性栏整机元数据输入草稿 `(tab_uid, ProjectMeta)`（失焦/松手时一次性提交 Undo 快照）
+    pub inspector_meta_draft: Option<(u64, pv_model::ProjectMeta)>,
+    /// 右侧属性栏装配点快速编辑草稿 `(tab_uid, ap_idx, ...)`（失焦/松手时一次性提交 Undo 快照）
+    pub inspector_assembly_draft: Option<(u64, usize, String, [f64; 3], pv_model::Orientation)>,
+    /// 右侧属性栏换热管壁厚拖拽草稿 `(tab_uid, node_id, wt_mm)`（松手/失焦时提交）
+    pub inspector_tube_wt_draft: Option<(u64, pv_model::NodeId, f64)>,
     /// 左侧元件树当前选中的 4 级子零件 `(父构件ID, 子零件名, 规格摘要)`
     pub selected_sub_part: Option<(pv_model::NodeId, String, String)>,
     /// 左侧元件树当前选中的装配点索引（未选中具体单体时用于在右侧展示并编辑装配点属性）
@@ -152,11 +152,41 @@ pub struct PvStudioApp {
     pub native_picker: project_dialogs::AsyncNativePicker,
     /// 全局持久化导出目录与交付预设
     pub export_prefs: project_dialogs::ExportPreferences,
-    /// 上一帧 UI 状态同步快照 `(active_tab, scene_revision, selected_node)`，用于自动清理失效选中与草稿
-    last_ui_sync_state: (usize, u64, Option<pv_model::NodeId>),
+    /// 上一帧 UI 状态同步快照 `(tab_uid, scene_revision, selected_node)`，用于自动清理失效选中与草稿
+    last_ui_sync_state: (u64, u64, Option<pv_model::NodeId>),
 }
 
 impl PvStudioApp {
+    /// 带 `(tab_uid, scene_revision)` 缓存的 DRC 门禁列表与错误数 `(err_count, Arc<Vec<ValidationIssue>>)`
+    pub(crate) fn cached_drc_issues(
+        &mut self,
+    ) -> (usize, Arc<Vec<pv_engine::ValidationIssue>>) {
+        let Some(tab) = self.engine.current() else {
+            return (0, Arc::new(Vec::new()));
+        };
+        let tab_uid = tab.tab_uid;
+        let rev = tab.scene.revision;
+        if let Some((uid, r, err, issues)) = &self.drc_bar_cache
+            && *uid == tab_uid
+            && *r == rev
+        {
+            return (*err, Arc::clone(issues));
+        }
+        let drc_issues = Arc::new(tab.validate_engineering_gates());
+        let err = drc_issues
+            .iter()
+            .filter(|i| i.severity == pv_engine::IssueSeverity::Error)
+            .count();
+        self.drc_bar_cache = Some((tab_uid, rev, err, Arc::clone(&drc_issues)));
+        (err, drc_issues)
+    }
+
+    /// 带 `(tab_uid, scene_revision)` 缓存的 DRC 门禁告警统计 `(err_count, total_count)`
+    pub(crate) fn cached_drc_counts(&mut self) -> (usize, usize) {
+        let (err, issues) = self.cached_drc_issues();
+        (err, issues.len())
+    }
+
     /// 构造主程序并初始化 `wgpu` CAD 渲染管线与 GHPV 亮色主题
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply_ghpv_light_theme(&cc.egui_ctx);
@@ -1290,9 +1320,8 @@ impl PvStudioApp {
         }
     }
 
-    /// 统一校准跨面板 UI 选中态与输入草稿，防止切换页签、撤销/重做或删除装配点后产生悬空引用与脏草稿
+    /// 统一校准跨面板 UI 选中态与输入草稿，防止切换/关闭页签、撤销/重做或删除装配点后产生悬空引用与脏草稿
     pub(crate) fn reconcile_ui_selection_state(&mut self) {
-        let active_tab = self.engine.active_tab;
         let Some(tab) = self.engine.current() else {
             self.selected_sub_part = None;
             self.selected_assembly_idx = None;
@@ -1302,12 +1331,13 @@ impl PvStudioApp {
             self.inspector_tube_wt_draft = None;
             return;
         };
+        let cur_tab_uid = tab.tab_uid;
         let rev = tab.scene.revision;
         let sel_node = tab.selected_node;
         let ap_len = tab.doc.assemblies.len();
-        let (prev_tab, prev_rev, prev_sel) = self.last_ui_sync_state;
+        let (prev_tab_uid, prev_rev, prev_sel) = self.last_ui_sync_state;
 
-        if active_tab != prev_tab {
+        if cur_tab_uid != prev_tab_uid {
             self.selected_sub_part = None;
             self.selected_assembly_idx = None;
             self.active_field_hint = None;
@@ -1345,12 +1375,13 @@ impl PvStudioApp {
             }
         }
 
-        self.last_ui_sync_state = (active_tab, rev, sel_node);
+        self.last_ui_sync_state = (cur_tab_uid, rev, sel_node);
     }
 
     #[cfg(test)]
     pub(crate) fn new_for_test() -> Self {
         let engine = PvEngine::new();
+        let init_tab_uid = engine.current().map(|t| t.tab_uid).unwrap_or(0);
         let init_rev = engine.current().map(|t| t.scene.revision).unwrap_or(0);
         Self {
             engine,
@@ -1400,7 +1431,7 @@ impl PvStudioApp {
             ribbon_collapsed: false,
             native_picker: project_dialogs::AsyncNativePicker::default(),
             export_prefs: project_dialogs::ExportPreferences::default(),
-            last_ui_sync_state: (0, init_rev, None),
+            last_ui_sync_state: (init_tab_uid, init_rev, None),
         }
     }
 }
@@ -1471,23 +1502,9 @@ impl eframe::App for PvStudioApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut trigger_quote = false;
                     let mut open_drc_inspector = false;
-                    let active_tab_idx = self.engine.active_tab;
+                    let (drc_err, drc_cnt) = self.cached_drc_counts();
                     if let Some(tab) = self.engine.current() {
                         let s = &tab.scene.summary;
-                        let rev = tab.scene.revision;
-                        let (drc_err, drc_cnt) = match self.drc_bar_cache {
-                            Some((t, r, err, cnt)) if t == active_tab_idx && r == rev => (err, cnt),
-                            _ => {
-                                let drc_issues = tab.validate_engineering_gates();
-                                let err = drc_issues
-                                    .iter()
-                                    .filter(|i| i.severity == pv_engine::IssueSeverity::Error)
-                                    .count();
-                                let cnt = drc_issues.len();
-                                self.drc_bar_cache = Some((active_tab_idx, rev, err, cnt));
-                                (err, cnt)
-                            }
-                        };
                         let quote_label = if let Some(q) = &tab.quote_cache {
                             let total_cny = q.columns.col14_display_cents();
                             if q.missing_tbd_fields.is_empty() {

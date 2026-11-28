@@ -28,7 +28,7 @@ enum InlineTargetDraft {
 
 #[derive(Clone, Debug)]
 struct InlineEditState {
-    tab_idx: usize,
+    tab_uid: u64,
     revision: u64,
     node_id: NodeId,
     target: InlineTargetDraft,
@@ -36,7 +36,7 @@ struct InlineEditState {
 
 #[derive(Clone, Debug)]
 struct DesignCondDraft {
-    tab_idx: usize,
+    tab_uid: u64,
     revision: u64,
     node_id: NodeId,
     cond: ComponentDesignCondition,
@@ -136,10 +136,10 @@ pub(super) fn render_inline_node_editors(
     active_hint_key: Option<&str>,
     hovered_hint: &mut Option<(String, String)>,
 ) {
-    let active_tab_idx = app.engine.active_tab;
     let Some(tab) = app.engine.current() else {
         return;
     };
+    let tab_uid = tab.tab_uid;
     let rev = tab.scene.revision;
     let proj_meta = tab.doc.meta.clone();
 
@@ -152,7 +152,7 @@ pub(super) fn render_inline_node_editors(
     let draft_id = egui::Id::NULL.with("pv_inline_node_draft");
     let mut state = ui.ctx().data_mut(|d| {
         if let Some(prev) = d.get_temp::<InlineEditState>(draft_id)
-            && prev.tab_idx == active_tab_idx
+            && prev.tab_uid == tab_uid
             && prev.revision == rev
             && prev.node_id == sel_id
         {
@@ -172,7 +172,7 @@ pub(super) fn render_inline_node_editors(
             })?
         };
         Some(InlineEditState {
-            tab_idx: active_tab_idx,
+            tab_uid,
             revision: rev,
             node_id: sel_id,
             target,
@@ -513,24 +513,24 @@ fn render_design_cond_section(
     proj_meta: &pv_model::ProjectMeta,
     ctx: &mut FieldEditCtx<'_>,
 ) {
-    let active_tab_idx = app.engine.active_tab;
     let Some(tab) = app.engine.current() else {
         return;
     };
+    let tab_uid = tab.tab_uid;
     let live_clad = tab.doc.get_clad(mc.id);
     let live_cond = tab.doc.get_design_cond(mc.id);
     let dc_id = egui::Id::NULL.with("pv_inline_dcond_draft");
 
     let mut dstate = ui.ctx().data_mut(|d| {
         if let Some(prev) = d.get_temp::<DesignCondDraft>(dc_id)
-            && prev.tab_idx == active_tab_idx
+            && prev.tab_uid == tab_uid
             && prev.revision == rev
             && prev.node_id == mc.id
         {
             return prev;
         }
         DesignCondDraft {
-            tab_idx: active_tab_idx,
+            tab_uid,
             revision: rev,
             node_id: mc.id,
             cond: live_cond.clone(),

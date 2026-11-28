@@ -525,3 +525,23 @@ fn undo_and_redo_depth_reflect_history_transitions() -> Result<(), &'static str>
     assert_eq!(tab3.redo_depth(), 0);
     Ok(())
 }
+
+#[ignore]
+#[test]
+fn perf_baseline_engine_and_cpu_raster() {
+    let t0 = std::time::Instant::now();
+    let engine = PvEngine::new();
+    let startup_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    if let Some(tab) = engine.current() {
+        let tr = std::time::Instant::now();
+        let _img = pv_viewport::render_headless_image(&tab.scene, &tab.viewport, WorkMode::Design, tab.selected_node, 960, 600);
+        let raster_ms = tr.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "[PERF_ENGINE] startup_ms={:.2} tabs={} cpu_raster_ms={:.2}",
+            startup_ms,
+            engine.tabs.len(),
+            raster_ms
+        );
+    }
+}

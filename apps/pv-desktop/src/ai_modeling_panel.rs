@@ -23,7 +23,7 @@ use pv_model::{
 };
 use pv_ui_kit::theme;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// AI 工艺建模运行引擎模式
@@ -80,7 +80,8 @@ pub struct AiModelingState {
     pub pending_steps: Vec<String>,
     pub pending_mutated: bool,
     pub test_conn_status: Option<(bool, String)>,
-    pub undoable_msg_indices: HashSet<usize>,
+    /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
+    pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
     pub picker: crate::project_dialogs::AsyncNativePicker,
 }
 
@@ -142,7 +143,7 @@ impl Default for AiModelingState {
             pending_steps: Vec::new(),
             pending_mutated: false,
             test_conn_status: None,
-            undoable_msg_indices: HashSet::new(),
+            undoable_msg_revisions: HashMap::new(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
         }
     }
@@ -264,7 +265,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 app.ai_modeling.pending_progress = None;
                 app.ai_modeling.pending_steps.clear();
                 app.ai_modeling.pending_mutated = false;
-                app.ai_modeling.undoable_msg_indices.clear();
+                app.ai_modeling.undoable_msg_revisions.clear();
                 app.ai_modeling.detached_window = keep_detached;
                 app.agent_activity.is_busy = false;
             }
@@ -636,20 +637,35 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                             );
                             if !msg.is_user {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if app.ai_modeling.undoable_msg_indices.contains(&idx)
-                                        && ui
-                                            .add(
+                                    if let Some(&(bound_uid, bound_rev)) =
+                                        app.ai_modeling.undoable_msg_revisions.get(&idx)
+                                    {
+                                        let rev_matches = app.engine.current().is_some_and(|t| {
+                                            t.tab_uid == bound_uid && t.scene.revision == bound_rev
+                                        });
+                                        let btn_color = if rev_matches {
+                                            theme::ACCENT_BLUE
+                                        } else {
+                                            theme::TEXT_MUTED
+                                        };
+                                        let resp = ui
+                                            .add_enabled(
+                                                rev_matches,
                                                 egui::Button::new(
                                                     RichText::new("撤销本轮")
                                                         .size(9.8)
-                                                        .color(theme::ACCENT_BLUE),
+                                                        .color(btn_color),
                                                 )
                                                 .frame(false),
                                             )
-                                            .on_hover_text("撤销本条 AI 执行的模型修改（等同 Ctrl+Z）")
-                                            .clicked()
-                                    {
-                                        undo_msg_idx = Some(idx);
+                                            .on_hover_text(if rev_matches {
+                                                "撤销本条 AI 执行的模型修改（等同 Ctrl+Z）"
+                                            } else {
+                                                "模型版本已推进或已切换标签页，为防止误撤最新改动，请使用 Ctrl+Z 按历史顺序撤销"
+                                            });
+                                        if rev_matches && resp.clicked() {
+                                            undo_msg_idx = Some(idx);
+                                        }
                                     }
                                     if ui
                                         .add(
@@ -773,9 +789,25 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
         }
     }
     if let Some(idx) = undo_msg_idx {
-        app.engine.dispatch(EngineCommand::Undo);
-        app.ai_modeling.undoable_msg_indices.remove(&idx);
-        app.agent_activity.record_activity("undo", "已通过对话卡片撤销 AI 修改", None);
+        let still_matches = app
+            .ai_modeling
+            .undoable_msg_revisions
+            .get(&idx)
+            .is_some_and(|&(bound_uid, bound_rev)| {
+                app.engine
+                    .current()
+                    .is_some_and(|t| t.tab_uid == bound_uid && t.scene.revision == bound_rev)
+            });
+        if still_matches {
+            app.engine.dispatch(EngineCommand::Undo);
+            app.ai_modeling.undoable_msg_revisions.remove(&idx);
+            app.agent_activity
+                .record_activity("undo", "已通过对话卡片撤销 AI 修改", None);
+        } else {
+            app.ai_modeling.undoable_msg_revisions.remove(&idx);
+            app.engine.status_message =
+                "该 AI 卡片对应模型版本已过时，请使用 Ctrl+Z 按顺序撤销".to_string();
+        }
     }
 
     ui.add_space(4.0);
@@ -1452,8 +1484,12 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         executed_steps: executed,
         review_items: review,
     });
-    if any_mutated {
-        app.ai_modeling.undoable_msg_indices.insert(msg_idx);
+    if any_mutated
+        && let Some(tab) = app.engine.current()
+    {
+        app.ai_modeling
+            .undoable_msg_revisions
+            .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
     }
     if any_mutated || msg_idx > 0 {
         app.agent_activity.record_activity("offline_command", summary, None);
@@ -1580,8 +1616,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items,
                 });
-                if mutated {
-                    app.ai_modeling.undoable_msg_indices.insert(msg_idx);
+                if mutated
+                    && let Some(tab) = app.engine.current()
+                {
+                    app.ai_modeling
+                        .undoable_msg_revisions
+                        .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
                 }
                 app.ai_modeling.pending_progress = None;
                 app.agent_activity.is_busy = false;
@@ -1599,8 +1639,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated {
-                    app.ai_modeling.undoable_msg_indices.insert(msg_idx);
+                if mutated
+                    && let Some(tab) = app.engine.current()
+                {
+                    app.ai_modeling
+                        .undoable_msg_revisions
+                        .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
                 }
                 app.ai_modeling.pending_progress = None;
                 app.agent_activity.is_busy = false;
@@ -1870,8 +1914,12 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated {
-                    app.ai_modeling.undoable_msg_indices.insert(msg_idx);
+                if mutated
+                    && let Some(tab) = app.engine.current()
+                {
+                    app.ai_modeling
+                        .undoable_msg_revisions
+                        .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
                 }
                 app.ai_modeling.acp_busy = false;
                 app.ai_modeling.pending_progress = None;
@@ -1899,8 +1947,12 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated {
-                    app.ai_modeling.undoable_msg_indices.insert(msg_idx);
+                if mutated
+                    && let Some(tab) = app.engine.current()
+                {
+                    app.ai_modeling
+                        .undoable_msg_revisions
+                        .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
                 }
                 app.ai_modeling.acp_busy = false;
                 app.ai_modeling.pending_progress = None;
@@ -2468,5 +2520,36 @@ mod tests {
     fn extract_nozzle_tag_ignores_material_grades() {
         assert_eq!(extract_nozzle_tag("增加接管 Q345R DN150"), None);
         assert_eq!(extract_nozzle_tag("增加接管 S30408 N5 DN200"), Some("N5".to_string()));
+    }
+
+    #[test]
+    fn undoable_ai_card_stays_bound_by_tab_uid_when_earlier_tab_closes() {
+        let mut app = PvStudioApp::new_for_test();
+        let before_len = app.engine.tabs.len();
+        app.engine.dispatch(EngineCommand::OpenPreset {
+            key: "v1101".to_string(),
+        });
+        assert_eq!(app.engine.tabs.len(), before_len + 1);
+        app.engine.active_tab = before_len;
+        let rev_before = app.engine.current().map_or(0, |t| t.scene.revision);
+        execute_natural_language_prompt(&mut app, "把筒体壁厚改为 20");
+        let Some(target_tab) = app.engine.current() else {
+            return;
+        };
+        let target_uid = target_tab.tab_uid;
+        let rev_after = target_tab.scene.revision;
+        assert_ne!(rev_before, rev_after);
+
+        // 关闭索引 0 的页签后，目标页签索引前移 1 位，但 tab_uid 保持不变，卡片仍可安全撤销本轮
+        app.engine.tabs.remove(0);
+        app.engine.active_tab = before_len - 1;
+        let bound = app.ai_modeling.undoable_msg_revisions.values().copied().next();
+        assert_eq!(bound, Some((target_uid, rev_after)));
+        assert!(app.engine.current().is_some_and(|t| {
+            bound.is_some_and(|(uid, rev)| t.tab_uid == uid && t.scene.revision == rev)
+        }));
+        app.engine.dispatch(EngineCommand::Undo);
+        let rev_undone = app.engine.current().map_or(0, |t| t.scene.revision);
+        assert_ne!(rev_undone, rev_after);
     }
 }

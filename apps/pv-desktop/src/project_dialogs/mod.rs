@@ -86,7 +86,7 @@ pub enum ProjectDialog {
 /// 14 列报价单弹窗缓存
 #[derive(Debug, Clone)]
 pub struct Quote14Cache {
-    pub active_tab: usize,
+    pub tab_uid: u64,
     pub scene_revision: u64,
     pub profile: PricingProfile,
     pub report: Option<Arc<QuoteReport>>,
@@ -95,7 +95,7 @@ pub struct Quote14Cache {
 /// 高惠 BOM 弹窗缓存
 #[derive(Debug, Clone)]
 pub struct BomDialogCache {
-    pub active_tab: usize,
+    pub tab_uid: u64,
     pub scene_revision: u64,
     pub equipment_name: String,
     pub report: Option<Arc<QuoteReport>>,
@@ -104,7 +104,7 @@ pub struct BomDialogCache {
 /// CAPP 工艺卡与焊缝汇总弹窗缓存
 #[derive(Debug, Clone)]
 pub struct CappWeldsCache {
-    pub active_tab: usize,
+    pub tab_uid: u64,
     pub scene_revision: u64,
     pub data: Option<(Arc<CappProcessCard>, Arc<QuoteReport>)>,
 }
@@ -112,7 +112,7 @@ pub struct CappWeldsCache {
 /// GB/T 150 强度校核弹窗缓存
 #[derive(Debug, Clone)]
 pub struct StrengthCalcCache {
-    pub active_tab: usize,
+    pub tab_uid: u64,
     pub scene_revision: u64,
     pub hazard_group: MediumHazardGroup,
     pub check_full_vacuum: bool,

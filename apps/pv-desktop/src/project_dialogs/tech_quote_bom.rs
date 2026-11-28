@@ -527,10 +527,10 @@ pub(super) fn try_show_tech_quote_bom(
                     }
 
                     ui.separator();
-                    // 按 (active_tab, scene_revision, profile) 缓存 14 列报价结果，避免每帧重算
+                    // 按 (tab_uid, scene_revision, profile) 缓存 14 列报价结果，避免每帧重算
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
-                            c.active_tab != app.engine.active_tab
+                            c.tab_uid != tab.tab_uid
                                 || c.scene_revision != tab.scene.revision
                                 || c.profile != *profile
                         });
@@ -539,7 +539,7 @@ pub(super) fn try_show_tech_quote_bom(
                                 .ok()
                                 .map(Arc::new);
                             *cache = Some(Box::new(Quote14Cache {
-                                active_tab: app.engine.active_tab,
+                                tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
                                 profile: profile.clone(),
                                 report: rep,
@@ -892,8 +892,7 @@ pub(super) fn try_show_tech_quote_bom(
                 |ui| {
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
-                            c.active_tab != app.engine.active_tab
-                                || c.scene_revision != tab.scene.revision
+                            c.tab_uid != tab.tab_uid || c.scene_revision != tab.scene.revision
                         });
                         if need_rebuild {
                             let rep = tab.quote_cache.clone().or_else(|| {
@@ -902,7 +901,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     .map(Arc::new)
                             });
                             *cache = Some(Box::new(BomDialogCache {
-                                active_tab: app.engine.active_tab,
+                                tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
                                 equipment_name: tab.doc.meta.equipment_name.clone(),
                                 report: rep,
