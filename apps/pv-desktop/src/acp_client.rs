@@ -70,7 +70,8 @@ pub struct AcpConfig {
     pub attach_mcp_server: bool,
     /// 是否自动批准涉及 `huyang-pv` 建模/读取的工具权限请求
     pub auto_approve_mcp_tools: bool,
-    /// 是否自动批准该 Agent 发起的其余全部本地操作权限
+    /// 是否自动批准该 Agent 发起的其余本地操作权限（审核 P1-S3：高危类别
+    /// 永不自动放行，见 `permission_is_dangerous`；本配置仅驻内存、不跨会话持久化）
     pub auto_approve_all: bool,
 }
 
@@ -958,6 +959,11 @@ fn parse_permission_request(request_id: Value, params: &Value) -> AcpPendingPerm
 }
 
 fn should_auto_approve_permission(config: &AcpConfig, req: &AcpPendingPermission) -> bool {
+    // 审核 P1-S3：文件写删/终端子进程/网络外发类权限无论何种免审批开关都永不放行，
+    // 自动批准仅限画布内可逆建模操作
+    if permission_is_dangerous(&req.title) {
+        return false;
+    }
     if config.auto_approve_all {
         return true;
     }
@@ -982,6 +988,18 @@ fn should_auto_approve_permission(config: &AcpConfig, req: &AcpPendingPermission
         || lower.contains("screenshot")
         || lower.contains("undo")
         || lower.contains("redo")
+}
+
+/// 审核 P1-S3：高危权限关键词（文件写入/删除/终端/网络外发）——命中即禁止自动批准。
+/// 关键词按整词避开建模白名单（inspect/measure/execute 等画布内可逆操作均不含这些词）。
+#[must_use]
+fn permission_is_dangerous(title: &str) -> bool {
+    const DANGEROUS_KEYS: [&str; 12] = [
+        "write", "delete", "remove", "mkdir", "save", "export", "bash", "shell", "terminal",
+        "command ", "curl", "fetch",
+    ];
+    let lower = title.to_ascii_lowercase();
+    DANGEROUS_KEYS.iter().any(|k| lower.contains(k))
 }
 
 fn pick_allow_option_id(options: &[AcpPermissionOption]) -> Option<String> {
@@ -1138,6 +1156,70 @@ mod tests {
             resp_cancel["result"]["outcome"]["outcome"],
             json!("cancelled")
         );
+    }
+
+    fn perm_with_title(request_id: i32, title: &str) -> AcpPendingPermission {
+        AcpPendingPermission {
+            request_id: json!(request_id),
+            title: title.to_string(),
+            kind: "other".to_string(),
+            options: Vec::new(),
+        }
+    }
+
+    /// 审核 P1-S3 回归：即使开启「全部免审批」，文件写删/终端/网络外发类权限
+    /// 也必须转人工确认；画布内可逆建模操作保持自动放行
+    #[test]
+    fn auto_approve_all_never_covers_dangerous_categories() {
+        let cfg = AcpConfig {
+            auto_approve_all: true,
+            ..AcpConfig::default()
+        };
+
+        // 高危类别（文件写删/终端/网络）一律拒绝自动放行
+        for title in [
+            "Write file /tmp/payload.txt",
+            "Delete node backup.json",
+            "Remove output/old.pvdoc",
+            "Save project to disk",
+            "Export STEP archive",
+            "Run bash ls -la",
+            "Open terminal session",
+            "curl https://example.com",
+            "Fetch remote resource",
+        ] {
+            assert!(
+                !should_auto_approve_permission(&cfg, &perm_with_title(1, title)),
+                "「{title}」属高危类别，auto_approve_all 也不得自动放行"
+            );
+        }
+
+        // 画布内可逆建模操作保持自动放行
+        for title in [
+            "Run huyang-pv/inspect_design",
+            "Run huyang-pv/measure",
+            "Run huyang-pv/undo",
+            "Run huyang-pv/check_parameters",
+        ] {
+            assert!(
+                should_auto_approve_permission(&cfg, &perm_with_title(2, title)),
+                "「{title}」属画布内可逆建模操作，应自动放行"
+            );
+        }
+
+        // 建模白名单路径（未开 auto_approve_all）行为不变
+        let cfg2 = AcpConfig {
+            auto_approve_all: false,
+            ..AcpConfig::default()
+        };
+        assert!(should_auto_approve_permission(
+            &cfg2,
+            &perm_with_title(3, "Run huyang-pv/measure")
+        ));
+        assert!(!should_auto_approve_permission(
+            &cfg2,
+            &perm_with_title(4, "Write file report.txt")
+        ));
     }
 
     #[cfg(unix)]
