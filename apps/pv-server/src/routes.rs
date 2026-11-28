@@ -57,6 +57,25 @@ fn query_param<'a>(raw_path: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+/// P1-S2：服务端内部错误统一脱敏出口。
+///
+/// 客户端只收到一条通用错误消息 + 请求追踪 ID；错误链、存储层绝对路径（如
+/// `pv-storage` 报工流水解析失败内嵌的文件全名）等内部细节仅写入服务端日志，
+/// 供运维按请求 ID 对账排障，绝不随响应体泄露。
+fn respond_internal_error(context: &str, detail: impl std::fmt::Display) -> HttpResponse {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let request_id = format!("req-{nanos:016x}");
+    eprintln!("[pv-server] 内部错误 {request_id} ({context}): {detail}");
+    HttpResponse::error(
+        500,
+        "Internal Server Error",
+        format!("{context}失败，请联系管理员并提供请求追踪 ID {request_id}"),
+    )
+}
+
 fn load_doc_or_preset<R: ProjectRepository + ?Sized>(
     store: &R,
     id: &str,
@@ -297,10 +316,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     "stored": val,
                 }))
             }
-            Err(e) => {
-                eprintln!("[pv-server] 读取项目列表失败: {e}");
-                HttpResponse::error(500, "Internal Server Error", "读取项目列表失败，详情见服务端日志")
-            }
+            Err(e) => respond_internal_error("读取项目列表", e),
         },
         ("GET", ["api", "v1", "projects", id, "summary"]) => match load_doc_or_preset(store, id) {
             Ok(doc) => {
@@ -426,7 +442,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     content_type: "application/step; charset=utf-8",
                     body: step_text.into_bytes(),
                 },
-                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+                Err(e) => respond_internal_error("STEP 导出", e),
             }
         }
         ("GET", ["api", "v1", "projects", id, "export", "dxf"]) => {
@@ -442,7 +458,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     content_type: "application/dxf; charset=utf-8",
                     body: dxf_text.into_bytes(),
                 },
-                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+                Err(e) => respond_internal_error("DXF 导出", e),
             }
         }
         ("GET", ["api", "v1", "projects", id, "export", "fea"]) => {
@@ -457,7 +473,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     content_type: "text/plain; charset=utf-8",
                     body: inp_text.into_bytes(),
                 },
-                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+                Err(e) => respond_internal_error("FEA 导出", e),
             }
         }
         ("GET", ["api", "v1", "projects", id, "export", "pdms"]) => {
@@ -472,7 +488,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     content_type: "text/plain; charset=utf-8",
                     body: mac_text.into_bytes(),
                 },
-                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+                Err(e) => respond_internal_error("PDMS 导出", e),
             }
         }
         ("GET", ["api", "v1", "projects", id, "capp"]) => {
@@ -486,7 +502,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                     let val = serde_json::to_value(&card).unwrap_or_else(|_| json!({}));
                     HttpResponse::json_ok(&val)
                 }
-                Err(e) => HttpResponse::error(500, "Internal Server Error", e.to_string()),
+                Err(e) => respond_internal_error("CAPP 工艺卡生成", e),
             }
         }
         ("GET", ["api", "v1", "projects", id, "preview.png"]) => {
@@ -506,11 +522,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                 img.height(),
                 image::ExtendedColorType::Rgba8,
             ) {
-                return HttpResponse::error(
-                    500,
-                    "Internal Server Error",
-                    format!("PNG 编码失败: {e}"),
-                );
+                return respond_internal_error("预览图 PNG 编码", e);
             }
             HttpResponse {
                 status_code: 200,
@@ -520,6 +532,64 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             }
         }
         _ => HttpResponse::error(404, "Not Found", format!("未匹配路由: {method} {path}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P1-S2：500 内部错误出口必须脱敏——错误链细节与内部绝对路径只进服务端日志，
+    /// 响应体只含通用消息 + `req-` 请求追踪 ID。
+    #[test]
+    fn internal_error_response_masks_details_and_carries_request_id() {
+        let leaky_detail = "报工流水 /Users/apple/secret/server_data/workshop_logs/TEST.json \
+                            解析失败，已拒绝追加（备份: /Users/apple/secret/.bak）: \
+                            expected value at line 1 column 1 (os error 13)";
+        let resp = respond_internal_error("读取项目列表", leaky_detail);
+        let body = String::from_utf8_lossy(&resp.body).to_string();
+
+        assert_eq!(resp.status_code, 500);
+        assert!(body.contains("请联系管理员"), "响应体应为通用提示: {body}");
+        assert!(body.contains("req-"), "响应体应携带请求追踪 ID: {body}");
+        // 内部细节（绝对路径 / 错误链 / os error）不得出现在响应体
+        assert!(!body.contains("/Users"), "响应体泄露绝对路径: {body}");
+        assert!(!body.contains("workshop_logs"), "响应体泄露存储子目录: {body}");
+        assert!(!body.contains("解析失败"), "响应体泄露错误链细节: {body}");
+        assert!(!body.contains("os error"), "响应体泄露系统错误: {body}");
+    }
+
+    /// P1-S2：存储层读项目列表失败的真实 500 响应——响应体不得包含仓库内部
+    /// 错误文本（如「遍历项目目录失败」）与 IO 系统错误细节，只含通用提示 + 请求 ID。
+    #[test]
+    fn list_projects_500_response_does_not_leak_repository_paths() -> Result<(), String> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("pvstudio_srv_leak_{nanos}"));
+        let store = pv_storage::WorkspaceStore::open(&dir).map_err(|e| e.to_string())?;
+
+        // 破坏存储布局：把 projects 子目录换成同名普通文件，使 list_projects 必然失败
+        let projects_dir = dir.join("projects");
+        std::fs::remove_dir(&projects_dir).map_err(|e| e.to_string())?;
+        std::fs::write(&projects_dir, b"not-a-directory").map_err(|e| e.to_string())?;
+
+        let resp = handle_request(&store, "GET", "/api/v1/projects", &[]);
+        let body = String::from_utf8_lossy(&resp.body).to_string();
+
+        assert_eq!(resp.status_code, 500);
+        assert!(body.contains("请联系管理员"), "应为通用错误提示: {body}");
+        assert!(body.contains("req-"), "应携带请求追踪 ID: {body}");
+        assert!(
+            !body.contains(&dir.display().to_string()),
+            "响应体泄露服务端存储绝对路径: {body}"
+        );
+        assert!(!body.contains("遍历项目目录"), "响应体泄露内部错误文本: {body}");
+        assert!(!body.contains("os error"), "响应体泄露系统错误细节: {body}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }
 
