@@ -57,24 +57,30 @@ pub fn format_xlsx_sheets_as_text(sheets: &[XlsxSheetRows]) -> String {
     lines.join("\n")
 }
 
+const MAX_XLSX_SHEETS: usize = 64;
+const MAX_XLSX_XML_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+
 fn extract_xlsx_sheets_from_reader<R: Read + Seek>(
     reader: R,
 ) -> Result<Vec<XlsxSheetRows>, StorageError> {
     let mut zip = ZipArchive::new(reader)
         .map_err(|e| StorageError::Io(format!("无法以 ZIP 格式解压 .xlsx 文件: {e}")))?;
+    let mut budget = crate::safe_zip::SafeZipBudget::with_default_limits();
+    budget.validate_archive(&mut zip)?;
 
-    // 1. 读取可选共享字符串表 xl/sharedStrings.xml
-    let shared_strings = match zip.by_name("xl/sharedStrings.xml") {
-        Ok(mut f) => {
-            let mut xml = String::new();
-            f.read_to_string(&mut xml)
-                .map_err(|e| StorageError::Io(format!("读取 sharedStrings.xml 失败: {e}")))?;
-            parse_shared_strings(&xml)
-        }
-        Err(_) => Vec::new(),
+    // 1. 读取可选共享字符串表 xl/sharedStrings.xml（有界解压）
+    let shared_strings = if zip.by_name("xl/sharedStrings.xml").is_ok() {
+        let xml = budget.read_entry_string(
+            &mut zip,
+            "xl/sharedStrings.xml",
+            Some(MAX_XLSX_XML_ENTRY_BYTES),
+        )?;
+        parse_shared_strings(&xml)
+    } else {
+        Vec::new()
     };
 
-    // 2. 收集全部 xl/worksheets/sheet*.xml 并按编号自然排序
+    // 2. 收集全部 xl/worksheets/sheet*.xml 并按编号自然排序（限制最大工作表数）
     let mut sheet_paths: Vec<String> = Vec::new();
     for idx in 0..zip.len() {
         if let Ok(entry) = zip.by_index(idx) {
@@ -83,6 +89,12 @@ fn extract_xlsx_sheets_from_reader<R: Read + Seek>(
                 sheet_paths.push(name);
             }
         }
+    }
+    if sheet_paths.len() > MAX_XLSX_SHEETS {
+        return Err(StorageError::Io(format!(
+            ".xlsx 工作表数量超限（{} > {MAX_XLSX_SHEETS}），已拒绝解析",
+            sheet_paths.len()
+        )));
     }
     sheet_paths.sort_by_key(|p| {
         let stem = p
@@ -99,14 +111,7 @@ fn extract_xlsx_sheets_from_reader<R: Read + Seek>(
 
     let mut out = Vec::with_capacity(sheet_paths.len());
     for sp in sheet_paths {
-        let mut xml = String::new();
-        {
-            let mut f = zip
-                .by_name(&sp)
-                .map_err(|e| StorageError::Io(format!("读取工作表 {sp} 失败: {e}")))?;
-            f.read_to_string(&mut xml)
-                .map_err(|e| StorageError::Io(format!("读取工作表 {sp} 内容失败: {e}")))?;
-        }
+        let xml = budget.read_entry_string(&mut zip, &sp, Some(MAX_XLSX_XML_ENTRY_BYTES))?;
         let rows = parse_worksheet_rows(&xml, &shared_strings);
         let sheet_name = sp
             .trim_start_matches("xl/worksheets/")

@@ -25,18 +25,18 @@ pub fn extract_docx_text_from_bytes(bytes: &[u8]) -> Result<String, StorageError
     extract_docx_text_from_reader(Cursor::new(bytes))
 }
 
+const MAX_DOCX_XML_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+
 fn extract_docx_text_from_reader<R: Read + Seek>(reader: R) -> Result<String, StorageError> {
     let mut zip = ZipArchive::new(reader)
         .map_err(|e| StorageError::Io(format!("无法以 ZIP 格式解压 .docx 文件: {e}")))?;
-    let mut xml = String::new();
-    {
-        let mut doc_xml = zip
-            .by_name("word/document.xml")
-            .map_err(|e| StorageError::Io(format!(".docx 中未找到 word/document.xml: {e}")))?;
-        doc_xml
-            .read_to_string(&mut xml)
-            .map_err(|e| StorageError::Io(format!("读取 word/document.xml 失败: {e}")))?;
-    }
+    let mut budget = crate::safe_zip::SafeZipBudget::with_default_limits();
+    budget.validate_archive(&mut zip)?;
+    let xml = budget.read_entry_string(
+        &mut zip,
+        "word/document.xml",
+        Some(MAX_DOCX_XML_ENTRY_BYTES),
+    )?;
     Ok(extract_text_from_word_xml(&xml))
 }
 

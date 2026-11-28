@@ -25,6 +25,17 @@ pub fn write_r12_dxf(
             "发现 {nonfinite_count} 处非有限坐标（NaN/Inf），已按 0.0 写出，相关图元可能错位"
         ));
     }
+    let extra_geom_issues: Vec<String> = sheet
+        .validate_geometry()
+        .into_iter()
+        .filter(|msg| nonfinite_count == 0 || !msg.contains("非有限坐标"))
+        .collect();
+    if let Some(first) = extra_geom_issues.first() {
+        warnings.push(format!(
+            "2D 图元几何自检发现 {} 处异常（首条：{first}）",
+            extra_geom_issues.len()
+        ));
+    }
 
     // 1. HEADER SECTION
     pair(&mut out, 0, "SECTION");

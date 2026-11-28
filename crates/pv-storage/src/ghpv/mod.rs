@@ -596,31 +596,26 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
 
     let mut zip = ZipArchive::new(reader)
         .map_err(|e| StorageError::Ghpv(format!("无法以 ZIP 格式解压 .ghpv 文件: {e}")))?;
+    let mut budget = crate::safe_zip::SafeZipBudget::with_default_limits();
+    budget
+        .validate_archive(&mut zip)
+        .map_err(|e| StorageError::Ghpv(e.to_string()))?;
 
     // 1. 若归档为 SolidCraft `.sc` 工程包，直接给出明确格式提示，不按 `.ghpv` 解析
-    if let Ok(mut container_file) = zip.by_name("container.json") {
-        let mut container_raw = String::new();
-        if container_file.read_to_string(&mut container_raw).is_ok()
-            && container_raw.contains("solidcraft-container")
-        {
-            return Err(StorageError::Ghpv(
-                "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
-            ));
-        }
+    if zip.by_name("container.json").is_ok()
+        && let Ok(container_raw) =
+            budget.read_entry_string(&mut zip, "container.json", Some(1024 * 1024))
+        && container_raw.contains("solidcraft-container")
+    {
+        return Err(StorageError::Ghpv(
+            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
+        ));
     }
 
-    // 2. 读取 document.json
-    let json_str = {
-        let mut doc_file = zip
-            .by_name("document.json")
-            .map_err(|e| StorageError::Ghpv(format!("归档包中未找到 document.json: {e}")))?;
-
-        let mut buf = String::new();
-        doc_file
-            .read_to_string(&mut buf)
-            .map_err(|e| StorageError::Io(format!("读取 document.json 失败: {e}")))?;
-        buf
-    };
+    // 2. 读取 document.json（有界解压，防 ZIP 炸弹与伪造 Header）
+    let json_str = budget
+        .read_entry_string(&mut zip, "document.json", Some(32 * 1024 * 1024))
+        .map_err(|e| StorageError::Ghpv(format!("读取 document.json 失败: {e}")))?;
     if json_str.contains("\"format\":\"solidcraft/")
         || json_str.contains("\"format\": \"solidcraft/")
     {
@@ -629,14 +624,11 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         ));
     }
 
-    // 2. 尝试提取 preview/viewport.png
-    let preview_bytes = if let Ok(mut prev_file) = zip.by_name("preview/viewport.png") {
-        let mut buf = Vec::new();
-        if prev_file.read_to_end(&mut buf).is_ok() {
-            Some(buf)
-        } else {
-            None
-        }
+    // 2. 尝试提取 preview/viewport.png（限制单张预览图不超过 16 MiB）
+    let preview_bytes = if zip.by_name("preview/viewport.png").is_ok() {
+        budget
+            .read_entry_bytes(&mut zip, "preview/viewport.png", Some(16 * 1024 * 1024))
+            .ok()
     } else {
         None
     };

@@ -3,7 +3,7 @@
 //! 用法：
 //! - `cargo run -p xtask -- layers`：校验 L0 → L5 严格单向依赖与无头服务端纯净性
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -393,14 +393,22 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "ci" => match run_ci(root, &args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("❌ CI 路径剪枝执行失败: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
             println!("PVStudio 工作区工程工具 (xtask):");
-            println!("  cargo run -p xtask -- layers           校验 L0→L5 架构分层与服务器端无头边界");
-            println!("  cargo run -p xtask -- bump [--dry-run] 依据 Git Conventional Commits 自动计算升版");
-            println!("  cargo run -p xtask -- metrics            输出全部可机器采集指标（采集不到的标 manual）");
-            println!("  cargo run -p xtask -- bump --patch     显式升级补丁版本 (Z+1)");
-            println!("  cargo run -p xtask -- bump --minor     显式升级次版本 (Y+1)");
-            println!("  cargo run -p xtask -- bump --major     显式升级主版本 (X+1)");
+            println!("  cargo run -p xtask -- layers                     校验 L0→L5 架构分层与服务器端无头边界");
+            println!("  cargo run -p xtask -- ci [--base REF] [--dry-run] [--all] 按变更路径剪枝并执行受影响 crate 测试");
+            println!("  cargo run -p xtask -- bump [--dry-run]           依据 Git Conventional Commits 自动计算升版");
+            println!("  cargo run -p xtask -- metrics                    输出全部可机器采集指标（采集不到的标 manual）");
+            println!("  cargo run -p xtask -- bump --patch               显式升级补丁版本 (Z+1)");
+            println!("  cargo run -p xtask -- bump --minor               显式升级次版本 (Y+1)");
+            println!("  cargo run -p xtask -- bump --major               显式升级主版本 (X+1)");
             ExitCode::SUCCESS
         }
     }
@@ -856,5 +864,288 @@ fn registered_commands() -> &'static [RegisteredCommand] {
         assert_eq!(e.len(), 2);
         assert_eq!(e[0], ("file.new".to_string(), true));
         assert_eq!(e[1], ("calc.sw6_crosscheck".to_string(), false));
+    }
+}
+
+/// 基于变更路径裁剪出的 CI 测试执行计划（对标 SolidCraft `xtask ci` 路径剪枝）
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CiPlan {
+    /// 仅变更文档/脚本等非 Rust 源码，只需过 `xtask layers`
+    SkipTests,
+    /// 精准运行受影响 crate 及其下游传递依赖闭包
+    Packages(BTreeSet<String>),
+    /// 根配置/锁文件/xtask 变更，触发全工作区测试
+    FullWorkspace,
+}
+
+/// 构建工作区内部 crate 的反向依赖邻接表（dep -> 直接依赖它的下游 crate 列表）
+fn build_reverse_dep_graph(root: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let manifests = collect_manifests(root)?;
+    let mut rev: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in manifests {
+        let (pkg, deps) = parse_dependencies(&path)?;
+        rev.entry(pkg.clone()).or_default();
+        for dep in deps {
+            if crate_layer(&dep).is_some() {
+                rev.entry(dep).or_default().push(pkg.clone());
+            }
+        }
+    }
+    Ok(rev)
+}
+
+/// 从变更文件列表与反向依赖图推导最小完备 CI 测试范围
+#[must_use]
+fn plan_ci_packages(
+    changed_paths: &[String],
+    rev_deps: &BTreeMap<String, Vec<String>>,
+) -> CiPlan {
+    if changed_paths.is_empty() {
+        return CiPlan::SkipTests;
+    }
+    let mut seeds: BTreeSet<String> = BTreeSet::new();
+    let mut saw_non_doc = false;
+
+    for raw in changed_paths {
+        let norm = raw.trim().replace('\\', "/");
+        if norm.is_empty() {
+            continue;
+        }
+        // 文档与离线评测脚本不触发编译测试
+        if norm.starts_with("docs/")
+            || norm.starts_with("ai-bench/")
+            || norm.starts_with("scripts/")
+            || norm.ends_with(".md")
+        {
+            continue;
+        }
+        saw_non_doc = true;
+        // 根工作区配置、锁文件或 xtask 自身变动 -> 全量工作区校验
+        if norm == "Cargo.toml"
+            || norm == "Cargo.lock"
+            || norm == "rust-toolchain.toml"
+            || norm.starts_with(".cargo/")
+            || norm.starts_with("xtask/")
+        {
+            return CiPlan::FullWorkspace;
+        }
+        // 映射 crates/<pkg>/... 或 apps/<pkg>/...
+        let mut segs = norm.split('/');
+        if let (Some(top), Some(pkg)) = (segs.next(), segs.next())
+            && (top == "crates" || top == "apps")
+            && rev_deps.contains_key(pkg)
+        {
+            seeds.insert(pkg.to_string());
+            continue;
+        }
+        // 未识别的顶层代码改动保守升级为全工作区
+        return CiPlan::FullWorkspace;
+    }
+
+    if !saw_non_doc {
+        return CiPlan::SkipTests;
+    }
+    if seeds.is_empty() {
+        return CiPlan::FullWorkspace;
+    }
+
+    // BFS 计算反向依赖传递闭包
+    let mut affected = BTreeSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    for s in seeds {
+        if affected.insert(s.clone()) {
+            queue.push_back(s);
+        }
+    }
+    while let Some(cur) = queue.pop_front() {
+        if let Some(dependents) = rev_deps.get(&cur) {
+            for dep in dependents {
+                if affected.insert(dep.clone()) {
+                    queue.push_back(dep.clone());
+                }
+            }
+        }
+    }
+    CiPlan::Packages(affected)
+}
+
+/// 从单行 `git status --porcelain` 提取受影响路径（跨 crate 重命名 `old -> new` 同时纳入源与目标）
+#[must_use]
+fn extract_porcelain_paths(line: &str) -> Vec<String> {
+    if line.len() <= 3 {
+        return Vec::new();
+    }
+    let raw = line[3..].trim();
+    if let Some((src, dst)) = raw.split_once(" -> ") {
+        let mut out = Vec::with_capacity(2);
+        for seg in [src, dst] {
+            let cleaned = seg.trim().trim_matches('"');
+            if !cleaned.is_empty() {
+                out.push(cleaned.to_string());
+            }
+        }
+        return out;
+    }
+    let cleaned = raw.trim_matches('"');
+    if cleaned.is_empty() {
+        Vec::new()
+    } else {
+        vec![cleaned.to_string()]
+    }
+}
+
+/// 收集相对 `base_ref`（及当前未提交工作区）的全部变更文件路径
+fn changed_files_since(root: &Path, base_ref: Option<&str>) -> Result<Vec<String>, String> {
+    let mut paths = BTreeSet::new();
+    if let Some(base) = base_ref {
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["diff", "--name-only", &format!("{base}...HEAD")])
+            .output()
+            .map_err(|e| format!("执行 git diff 失败: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!("git diff {base}...HEAD 失败: {stderr}"));
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let t = line.trim();
+            if !t.is_empty() {
+                paths.insert(t.to_string());
+            }
+        }
+    }
+    // 叠加当前工作区未提交/未跟踪改动
+    let status = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["status", "--porcelain"])
+        .output()
+        .map_err(|e| format!("执行 git status 失败: {e}"))?;
+    if status.status.success() {
+        for line in String::from_utf8_lossy(&status.stdout).lines() {
+            for p in extract_porcelain_paths(line) {
+                paths.insert(p);
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
+/// 执行路径剪枝 CI：先跑架构分层门禁，再按影响面闭包执行 `cargo test`
+fn run_ci(root: &Path, args: &[String]) -> Result<(), String> {
+    run_layers_check(root).map_err(|errs| format!("架构分层门禁失败: {}", errs.join("; ")))?;
+
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let force_all = args.iter().any(|a| a == "--all");
+    let base_ref = args
+        .windows(2)
+        .find(|w| w[0] == "--base")
+        .map(|w| w[1].as_str());
+
+    let plan = if force_all {
+        CiPlan::FullWorkspace
+    } else {
+        let rev_deps = build_reverse_dep_graph(root)?;
+        let changed = changed_files_since(root, base_ref)?;
+        println!("🔍 检测到 {} 个变更路径", changed.len());
+        plan_ci_packages(&changed, &rev_deps)
+    };
+
+    let cargo_args: Vec<String> = match &plan {
+        CiPlan::SkipTests => {
+            println!("✅ 仅涉及文档/非源码路径，已跳过 Rust 编译测试（分层门禁已通过）");
+            return Ok(());
+        }
+        CiPlan::FullWorkspace => {
+            println!("📦 触发全工作区 CI 测试");
+            vec!["test".into(), "--workspace".into()]
+        }
+        CiPlan::Packages(pkgs) => {
+            println!("🎯 路径剪枝命中 {} 个受影响 crate: {:?}", pkgs.len(), pkgs);
+            let mut cmd = vec!["test".into()];
+            for p in pkgs {
+                cmd.push("-p".into());
+                cmd.push(p.clone());
+            }
+            cmd
+        }
+    };
+
+    if dry_run {
+        println!("[--dry-run] 计划执行: cargo {}", cargo_args.join(" "));
+        return Ok(());
+    }
+
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .current_dir(root)
+        .args(&cargo_args)
+        .status()
+        .map_err(|e| format!("启动 cargo test 失败: {e}"))?;
+    if !status.success() {
+        return Err(format!("cargo test 退出码非零: {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ci_pruning_tests {
+    use super::{CiPlan, extract_porcelain_paths, plan_ci_packages};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn sample_rev_deps() -> BTreeMap<String, Vec<String>> {
+        let mut m = BTreeMap::new();
+        m.insert("pv-geom".into(), vec!["pv-kernel".into(), "pv-viewport".into()]);
+        m.insert("pv-storage".into(), vec!["pv-engine".into()]);
+        m.insert("pv-kernel".into(), vec!["pv-engine".into()]);
+        m.insert("pv-viewport".into(), vec!["pv-viewport-gpu".into()]);
+        m.insert("pv-viewport-gpu".into(), vec!["pv-desktop".into()]);
+        m.insert("pv-engine".into(), vec!["pv-desktop".into(), "pv-cli".into()]);
+        m.insert("pv-desktop".into(), vec![]);
+        m.insert("pv-cli".into(), vec![]);
+        m
+    }
+
+    #[test]
+    fn ci_plan_skips_docs_only_changes() {
+        let rev = sample_rev_deps();
+        let changed = vec![
+            "docs/AUDIT_REPORT.md".to_string(),
+            "README.md".to_string(),
+            "ai-bench/cases/01.json".to_string(),
+        ];
+        assert_eq!(plan_ci_packages(&changed, &rev), CiPlan::SkipTests);
+    }
+
+    #[test]
+    fn ci_plan_computes_transitive_reverse_deps() {
+        let rev = sample_rev_deps();
+        let changed = vec!["crates/pv-storage/src/safe_zip.rs".to_string()];
+        let expected: BTreeSet<String> = ["pv-storage", "pv-engine", "pv-desktop", "pv-cli"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(plan_ci_packages(&changed, &rev), CiPlan::Packages(expected));
+    }
+
+    #[test]
+    fn ci_plan_triggers_full_workspace_on_root_manifest() {
+        let rev = sample_rev_deps();
+        let changed = vec![
+            "crates/pv-storage/src/safe_zip.rs".to_string(),
+            "Cargo.toml".to_string(),
+        ];
+        assert_eq!(plan_ci_packages(&changed, &rev), CiPlan::FullWorkspace);
+    }
+
+    #[test]
+    fn porcelain_rename_collects_both_source_and_destination() {
+        let paths = extract_porcelain_paths("R  crates/pv-storage/src/a.rs -> crates/pv-export/src/b.rs");
+        assert_eq!(
+            paths,
+            vec![
+                "crates/pv-storage/src/a.rs".to_string(),
+                "crates/pv-export/src/b.rs".to_string(),
+            ]
+        );
     }
 }
