@@ -33,12 +33,13 @@
 | 审核整改 P0-1 / P0-2 / P0-3（衬氟管件表软冻结 / PWHT 多态枚举 / 外压降级未校核） | ZCode | PR #72（`8d314cf`） | 已合 | 2026-11-29 UTC 合并；移植自 `feat/audit-v2-full` |
 | 审核整改 S1：TSG 21 划类改官方图 A-1/A-2 查图判定 | 待补 | PR #73（`0825220`） | 已合 | 2026-11-29 UTC 合并；废除 pV 阈值口径 |
 | 全仓文档同步至 `0825220`（CHANGELOG 补记 #62~#73 / 审核与对标进度对照 / 任务板补行 / 架构蓝图 CI 措辞 / CAD 方案落地标注 / 界面用词规范入守则） | ZCode | `feat/docs-sync-1130` | 待审 | 纯文档修订；推送需用户确认 |
+| audit-v2-full 8 项移植（黄金图基建 / XSS 锁定 / 水密自检 / AI 面板让位 / 弹窗钳位 / 示意图自适应 / 属性栏拖拽 / ai_prefs 持久化，按主干重写非 cherry-pick） | ZCode 闲时 | `feat/audit-v2-port` | 待审 | 4 个提交（e9f78ac / 4eb7444 / 19d1e83 / 886e7c6）；四件套 584 passed（基线 565）；黄金图 PNG 待人工目视；persisted 未开 feature（会话内记忆）；ai_prefs 白名单剔除两个免审批开关（原提交违规项） |
 | 架构解耦 Phase 0：基线与门禁前置（打基线 tag + `ai-worktree.sh` 脏目录拒建 + `xtask` 升级 `cargo metadata` 传递依赖/棘轮门禁/feature 矩阵剪枝 + `windows-latest` CI） | 待认领 | `chore/baseline-and-gates` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；主工作区改动已由 PR #61 合入 `main`，余项待认领 |
 | 架构解耦 Phase 1-1：2D 矢量 IR 下沉 L0（`CadLayer` + `LayerTable` + `pick_tag` + `DrawingSheet` → `pv-geom::drafting`）+ `f64` 视图变换 `pv-ui-kit::canvas_2d` + `drawing_2d_preview.rs` 复用 | 待认领 | `feat/arch-drafting-ir` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；需独立 worktree，支持非标 DWG 图层无损 serde 往返 |
 | 架构解耦 Phase 1-2：纯文件存储跨平台加固与 L1 净化（`atomic_fs` 跨机名+Windows 退避 + `enterprise_db` I/O 迁 `pv-storage` 含损坏备份防覆写 + 焊评审计迁 `pv-calc` + `PvDocContainer` 魔数预埋 + `GET /health` 轻量化） | 待认领 | `feat/arch-storage-hardening` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；保持桌面端零数据库 File-First，L1 零 `std::fs` |
 | 架构解耦 Phase 1-3：L4 `EngineCommand` 剥离导出/AI + `try_dispatch` 强类型 `Result` + Copy-on-Write `BatchTransaction` 零副作用回滚 + 子树 `Arc` Undo | 待认领 | `feat/arch-engine-result` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；消灭中文子串判错，补 `insta` 命令契约快照 |
 
-> **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout`（主工作区当前检出，领先主干 2 个提交未推送、尚无 PR：`209922f` 人孔/手孔查表静默降级收口（审计④号项）与 `2f2587c` audit-v2 UI 批次 14 项逐项评估 `docs/audit_v2_ui_batch_evaluation.md`，责任人待补认领）；`feat/p1-security`（已经 PR #71 合入，工位可清理）；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
+> **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout` 已经 PR #75（`79a96da`）合入主干（人孔/手孔查表静默降级收口 + audit-v2 UI 批次逐项评估 + 风震保守修复核查），远端分支随合并清理，工位可清理；`feat/audit-v2-full`（23 个提交，含审计第二轮 UI/安全批次与账本）已备份推送远端，其 8 项可移植内容由本表 `feat/audit-v2-port` 行承接；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
 
 ## 历史认领（已合入，留存备查）
 
