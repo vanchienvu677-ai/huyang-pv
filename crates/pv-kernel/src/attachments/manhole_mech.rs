@@ -1,4 +1,4 @@
-//! 1:1 化工行业标准人孔（HG/T 21515~21526 / 21596~21599-2014）启闭机构水密三维实体构造
+//! 人孔启闭机构示意三维网格。启闭机构细部尺寸尚无可溯源的标准数据，网格仅用于外观预览。
 //!
 //! 局部坐标系约定（由 `nozzle.rs` 传入）：
 //! - `+Z`: 人孔外伸轴向（由容器壳体指向法兰端面与盲盖外侧）
@@ -10,7 +10,7 @@ use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, MeshVertex};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// 构造 1:1 人孔专属启闭机构水密三维实体
+/// 构造用于外观预览的人孔启闭机构示意网格，不可用于尺寸校核或制造。
 ///
 /// 覆盖：
 /// - 水平吊盖（HG/T 21521/21523/21524 或 `水平转臂`）：支撑板 + 轴向套筒与挡环 + 90° 弯管转臂 + 吊钩螺母 + 盖心 U 形吊环 + 双 U 形把手
@@ -61,7 +61,7 @@ pub(super) fn build_manhole_mechanism_mesh(
             )),
         );
 
-        // 2. 无缝钢管套筒（Φ48）+ 上下止推挡环（Φ64×10）
+        // TODO: 补充有官方标准依据的套筒和挡环尺寸后，再将示意值用于工程几何。
         let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
         mesh.append_transformed(
             &sleeve,
@@ -75,7 +75,7 @@ pub(super) fn build_manhole_mechanism_mesh(
             );
         }
 
-        // 3. 90° 圆弧弯曲无缝钢管转臂（Φ38，弯曲半径 R=105mm）
+        // TODO: 转臂管径与弯曲半径暂为示意值，待补充标准来源。
         let arm_z = cover_z1 + arm_rise_mm.clamp(95.0, 175.0);
         let bend_r = 105.0_f32.min((arm_z - (sleeve_z0 + sleeve_len) + 30.0).max(55.0));
         let arm_pts = build_bent_arm_path_xz(
@@ -146,7 +146,7 @@ pub(super) fn build_manhole_mechanism_mesh(
             Mat4::from_translation(Vec3::new(0.5 * (brace_x0 + sleeve_x), 0.0, sleeve_z)),
         );
 
-        // 2. 竖向无缝钢管套筒（Φ48）+ 上下止推挡环（Φ64×10）
+        // TODO: 补充有官方标准依据的套筒和挡环尺寸后，再将示意值用于工程几何。
         let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
         mesh.append_transformed(
             &sleeve,
@@ -266,7 +266,7 @@ pub(super) fn build_manhole_mechanism_mesh(
     mesh
 }
 
-/// 1:1 回转盖铰链组件：法兰侧双片耳板 + 盖侧弯折连臂 + 竖向圆柱销轴 + 上下垫圈
+/// 回转盖铰链的示意网格，具体耳板、销轴及垫圈尺寸待官方标准数据补齐。
 fn append_hinge_assembly(
     mesh: &mut CadMesh,
     side_x: f32,
