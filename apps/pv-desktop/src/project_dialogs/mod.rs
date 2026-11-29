@@ -6,6 +6,8 @@ mod capp_strength;
 mod file_io;
 mod tech_quote_bom;
 
+/// 仅限 crate 内复用的用户配置目录定位（AI 偏好文件同目录落盘）
+pub(crate) use file_io::recent_files_path;
 pub use file_io::{
     AsyncNativePicker, ExportPreferences, NativePickTarget, clear_recent_files,
     ensure_ghpv_extension, ensure_pvdoc_extension, is_reference_mesh_file, is_supported_model_file,

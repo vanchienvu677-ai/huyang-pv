@@ -1903,7 +1903,7 @@ fn derive_ghpv_path(path: &str) -> String {
 }
 
 /// 解析用户级最近文件记录路径（避免污染仓库 `config/` 目录）
-fn recent_files_path() -> std::path::PathBuf {
+pub(crate) fn recent_files_path() -> std::path::PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Ok(home) = std::env::var("HOME")

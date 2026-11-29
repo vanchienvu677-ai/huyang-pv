@@ -76,7 +76,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     );
 
     if app.inspector_tab == InspectorTab::Properties {
-        let key_w = properties::KEY_COL_W.min((hdr_rect.width() * 0.45).max(80.0));
+        let key_w = properties::key_col_width(hdr_rect.width(), content_ui.ctx());
         let split_x = hdr_rect.left() + key_w;
         content_ui.painter().text(
             egui::pos2(hdr_rect.left() + 8.0, hdr_rect.center().y),
@@ -186,7 +186,8 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
             .max_width(panel_w)
             .max_height(body_max_h)
             .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            // 常显滚动条：避免左列换行触发「出现/消失」抖动闪烁
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(&mut content_ui, |ui| {
                 ui.set_max_width(panel_w);
                 ui.spacing_mut().item_spacing.y = prev_item_y;
@@ -231,7 +232,8 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
             .max_rect(bottom_rect),
     );
     bottom_ui.spacing_mut().item_spacing.y = 0.0;
-    if app.inspector_tab == InspectorTab::Properties {
+    // 工程释义联动条与底部抽屉互斥：抽屉展开时收起释义条，避免两段重叠挤压汇总条
+    if app.inspector_tab == InspectorTab::Properties && !dock_open {
         show_field_glossary_strip(app, &mut bottom_ui, panel_w);
     }
     show_inspector_bottom_tab_bar(app, &mut bottom_ui, panel_w);
