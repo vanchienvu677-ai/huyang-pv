@@ -12,7 +12,7 @@ use pv_calc::{
 };
 use pv_lining::LiningSystem;
 use pv_model::PvDocument;
-use pv_standards::gb150_pwht_threshold_mm;
+use pv_standards::{PwhtRule, gb150_pwht_rule};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -154,6 +154,8 @@ impl NdtPwhtEngine {
 
         let mut pwht_triggered = false;
         let mut pwht_reason: Option<String> = None;
+        // 审核 P0-2：未收录表 4 的牌号不再静默按默认阈值处理，逐构件登记待人工核定
+        let mut unapproved_materials: Vec<String> = Vec::new();
 
         // 优先依据 GB/T 150.4-2024 表 4 遍历主承压构件与接管材料/壁厚
         for ap in &doc.assemblies {
@@ -168,29 +170,43 @@ impl NdtPwhtEngine {
                     | pv_model::MainComponentKind::Tubesheet { thickness_mm, .. } => thickness_mm,
                     _ => 0.0,
                 };
-                if thk > 0.0
-                    && let Some(limit) = gb150_pwht_threshold_mm(&mc.material)
-                {
-                    if limit == 0.0 {
-                        pwht_triggered = true;
-                        pwht_reason = Some(format!(
-                            "主受压构件「{}」采用耐热铬钼钢「{}」，依据 GB/T 150.4-2024 表 4 无论厚度均必须进行焊后热处理 (PWHT)",
-                            mc.name, mc.material
-                        ));
-                        break;
-                    } else if thk > limit {
-                        pwht_triggered = true;
-                        pwht_reason = Some(format!(
-                            "主受压构件「{}」（{}）名义壁厚 {:.1}mm 超过 GB/T 150.4-2024 表 4 消除应力热处理限值（{:.0}mm），触发焊后热处理 (PWHT)",
-                            mc.name, mc.material, thk, limit
-                        ));
-                        break;
+                if thk > 0.0 {
+                    match gb150_pwht_rule(&mc.material) {
+                        PwhtRule::MandatoryAnyThickness => {
+                            pwht_triggered = true;
+                            pwht_reason = Some(format!(
+                                "主受压构件「{}」采用耐热铬钼钢「{}」，依据 GB/T 150.4-2024 表 4 无论厚度均必须进行焊后热处理 (PWHT)",
+                                mc.name, mc.material
+                            ));
+                            break;
+                        }
+                        PwhtRule::RequiredByThickness(limit) if thk > limit => {
+                            pwht_triggered = true;
+                            pwht_reason = Some(format!(
+                                "主受压构件「{}」（{}）名义壁厚 {:.1}mm 超过 GB/T 150.4-2024 表 4 消除应力热处理限值（{:.0}mm），触发焊后热处理 (PWHT)",
+                                mc.name, mc.material, thk, limit
+                            ));
+                            break;
+                        }
+                        PwhtRule::Unknown => {
+                            unapproved_materials
+                                .push(format!("{}（{}，δ={:.0}mm）", mc.name, mc.material, thk));
+                        }
+                        PwhtRule::RequiredByThickness(_) | PwhtRule::AvoidOrProhibited => {}
                     }
                 }
             }
             if pwht_triggered {
                 break;
             }
+        }
+
+        // 审核 P0-2：未收录牌号不得默认按碳钢 32mm 处理或默认免除，必须显式提示人工核定
+        if !unapproved_materials.is_empty() {
+            warnings.push(format!(
+                "构件 {} 的材料未收录 GB/T 150.4-2024 表 4，PWHT 判定须人工核定（本报告未自动计入 PWHT 费用）",
+                unapproved_materials.join("、")
+            ));
         }
 
         // 若主承压构件未超限，再核验焊接接头实测厚度与介质工况

@@ -9,7 +9,7 @@ use crate::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, MainComponentKind,
     NodeId, PartVisual, PlatformDetailSpec, PvDocument, SaddleDetailSpec,
 };
-use pv_standards::gb150_pwht_required;
+use pv_standards::{PwhtRule, gb150_pwht_rule};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -931,8 +931,33 @@ impl EnterpriseDatabase {
                     mc.material.clone()
                 };
                 // 与报价引擎 NdtPwhtEngine 同源：GB/T 150.4-2024 表 4 按基层牌号判定
-                // （复合板由 gb150_pwht_threshold_mm 取基层；禁止再各自硬编码阈值）
-                let needs_pwht = gb150_pwht_required(&mc.material, thickness_mm);
+                // （复合板由 gb150_pwht_rule 取基层；禁止再各自硬编码阈值）
+                let pwht_rule = gb150_pwht_rule(&mc.material);
+                // 先取判定布尔再 match（match 按值消费枚举，避免移动后使用）
+                let pwht_unapproved = pwht_rule == PwhtRule::Unknown;
+                let needs_pwht = match pwht_rule {
+                    PwhtRule::RequiredByThickness(limit) => thickness_mm > limit,
+                    PwhtRule::MandatoryAnyThickness => true,
+                    PwhtRule::AvoidOrProhibited | PwhtRule::Unknown => false,
+                };
+                // 审核 P0-2：未收录表 4 的牌号不得自动判定——该项强制未通过并要求人工核定
+                if pwht_unapproved {
+                    // issue_note 先于结构体字面量计算（字面量里 mat_label 会被 move）
+                    let issue_note = format!(
+                        "材料「{mat_label}」未收录 GB/T 150.4-2024 表 4，PWHT 判定须人工核定（δ={thickness_mm:.0}mm）"
+                    );
+                    items.push(ComponentComplianceItem {
+                        node_id: mc.id,
+                        component_name: mc.name.clone(),
+                        material: mat_label,
+                        thickness_mm,
+                        matched_pqr_no: None,
+                        matched_welder: None,
+                        passed: false,
+                        issue_note,
+                    });
+                    continue;
+                }
                 let matched_pqr = self
                     .pqr_library
                     .iter()

@@ -121,7 +121,7 @@ pub use pipe_fittings::{
     find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
 };
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
-pub use pwht::{gb150_pwht_required, gb150_pwht_threshold_mm};
+pub use pwht::{PwhtRule, gb150_pwht_required, gb150_pwht_rule};
 pub use rigid_ring::{
     RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
     RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,

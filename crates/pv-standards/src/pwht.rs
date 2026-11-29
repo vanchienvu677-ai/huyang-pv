@@ -1,33 +1,57 @@
-//! GB/T 150.4-2024 表 4《钢制压力容器焊后热处理要求》——焊后热处理（PWHT）厚度门槛单一真源
+//! GB/T 150.4-2024 表 4《钢制压力容器焊后热处理要求》——PWHT 判定单一真源
 //!
-//! 报价引擎（pv-fab-quote `NdtPwhtEngine`）、企业库合规审计（pv-model `enterprise_db`）与
-//! 工程规范速查表（`handbook_tables` Q23）必须统一调用本模块，禁止各自硬编码阈值
+//! 报价引擎（pv-fab-quote `NdtPwhtEngine`）与企业库合规审计（pv-model `enterprise_db`）
+//! 必须统一调用本模块，禁止各自硬编码阈值
 //! （历史上曾出现同一牌号 30 / 32 / 34 mm 三处口径不一）。
 //!
 //! 口径说明：
 //! - 表 4 的判据是**焊缝厚度 δ_PWHT**；调用方传入构件最大名义壁厚属于保守近似
 //!   （对接接头焊缝厚度取较薄侧母材厚度，名义壁厚不小于焊缝厚度，只会更早触发）；
-//! - 本函数为**不焊前预热**口径（门槛最低、最保守）；焊前预热 100℃ 以上的放宽值
+//! - 本模块为**不焊前预热**口径（门槛最低、最保守）；焊前预热 100℃ 以上的放宽值
 //!   以表 4 原文为准，暂未建模；
-//! - TODO(待核对表 4 原文)：铁素体 / 马氏体不锈钢（06Cr13 / S11306 / S41008 等）与
-//!   镍基合金的 N 牌号写法（N08904 / N10276 等）尚未单列，当前落入默认 32mm 档。
+//! - 本机 GB/T 150.4-2024 原件为扫描件（无可靠文本层），表 4 全表数值暂无法逐行
+//!   签核录入：仅收录此前已人工核对的牌号档位；未收录牌号一律返回
+//!   [`PwhtRule::Unknown`]，由调用方标注"待人工核定"，**严禁回退默认阈值**
+//!   （审核 P0-2：铁素体/马氏体不锈钢、N 系镍基写法及未知牌号静默按碳钢 32mm
+//!   处理属漏报/误报双风险）。
 
-/// 依据 GB/T 150.4-2024 表 4《钢制压力容器焊后热处理要求》
-/// 返回各材料牌号在非应力腐蚀工况下的焊后消除应力热处理（PWHT）厚度门槛（单位 mm）。
+/// GB/T 150.4-2024 表 4 判定语义（多态规则，替代原「阈值 + 未知牌号静默回退」口径）
 ///
-/// - `Some(0.0)`：珠光体耐热铬钼钢（如 15CrMoR / 14Cr1MoR），依据标准无论厚度均必须进行焊后热处理；
-/// - `Some(25.0)`：高屈服强度板（Q370R / Q420R）或低温容器钢（09MnNiDR / 08Ni3DR）；
-/// - `Some(32.0)`：常规碳素钢（Q235B / 20#）与普通低合金高强钢（Q345R / 16MnDR）；
-/// - `None`：纯奥氏体不锈钢（S30408 / S31603 等）或双相不锈钢（S22053 等），严格免除常规消除应力热处理，严禁误触发。
+/// 注：含 `f64` 门槛，仅可 derive `PartialEq` 不可 derive `Eq`
+#[derive(Debug, Clone, PartialEq)]
+pub enum PwhtRule {
+    /// 焊缝厚度超过该门槛（mm）必须 PWHT
+    RequiredByThickness(f64),
+    /// 无论厚度均必须 PWHT（珠光体耐热铬钼钢，表 4 对应"任一厚度"档）
+    MandatoryAnyThickness,
+    /// 常规消除应力 PWHT 免除/禁止（奥氏体不锈钢防敏化、双相钢防相脆化，
+    /// 以及超级奥氏体 904L / 镍基 C-276 等按同一免除档处理）
+    AvoidOrProhibited,
+    /// 未收录 GB/T 150.4-2024 表 4（含铁素体/马氏体不锈钢 06Cr13/S11306/S41008、
+    /// N 系镍基 N08904/N10276 写法及未知或拼错牌号）：调用方必须标注"待人工核定"，
+    /// 不得按任何默认阈值处理
+    Unknown,
+}
+
+/// 依据 GB/T 150.4-2024 表 4 判定材料牌号的 PWHT 规则（非应力腐蚀、不预热口径）。
+///
+/// - 复合板（如 `Q345R+S30408`）先取基层判断；
+/// - 免除/禁止档：纯奥氏体不锈钢（S30408 / S31603 / 06Cr19Ni10 / 022Cr17Ni12Mo2 /
+///   S32168 等）、双相钢（S22053 / S25073）、超级奥氏体 904L 与镍基 C-276；
+/// - 强制档：珠光体耐热铬钼钢（15CrMoR / 14Cr1MoR / 12Cr2Mo1R 等）无论厚度必须 PWHT；
+/// - 25mm 档：高屈服强度板（Q370R / Q420R）与低温容器钢（09MnNiDR / 08Ni3DR）；
+/// - 32mm 档（显式白名单）：普通碳素钢（Q235B / 20# / 20R / 20G）与普通低合金高强钢
+///   （Q345R / 16MnDR / 16MnR）；
+/// - 其余牌号（含 Q245R 等未收录者）一律 [`PwhtRule::Unknown`]，待人工按表 4 原文核定。
 #[must_use]
-pub fn gb150_pwht_threshold_mm(material: &str) -> Option<f64> {
+pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
     let m = material.trim().to_uppercase();
     // 复合板（如 Q345R+S30408）：先取基层材料进行判断
     if let Some((base, _)) = m.split_once('+') {
-        return gb150_pwht_threshold_mm(base);
+        return gb150_pwht_rule(base);
     }
 
-    // 纯奥氏体不锈钢与双相钢：免除常规 PWHT（避免相脆化或敏化腐蚀）
+    // 免除/禁止档（奥氏体不锈钢、双相钢、超级奥氏体与镍基耐蚀合金——防敏化/相脆化）
     if m.contains("304")
         || m.contains("316")
         || m.contains("321")
@@ -42,31 +66,52 @@ pub fn gb150_pwht_threshold_mm(material: &str) -> Option<f64> {
         || m.contains("904L")
         || m.contains("C276")
     {
-        return None;
+        return PwhtRule::AvoidOrProhibited;
     }
 
     // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R 等）：无论厚度必须 PWHT
     if m.contains("CRMO") || m.contains("15CR") || m.contains("14CR") || m.contains("12CR") {
-        return Some(0.0);
+        return PwhtRule::MandatoryAnyThickness;
     }
 
-    // 高强低合金钢（Q370R, Q420R）与低温钢（09MnNiDR, 08Ni3DR）：厚度 > 25mm 必须 PWHT
+    // 高强低合金钢（Q370R, Q420R）与低温钢（09MnNiDR, 08Ni3DR）：焊缝厚度 > 25mm 必须 PWHT
     if m.contains("Q370") || m.contains("Q420") || m.contains("09MNNIDR") || m.contains("08NI3DR") {
-        return Some(25.0);
+        return PwhtRule::RequiredByThickness(25.0);
     }
 
-    // 普通碳钢（Q235B, 20#）与普低合金（Q345R, 16MnDR, 20G, 20R）：厚度 > 32mm 必须 PWHT
-    Some(32.0)
+    // 普通碳钢与普低合金显式白名单（Q235B/20#/20R/20G 与 Q345R/16MnDR/16MnR）：
+    // 焊缝厚度 > 32mm 必须 PWHT——审核 P0-2：白名单外的牌号不得再静默落入本档
+    if m.contains("Q235")
+        || m.contains("Q345")
+        || m.contains("16MND")
+        || m.contains("16MNR")
+        || m.contains("20R")
+        || m.contains("20G")
+        || m.contains("20#")
+    {
+        return PwhtRule::RequiredByThickness(32.0);
+    }
+
+    // 未知 / 未收录牌号（铁素体/马氏体不锈钢 06Cr13、S11306、S41008，N 系镍基
+    // N08904、N10276 写法，以及一切未收录或拼错牌号）：待人工核定，禁止回退
+    PwhtRule::Unknown
 }
 
-/// 按表 4 判定给定材料在给定厚度（mm）下是否需要焊后消除应力热处理。
+/// 按表 4 判定给定牌号在给定厚度（mm）下是否需要焊后消除应力热处理。
 ///
-/// 所有调用方（报价 / 审计 / 速查）统一走此入口，避免各自比较阈值时出现口径漂移。
-/// 非正厚度视为无受压件，返回 `false`。
+/// 返回 `None` 表示牌号未收录（[`PwhtRule::Unknown`]）——调用方必须标注
+/// "待人工核定"，**不得静默当作不需要**。非正厚度视为无受压件，返回 `Some(false)`。
 #[must_use]
-pub fn gb150_pwht_required(material: &str, thickness_mm: f64) -> bool {
-    thickness_mm > 0.0
-        && gb150_pwht_threshold_mm(material).is_some_and(|limit| thickness_mm > limit)
+pub fn gb150_pwht_required(material: &str, thickness_mm: f64) -> Option<bool> {
+    if !thickness_mm.is_finite() || thickness_mm <= 0.0 {
+        return Some(false);
+    }
+    match gb150_pwht_rule(material) {
+        PwhtRule::RequiredByThickness(limit) => Some(thickness_mm > limit),
+        PwhtRule::MandatoryAnyThickness => Some(true),
+        PwhtRule::AvoidOrProhibited => Some(false),
+        PwhtRule::Unknown => None,
+    }
 }
 
 #[cfg(test)]
@@ -74,54 +119,103 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_gb150_pwht_threshold_distinction() {
+    fn test_gb150_pwht_rule_distinction() {
         // 奥氏体与双相钢严格免除 PWHT
-        assert_eq!(gb150_pwht_threshold_mm("S30408"), None);
-        assert_eq!(gb150_pwht_threshold_mm("06Cr19Ni10"), None);
-        assert_eq!(gb150_pwht_threshold_mm("S31603"), None);
-        assert_eq!(gb150_pwht_threshold_mm("S22053"), None);
+        assert_eq!(gb150_pwht_rule("S30408"), PwhtRule::AvoidOrProhibited);
+        assert_eq!(gb150_pwht_rule("06Cr19Ni10"), PwhtRule::AvoidOrProhibited);
+        assert_eq!(gb150_pwht_rule("S31603"), PwhtRule::AvoidOrProhibited);
+        assert_eq!(gb150_pwht_rule("S22053"), PwhtRule::AvoidOrProhibited);
 
         // 铬钼钢无论厚度均必须 PWHT
-        assert_eq!(gb150_pwht_threshold_mm("15CrMoR"), Some(0.0));
-        assert_eq!(gb150_pwht_threshold_mm("14Cr1MoR"), Some(0.0));
+        assert_eq!(gb150_pwht_rule("15CrMoR"), PwhtRule::MandatoryAnyThickness);
+        assert_eq!(gb150_pwht_rule("14Cr1MoR"), PwhtRule::MandatoryAnyThickness);
 
         // 高强/低温钢 25mm 阈值
-        assert_eq!(gb150_pwht_threshold_mm("Q370R"), Some(25.0));
-        assert_eq!(gb150_pwht_threshold_mm("09MnNiDR"), Some(25.0));
+        assert_eq!(
+            gb150_pwht_rule("Q370R"),
+            PwhtRule::RequiredByThickness(25.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule("09MnNiDR"),
+            PwhtRule::RequiredByThickness(25.0)
+        );
 
-        // 常规低合金与碳钢 32mm 阈值
-        assert_eq!(gb150_pwht_threshold_mm("Q345R"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("16MnDR"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("Q235B"), Some(32.0));
+        // 常规低合金与碳钢 32mm 阈值（显式白名单）
+        assert_eq!(
+            gb150_pwht_rule("Q345R"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule("16MnDR"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule("Q235B"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
 
         // 复合板按基层
-        assert_eq!(gb150_pwht_threshold_mm("Q345R+S30408"), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("15CrMoR+S31603"), Some(0.0));
+        assert_eq!(
+            gb150_pwht_rule("Q345R+S30408"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule("15CrMoR+S31603"),
+            PwhtRule::MandatoryAnyThickness
+        );
+    }
+
+    /// 审核 P0-2 回归：未收录牌号（修复前静默回退 32mm）必须返回 Unknown 待人工核定
+    #[test]
+    fn unlisted_grades_no_longer_fall_back_to_default_threshold() {
+        // 铁素体不锈钢（06Cr13 系）与马氏体不锈钢（S41008 系）未单列
+        assert_eq!(gb150_pwht_rule("06Cr13"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_rule("S11306"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_rule("S41008"), PwhtRule::Unknown);
+        // N 系写法的超级奥氏体与镍基耐蚀合金（不含 904L/C276 别名时）
+        assert_eq!(gb150_pwht_rule("N08904"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_rule("N10276"), PwhtRule::Unknown);
+        // 白名单外常见牌号与拼错牌号
+        assert_eq!(gb150_pwht_rule("Q245R"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_rule("拼错牌号XX"), PwhtRule::Unknown);
+        // 判定入口对 Unknown 返回 None（待人工核定），不得当作"不需要"
+        assert_eq!(gb150_pwht_required("06Cr13", 10.0), None);
+        assert_eq!(gb150_pwht_required("N10276", 100.0), None);
+        assert_eq!(gb150_pwht_required("XX乱牌", 100.0), None);
+        // 但已有白名单牌号行为不变
+        assert_eq!(gb150_pwht_required("Q345R", 32.1), Some(true));
+        assert_eq!(gb150_pwht_required("S30408", 60.0), Some(false));
     }
 
     #[test]
-    fn threshold_is_case_insensitive_and_trims_whitespace() {
-        assert_eq!(gb150_pwht_threshold_mm("  q345r "), Some(32.0));
-        assert_eq!(gb150_pwht_threshold_mm("15crmor"), Some(0.0));
-        assert_eq!(gb150_pwht_threshold_mm("s30408+s31603"), None);
+    fn rule_is_case_insensitive_and_trims_whitespace() {
+        assert_eq!(
+            gb150_pwht_rule("  q345r "),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(gb150_pwht_rule("15crmor"), PwhtRule::MandatoryAnyThickness);
+        assert_eq!(
+            gb150_pwht_rule("s30408+s31603"),
+            PwhtRule::AvoidOrProhibited
+        );
     }
 
     #[test]
     fn gb150_pwht_required_is_the_single_decision_rule_for_all_callers() {
         // 历史事故回归：同一牌号曾出现 30 / 32 / 34 mm 三处口径，现统一为表 4 的 32mm
-        assert!(gb150_pwht_required("Q345R", 32.1));
-        assert!(!gb150_pwht_required("Q345R", 32.0));
-        assert!(!gb150_pwht_required("Q345R", 31.9));
-        assert!(gb150_pwht_required("Q370R", 25.1));
-        assert!(!gb150_pwht_required("Q370R", 25.0));
+        assert_eq!(gb150_pwht_required("Q345R", 32.1), Some(true));
+        assert_eq!(gb150_pwht_required("Q345R", 32.0), Some(false));
+        assert_eq!(gb150_pwht_required("Q345R", 31.9), Some(false));
+        assert_eq!(gb150_pwht_required("Q370R", 25.1), Some(true));
+        assert_eq!(gb150_pwht_required("Q370R", 25.0), Some(false));
         // 铬钼钢任意厚度
-        assert!(gb150_pwht_required("15CrMoR", 6.0));
+        assert_eq!(gb150_pwht_required("15CrMoR", 6.0), Some(true));
         // 奥氏体免除，复合板按基层
-        assert!(!gb150_pwht_required("S30408", 60.0));
-        assert!(!gb150_pwht_required("S30408+Q345R", 60.0));
-        assert!(gb150_pwht_required("Q345R+S30408", 40.0));
+        assert_eq!(gb150_pwht_required("S30408", 60.0), Some(false));
+        assert_eq!(gb150_pwht_required("S30408+Q345R", 60.0), Some(false));
+        assert_eq!(gb150_pwht_required("Q345R+S30408", 40.0), Some(true));
         // 非正厚度不触发
-        assert!(!gb150_pwht_required("Q345R", 0.0));
-        assert!(!gb150_pwht_required("15CrMoR", -3.0));
+        assert_eq!(gb150_pwht_required("Q345R", 0.0), Some(false));
+        assert_eq!(gb150_pwht_required("15CrMoR", -3.0), Some(false));
     }
 }
