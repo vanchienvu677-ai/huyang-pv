@@ -45,3 +45,16 @@
 2. `docs/evolution/AUDIT_V2_PROGRESS.md` 在两线各有版本（分支内叫 `AUDIT_V2_PROGRESS.md`，main 无此文件），移植时不带账本，进度回写由本报告承担。
 3. `31ae4c7` 批次2+ 需新增 egui_extras 依赖——仓库红线禁新增依赖，其自述的替代路径（egui Panel::bottom）已验证但未实施，移植批次1 即可，批次2+ 不跟进。
 4. 移植后统一过四件套 + PR 流程（pre-push 钩子强制 feat 分支）。
+
+## 四、附：A4 风震保守修复全链核查（任务D，2026-11-30）
+
+**结论：A4 保守修复全链完好，无需代码改动。**
+
+- **判定语义**：`tower_wind.rs` 全部六个判定字段（`passed`/`skirt_passed`/`skirt_top_passed`/`bolts_passed`/`foundation_passed`/`base_ring_passed`）恒置 `None`（:471~:486 无一处 `Some`），头部注释与字段文档双留痕「近似公式阶段不出具合格判定」。
+- **all_passed 阻断**：`strength_report/mod.rs:985` `tw.passed == Some(true)`——None 永不通过。
+- **五处渲染全部按 None 走中性色**：CSV「未校核」（render.rs:415）、HTML 徽章 warn「风震未校核（须人工复核）」（:738）、公式步骤 `status_ok: None`（:1204）、桌面端中性橙（capp_strength.rs:554）、Markdown 同口径。
+- **自创公式清单（NB/T 47041-2014 原文录入后替换，TODO(溯源) 已在位）**：
+  1. `tower_wind.rs:297` βz 简化式（自创经验式，非第 5 章逐段脉动增大系数法）
+  2. `tower_wind.rs:325` T1=0.015H√(λ/10)（自创近似式，非式(6-XX) 振型分解法）
+  3. `tower_wind.rs:340` 0.67H 等效重心（均布质量假设，标准要求按实际质量分布）
+- NB/T 47041 引用共 85 处（34 文件），绝大多数为标准号标注/文档展示；出计算语义的集中在 `pv-calc/src/tower_wind.rs`（24 处）与 `strength_report`（9 处），均受上述 None 保守闸门保护。
