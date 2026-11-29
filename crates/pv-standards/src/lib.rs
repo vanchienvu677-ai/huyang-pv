@@ -16,6 +16,7 @@ pub mod huyang_flange_weights;
 pub mod instrumentation_safety;
 pub mod lining_parts;
 pub mod lug_details;
+pub mod material_density;
 pub mod pipe_fittings;
 pub mod platform;
 pub mod pwht;
@@ -112,6 +113,7 @@ pub use lug_details::{
     HP_LUG_DETAIL_STANDARDS, PlateLugDetailRecord, TP_LUG_DETAIL_STANDARDS, find_ap_lug_detail,
     find_ax_lug_detail, find_hp_lug_detail, find_tp_lug_detail,
 };
+pub use material_density::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M3};
 pub use pipe_fittings::{
     ELBOW_45_SPECS, Elbow45Spec, FORGED_FITTING_SPECS, ForgedFittingKind, ForgedFittingSpec,
     PIPE_CAP_SPECS, PipeCapSpec, REDUCER_SPECS, ReducerSpec, TEE_SPECS, TeeSpec, find_elbow_45,

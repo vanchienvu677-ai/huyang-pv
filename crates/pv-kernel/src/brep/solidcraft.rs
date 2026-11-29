@@ -6,6 +6,7 @@ use super::tess::{estimate_record_bounds, measure_body_physical_props, record_to
 use super::{Body, ensure_solidcore_session};
 use glam::{Mat4, Vec3};
 use pv_geom::{CadMesh, PhysicalProps};
+use pv_standards::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M3};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -691,13 +692,13 @@ fn default_density_for_material_name(name: &str) -> f64 {
         || lower.contains("s3")
         || lower.contains("stainless")
     {
-        7930.0
+        AUSTENITIC_STAINLESS_DENSITY_KG_M3
     } else if lower.contains("al") || lower.contains("铝") {
         2700.0
     } else if lower.contains("cu") || lower.contains("铜") {
         8900.0
     } else {
-        7850.0
+        CARBON_STEEL_DENSITY_KG_M3
     }
 }
 

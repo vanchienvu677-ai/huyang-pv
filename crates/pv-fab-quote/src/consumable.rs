@@ -8,6 +8,7 @@ use crate::groove::{compute_groove_area, split_clad_three_layers, split_root_and
 use crate::material::MaterialGroup;
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldClass, WeldProcess, WeldSeamRecord};
+use pv_standards::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -109,11 +110,11 @@ impl ConsumableCalculator {
             // 体积(mm³) * 密度(kg/m³) * 1e-9 = 质量(kg)
             let (dep_carbon_kg, dep_ss_kg, dep_trans_kg) = match seam.material_group {
                 MaterialGroup::CarbonSteel => {
-                    let w = total_area * seam.length_mm * 7850.0 * 1e-9;
+                    let w = total_area * seam.length_mm * CARBON_STEEL_DENSITY_KG_M3 * 1e-9;
                     (w, 0.0, 0.0)
                 }
                 MaterialGroup::StainlessSteel => {
-                    let w = total_area * seam.length_mm * 7930.0 * 1e-9;
+                    let w = total_area * seam.length_mm * AUSTENITIC_STAINLESS_DENSITY_KG_M3 * 1e-9;
                     (0.0, w, 0.0)
                 }
                 MaterialGroup::CladPlate {
@@ -126,13 +127,22 @@ impl ConsumableCalculator {
                     if clad_thickness_mm + trans_thk < g_params.thickness_mm {
                         let split =
                             split_clad_three_layers(&g_params, clad_thickness_mm, trans_thk)?;
-                        let w_base = split.base_carbon_area_mm2 * seam.length_mm * 7850.0 * 1e-9;
-                        let w_trans =
-                            split.transition_alloy_area_mm2 * seam.length_mm * 7930.0 * 1e-9;
-                        let w_clad = split.clad_corrosion_area_mm2 * seam.length_mm * 7930.0 * 1e-9;
+                        let w_base = split.base_carbon_area_mm2
+                            * seam.length_mm
+                            * CARBON_STEEL_DENSITY_KG_M3
+                            * 1e-9;
+                        let w_trans = split.transition_alloy_area_mm2
+                            * seam.length_mm
+                            * AUSTENITIC_STAINLESS_DENSITY_KG_M3
+                            * 1e-9;
+                        let w_clad = split.clad_corrosion_area_mm2
+                            * seam.length_mm
+                            * AUSTENITIC_STAINLESS_DENSITY_KG_M3
+                            * 1e-9;
                         (w_base, w_clad, w_trans)
                     } else {
-                        let w = total_area * seam.length_mm * 7930.0 * 1e-9;
+                        let w =
+                            total_area * seam.length_mm * AUSTENITIC_STAINLESS_DENSITY_KG_M3 * 1e-9;
                         (0.0, w, 0.0)
                     }
                 }

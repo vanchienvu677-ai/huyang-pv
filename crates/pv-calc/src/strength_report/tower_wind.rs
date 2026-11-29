@@ -2,6 +2,7 @@
 
 use crate::tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument};
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 
 /// 构造螺栓座校输入所需的裙座几何（避免入参超过 clippy 上限）
 struct SkirtDimsForChair {
@@ -124,7 +125,7 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         let rho = if mc.density_kg_m3 > 100.0 {
             mc.density_kg_m3
         } else {
-            7850.0
+            CARBON_STEEL_DENSITY_KG_M3
         };
         main_mass_kg += match &mc.kind {
             MainComponentKind::Cylinder {
@@ -219,7 +220,7 @@ pub(super) fn evaluate_tower_wind_if_applicable(
             let a_rho = if att.density_kg_m3 > 100.0 {
                 att.density_kg_m3
             } else {
-                7850.0
+                CARBON_STEEL_DENSITY_KG_M3
             };
             attachment_mass_kg += match &att.kind {
                 AttachmentKind::Nozzle {

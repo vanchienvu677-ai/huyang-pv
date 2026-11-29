@@ -1,6 +1,7 @@
 //! 构件细部规格模型（裙座螺栓座/鞍座/复层/设计条件/平台/企业档案/加强圈/接管法兰）
 
 use crate::{ProjectMeta, attachments::default_true, default_flange_standard_str};
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -817,7 +818,7 @@ impl StiffeningRingSection {
         };
         let circumference_m = std::f64::consts::PI * (mean_d_mm / 1000.0);
         if self.kg_per_m > 0.0 {
-            circumference_m * self.kg_per_m * (rho_kg_m3 / 7850.0)
+            circumference_m * self.kg_per_m * (rho_kg_m3 / CARBON_STEEL_DENSITY_KG_M3)
         } else {
             let area_m2 = self.area_mm2(height_mm, thickness_mm) / 1_000_000.0;
             circumference_m * area_m2 * rho_kg_m3

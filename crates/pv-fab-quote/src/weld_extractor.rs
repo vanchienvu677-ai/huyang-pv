@@ -12,6 +12,7 @@ use crate::groove::GrooveType;
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument, TubeBundleKind};
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -142,7 +143,7 @@ impl WeldExtractor {
                     crate::material::MaterialClassification {
                         normalized_grade: mc.material.clone(),
                         group: MaterialGroup::CarbonSteel,
-                        weld_metal_density_kg_m3: mc.density_kg_m3.max(7850.0),
+                        weld_metal_density_kg_m3: mc.density_kg_m3.max(CARBON_STEEL_DENSITY_KG_M3),
                     },
                 );
                 if mat_cls.group == MaterialGroup::NonWeldable {
@@ -461,7 +462,9 @@ impl WeldExtractor {
                         crate::material::MaterialClassification {
                             normalized_grade: att.material.clone(),
                             group: MaterialGroup::CarbonSteel,
-                            weld_metal_density_kg_m3: att.density_kg_m3.max(7850.0),
+                            weld_metal_density_kg_m3: att
+                                .density_kg_m3
+                                .max(CARBON_STEEL_DENSITY_KG_M3),
                         },
                     );
                     match &att.kind {

@@ -12,6 +12,7 @@ use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LegType, LiftingLugKind, MainComponent,
     MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind,
 };
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
 
@@ -459,7 +460,12 @@ pub(super) fn build_process_attachment(
                     f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * 160.0
                 }
             };
-            let solid_vol = weight / (if rho > 100.0 { rho } else { 7850.0 });
+            let solid_vol = weight
+                / (if rho > 100.0 {
+                    rho
+                } else {
+                    CARBON_STEEL_DENSITY_KG_M3
+                });
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
@@ -592,7 +598,12 @@ pub(super) fn build_process_attachment(
             scene.total_aabb.union(&aabb);
             let unit_lug_wt = if is_large_vessel { 0.85 } else { 0.45 };
             let weight = 2.4 + (lug_count as f64) * unit_lug_wt;
-            let solid_vol = weight / (if rho > 100.0 { rho } else { 7850.0 });
+            let solid_vol = weight
+                / (if rho > 100.0 {
+                    rho
+                } else {
+                    CARBON_STEEL_DENSITY_KG_M3
+                });
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
@@ -699,7 +710,12 @@ pub(super) fn build_process_attachment(
             let weight = (12.0
                 + (*center_distance_mm / 1000.0) * if *is_magnetic { 11.5 } else { 18.0 })
             .max(14.0);
-            let solid_vol = weight / (if rho > 100.0 { rho } else { 7850.0 });
+            let solid_vol = weight
+                / (if rho > 100.0 {
+                    rho
+                } else {
+                    CARBON_STEEL_DENSITY_KG_M3
+                });
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
