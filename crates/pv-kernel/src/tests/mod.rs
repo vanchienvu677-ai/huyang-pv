@@ -1634,10 +1634,10 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         mfg: MfgStatus::default(),
         attachments: vec![
             mk_mh(atm_id, "M1常压", 600.0, 0.0, "HG/T 21515-2014", "FF", ""),
-            mk_mh(left_id, "M2左开", 1300.0, 1.6, "HG/T 21518-2014", "RF", "垂直左开"),
-            mk_mh(right_id, "M3右开", 2000.0, 1.6, "HG/T 21518-2014", "RF", "垂直右开"),
+            mk_mh(left_id, "M2左开", 1300.0, 1.6, "HG/T 21517-2014", "RF", "垂直左开"),
+            mk_mh(right_id, "M3右开", 2000.0, 1.6, "HG/T 21517-2014", "RF", "垂直右开"),
             mk_mh(vdavit_id, "M4垂吊", 3300.0, 1.6, "HG/T 21520-2014", "RF", "垂直右开"),
-            mk_mh(hdavit_id, "M5平吊", 2650.0, 1.6, "HG/T 21521-2014", "RF", "水平转臂"),
+            mk_mh(hdavit_id, "M5平吊", 2650.0, 1.6, "HG/T 21524-2014", "RF", "水平转臂"),
             mk_mh(quick_id, "M6快开", 950.0, 0.0, "HG/T 21525-2014", "FF", "垂直右开"),
         ],
     };
@@ -1706,7 +1706,7 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         "垂直吊盖人孔启闭机构应包含竖向套筒与 90° 弯管悬臂并高出盲盖顶缘"
     );
 
-    // 5. 水平吊盖（HG/T 21521）与常压快开手轮（HG/T 21525）启闭机构均应生成且水密闭合
+    // 5. 水平吊盖（HG/T 21524）与常压快开手轮（HG/T 21525）启闭机构均应生成且水密闭合
     let hd_mech = scene
         .parts
         .iter()

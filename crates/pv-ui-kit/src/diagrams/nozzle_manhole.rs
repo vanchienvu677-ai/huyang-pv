@@ -215,9 +215,9 @@ pub fn draw_manhole_handhole_diagram(
 ) {
     let mech = if standard.contains("21515") {
         "常压盲盖"
-    } else if standard.contains("21520") || standard.contains("21522") || standard.contains("21531") || standard.contains("21599") {
+    } else if standard.contains("21519") || standard.contains("21520") || standard.contains("21521") || standard.contains("21531") || standard.contains("21599") {
         "垂直吊盖"
-    } else if standard.contains("21521") || standard.contains("21523") || standard.contains("21524") || open_dir.contains("水平") {
+    } else if standard.contains("21522") || standard.contains("21523") || standard.contains("21524") || open_dir.contains("水平") {
         "水平吊盖"
     } else if standard.contains("21525") || standard.contains("21535") {
         "快开"
@@ -264,6 +264,7 @@ pub fn draw_manhole_handhole_detail(
     let hi_st = Stroke::new(1.6, pal.highlight_line);
 
     let has_taper_hub = inp.h4_face_mm > 56.0
+        || inp.standard.contains("21517")
         || inp.standard.contains("21518")
         || inp.standard.contains("21519")
         || inp.standard.contains("21520")
