@@ -1255,6 +1255,8 @@ pub fn render_standard_driven_header(
     id_salt: &str,
     component_keyword: &str,
     state: &mut StandardDrivenHeaderState,
+    // 调用方按当前标准回填时是否命中了原表记录（锁定模式下显示未命中提示）
+    lookup_found: bool,
 ) -> StandardDrivenHeaderOutcome {
     let mut outcome = StandardDrivenHeaderOutcome::default();
     let options = pv_standards::standard_options_for_component(component_keyword);
@@ -1322,6 +1324,13 @@ pub fn render_standard_driven_header(
                         .clicked()
                     {
                         outcome.standard_applied = true;
+                    }
+                    if !lookup_found {
+                        ui.label(
+                            RichText::new("⚠ 当前规格未命中该标准原表（无推荐尺寸可回填，请人工录入或改选已收录规格）")
+                                .size(10.0)
+                                .color(Color32::from_rgb(176, 82, 20)),
+                        );
                     }
                 } else {
                     ui.label(

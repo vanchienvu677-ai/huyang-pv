@@ -909,6 +909,14 @@ pub(super) fn try_show_nozzle_dialog(
                                             });
                                             ui.end_row();
                                         });
+                                        if matched_mh.is_none() {
+                                            // 审计 A4（查表收口）：人孔标准未命中时 H1/D/螺栓数按经验默认呈现，
+                                            // 必须显式披露降级，禁止静默当作标准件
+                                            ui.colored_label(
+                                                Color32::from_rgb(176, 82, 20),
+                                                "⚠ 当前 DN/PN/密封面未命中人孔标准原表（H1/法兰/螺栓为经验默认值），记录按非标自制件入 BOM；请调整规格或从「标准规格快选」拾取已收录条目。",
+                                            );
+                                        }
                                         if let Some(mh) = matched_mh {
                                             ui.add_space(4.0);
                                             gh_kv_chip(
