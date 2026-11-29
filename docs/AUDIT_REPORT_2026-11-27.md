@@ -9,7 +9,15 @@
 > **PR #61（`ca81e99`，2026-11-28）落地进度对照（防重复施工）**：
 > - ✅ **已落地**：**P1-S1**（`crates/pv-storage/src/safe_zip.rs` 统一防 Zip 炸弹配额并接入 `docx_text`/`xlsx_text`/`ghpv`）、**P1-S4**（`control_bridge.rs` 与 `mcp.rs` 256-bit 随机 Bearer Token + Host/Origin 校验）、**`pv-viewport-gpu/src/lib.rs` 模块拆解**（2,631 → 1,258 行，拆出 `buffers.rs`/`pipelines.rs`/`shaders/cad.wgsl`）、**AI「撤销本轮」版本一致性校验**（全面绑定 `(tab_uid, scene_revision)`）以及 **3E-128 全部 52 零件水密性闭合**（`perforated.rs`/`primitives.rs`）。
 > - ⚠️ **阶段方案演进说明（GPU 剖切 §4.3）**：PR #61 先行以 `fs_stencil_reset()` + `fs_section_fill` 写入 `@builtin(frag_depth)` 修复了三平面嵌套剖切缺口并通过实机与离屏像素回归；下表 §4.3 推荐的「有限大 Plane Quad + 2D AABB 图着色 + Bitmask Stencil」保留为远期性能优化目标（降低三平面全屏复位开销），后续实施前请勿盲目回滚现行修复。
-> - ⏳ **仍待整改**：**P0-1 / P0-2 / P0-3**（衬塑管件表核准冻结、PWHT 多态枚举、外压圆筒 GB/T 150.3 A→B 拦截）、**P1-S2 / S3 / S5**（服务端 500 脱敏、ACP/插件沙箱隔离、HTML XSS/CSP）、高价合金焊缝密度分档、2D 详图单真源与桌面端剩余 UI 布局项。
+> - ⏳ **仍待整改（截至 PR #61；其后进展见下条）**：**P0-1 / P0-2 / P0-3**（衬塑管件表核准冻结、PWHT 多态枚举、外压圆筒 GB/T 150.3 A→B 拦截）、**P1-S2 / S3 / S5**（服务端 500 脱敏、ACP/插件沙箱隔离、HTML XSS/CSP）、高价合金焊缝密度分档、2D 详图单真源与桌面端剩余 UI 布局项。
+>
+> **PR #62 ~ #73（`def3252` → `0825220`，2026-11-28 ~ 11-29）落地进度对照（2026-11-30 按 `origin/main@0825220` 复核，仅记主干已合入项）**：
+> - ✅ **已合入主干**：**P0-1**（PR #72：衬氟弯头/三通/四通矛盾表软冻结，接管配置弹窗与规范速查表强制「待核准」提示）、**P0-2**（PR #72：`PwhtRule` 多态枚举 + `gb150_pwht_rule` 单一真源，未收录牌号一律 `Unknown`，删除 `gb150_pwht_threshold_mm`）、**P0-3**（PR #72：`VacuumStabilityResult.normative_check`，图算法接入前恒为未校核并阻断「合规通过」签发）、**P1-S2**（PR #71：`respond_internal_error` 统一脱敏并带 `req-` 请求追踪 ID，替换 7 处泄露点）、**§4.2 GB/T 985 坡口表**（PR #68：`assets/standards/gb985_grooves.json` + `pv-standards::groove_tables`）、**§4.2 螺栓长度圆整**（PR #68：改用 HG/T 20613-2009 螺柱标准长度系列）。
+> - ✅ **§五.7 TSG 21 划类**（PR #73）：废除 pV 阈值套用口径，改按附件 A 图 A-1/A-2 数字化分界折线查图（`pv-standards::tsg21_chart` 单一真源），修正系统性偏高划类。
+> - ⚠ **部分落地**：**高价合金焊缝密度**——奥氏体不锈钢已按 GB/T 150.2 牌号库精确查表（`dbee7cc`），PR #70 统一通用密度常量；双相钢/镍基合金在 `material.rs` 仍回退通用值并留 `TODO`。**P0-2 的入参与数据**——介质毒性、应力腐蚀、复合板等判定入参未扩，GB/T 150.4-2024 表 4 全表数值因原件为扫描件未录入，留待人工签核。
+> - ⏳ **主干仍待整改**：**P1-S3**（ACP/插件沙箱隔离：主干全仓无 `env_clear`）、**P1-S5**（CSP 头注入未见）、**§4.3** GPU 剖视重构（Pass 2C Plane Quad + Bitmask Stencil、拓扑闭合语义、交棱 `pushed_depth` 尖峰）、**§4.4** 2D 详图单真源 / 硬编码配色 / 图框尺寸、**§4.5** 桌面端 UI 布局项，以及 §4.2 余下 2 处 `TODO`（`heat_exchanger.rs` GB/T 151 拉杆表、`skirt_chair.rs` 螺栓座占位规则）。
+> - 📌 **与本地分支 `feat/audit-v2-full` 的关系（合入前须人工处理）**：上述待整改项的第二轮整改实现留存于该分支（领先主干 23 个提交，未推送），进度与证据链见该分支的 `docs/evolution/AUDIT_V2_PROGRESS.md` 与 `docs/AUDIT_V2_FOLLOWUP_PLANS.md`，均为分支自述的「待人工复核」状态，未经主干四联检验证。该分支另含 P1-S2 的另一套实现（无请求追踪 ID），P0-1/2/3 已由 PR #72 适配移植；分支所依据的本报告为早期快照，正文与本文件一致，差异仅在本头部。分支合入时须对 P0 / P1-S2 去重解冲突，并以本头部为准。
+> - 📌 **基线变化**：全仓 `TODO/FIXME` 由 §2.2 的 20 处降至 **14 处**（`groove.rs` −2，`pwht.rs`、`pv-lining/src/lib.rs`、`pricing.rs`、`compliance.rs` 各 −1）；§2 的代码量、文件行数与 `#[allow(...)]` 统计为 `b72a97c` 快照口径，其后经 PR #69 全仓 `rustfmt` 重排，未重新采集。
 
 ---
 

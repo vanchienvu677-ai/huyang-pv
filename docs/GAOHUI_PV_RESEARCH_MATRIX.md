@@ -1,6 +1,6 @@
 # 高惠PV（GHPV）全量技术调研与 1:1 功能对标矩阵
 
-> **文档基准**：2026-11-28 同步更新（基线：`main` @ `ca81e99`；原 2026-11-23 归档版本见 [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md)）  
+> **文档基准**：2026-11-28 同步更新（基线：`main` @ `ca81e99`；原 2026-11-23 归档版本见 [archive/GAOHUI_PV_RESEARCH_MATRIX.md](./archive/GAOHUI_PV_RESEARCH_MATRIX.md)；2026-11-30 局部修订 §四.9，基线 `origin/main` @ `0825220`）  
 > **调研覆盖**：本地文章库 661 篇（可复现口径：标题命中高惠/GHPV 17 篇、正文提及 58 篇；版本记载止于 V1.6，>1.6 无本地文章依据）、官方 43 页《高惠PV-2024 压力容器数字化交付软件说明》（20240606 版，属实）、本地 71 页 2025 版说明书两份（扫描版 `20250608` 与清晰版——正文来源待核；「Scribd 新版」未检索到）、全网公开资料（知乎 V1.9 转载页等）及 GHPV V2.1 桌面端 / GHPV View 实机截图与 60 个 `.ghpv` 模型（57 个 ZIP，appVersion `2.1.0`×51、`2.0.0`×6 + 3 个旧格式 BINFILE）。原「57 篇/594 张图」不可复现。
 
 ---
@@ -73,7 +73,7 @@
 6. **TG / MFM 法兰密封面配对防错**：相邻配对设备法兰（含中间垫片）自动检查 `RF/FF/MFM/TG/RJ` 密封面配对一致性，同面误配直接报错 **`[DRC-FLG] 配对设备法兰密封面不匹配`**（`crates/pv-calc/src/validation/mod.rs:969-1064`）；同时保留 `NB/T 47023-2012` 第 1 号勘误表 TG 槽深 `a1` 核对提醒（`validation/mod.rs:576-586`）。——**PVStudio 已实现（Error 级强制门禁 + 勘误提醒）**。
 7. **标准鞍座真实下料重量修正**：支持以 3D 实体计算重量覆盖官标鞍座重量（`crates/pv-fab-quote/src/bom/builder.rs:16`、`pricing.rs:273,319`），`saddle_use_solid_weight_override` **默认 `false`**，需在报价参数对话框显式勾选开启（`apps/pv-desktop/src/project_dialogs/tech_quote_bom.rs:501`）。——**PVStudio 部分实现（可选开启，默认关闭）**。
 8. **重量圆整与三态统计**：已统计空载/操作/水压充水三态重量（`crates/pv-calc/src/strength_report/tower_wind.rs:477-530`）；无独立「钢结构/设备总重圆整规则」（圆整用于板厚系列与金额分位）。——**PVStudio 部分实现**。
-9. **无折边锥壳焊缝系数与外压 A 值**：2:1 椭圆封头曲面面积 `1.084 * Di²`（`crates/pv-lining/src/layout.rs:3,259`、`tower_wind.rs:143`）、无损检测引用 `NB/T 47013.2~5`（`strength_report/render.rs:82`）、锥壳半顶角 `>30°/45°/60°` 门禁（`validation/mod.rs:538-568`）已实现；**GB/T 150.3 外压 A→B 图算法未实现**，当前仅作弹性失稳简易预警初算（`compliance.rs:578-580`、`strength_report/render.rs:207`）。——**PVStudio 部分实现**。
+9. **无折边锥壳焊缝系数与外压 A 值**：2:1 椭圆封头曲面面积 `1.084 * Di²`（`crates/pv-lining/src/layout.rs:3,259`、`tower_wind.rs:143`）、无损检测引用 `NB/T 47013.2~5`（`strength_report/render.rs:82`）、锥壳半顶角 `>30°/45°/60°` 门禁（`validation/mod.rs:538-568`）已实现；**GB/T 150.3 外压 A→B 图算法未实现**；弹性失稳简易式自 PR #72（审核 P0-3）起降级为「未校核」，仅作失稳预警且阻断合规签发（`compliance.rs` 的 `check_vacuum_external_pressure`）。——**PVStudio 部分实现**。
 
 ---
 
@@ -100,3 +100,7 @@
 ### 同步修订（2026-11-28，基线 `main` @ `ca81e99`）
 1. 纠正 2 处与现网代码相反的「假缺口」：① 已落地 4 组 `--release` 性能基准（`perf_baseline_*`）并更新 `pv-viewport-gpu` 拆分模块路径；② 已在 `crates/pv-export/src/mesh_export.rs` 实现 STL/3MF/glTF 2.0 (`.glb`) 网格导出及原生 DWG 导出。
 2. 清除文中全部本机文件 URI 绝对路径，统一改为无本机路径依赖的文字来源标注。
+
+### 局部修订（2026-11-30，基线 `origin/main` @ `0825220`）
+1. §四.9 外压口径对齐 PR #72（审核 P0-3）：弹性失稳简易式已降级为「未校核」并阻断合规签发，删除已失效的行号引用。
+2. 其余章节仍为 2026-11-28 `ca81e99` 基线口径，未逐条复核；PR #62 ~ #73 的落地情况见 [AUDIT_REPORT_2026-11-27.md](./AUDIT_REPORT_2026-11-27.md) 顶部进度对照。

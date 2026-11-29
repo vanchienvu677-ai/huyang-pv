@@ -22,11 +22,23 @@
 | 工艺参数弹窗功能缺口第1批（管口−上游长度、塔盘起始编号/增加值、预焊件弹窗+角度表达式、吊耳获取已知量、布管CSV导入导出、BOM塔内件计价开关）+ 吊柱 HG/T 21639-2005 / 刚性环 NB/T 47065.5-2018 按原文重录 + 56张行业参数弹窗截图全量调研与规格勘误 | AWS Quick（沙盒，无法运行 cargo） | 3213ce5 / 8525f13 | 已合 | 本地四件套验证通过；已对照官方原版扫描件完成吊柱/刚性环全部9处待签核项核查并补全 H₀ 列（*_TRANSCRIPTION_REVIEWED=true）；锥壳H↔α原已有、翻转管板暂缓 |
 | v2.3.0 原生 DWG / 独立部件图集 + AIStudio UI 渲染与 8 边平滑 LOD 三方合入 | Antigravity | PR #59 (`1ecd5f3`) / PR #60 (`b72a97c`) | 已合 | 2026-11-27 合并；全区测试与实机 4×MSAA 验证通过 |
 | 对标 SolidCraft 跨层性能优化（BVH/并行软光栅/GPU拆分与多剖面/开孔水密/`tab_uid`）+ `safe_zip` / `xtask ci` / `solidcore_oracle` + 审核与架构定稿文档 | Antigravity | PR #61（`feat/solidcraft-phase1-hardening` → `ca81e99`） | 已合 | 2026-11-28 合并；GitHub CI 双绿；本地 `--release` 544 passed / 0 failed + 4 性能基准实测 + 实机截屏通过 |
-| 全仓文档全面审核与 `ca81e99` 对齐修订（35 项 MCP 清单、路径纠错、归档 M1.4、清零本机绝对路径与跨文档状态同步） | Antigravity | `feat/docs-audit-sync` | 待审 | 纯文档修订，对齐 `main` @ `ca81e99` |
+| 全仓文档全面审核与 `ca81e99` 对齐修订（35 项 MCP 清单、路径纠错、归档 M1.4、清零本机绝对路径与跨文档状态同步） | Antigravity | PR #62（`def3252`） | 已合 | 2026-11-28 合并；纯文档修订，对齐 `main` @ `ca81e99` |
+| 修复右侧栏溢出裁切、滑杆轨道隐身与多标签滚动 | 待补 | PR #63（`7823365`） | 已合 | 2026-11-28 合并 |
+| v2.3.0 全量审核整改（P0×3 + 地基拆分 + P1 安全/渲染/UI + Phase 3 文档） | ZCode 闲时 | `feat/audit-v2-full`（工位 `huyang-pv-audit-v2-full`） | 待人工复核 | 本地 23 个提交未推送、落后主干 25 个提交；P0-1/2/3 已由 PR #72 适配移植、P1-S2 已由 PR #71 另行实现合入，其余第二轮整改（剖视黄金图基建、S3/S4 护栏、弹窗/属性栏/AI 面板）仅在分支；账本 `docs/evolution/AUDIT_V2_PROGRESS.md` 与方案文集 `docs/AUDIT_V2_FOLLOWUP_PLANS.md` 未入主干；合入前须去重解冲突（审核报告两版正文一致，以主干头部为准） |
+| 1:1 标准人孔启闭机构三维建模 + BOM 联动 + 可选部件详图（含人孔标准号/型式错位修正、PN1.6 默认 HG/T 21517-2014、`.sc` 导入 `ScZipBudget`） | 待补 | PR #65（`361a283`）/ #66（`6196053`）/ #67（`cf1614a`） | 已合 | 2026-11-28 ~ 11-29 合并 |
+| 落地坡口 / 螺柱圆整 / 支座 / 吊耳官方标准原表（GB/T 985、HG/T 20613、NB/T 47065.2/.3、HG/T 21574） | 待补 | PR #68（`6311ba4`） | 已合 | 2026-11-29 合并 |
+| 落地 HG/T 21526 长圆人孔并修复 SDF 网格水密（含全仓 `rustfmt` 统一格式） | 待补 | PR #69（`5235d50`） | 已合 | 2026-11-29 合并 |
+| 统一通用工程密度常量 | 待补 | PR #70（`21c0fa8`） | 已合 | 2026-11-29 合并 |
+| 审核整改 P1-S2：服务端 500 响应统一脱敏 | ZCode | PR #71（`712f347`，分支 `feat/p1-security`） | 已合 | 2026-11-29 UTC 合并；`feat/p1-security` 工位可清理 |
+| 审核整改 P0-1 / P0-2 / P0-3（衬氟管件表软冻结 / PWHT 多态枚举 / 外压降级未校核） | ZCode | PR #72（`8d314cf`） | 已合 | 2026-11-29 UTC 合并；移植自 `feat/audit-v2-full` |
+| 审核整改 S1：TSG 21 划类改官方图 A-1/A-2 查图判定 | 待补 | PR #73（`0825220`） | 已合 | 2026-11-29 UTC 合并；废除 pV 阈值口径 |
+| 全仓文档同步至 `0825220`（CHANGELOG 补记 #62~#73 / 审核与对标进度对照 / 任务板补行 / 架构蓝图 CI 措辞 / CAD 方案落地标注 / 界面用词规范入守则） | ZCode | `feat/docs-sync-1130` | 待审 | 纯文档修订；推送需用户确认 |
 | 架构解耦 Phase 0：基线与门禁前置（打基线 tag + `ai-worktree.sh` 脏目录拒建 + `xtask` 升级 `cargo metadata` 传递依赖/棘轮门禁/feature 矩阵剪枝 + `windows-latest` CI） | 待认领 | `chore/baseline-and-gates` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；主工作区改动已由 PR #61 合入 `main`，余项待认领 |
 | 架构解耦 Phase 1-1：2D 矢量 IR 下沉 L0（`CadLayer` + `LayerTable` + `pick_tag` + `DrawingSheet` → `pv-geom::drafting`）+ `f64` 视图变换 `pv-ui-kit::canvas_2d` + `drawing_2d_preview.rs` 复用 | 待认领 | `feat/arch-drafting-ir` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；需独立 worktree，支持非标 DWG 图层无损 serde 往返 |
 | 架构解耦 Phase 1-2：纯文件存储跨平台加固与 L1 净化（`atomic_fs` 跨机名+Windows 退避 + `enterprise_db` I/O 迁 `pv-storage` 含损坏备份防覆写 + 焊评审计迁 `pv-calc` + `PvDocContainer` 魔数预埋 + `GET /health` 轻量化） | 待认领 | `feat/arch-storage-hardening` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；保持桌面端零数据库 File-First，L1 零 `std::fs` |
 | 架构解耦 Phase 1-3：L4 `EngineCommand` 剥离导出/AI + `try_dispatch` 强类型 `Result` + Copy-on-Write `BatchTransaction` 零副作用回滚 + 子树 `Arc` Undo | 待认领 | `feat/arch-engine-result` | 待认领 | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）；消灭中文子串判错，补 `insta` 命令契约快照 |
+
+> **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout`（主工作区当前检出，领先主干 2 个提交未推送、尚无 PR：`209922f` 人孔/手孔查表静默降级收口（审计④号项）与 `2f2587c` audit-v2 UI 批次 14 项逐项评估 `docs/audit_v2_ui_batch_evaluation.md`，责任人待补认领）；`feat/p1-security`（已经 PR #71 合入，工位可清理）；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
 
 ## 历史认领（已合入，留存备查）
 
