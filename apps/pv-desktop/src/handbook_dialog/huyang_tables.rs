@@ -6,7 +6,8 @@ use pv_standards::{
     HUYANG_CONFIRMED_PIPE_LINER_SPECS, HUYANG_DRAIN_RING_SPECS, HUYANG_LIFTING_BLIND_SPECS,
     HUYANG_LINED_FITTING_SPECS, HUYANG_LINING_THICKNESS_SPECS, HUYANG_LOOSE_FLANGE_RING_SPECS,
     HUYANG_PL_FLANGE_WEIGHT_SPECS, HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS,
-    HUYANG_PTFE_FLARE_MOLD_ASME_SPECS, HUYANG_PTFE_FLARE_MOLD_GB_SPECS, HUYANG_PTFE_GASKET_SPECS,
+    HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE, HUYANG_PTFE_FLARE_MOLD_ASME_SPECS,
+    HUYANG_PTFE_FLARE_MOLD_GB_SPECS, HUYANG_PTFE_GASKET_SPECS,
     HUYANG_PTFE_LINED_PIPE_SPECS, HUYANG_PTFE_REDUCER_SPECS, HUYANG_PTFE_SIGHT_GLASS_SPECS,
 };
 use pv_ui_kit::theme;
@@ -645,6 +646,14 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                     });
             }
             _ => {
+                // 审核 P0-1：该表存在几何矛盾未核准，速查表展示处必须强提示
+                ui.label(
+                    RichText::new(HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE)
+                        .size(10.5)
+                        .strong()
+                        .color(Color32::from_rgb(217, 119, 6)),
+                );
+                ui.add_space(4.0);
                 Grid::new("hb_hy_ptfe_elbow_tee_grid")
                     .striped(true)
                     .num_columns(10)
