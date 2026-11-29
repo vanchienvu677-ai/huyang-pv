@@ -94,16 +94,9 @@ impl GrooveTemplateProfile {
     pub fn build_params(&self, groove_type: GrooveType, thickness_mm: f64) -> Option<GrooveParams> {
         let cap_h = self.cap_height_mm?;
         let cap_e = self.cap_extra_width_per_side_mm?;
-        let gb985_key = match groove_type {
-            GrooveType::SquareI => "SquareI",
-            GrooveType::SingleV => "SingleV",
-            GrooveType::DoubleX => "DoubleX",
-            GrooveType::SingleU => "SingleU",
-            GrooveType::DoubleU => "DoubleU",
-            GrooveType::FilletSingle => "FilletSingle",
-            GrooveType::FilletDouble => "FilletDouble",
+        let lookup = || {
+            pv_standards::recommend_gb985_geometry(None, groove_type.gb985_key(), thickness_mm)
         };
-        let lookup = || pv_standards::recommend_gb985_geometry(None, gb985_key, thickness_mm);
 
         match groove_type {
             GrooveType::FilletSingle | GrooveType::FilletDouble => {
