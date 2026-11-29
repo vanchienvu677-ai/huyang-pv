@@ -55,9 +55,6 @@ pub(super) fn try_show_attachment_dialog(
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
-                    let hdr_out =
-                        render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr);
-                    ui.add_space(3.0);
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or_else(|| app.suggested_diameter_mm());
                     let shell_thk = pctx
                         .as_ref()
@@ -82,6 +79,8 @@ pub(super) fn try_show_attachment_dialog(
                         .or(sad_bi)
                         .or(sad_bii)
                         .or(sad_a);
+                    let hdr_out =
+                        render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr, std_sad.is_some());
                     if (hdr_out.standard_applied || std_hdr.lock_to_standard)
                         && let Some(rec) = std_sad
                     {

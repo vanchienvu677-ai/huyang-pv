@@ -61,7 +61,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
-                    let hdr_out = render_standard_driven_header(ui, "leg_std_hdr_cb", "支腿", &mut std_hdr);
+                    let hdr_out = render_standard_driven_header(ui, "leg_std_hdr_cb", "支腿", &mut std_hdr, std_leg.is_some());
                     ui.add_space(3.0);
                     if hdr_out.standard_applied
                         && let Some(rec) = std_leg
@@ -1585,6 +1585,14 @@ pub(super) fn try_show_process_attachment_dialog(
                         );
                     });
                     ui.add_space(4.0);
+                    if matched_hh.is_none() {
+                        // 审计 A4（查表收口）：手孔标准未命中时图纸按经验比例绘制，
+                        // 必须显式披露降级，禁止静默当作标准件呈现
+                        ui.colored_label(
+                            Color32::from_rgb(176, 82, 20),
+                            "⚠ 当前 DN/PN 未命中手孔标准原表（图示为经验比例近似），记录将按非标自制件入 BOM；请核对规格或点「按手孔国标同步」拾取已收录规格。",
+                        );
+                    }
                     if let Some(hh) = matched_hh {
                         Frame::new()
                             .fill(theme::SURFACE_TOP)

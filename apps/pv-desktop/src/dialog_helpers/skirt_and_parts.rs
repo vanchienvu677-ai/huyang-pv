@@ -99,7 +99,7 @@ pub fn show_skirt_dialog(
         [700.0, 535.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "skirt_std_hdr_cb", "裙座", &mut std_hdr);
+            let _ = render_standard_driven_header(ui, "skirt_std_hdr_cb", "裙座", &mut std_hdr, true);
             ui.add_space(3.0);
             gh_tab_bar(
                 ui,
@@ -697,8 +697,6 @@ pub fn show_gasket_dialog(
         [620.0, 440.0],
         keep_open,
         |ui| {
-            let hdr_out = render_standard_driven_header(ui, "gasket_std_hdr_cb", "垫片", &mut std_hdr);
-            ui.add_space(3.0);
             let dn_u = inner_diameter_mm.round().max(0.0) as u32;
             let is_spiral = material.contains("缠绕");
             let vg_kind = if is_spiral {
@@ -712,6 +710,13 @@ pub fn show_gasket_dialog(
                 .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
                 .flatten();
             let std_gasket = find_gasket_standard(dn_u, is_spiral);
+            let hdr_out = render_standard_driven_header(
+                ui,
+                "gasket_std_hdr_cb",
+                "垫片",
+                &mut std_hdr,
+                std_vessel_gasket.is_some() || std_gasket.is_some(),
+            );
             if hdr_out.standard_applied {
                 if let Some(vg) = std_vessel_gasket {
                     *inner_diameter_mm = vg.inner_dia_mm;
@@ -1022,7 +1027,7 @@ pub fn show_tubesheet_dialog(
         [650.0, 445.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "ts_std_hdr_cb", "管板", &mut std_hdr);
+            let _ = render_standard_driven_header(ui, "ts_std_hdr_cb", "管板", &mut std_hdr, true);
             ui.add_space(3.0);
             let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let gross_area = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
@@ -1198,7 +1203,7 @@ pub fn show_flat_cover_dialog(
         [655.0, 425.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr);
+            let _ = render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr, true);
             ui.add_space(3.0);
             let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
             let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);

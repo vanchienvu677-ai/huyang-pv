@@ -454,7 +454,10 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             ui.end_row();
                             if edit_id.is_none() {
                                 ui.label("配对法兰组合:");
-                                ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」");
+                                ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」")
+                                    .on_hover_text(
+                                        "标准垫片未命中 DN 时垫片外径按法兰径向比例近似（非标准值，BOM 按几何计算重计入）；命中标准时取 HG/T 原表尺寸。",
+                                    );
                                 ui.end_row();
                             }
                         });

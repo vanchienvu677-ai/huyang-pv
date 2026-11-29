@@ -45,7 +45,7 @@ pub fn show_support_lug_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let _ = render_standard_driven_header(ui, "lug_std_hdr_cb", "耳座", &mut std_hdr);
+            let _ = render_standard_driven_header(ui, "lug_std_hdr_cb", "耳座", &mut std_hdr, true);
             ui.add_space(3.0);
             let selected_ear = EAR_LUG_SUPPORT_STANDARDS
                 .iter()
@@ -257,7 +257,7 @@ pub fn show_stiffening_ring_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let _ = render_standard_driven_header(ui, "sring_std_hdr_cb", "加强圈", &mut std_hdr);
+            let _ = render_standard_driven_header(ui, "sring_std_hdr_cb", "加强圈", &mut std_hdr, true);
             ui.add_space(3.0);
 
             let parent_di = parent_ctx.map(|p| p.parent_di_mm).unwrap_or(1400.0);
@@ -598,9 +598,10 @@ pub fn show_platform_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
             ui.add_space(4.0);
-            let hdr_out = render_standard_driven_header(ui, "plat_std_hdr_cb", "平台", &mut std_hdr);
+            let hdr_out = render_standard_driven_header(ui, "plat_std_hdr_cb", "平台", &mut std_hdr, true);
             ui.add_space(3.0);
             // 与批量规划共用 pv-calc 唯一口径；仅锁定标准时才回填，允许非标覆写
+            // （该函数是规则推导恒有值，非查表——无未命中分支，故不接 current_lookup_found）
             let std_guardrail_h =
                 guardrail_height_for_standard(&std_hdr.standard_code, *elevation_mm);
             if hdr_out.standard_applied && std_hdr.lock_to_standard {
@@ -883,7 +884,7 @@ pub fn show_ladder_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
             ui.add_space(4.0);
-            let hdr_out = render_standard_driven_header(ui, "ladder_std_hdr_cb", "直梯", &mut std_hdr);
+            let hdr_out = render_standard_driven_header(ui, "ladder_std_hdr_cb", "直梯", &mut std_hdr, true);
             ui.add_space(3.0);
             let span_mm = (*end_elevation_mm - *start_elevation_mm).max(0.0);
             let needs_cage_by_code = !*is_spiral && span_mm > 3000.0;

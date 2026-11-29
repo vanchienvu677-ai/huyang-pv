@@ -1789,6 +1789,7 @@ pub fn find_manhole_handhole(
     dn_mm: u32,
     pn_mpa: f64,
 ) -> Option<&'static ManholeHandholeRecord> {
+    // 首选：DN/PN 不低于请求的最小规格（就近扩容属合法选型）
     MANHOLE_HANDHOLE_STANDARDS
         .iter()
         .filter(|r| r.is_handhole == is_handhole && r.dn_mm >= dn_mm && r.pn_mpa + 1e-6 >= pn_mpa)
@@ -1797,12 +1798,8 @@ pub fn find_manhole_handhole(
                 .cmp(&b.dn_mm)
                 .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
         })
-        .or_else(|| {
-            MANHOLE_HANDHOLE_STANDARDS
-                .iter()
-                .filter(|r| r.is_handhole == is_handhole)
-                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        })
+        // 审计④号项收口：超表组合返回 None（原第二段最近邻兜底会拿 DN300 手孔
+        // 冒充 DN600 请求，静默降级到更小规格已废除），由调用方显式披露
 }
 
 /// 按标准号（如 `"HG/T 21518"`）、密封面（`"RF"` / `"MFM"` / `"TG"` / `"FF"`）、DN 与 PN 精确检索人/手孔
@@ -1859,23 +1856,27 @@ pub fn find_manhole_handhole_exact(
                         .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
                 })
         })
-        // 3. 按距离最近匹配指定标准
+        // 3. 【受限降级】（审计④号项收口）：仅当标准号显式指定时才允许就近降级，
+        //    且命中记录必须不低于请求 DN/PN（不得返回更小规格冒充标准件）；
+        //    标准号未指定时此级直接跳过——全表最近邻冒充是原缺陷本体
         .or_else(|| {
-            MANHOLE_HANDHOLE_STANDARDS
-                .iter()
-                .filter(|r| r.is_handhole == is_handhole && matches_std(r))
-                .min_by(|a, b| {
-                    a.dn_mm
-                        .abs_diff(dn_mm)
-                        .cmp(&b.dn_mm.abs_diff(dn_mm))
-                        .then_with(|| {
-                            (a.pn_mpa - pn_mpa)
-                                .abs()
-                                .total_cmp(&(b.pn_mpa - pn_mpa).abs())
-                        })
-                })
+            std_q.and_then(|_| {
+                MANHOLE_HANDHOLE_STANDARDS
+                    .iter()
+                    .filter(|r| {
+                        r.is_handhole == is_handhole
+                            && matches_std(r)
+                            && r.dn_mm >= dn_mm
+                            && r.pn_mpa + 1e-6 >= pn_mpa
+                    })
+                    .min_by(|a, b| {
+                        a.dn_mm
+                            .cmp(&b.dn_mm)
+                            .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
+                    })
+            })
         })
-        // 4. 兜底回退通用查找
+        // 4. 兜底回退通用查找（宽松语义：允许 DN 上就近扩容，但不下探更小规格）
         .or_else(|| find_manhole_handhole(is_handhole, dn_mm, pn_mpa))
 }
 
@@ -3084,5 +3085,46 @@ mod tests {
         assert_eq!(oblong_manhole_short_axis_mm(600), None);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod exact_fallback_tests {
+    use super::*;
+
+    /// 审计④号项回归：exact 查询四级降级链的边界语义必须钉死——
+    /// 完全超表（不可达的 DN/PN 组合）必须返回 None 而非最近邻冒充。
+    #[test]
+    fn exact_lookup_returns_none_for_out_of_table_combination() {
+        // DN600 人孔 PN4.0：表内不存在该组合，四级链全部落空
+        let miss = find_manhole_handhole_exact(true, None, None, 600, 4.0);
+        assert!(
+            miss.is_none(),
+            "超表组合不得静默返回最近邻记录（审计④号项）"
+        );
+
+        // 已收录组合必须精确命中（防降级语义误伤正常路径）
+        let hit = find_manhole_handhole_exact(false, None, None, 450, 1.6);
+        assert!(hit.is_some(), "已收录 DN450 PN1.6 人孔必须命中");
+        if let Some(hit) = hit {
+            assert_eq!(hit.dn_mm, 450);
+            assert!(hit.pn_mpa + 1e-6 >= 1.6);
+        }
+    }
+
+    /// 审计④号项回归：宽松查询（find_manhole_handhole）允许 DN 上就近扩容，
+    /// 但不得返回比请求更小的 DN（防「降级到更小规格」隐患）。
+    #[test]
+    fn loose_lookup_never_returns_smaller_dn() {
+        for &dn in &[450_u32, 500, 600] {
+            if let Some(r) = find_manhole_handhole(false, dn, 1.0) {
+                assert!(
+                    r.dn_mm >= dn,
+                    "宽松查询返回了更小规格 DN{}<{}（静默降级）",
+                    r.dn_mm,
+                    dn
+                );
+            }
+        }
     }
 }
