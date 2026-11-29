@@ -483,13 +483,13 @@ pub(super) fn build_nozzle_attachment(
                 let mech_spec = if flange_spec.manhole_open_dir.trim().is_empty() {
                     format!(
                         "示意模型 · {} {}（尺寸未定，不可用于制造）",
-                        mh_rec.map_or("HG/T 21518-2014", |m| m.standard),
+                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
                         mech_kind
                     )
                 } else {
                     format!(
                         "示意模型 · {} {} ({})（尺寸未定，不可用于制造）",
-                        mh_rec.map_or("HG/T 21518-2014", |m| m.standard),
+                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
                         mech_kind,
                         flange_spec.manhole_open_dir.trim()
                     )

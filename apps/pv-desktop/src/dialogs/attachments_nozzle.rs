@@ -1004,7 +1004,7 @@ pub(super) fn try_show_nozzle_dialog(
                                 3 => {
                                     let mh_std_str = matched_mh
                                         .map(|m| m.standard)
-                                        .unwrap_or(if manhole_standard.is_empty() { "HG/T 21518-2014" } else { manhole_standard.as_str() });
+                                        .unwrap_or(if manhole_standard.is_empty() { "HG/T 21517-2014" } else { manhole_standard.as_str() });
                                     let mh_mech = matched_mh.map_or("回转盖", |m| m.open_mechanism);
                                     let mh_face_str = matched_mh.map(|m| m.facing).unwrap_or(manhole_facing.as_str());
                                     let mh_h1 = matched_mh.map(|m| m.total_height_mm).unwrap_or(noz_ui.manhole_h1_mm);
