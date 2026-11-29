@@ -25,6 +25,7 @@ pub mod saddle;
 pub mod steel_pipes;
 pub mod structural_steel;
 pub mod support_details;
+pub mod tsg21_chart;
 pub mod vessel_flange;
 pub mod vessel_gaskets;
 
