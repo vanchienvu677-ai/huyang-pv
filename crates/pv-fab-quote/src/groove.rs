@@ -30,6 +30,22 @@ pub enum GrooveType {
     FilletDouble,
 }
 
+impl GrooveType {
+    /// 映射为 `assets/standards/gb985_grooves.json` 中的坡口标准检索键
+    #[must_use]
+    pub const fn gb985_key(self) -> &'static str {
+        match self {
+            Self::SquareI => "SquareI",
+            Self::SingleV => "SingleV",
+            Self::DoubleX => "DoubleX",
+            Self::SingleU => "SingleU",
+            Self::DoubleU => "DoubleU",
+            Self::FilletSingle => "FilletSingle",
+            Self::FilletDouble => "FilletDouble",
+        }
+    }
+}
+
 /// 坡口几何参数（mm / 度）
 ///
 /// 坡口标准几何参数支持通过 `GrooveParams::from_gb985` 按厚度区间自动查 `assets/standards/gb985_grooves.json` 获取，
@@ -85,15 +101,6 @@ impl GrooveParams {
         cap_extra_width_per_side_mm: f64,
         fillet_convexity_factor: f64,
     ) -> Option<Self> {
-        let key = match groove_type {
-            GrooveType::SquareI => "SquareI",
-            GrooveType::SingleV => "SingleV",
-            GrooveType::DoubleX => "DoubleX",
-            GrooveType::SingleU => "SingleU",
-            GrooveType::DoubleU => "DoubleU",
-            GrooveType::FilletSingle => "FilletSingle",
-            GrooveType::FilletDouble => "FilletDouble",
-        };
         if matches!(groove_type, GrooveType::FilletSingle | GrooveType::FilletDouble) {
             return Some(Self::fillet(
                 groove_type == GrooveType::FilletDouble,
@@ -101,7 +108,11 @@ impl GrooveParams {
                 fillet_convexity_factor,
             ));
         }
-        let rec = pv_standards::recommend_gb985_geometry(standard_filter, key, thickness_mm)?;
+        let rec = pv_standards::recommend_gb985_geometry(
+            standard_filter,
+            groove_type.gb985_key(),
+            thickness_mm,
+        )?;
         let double_sided = matches!(groove_type, GrooveType::DoubleX | GrooveType::DoubleU) || rec.double_sided;
         Some(Self {
             groove_type,

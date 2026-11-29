@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 /// HG/T 21574-2018 轴式吊耳（AXA / AXB / AXC）细部尺寸记录（表 10.0.2 & 表 10.0.4）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AxLugDetailRecord {
+    /// 执行标准号
     pub standard: &'static str,
     /// 系列代号（如 `"AXA-1"`、`"AXB-5"`、`"AXC-7"`）
     pub code: &'static str,
@@ -55,6 +56,7 @@ pub const AX_LUG_DETAIL_STANDARDS: &[AxLugDetailRecord] = &[
 /// HG/T 21574-2018 顶部板式吊耳（TPA / TPB）与卧式板式吊耳（HP）细部几何记录（表 7.0.2 / 表 8.0.2）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PlateLugDetailRecord {
+    /// 执行标准号
     pub standard: &'static str,
     /// 系列代号（如 `"TP-1"`~`"TP-7"`、`"HP-1"`~`"HP-6"`）
     pub code: &'static str,
@@ -100,6 +102,7 @@ pub const HP_LUG_DETAIL_STANDARDS: &[PlateLugDetailRecord] = &[
 /// HG/T 21574-2018 尾部吊耳（APA / APB）细部尺寸记录（表 11.0.2 & 表 11.0.3）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ApLugDetailRecord {
+    /// 执行标准号
     pub standard: &'static str,
     /// 系列代号（`"APA-1"`~`"APA-5"`、`"APB-6"`~`"APB-10"`）
     pub code: &'static str,
