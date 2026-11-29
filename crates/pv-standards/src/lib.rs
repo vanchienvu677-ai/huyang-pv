@@ -7,6 +7,7 @@ pub mod fasteners;
 pub mod flange;
 pub mod flange_compat;
 pub mod forging;
+pub mod groove_tables;
 pub mod handbook_tables;
 pub mod head;
 pub mod heat_exchanger_tables;
@@ -14,6 +15,7 @@ pub mod huyang_enterprise;
 pub mod huyang_flange_weights;
 pub mod instrumentation_safety;
 pub mod lining_parts;
+pub mod lug_details;
 pub mod pipe_fittings;
 pub mod platform;
 pub mod pwht;
@@ -21,6 +23,7 @@ pub mod rigid_ring;
 pub mod saddle;
 pub mod steel_pipes;
 pub mod structural_steel;
+pub mod support_details;
 pub mod vessel_flange;
 pub mod vessel_gaskets;
 
@@ -51,8 +54,9 @@ pub use rigid_ring::{
 pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
 pub use fasteners::{
     ANCHOR_BOLT_SPECS, AnchorBoltSpec, FLANGE_BOLT_SET_STANDARDS, FlangeBoltSetSpec,
-    HEX_NUT_WASHER_SPECS, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
-    find_hex_nut_washer, stud_length_for_facing_mm,
+    HEX_NUT_WASHER_SPECS, HGT20613_STUD_LENGTH_SERIES_MM, HexNutWasherSpec, find_anchor_bolt,
+    find_flange_bolt_set, find_hex_nut_washer, round_hgt20613_stud_length_mm,
+    stud_length_for_facing_mm,
 };
 pub use flange::{
     FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard,
@@ -62,6 +66,10 @@ pub use flange_compat::{
     AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
 };
 pub use forging::types::ForgingNeckSpec;
+pub use groove_tables::{
+    Gb985GrooveRecord, Gb985RecommendedGeometry, all_gb985_groove_records,
+    find_gb985_groove_record, recommend_gb985_geometry,
+};
 pub use handbook_tables::{
     DESIGN_QA_TABLE, DesignQaRecord, GASKET_MY_TABLE, GasketMyRecord, HX_TOLERANCE_TABLE,
     HxToleranceRecord, MEDIUM_HAZARD_TABLE, MediumHazardRecord, NELSON_CURVE_TABLE,
@@ -103,6 +111,11 @@ pub use lining_parts::{
     VentHoleBossSpec, calc_lined_bolt_length_mm, find_lining_flange_spec, find_vent_hole_boss,
     lining_material_density_kg_m3,
 };
+pub use lug_details::{
+    AP_LUG_DETAIL_STANDARDS, AX_LUG_DETAIL_STANDARDS, ApLugDetailRecord, AxLugDetailRecord,
+    HP_LUG_DETAIL_STANDARDS, PlateLugDetailRecord, TP_LUG_DETAIL_STANDARDS, find_ap_lug_detail,
+    find_ax_lug_detail, find_hp_lug_detail, find_tp_lug_detail,
+};
 pub use pipe_fittings::{
     ELBOW_45_SPECS, Elbow45Spec, FORGED_FITTING_SPECS, ForgedFittingKind, ForgedFittingSpec,
     PIPE_CAP_SPECS, PipeCapSpec, REDUCER_SPECS, ReducerSpec, TEE_SPECS, TeeSpec, find_elbow_45,
@@ -117,6 +130,10 @@ pub use steel_pipes::{
 pub use structural_steel::{
     STRUCTURAL_SECTION_STANDARDS, StructuralSectionKind, StructuralSectionRecord,
     find_structural_section, select_stiffening_section_by_ix,
+};
+pub use support_details::{
+    EAR_LUG_DETAIL_STANDARDS, EarLugDetailRecord, LEG_SUPPORT_DETAIL_STANDARDS,
+    LegSupportDetailRecord, find_ear_lug_detail_by_code, find_leg_support_detail,
 };
 pub use vessel_flange::{VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType};
 pub use vessel_gaskets::{

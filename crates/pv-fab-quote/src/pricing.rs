@@ -63,20 +63,22 @@ impl WeldProcessQuotaTable {
     }
 }
 
-/// 坡口几何参数模板配置（替代尚未数字化的 GB/T 985.1/2 官方厚度段查表）
+/// 坡口几何参数模板配置
 ///
-/// TODO: 待录入 `assets/standards/gb985_grooves.json` 后可按厚度区间自动查表覆盖。
+/// 优先使用显式配置字段；缺失的坡口标准尺寸字段（角度、间隙、钝边、U 形根部半径）
+/// 自动按厚度区间查询 `pv_standards::recommend_gb985_geometry`（GB/T 985.1-2008 / 985.2-2008）。
+/// 余高 `cap_height_mm` 与盖面增宽 `cap_extra_width_per_side_mm` 属于工艺参数，未配置时返回 `None`。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct GrooveTemplateProfile {
-    /// 根部间隙 b（mm；TBD）
+    /// 根部间隙 b（mm；未填时按 GB/T 985 查表）
     pub root_gap_mm: Option<f64>,
-    /// 钝边高度 p（mm；TBD）
+    /// 钝边高度 p（mm；未填时按 GB/T 985 查表）
     pub root_face_mm: Option<f64>,
-    /// 单 V / X 坡口总角度 α（deg；TBD）
+    /// 单 V / X 坡口总角度 α（deg；未填时按 GB/T 985 查表）
     pub v_groove_angle_deg: Option<f64>,
-    /// U 形坡口总角度 2β（deg；TBD）
+    /// U 形坡口总角度 2β（deg；未填时按 GB/T 985 查表）
     pub u_groove_angle_deg: Option<f64>,
-    /// U 形坡口根部半径 R（mm；TBD）
+    /// U 形坡口根部半径 R（mm；未填时按 GB/T 985 查表）
     pub u_root_radius_mm: Option<f64>,
     /// 正面余高 h_cap（mm；TBD）
     pub cap_height_mm: Option<f64>,
@@ -87,11 +89,22 @@ pub struct GrooveTemplateProfile {
 }
 
 impl GrooveTemplateProfile {
-    /// 依据配置与焊缝厚度构造 `GrooveParams`（缺失几何参数时返回 `None`，绝不编造国标表值）
+    /// 依据配置与焊缝厚度构造 `GrooveParams`（缺失标准坡口尺寸自动回落 GB/T 985 查表，超出标准区间或缺工艺余高时返回 `None`）
     #[must_use]
     pub fn build_params(&self, groove_type: GrooveType, thickness_mm: f64) -> Option<GrooveParams> {
         let cap_h = self.cap_height_mm?;
         let cap_e = self.cap_extra_width_per_side_mm?;
+        let gb985_key = match groove_type {
+            GrooveType::SquareI => "SquareI",
+            GrooveType::SingleV => "SingleV",
+            GrooveType::DoubleX => "DoubleX",
+            GrooveType::SingleU => "SingleU",
+            GrooveType::DoubleU => "DoubleU",
+            GrooveType::FilletSingle => "FilletSingle",
+            GrooveType::FilletDouble => "FilletDouble",
+        };
+        let lookup = || pv_standards::recommend_gb985_geometry(None, gb985_key, thickness_mm);
+
         match groove_type {
             GrooveType::FilletSingle | GrooveType::FilletDouble => {
                 let k_conv = self.fillet_convexity_factor?;
@@ -101,68 +114,91 @@ impl GrooveTemplateProfile {
                     k_conv,
                 ))
             }
-            GrooveType::SquareI => Some(GrooveParams {
-                groove_type,
-                thickness_mm,
-                root_gap_mm: self.root_gap_mm?,
-                root_face_mm: 0.0,
-                groove_angle_deg: 0.0,
-                cap_height_mm: cap_h,
-                cap_extra_width_per_side_mm: cap_e,
-                double_sided: true,
-                back_cap_width_mm: 0.0,
-                back_cap_height_mm: cap_h,
-                front_depth_ratio: 0.5,
-                u_root_radius_mm: 0.0,
-                back_gouge_depth_mm: 0.0,
-                back_gouge_width_mm: 0.0,
-                fillet_leg_mm: 0.0,
-                fillet_convexity_factor: 1.0,
-            }),
-            GrooveType::SingleV | GrooveType::DoubleX => Some(GrooveParams {
-                groove_type,
-                thickness_mm,
-                root_gap_mm: self.root_gap_mm?,
-                root_face_mm: self.root_face_mm?,
-                groove_angle_deg: self.v_groove_angle_deg?,
-                cap_height_mm: cap_h,
-                cap_extra_width_per_side_mm: cap_e,
-                double_sided: groove_type == GrooveType::DoubleX,
-                back_cap_width_mm: 0.0,
-                back_cap_height_mm: if groove_type == GrooveType::DoubleX {
-                    cap_h
-                } else {
-                    0.0
-                },
-                front_depth_ratio: 0.5,
-                u_root_radius_mm: 0.0,
-                back_gouge_depth_mm: 0.0,
-                back_gouge_width_mm: 0.0,
-                fillet_leg_mm: 0.0,
-                fillet_convexity_factor: 1.0,
-            }),
-            GrooveType::SingleU | GrooveType::DoubleU => Some(GrooveParams {
-                groove_type,
-                thickness_mm,
-                root_gap_mm: self.root_gap_mm?,
-                root_face_mm: self.root_face_mm?,
-                groove_angle_deg: self.u_groove_angle_deg?,
-                cap_height_mm: cap_h,
-                cap_extra_width_per_side_mm: cap_e,
-                double_sided: groove_type == GrooveType::DoubleU,
-                back_cap_width_mm: 0.0,
-                back_cap_height_mm: if groove_type == GrooveType::DoubleU {
-                    cap_h
-                } else {
-                    0.0
-                },
-                front_depth_ratio: 0.5,
-                u_root_radius_mm: self.u_root_radius_mm?,
-                back_gouge_depth_mm: 0.0,
-                back_gouge_width_mm: 0.0,
-                fillet_leg_mm: 0.0,
-                fillet_convexity_factor: 1.0,
-            }),
+            GrooveType::SquareI => {
+                let rec = lookup();
+                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                Some(GrooveParams {
+                    groove_type,
+                    thickness_mm,
+                    root_gap_mm,
+                    root_face_mm: 0.0,
+                    groove_angle_deg: 0.0,
+                    cap_height_mm: cap_h,
+                    cap_extra_width_per_side_mm: cap_e,
+                    double_sided: true,
+                    back_cap_width_mm: 0.0,
+                    back_cap_height_mm: cap_h,
+                    front_depth_ratio: 0.5,
+                    u_root_radius_mm: 0.0,
+                    back_gouge_depth_mm: 0.0,
+                    back_gouge_width_mm: 0.0,
+                    fillet_leg_mm: 0.0,
+                    fillet_convexity_factor: 1.0,
+                })
+            }
+            GrooveType::SingleV | GrooveType::DoubleX => {
+                let rec = lookup();
+                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                let root_face_mm = self.root_face_mm.or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
+                let groove_angle_deg = self
+                    .v_groove_angle_deg
+                    .or_else(|| rec.as_ref().map(|r| r.total_groove_angle_deg))?;
+                Some(GrooveParams {
+                    groove_type,
+                    thickness_mm,
+                    root_gap_mm,
+                    root_face_mm,
+                    groove_angle_deg,
+                    cap_height_mm: cap_h,
+                    cap_extra_width_per_side_mm: cap_e,
+                    double_sided: groove_type == GrooveType::DoubleX,
+                    back_cap_width_mm: 0.0,
+                    back_cap_height_mm: if groove_type == GrooveType::DoubleX {
+                        cap_h
+                    } else {
+                        0.0
+                    },
+                    front_depth_ratio: 0.5,
+                    u_root_radius_mm: 0.0,
+                    back_gouge_depth_mm: 0.0,
+                    back_gouge_width_mm: 0.0,
+                    fillet_leg_mm: 0.0,
+                    fillet_convexity_factor: 1.0,
+                })
+            }
+            GrooveType::SingleU | GrooveType::DoubleU => {
+                let rec = lookup();
+                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                let root_face_mm = self.root_face_mm.or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
+                let groove_angle_deg = self
+                    .u_groove_angle_deg
+                    .or_else(|| rec.as_ref().map(|r| r.total_groove_angle_deg))?;
+                let u_root_radius_mm = self
+                    .u_root_radius_mm
+                    .or_else(|| rec.as_ref().map(|r| r.u_root_radius_mm))?;
+                Some(GrooveParams {
+                    groove_type,
+                    thickness_mm,
+                    root_gap_mm,
+                    root_face_mm,
+                    groove_angle_deg,
+                    cap_height_mm: cap_h,
+                    cap_extra_width_per_side_mm: cap_e,
+                    double_sided: groove_type == GrooveType::DoubleU,
+                    back_cap_width_mm: 0.0,
+                    back_cap_height_mm: if groove_type == GrooveType::DoubleU {
+                        cap_h
+                    } else {
+                        0.0
+                    },
+                    front_depth_ratio: 0.5,
+                    u_root_radius_mm,
+                    back_gouge_depth_mm: 0.0,
+                    back_gouge_width_mm: 0.0,
+                    fillet_leg_mm: 0.0,
+                    fillet_convexity_factor: 1.0,
+                })
+            }
         }
     }
 }

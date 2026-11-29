@@ -1,12 +1,10 @@
-//! GB/T 985.1 / GB/T 985.2 坡口截面积与分层解析积分引擎
+//! GB/T 985.1-2008 / GB/T 985.2-2008 坡口截面积与分层解析积分引擎
 //!
-//! **数据溯源红线（GEMINI.md #8）**：
-//! - 本模块仅提供精确的解析几何截面积公式框架（I形 / 单V形 / X形 / 单U形 / 双U形 / 角焊缝），
-//!   不编造 GB/T 985.1-2008 / GB/T 985.2-2008 官方厚度区间推荐尺寸表数值。
-//! - 所有坡口几何参数（根部间隙 b、钝边 p、坡口角度 α、余高 h、U 形根部半径 R 等）均通过
-//!   `GrooveParams` 显式传入或由 `PricingProfile` 配置。
-//! - TODO: 待取得 GB/T 985.1-2008 与 GB/T 985.2-2008 官方标准原文后，录入
-//!   `assets/standards/gb985_grooves.json` 并接入按厚度段自动查表。
+//! - 提供精确的解析几何截面积公式框架（I形 / 单V形 / X形 / 单U形 / 双U形 / 角焊缝），
+//!   并通过 `pv_standards::recommend_gb985_geometry` 查表获取 `assets/standards/gb985_grooves.json`
+//!   中录入的 GB/T 985.1-2008 / GB/T 985.2-2008 官方推荐坡口参数。
+//! - 所有坡口几何参数（根部间隙 b、钝边 p、坡口角度 α、余高 h、U 形根部半径 R 等）支持
+//!   查表自动构造（`GrooveParams::from_gb985`）或由 `GrooveTemplateProfile` / 调用方显式传入。
 
 use crate::error::FabQuoteError;
 use schemars::JsonSchema;
@@ -34,8 +32,8 @@ pub enum GrooveType {
 
 /// 坡口几何参数（mm / 度）
 ///
-/// TODO: 官方厚度区间默认表待录入 `assets/standards/gb985_grooves.json`；
-/// 当前全部尺寸由调用方或 `PricingProfile` 显式配置。
+/// 坡口标准几何参数支持通过 `GrooveParams::from_gb985` 按厚度区间自动查 `assets/standards/gb985_grooves.json` 获取，
+/// 也可由调用方或 `PricingProfile` 显式覆盖配置。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GrooveParams {
     /// 坡口型式
@@ -73,6 +71,62 @@ pub struct GrooveParams {
 }
 
 impl GrooveParams {
+    /// 依据 GB/T 985.1-2008 / GB/T 985.2-2008 标准厚度区间表自动构造坡口参数
+    ///
+    /// - `standard_filter`: 可选 `"985.1"`（手工焊/气保焊/TIG）或 `"985.2"`（埋弧焊），传 `None` 按默认优先级匹配；
+    /// - 余高 `cap_height_mm` 与盖面增宽 `cap_extra_width_per_side_mm` 由工艺配置显式提供；
+    /// - 当母材厚度超出该坡口型式标准适用区间时返回 `None`。
+    #[must_use]
+    pub fn from_gb985(
+        standard_filter: Option<&str>,
+        groove_type: GrooveType,
+        thickness_mm: f64,
+        cap_height_mm: f64,
+        cap_extra_width_per_side_mm: f64,
+        fillet_convexity_factor: f64,
+    ) -> Option<Self> {
+        let key = match groove_type {
+            GrooveType::SquareI => "SquareI",
+            GrooveType::SingleV => "SingleV",
+            GrooveType::DoubleX => "DoubleX",
+            GrooveType::SingleU => "SingleU",
+            GrooveType::DoubleU => "DoubleU",
+            GrooveType::FilletSingle => "FilletSingle",
+            GrooveType::FilletDouble => "FilletDouble",
+        };
+        if matches!(groove_type, GrooveType::FilletSingle | GrooveType::FilletDouble) {
+            return Some(Self::fillet(
+                groove_type == GrooveType::FilletDouble,
+                thickness_mm.max(3.0),
+                fillet_convexity_factor,
+            ));
+        }
+        let rec = pv_standards::recommend_gb985_geometry(standard_filter, key, thickness_mm)?;
+        let double_sided = matches!(groove_type, GrooveType::DoubleX | GrooveType::DoubleU) || rec.double_sided;
+        Some(Self {
+            groove_type,
+            thickness_mm,
+            root_gap_mm: rec.root_gap_mm,
+            root_face_mm: rec.root_face_mm,
+            groove_angle_deg: rec.total_groove_angle_deg,
+            cap_height_mm,
+            cap_extra_width_per_side_mm,
+            double_sided,
+            back_cap_width_mm: 0.0,
+            back_cap_height_mm: if double_sided { cap_height_mm } else { 0.0 },
+            front_depth_ratio: if matches!(groove_type, GrooveType::DoubleX | GrooveType::DoubleU) {
+                0.5
+            } else {
+                1.0
+            },
+            u_root_radius_mm: rec.u_root_radius_mm,
+            back_gouge_depth_mm: 0.0,
+            back_gouge_width_mm: 0.0,
+            fillet_leg_mm: 0.0,
+            fillet_convexity_factor: 1.0,
+        })
+    }
+
     /// 构造标准单 V 坡口参数（所有几何参数显式传入）
     #[must_use]
     pub const fn single_v(
@@ -521,6 +575,23 @@ mod tests {
             + split.transition_alloy_area_mm2
             + split.clad_corrosion_area_mm2;
         assert!((sum - split.total_area_mm2).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn gb985_lookup_builds_valid_groove_params_without_manual_input() -> Result<(), FabQuoteError> {
+        let v16 = GrooveParams::from_gb985(Some("985.1"), GrooveType::SingleV, 16.0, 2.0, 1.5, 1.0)
+            .ok_or_else(|| FabQuoteError::GrooveConfigError("SingleV 16mm lookup failed".into()))?;
+        assert_eq!(v16.groove_angle_deg, 60.0);
+        let area = compute_groove_area(&v16)?;
+        assert!(area.total_area_mm2 > 100.0);
+
+        // 双 U 坡口（β=10° -> 总角 2β=20°, R=6）
+        let u36 = GrooveParams::from_gb985(Some("985.1"), GrooveType::DoubleU, 36.0, 2.0, 1.5, 1.0)
+            .ok_or_else(|| FabQuoteError::GrooveConfigError("DoubleU 36mm lookup failed".into()))?;
+        assert_eq!(u36.groove_angle_deg, 20.0);
+        assert_eq!(u36.u_root_radius_mm, 6.0);
+        assert!(compute_groove_area(&u36)?.total_area_mm2 > 200.0);
         Ok(())
     }
 }

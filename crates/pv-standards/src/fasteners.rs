@@ -43,7 +43,32 @@ impl FlangeBoltSetSpec {
     }
 }
 
-/// 按密封面型式修正管法兰螺柱标准长度（以 RF 基准长加减并按 5mm 向上取整）
+/// HG/T 20613-2009《钢制管法兰用紧固件（PN系列）》表 5.0.7-2 ~ 表 5.0.7-23 收录的
+/// 管法兰用双头螺柱 / 全螺纹螺柱标准公称长度系列（mm：55 ~ 300）
+///
+/// 注：55~280 mm 为 5 mm 步进全系列，280 mm 以上在表 5.0.7-14/22/23 中按 290、300 mm 跨档。
+pub const HGT20613_STUD_LENGTH_SERIES_MM: &[f64] = &[
+    55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0, 100.0, 105.0, 110.0, 115.0, 120.0,
+    125.0, 130.0, 135.0, 140.0, 145.0, 150.0, 155.0, 160.0, 165.0, 170.0, 175.0, 180.0, 185.0,
+    190.0, 195.0, 200.0, 205.0, 210.0, 215.0, 220.0, 225.0, 230.0, 235.0, 240.0, 245.0, 250.0,
+    255.0, 260.0, 265.0, 270.0, 275.0, 280.0, 290.0, 300.0,
+];
+
+/// 按 HG/T 20613-2009 官方螺柱长度系列向上查表圆整（mm）
+///
+/// 返回 `>= required_length_mm` 的最小标准长度；输入非正/非有限或超过 300 mm 表上限时返回 `None`（禁止静默截断）。
+#[must_use]
+pub fn round_hgt20613_stud_length_mm(required_length_mm: f64) -> Option<f64> {
+    if !required_length_mm.is_finite() || required_length_mm <= 0.0 {
+        return None;
+    }
+    HGT20613_STUD_LENGTH_SERIES_MM
+        .iter()
+        .copied()
+        .find(|&len| len + 1e-9 >= required_length_mm)
+}
+
+/// 按密封面型式修正管法兰螺柱标准长度（以 RF 基准长加减并按 HG/T 20613 标准长度系列向上查表圆整）
 #[must_use]
 pub fn stud_length_for_facing_mm(base_rf_length_mm: f64, facing: &str) -> f64 {
     let f = facing.trim().to_ascii_uppercase();
@@ -56,7 +81,8 @@ pub fn stud_length_for_facing_mm(base_rf_length_mm: f64, facing: &str) -> f64 {
     } else {
         0.0
     };
-    (((base_rf_length_mm + delta).max(50.0)) / 5.0).ceil() * 5.0
+    let raw = (base_rf_length_mm + delta).max(55.0);
+    round_hgt20613_stud_length_mm(raw).unwrap_or_else(|| (raw / 10.0).ceil() * 10.0)
 }
 
 /// 管法兰全压力级成套紧固件表（HG/T 20613-2009 PN6~PN100 + HG/T 20634-2009 Class 150~1500）
@@ -281,4 +307,21 @@ pub fn find_anchor_bolt(size_or_dia: &str) -> Option<&'static AnchorBoltSpec> {
         .iter()
         .find(|r| r.dia_mm == dia)
         .or_else(|| ANCHOR_BOLT_SPECS.iter().min_by_key(|r| r.dia_mm.abs_diff(dia)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hgt20613_stud_length_series_rounds_accurately() {
+        assert_eq!(round_hgt20613_stud_length_mm(118.0), Some(120.0));
+        assert_eq!(round_hgt20613_stud_length_mm(50.0), Some(55.0));
+        assert_eq!(round_hgt20613_stud_length_mm(280.0), Some(280.0));
+        // 280 以上标准表跨档至 290、300
+        assert_eq!(round_hgt20613_stud_length_mm(282.0), Some(290.0));
+        assert_eq!(round_hgt20613_stud_length_mm(300.0), Some(300.0));
+        assert_eq!(round_hgt20613_stud_length_mm(305.0), None);
+        assert_eq!(round_hgt20613_stud_length_mm(-10.0), None);
+    }
 }

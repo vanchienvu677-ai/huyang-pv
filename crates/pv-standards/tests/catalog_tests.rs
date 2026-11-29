@@ -440,3 +440,59 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert_eq!(rtj.dn_mm, 100);
     Ok(())
 }
+
+#[test]
+fn test_vcad_pdf_synced_groove_fastener_support_and_lug_tables() -> Result<(), &'static str> {
+    // 1. GB/T 985.1 / 985.2 焊缝坡口原表查询（验证 beta -> 2*beta 角度转换）
+    let rec_v = StandardsCatalog::find_gb985_groove_record(Some("GB/T 985.1-2008"), "SingleV", 20.0)
+        .ok_or("GB/T 985.1 SingleV 20mm exists")?;
+    assert_eq!(rec_v.mapped_groove_type, "SingleV");
+    assert_eq!(rec_v.total_groove_angle_deg(), 60.0);
+    let rec_u = StandardsCatalog::recommend_gb985_geometry(Some("GB/T 985.1-2008"), "DoubleU", 36.0)
+        .ok_or("GB/T 985.1 DoubleU 36mm exists")?;
+    assert_eq!(rec_u.total_groove_angle_deg, 20.0);
+    assert!(StandardsCatalog::recommend_gb985_geometry(Some("GB/T 985.1-2008"), "DoubleU", 2.0).is_none());
+
+    // 2. HG/T 20613-2009 螺柱标准长度系列向上查表圆整（含 280->290->300 跨步验证）
+    assert_eq!(StandardsCatalog::round_hgt20613_stud_length_mm(122.0), Some(125.0));
+    assert_eq!(StandardsCatalog::round_hgt20613_stud_length_mm(282.0), Some(290.0));
+    assert_eq!(StandardsCatalog::round_hgt20613_stud_length_mm(295.0), Some(300.0));
+    assert!(StandardsCatalog::round_hgt20613_stud_length_mm(305.0).is_none());
+
+    // 3. NB/T 47065.2-2018 腿式支座细部表与去经验公式对齐验证
+    let leg_b3 = StandardsCatalog::find_leg_support("A", 140.0).ok_or("leg Φ140 exists")?;
+    let (_pt, (pad_w, pad_h), _cap, (base_b, base_t), db) = leg_b3.detail_plate_dims();
+    assert_eq!((pad_w, pad_h, base_b, base_t, db), (200.0, 210.0, 200.0, 30.0, 26.0));
+    let leg_detail = StandardsCatalog::find_leg_support_detail("B", 1400).ok_or("leg B DN1400")?;
+    assert_eq!(leg_detail.pad_width_mm, 200.0);
+    assert_eq!(leg_detail.pad_length_mm, 210.0);
+
+    // 4. NB/T 47065.3-2018 耳式支座全 24 档与 detail_dims 官方查表验证
+    let ear_a1 = StandardsCatalog::find_ear_lug_detail_by_code("A1").ok_or("ear A1")?;
+    assert_eq!((ear_a1.allow_load_i_kn, ear_a1.base_l1_mm, ear_a1.mass_kg), (12.0, 100.0, 1.7));
+    let ear_c8 = StandardsCatalog::find_ear_lug_support(280.0).ok_or("ear >= 280kN")?;
+    assert_eq!(ear_c8.model_code, "C8");
+    let (_, d1, d2, (pb3, pl3, pd3), pitch) = ear_c8.detail_dims();
+    assert_eq!((d1, d2, pb3, pl3, pd3, pitch), (30.0, 18.0, 650.0, 750.0, 16.0, 280.0));
+    assert!(StandardsCatalog::find_ear_lug_support(350.0).is_none());
+
+    // 5. HG/T 21574-2018 AX / TP / HP / AP 吊耳细部表及主表对齐验证
+    let ax1 = StandardsCatalog::find_ax_lug_detail(10.0).ok_or("AXA-1")?;
+    assert_eq!((ax1.code, ax1.shaft_od_d0_mm, ax1.pad_od_d1_mm), ("AXA-1", 159.0, 310.0));
+    let ax_top = StandardsCatalog::find_ax_lug_detail(300.0).ok_or("AXC-12")?;
+    assert_eq!(ax_top.code, "AXC-12");
+    assert!(StandardsCatalog::find_ax_lug_detail(350.0).is_none());
+
+    let tp7 = StandardsCatalog::find_tp_lug_detail(15.0).ok_or("TP-6/7")?;
+    assert!(tp7.plate_s_mm >= 42.0);
+    assert!(StandardsCatalog::find_tp_lug_detail(20.0).is_none());
+
+    let hp4 = StandardsCatalog::find_hp_lug_detail(12.5).ok_or("HP-4")?;
+    assert_eq!((hp4.code, hp4.pad_len_mm, hp4.ref_mass_kg), ("HP-4", 440.0, 20.4));
+
+    let ap10 = StandardsCatalog::find_ap_lug_detail(300.0).ok_or("APB-10")?;
+    assert_eq!((ap10.code, ap10.plate_s_mm, ap10.mass_kg), ("APB-10", 120.0, 239.0));
+    assert!(StandardsCatalog::find_lifting_lug("AP", 150.0).is_some());
+    assert!(StandardsCatalog::find_lifting_lug("HP", 10.0).is_some());
+    Ok(())
+}
