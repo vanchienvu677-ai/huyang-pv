@@ -4,6 +4,7 @@ use crate::{ClashAlert, EvaluatedScene, RenderPart};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, MeshBvh, SharedInstances, SharedMesh, ray_intersects_aabb_t_min};
 use pv_model::NodeId;
+use pv_standards::tsg21_chart;
 
 /// 射线拾取命中结果
 #[derive(Debug, Clone, Copy)]
@@ -16,19 +17,18 @@ pub struct RayHit {
     pub point_mm: Vec3,
 }
 
-/// 简化 TSG 21 划类提示（第一组/第二组常规介质快速提示）
+/// 简化 TSG 21 划类提示（介质组未知，按图 A-1/A-2 双组并列快速提示）。
+/// 分界真源：`pv_standards::tsg21_chart`（2026-11-30 官方 PDF 数字化定版）；
+/// 正式划类以 pv-calc `Tsg21Classifier` 逐腔查图为准。
 pub(crate) fn classify_tsg21(p_mpa: f64, v_m3: f64) -> String {
     if p_mpa < 0.1 || v_m3 < 0.03 {
-        return "非标常压容器".to_string();
+        return "非监检范围（常压/微型）".to_string();
     }
-    let pv = p_mpa * v_m3;
-    if p_mpa >= 1.6 && pv >= 1.0 {
-        "第 III 类压力容器（参考）".to_string()
-    } else if p_mpa >= 0.1 && pv >= 0.25 {
-        "第 II 类压力容器（参考）".to_string()
-    } else {
-        "第 I 类压力容器（参考）".to_string()
-    }
+    format!(
+        "划类参考:Ⅰ组介质{} Ⅱ组介质{}(图A-1/A-2)",
+        tsg21_chart::category_group1_name(p_mpa, v_m3),
+        tsg21_chart::category_group2_name(p_mpa, v_m3),
+    )
 }
 
 /// 管口 / 鞍座 / 平台 / 螺旋盘梯 / 吊耳 / 内件三维安全净距与干涉检查

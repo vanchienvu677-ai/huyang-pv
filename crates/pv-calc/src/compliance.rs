@@ -8,6 +8,7 @@
 
 use crate::document_internal_volume_and_max_di;
 use pv_model::PvDocument;
+use pv_standards::tsg21_chart;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -243,6 +244,52 @@ pub struct Tsg21ClassificationResult {
     pub warnings: Vec<String>,
 }
 
+// TSG 21-2016 附件 A 图 A-1/A-2 分界折线的单一真源在 `pv_standards::tsg21_chart`
+// （2026-11-30 官方 PDF 400dpi 数字化定版，折点=相邻分界段精确交点）。
+// 本模块只保留判定段名称（展示层溯源用）；禁止 pV 乘积阈值套判定——
+// 2026-11-07 中泰高沸塔 0.7 MPa×100 m³ 误判Ⅲ类（pV=70≥50 旧口径）的教训即源于此。
+
+/// 图 A-1 分界段名称（用于判定理由溯源）
+fn chart_a1_segment_name(v_m3: f64) -> &'static str {
+    if v_m3 < 5.0 {
+        "p=10 水平段"
+    } else if v_m3 < 31.25 {
+        "pV=50 斜段"
+    } else if v_m3 < 625.0 {
+        "p=1.6 水平段"
+    } else if v_m3 < 10_000.0 {
+        "pV=10³ 斜段"
+    } else {
+        "p=0.1 适用范围底线段"
+    }
+}
+
+/// 图 A-2 Ⅱ/Ⅲ 分界段名称
+fn chart_a2_segment_name_iii(v_m3: f64) -> &'static str {
+    if v_m3 < 50.0 {
+        "p=10 水平段"
+    } else if v_m3 < 312.5 {
+        "pV=500 斜段"
+    } else if v_m3 < 3125.0 {
+        "p=1.6 水平段"
+    } else if v_m3 < 50_000.0 {
+        "pV=5000 斜段"
+    } else {
+        "p=0.1 适用范围底线段"
+    }
+}
+
+/// 图 A-2 Ⅰ/Ⅱ 分界段名称
+fn chart_a2_segment_name_ii(v_m3: f64) -> &'static str {
+    if v_m3 < 3125.0 {
+        "p=1.6 水平段"
+    } else if v_m3 < 50_000.0 {
+        "pV=5000 斜段"
+    } else {
+        "p=0.1 适用范围底线段"
+    }
+}
+
 /// TSG 21-2016 查图分类引擎
 pub struct Tsg21Classifier;
 
@@ -323,25 +370,26 @@ impl Tsg21Classifier {
 
         let (chart_id, category, margin_pct, reason) = match input.hazard_group {
             MediumHazardGroup::Group1ToxicOrExplosive => {
-                if p_design >= 1.6 || pv >= 0.2 {
+                // 图 A-1 Ⅲ/Ⅱ 分界折线（2026-11-30 官方 PDF 数字化，见 chart_a1_boundary_iii_mpa）
+                let boundary = tsg21_chart::chart_a1_boundary_iii_mpa(v);
+                let segment = chart_a1_segment_name(v);
+                if p_design >= boundary {
                     (
                         "图 A-1（第一组介质）",
                         VesselCategory::ClassIII,
                         None,
                         format!(
-                            "第一组介质：设计压力 p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-1 分界折线之上/线上，划为第 III 类"
+                            "第一组介质：p={p_design:.2} MPa ≥ 该容积下图 A-1 Ⅲ/Ⅱ 分界 {boundary:.3} MPa（{segment}），按 A1.3.5(1) 线上就高，划为第 III 类"
                         ),
                     )
                 } else {
-                    let margin_p = ((1.6 - p_design) / 1.6).max(0.0) * 100.0;
-                    let margin_pv = ((0.2 - pv) / 0.2).max(0.0) * 100.0;
-                    let min_margin = margin_p.min(margin_pv);
+                    let margin = (boundary - p_design) / boundary * 100.0;
                     (
                         "图 A-1（第一组介质）",
                         VesselCategory::ClassII,
-                        Some(min_margin),
+                        Some(margin),
                         format!(
-                            "第一组介质：p={p_design:.2} MPa < 1.6 且 p·V={pv:.3} < 0.2 MPa·m³，位于图 A-1 第 II 类区（距 III 类临界线裕量 {min_margin:.1}%）"
+                            "第一组介质：p={p_design:.2} MPa < 该容积下图 A-1 Ⅲ/Ⅱ 分界 {boundary:.3} MPa（{segment}），划为第 II 类（距 III 类裕量 {margin:.1}%，按设计压力相对差计）"
                         ),
                     )
                 }
@@ -356,43 +404,42 @@ impl Tsg21Classifier {
                             "第二组介质且满足简单压力容器条件（p={p_design:.2}≤1.6 MPa, V={v:.2}≤1.0 m³, p·V={pv:.3}≤1.0），划为简单压力容器（免监检）"
                         ),
                     )
-                } else if p_design >= 10.0 || (p_design >= 1.6 && pv >= 1.0) {
-                    (
-                        "图 A-2（第二组介质）",
-                        VesselCategory::ClassIII,
-                        None,
-                        format!(
-                            "第二组介质：p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-2 II/III 分界折线之上/线上，划为第 III 类"
-                        ),
-                    )
-                } else if p_design >= 1.6 || pv >= 1.0 {
-                    let min_margin = if p_design >= 1.6 {
-                        let m_p = ((10.0 - p_design) / 10.0).max(0.0) * 100.0;
-                        let m_pv = ((1.0 - pv) / 1.0).max(0.0) * 100.0;
-                        m_p.min(m_pv)
-                    } else {
-                        ((1.6 - p_design) / 1.6).max(0.0) * 100.0
-                    };
-                    (
-                        "图 A-2（第二组介质）",
-                        VesselCategory::ClassII,
-                        Some(min_margin),
-                        format!(
-                            "第二组介质：p={p_design:.2} MPa，p·V={pv:.3} MPa·m³，位于图 A-2 第 II 类区（距 III 类临界线裕量 {min_margin:.1}%）"
-                        ),
-                    )
                 } else {
-                    let m_p = ((1.6 - p_design) / 1.6).max(0.0) * 100.0;
-                    let m_pv = ((1.0 - pv) / 1.0).max(0.0) * 100.0;
-                    let min_margin = m_p.min(m_pv);
-                    (
-                        "图 A-2（第二组介质）",
-                        VesselCategory::ClassI,
-                        Some(min_margin),
-                        format!(
-                            "第二组介质：p={p_design:.2} MPa < 1.6 且 p·V={pv:.3} < 1.0 MPa·m³，位于图 A-2 第 I 类区（距 II 类临界线裕量 {min_margin:.1}%）"
-                        ),
-                    )
+                    // 图 A-2 两条分界折线（2026-11-30 官方 PDF 数字化）
+                    let b_iii = tsg21_chart::chart_a2_boundary_iii_mpa(v);
+                    let b_ii = tsg21_chart::chart_a2_boundary_ii_mpa(v);
+                    let seg_iii = chart_a2_segment_name_iii(v);
+                    let seg_ii = chart_a2_segment_name_ii(v);
+                    if p_design >= b_iii {
+                        (
+                            "图 A-2（第二组介质）",
+                            VesselCategory::ClassIII,
+                            None,
+                            format!(
+                                "第二组介质：p={p_design:.2} MPa ≥ 该容积下图 A-2 Ⅱ/Ⅲ 分界 {b_iii:.3} MPa（{seg_iii}），按 A1.3.5(1) 线上就高，划为第 III 类"
+                            ),
+                        )
+                    } else if p_design >= b_ii {
+                        let margin = (b_iii - p_design) / b_iii * 100.0;
+                        (
+                            "图 A-2（第二组介质）",
+                            VesselCategory::ClassII,
+                            Some(margin),
+                            format!(
+                                "第二组介质：p={p_design:.2} MPa，位于图 A-2 第 II 类区（Ⅱ/Ⅲ 分界 {seg_iii} = {b_iii:.3} MPa，Ⅰ/Ⅱ 分界 {seg_ii} = {b_ii:.3} MPa，距 III 类裕量 {margin:.1}%）"
+                            ),
+                        )
+                    } else {
+                        let margin = (b_ii - p_design) / b_ii * 100.0;
+                        (
+                            "图 A-2（第二组介质）",
+                            VesselCategory::ClassI,
+                            Some(margin),
+                            format!(
+                                "第二组介质：p={p_design:.2} MPa < 该容积下图 A-2 Ⅰ/Ⅱ 分界 {b_ii:.3} MPa（{seg_ii}），划为第 I 类（距 II 类裕量 {margin:.1}%，按设计压力相对差计）"
+                            ),
+                        )
+                    }
                 }
             }
         };
@@ -1010,35 +1057,81 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tsg21_chart_boundaries_and_lines_round_up() {
-        // 图 A-2：p=1.6, V=0.5 (pv=0.8 < 1.0) => 第 II 类
-        let c1 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
-            chamber_name: "主腔".to_string(),
-            working_pressure_mpa: 1.5,
-            design_pressure_mpa: 1.6,
+    fn tsg21_chart_boundary_segments_and_anchors() {
+        // 自检锚点（2026-11-07 用户查图定案，2026-11-30 官方 PDF 数字化复核）
+        let g1 = |p: f64, v: f64| {
+            Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+                chamber_name: "腔体".to_string(),
+                working_pressure_mpa: p,
+                design_pressure_mpa: p,
+                volume_m3: v,
+                inner_diameter_mm: 2000.0,
+                hazard_group: MediumHazardGroup::Group1ToxicOrExplosive,
+                phase: MediumPhase::GasOrLiquefiedGas,
+                is_simple_vessel_eligible: false,
+            })
+        };
+        let g2 = |p: f64, v: f64| {
+            Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+                chamber_name: "腔体".to_string(),
+                working_pressure_mpa: p,
+                design_pressure_mpa: p,
+                volume_m3: v,
+                inner_diameter_mm: 2000.0,
+                hazard_group: MediumHazardGroup::Group2General,
+                phase: MediumPhase::GasOrLiquefiedGas,
+                is_simple_vessel_eligible: false,
+            })
+        };
+
+        // ① 第一组 0.7 MPa×100 m³（中泰高沸塔教训用例）→ Ⅱ，分界取 p=1.6 水平段
+        let tower = g1(0.7, 100.0);
+        assert_eq!(tower.category, VesselCategory::ClassII);
+        assert!(tower.reason.contains("p=1.6 水平段"));
+        // ② LPG 球罐 1.77 MPa×100 m³ → Ⅲ（中压段 p≥1.6）
+        assert_eq!(g1(1.77, 100.0).category, VesselCategory::ClassIII);
+        // ③ 液氨储罐 2.16 MPa×120 m³ → Ⅲ
+        assert_eq!(g1(2.16, 120.0).category, VesselCategory::ClassIII);
+        // ④ 天然气缓冲罐 0.8 MPa×10 m³ → Ⅱ（pV=50 斜段，pV=8<50）
+        let gas = g1(0.8, 10.0);
+        assert_eq!(gas.category, VesselCategory::ClassII);
+        assert!(gas.reason.contains("pV=50 斜段"));
+
+        // 图 A-1 分段边界（A1.3.5(1) 线上就高）
+        assert_eq!(g1(10.0, 4.0).category, VesselCategory::ClassIII);
+        assert_eq!(g1(9.99, 4.0).category, VesselCategory::ClassII);
+        assert_eq!(g1(1.6, 31.25).category, VesselCategory::ClassIII);
+        assert_eq!(g1(0.2, 5000.0).category, VesselCategory::ClassIII);
+        assert_eq!(g1(0.15, 20_000.0).category, VesselCategory::ClassIII);
+        assert_eq!(g1(0.05, 20_000.0).category, VesselCategory::NonSupervised);
+
+        // 图 A-2 分段边界
+        assert_eq!(g2(10.0, 50.0).category, VesselCategory::ClassIII);
+        assert_eq!(g2(9.99, 50.0).category, VesselCategory::ClassII);
+        assert_eq!(g2(5.0, 100.0).category, VesselCategory::ClassIII);
+        assert_eq!(g2(1.6, 100.0).category, VesselCategory::ClassII);
+        assert_eq!(g2(1.6, 312.5).category, VesselCategory::ClassIII);
+        // Ⅱ 类区在 V≥312.5 收口：p=1.5 落回Ⅰ、p=0.51 在 pV=5000 线上为Ⅲ
+        assert_eq!(g2(1.5, 312.5).category, VesselCategory::ClassI);
+        assert_eq!(g2(0.51, 10_000.0).category, VesselCategory::ClassIII);
+        assert_eq!(g2(0.49, 10_000.0).category, VesselCategory::ClassI);
+        assert_eq!(g2(0.11, 60_000.0).category, VesselCategory::ClassIII);
+
+        // 简单压力容器统一划Ⅰ类路径（A1.3.5(2)）保持
+        let simple = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+            chamber_name: "储气罐".to_string(),
+            working_pressure_mpa: 0.8,
+            design_pressure_mpa: 0.8,
             volume_m3: 0.5,
             inner_diameter_mm: 800.0,
             hazard_group: MediumHazardGroup::Group2General,
             phase: MediumPhase::GasOrLiquefiedGas,
-            is_simple_vessel_eligible: false,
+            is_simple_vessel_eligible: true,
         });
-        assert_eq!(c1.category, VesselCategory::ClassII);
+        assert_eq!(simple.category, VesselCategory::SimplePressureVessel);
 
-        // 图 A-2 拐点落线 (V=0.625, p=1.6, pv=1.0) => 按 A1.3.5 从高划为第 III 类
-        let c3 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
-            chamber_name: "主腔".to_string(),
-            working_pressure_mpa: 1.5,
-            design_pressure_mpa: 1.6,
-            volume_m3: 0.625,
-            inner_diameter_mm: 800.0,
-            hazard_group: MediumHazardGroup::Group2General,
-            phase: MediumPhase::GasOrLiquefiedGas,
-            is_simple_vessel_eligible: false,
-        });
-        assert_eq!(c3.category, VesselCategory::ClassIII);
-
-        // 低于标准沸点且气相空间 < 0.03 m³ => 非监检容器
-        let c5 = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
+        // 低于标准沸点且气相空间 < 0.03 m³ => 非监检容器（原有回归保留）
+        let full_liquid = Tsg21Classifier::classify_chamber(&ChamberClassificationInput {
             chamber_name: "满液酸罐".to_string(),
             working_pressure_mpa: 0.3,
             design_pressure_mpa: 0.4,
@@ -1050,7 +1143,7 @@ mod tests {
             },
             is_simple_vessel_eligible: false,
         });
-        assert_eq!(c5.category, VesselCategory::NonSupervised);
+        assert_eq!(full_liquid.category, VesselCategory::NonSupervised);
     }
 
     #[test]
