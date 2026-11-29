@@ -923,4 +923,26 @@ mod tests {
         assert!(report.columns.audit_invariants_ok());
         Ok(())
     }
+
+    /// 审核 P1-S5 回归：报价单 HTML 对设备位号 / 客户名 / 公司名注入必须转义，
+    /// 不得产生可执行脚本
+    #[test]
+    fn printable_html_escapes_script_injection_in_user_fields() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.equipment_tag = "<script>alert(1)</script>".to_string();
+        doc.meta.client = "</script><img src=x onerror=alert(2)>".to_string();
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        let html = report.to_printable_html("<script>co</script>", &doc.meta.client);
+        assert!(!html.contains("<script>alert"), "设备位号注入未转义");
+        assert!(
+            !html.contains("</script><img"),
+            "客户名逃逸出 script 上下文"
+        );
+        assert!(!html.contains("<img"), "客户名中的标签未转义为纯文本");
+        assert!(!html.contains("<script>co"), "公司名注入未转义");
+        Ok(())
+    }
 }
