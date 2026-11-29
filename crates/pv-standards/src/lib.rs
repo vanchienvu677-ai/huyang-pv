@@ -83,7 +83,8 @@ pub use huyang_enterprise::{
     ConfirmedPipeLinerSpec, DrainRingSpec, HUYANG_CONFIRMED_PIPE_LINER_SPECS,
     HUYANG_DRAIN_RING_SPECS, HUYANG_LIFTING_BLIND_SPECS, HUYANG_LINED_FITTING_SPECS,
     HUYANG_LINING_THICKNESS_SPECS, HUYANG_LOOSE_FLANGE_RING_SPECS,
-    HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS, HUYANG_PTFE_FLARE_MOLD_ASME_SPECS,
+    HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED, HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS,
+    HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE, HUYANG_PTFE_FLARE_MOLD_ASME_SPECS,
     HUYANG_PTFE_FLARE_MOLD_GB_SPECS, HUYANG_PTFE_GASKET_SPECS, HUYANG_PTFE_LINED_PIPE_SPECS,
     HUYANG_PTFE_REDUCER_SPECS, HUYANG_PTFE_SIGHT_GLASS_SPECS, LiftingBlindSpec, LinedFittingSpec,
     LiningThicknessSpec, LooseFlangeRingSpec, PtfeElbowTeeCrossSpec, PtfeFlareMoldSpec,
@@ -120,7 +121,7 @@ pub use pipe_fittings::{
     find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
 };
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
-pub use pwht::{gb150_pwht_required, gb150_pwht_threshold_mm};
+pub use pwht::{PwhtRule, gb150_pwht_required, gb150_pwht_rule};
 pub use rigid_ring::{
     RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
     RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,

@@ -676,6 +676,12 @@ pub(super) fn try_show_nozzle_dialog(
                                                     .size(10.2)
                                                     .color(theme::TEXT_SECONDARY),
                                                 );
+                                                // 审核 P0-1：该表存在几何矛盾未核准，展示处必须强提示
+                                                ui.label(
+                                                    RichText::new(pv_standards::HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE)
+                                                        .size(10.0)
+                                                        .color(Color32::from_rgb(217, 119, 6)),
+                                                );
                                             }
                                         }
                                     });

@@ -2823,6 +2823,17 @@ pub fn find_huyang_ptfe_elbow_tee_cross(dn_mm: u32) -> Option<&'static PtfeElbow
         .find(|r| r.dn_mm == dn_mm)
 }
 
+/// 审核 P0-1 软冻结核准状态：`false` 表示本表尚未核准。
+///
+/// 核准前置条件（缺一不可）：① 对照 HG/T 20538-2016 第 4.3~4.4 节与原始台账 Sheet2~4
+/// 修复"三通/四通总长 C2+C3 小于中心高 C1"的几何矛盾；② 同步翻本旗为 `true`，
+/// 此时几何不变量回归测试才会真正放行。数据修复与翻旗必须同一提交完成。
+pub const HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED: bool = false;
+
+/// 未核准状态下随表展示的强提示文案（UI 各展示处必须原样可见，禁止静默）
+pub const HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE: &str =
+    "⚠ 待核准：本表数值存在几何矛盾（总长小于中心高），须对照 HG/T 20538-2016 核准后方可用于下料与出图";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3076,5 +3087,22 @@ mod tests {
         } else {
             unreachable!("DN150 PTFE elbow/tee/cross must exist");
         }
+    }
+
+    /// 审核 P0-1 回归：矛盾数据未修复前，软冻结旗必须保持 false。
+    /// 数据修复与翻旗须同一提交完成——翻旗后本测试的几何不变量检查才真正放行。
+    /// （三个条件并入一条运行期断言，避免对常量旗裸断言触发 clippy::assertions_on_constants）
+    #[test]
+    fn ptfe_elbow_tee_cross_stays_soft_frozen_until_geometry_verified() {
+        let consistent = HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS
+            .iter()
+            .all(|r| r.tee_cross_span_mm >= r.center_height_c1_mm);
+        let note_present = HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE.contains("待核准");
+        assert!(
+            !consistent && !HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED && note_present,
+            "P0-1 软冻结必须成立：①表内存在总长 C2+C3 < 中心高 C1 的矛盾 \
+             ②APPROVED 旗保持 false ③未核准提示文案在场；\
+             修复数据后须同一提交翻旗为 true（届时几何不变量才会放行）"
+        );
     }
 }

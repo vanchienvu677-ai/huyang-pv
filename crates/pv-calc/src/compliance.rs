@@ -498,6 +498,11 @@ pub struct VacuumStabilityResult {
     pub is_stable: bool,
     pub max_unsupported_length_mm: f64,
     pub recommendation: String,
+    /// 审核 P0-3：规范级校核结论——`None` 表示未按 GB/T 150.3-2024 A→B 图算法校核
+    /// （弹性简易式在弹塑性失稳区偏危险，严禁签发"合规通过"）；
+    /// `Some(bool)` 为已按图算法校核的结论。旧版工程文件经 `#[serde(default)]` 兼容为 None。
+    #[serde(default)]
+    pub normative_check: Option<bool>,
 }
 
 /// GB/T 150.3 壁厚与外压稳定性初算引擎
@@ -630,8 +635,11 @@ impl StrengthEstimator {
     }
 
     /// 负压 / 外压圆筒弹性失稳简易初算（用于钢衬四氟/PO 全真空 -0.098 MPa 防亏本预警）
-    /// TODO(溯源): 式 p_cr=2.6E(t/D)^2.5/(L/D−0.45√(t/D))、安全系数 3 为弹性失稳工程近似，
-    /// 非 GB/T 150.3 图算法（A→B 曲线）；规范级外压设计须按图算法另实现，本式仅作预警初算
+    ///
+    /// 审核 P0-3：本式 p_cr=2.6E(t/D)^2.5/(L/D−0.45√(t/D))、安全系数 3 为**纯弹性失稳
+    /// 工程近似**，在中小径厚比（弹塑性失稳区）会系统性高估许用外压（偏危险）。
+    /// 在正式接入 GB/T 150.3-2024 A→B 图算法前，`normative_check` 恒为 `None`
+    /// （未校核），调用方必须据此阻断"合规通过"类签发；本式仅作失稳预警初算。
     #[must_use]
     pub fn check_vacuum_external_pressure(
         outer_diameter_mm: f64,
@@ -658,6 +666,7 @@ impl StrengthEstimator {
                 max_unsupported_length_mm: 0.0,
                 recommendation: "输入几何或材料参数无效（非有限值或非正参数），无法校核外压稳定性"
                     .to_string(),
+                normative_check: None,
             };
         }
 
@@ -675,11 +684,11 @@ impl StrengthEstimator {
 
         let recommendation = if is_stable {
             format!(
-                "外压初算通过：许用外压 {p_allow:.3} MPa ≥ 设计外压 {external_pressure_mpa:.3} MPa（最大允许无支撑长度 {max_l:.0} mm）"
+                "仅弹性失稳预警（非 GB/T 150.3-2024 图算法校核）：外压初算通过，许用外压 {p_allow:.3} MPa ≥ 设计外压 {external_pressure_mpa:.3} MPa（最大允许无支撑长度 {max_l:.0} mm）；严禁作为规范校核签发依据"
             )
         } else {
             format!(
-                "【负压失稳预警】许用外压 {p_allow:.3} MPa < 设计外压 {external_pressure_mpa:.3} MPa！建议增厚筒体或增设外加强圈（加强圈间距需 ≤ {max_l:.0} mm）"
+                "【负压失稳预警】（仅弹性初算，非 GB/T 150.3-2024 图算法校核）许用外压 {p_allow:.3} MPa < 设计外压 {external_pressure_mpa:.3} MPa！建议增厚筒体或增设外加强圈（加强圈间距需 ≤ {max_l:.0} mm）"
             )
         };
 
@@ -689,6 +698,8 @@ impl StrengthEstimator {
             is_stable,
             max_unsupported_length_mm: max_l,
             recommendation,
+            // 审核 P0-3：图算法未接入前恒为 None（未校核）
+            normative_check: None,
         }
     }
 }
