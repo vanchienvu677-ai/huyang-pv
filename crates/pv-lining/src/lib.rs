@@ -348,9 +348,7 @@ pub struct BoltExtensionResult {
 /// 计算内衬法兰翻边引起的螺栓加长量
 ///
 /// 当配对法兰单侧或双侧存在翻边衬里时，螺栓长度需增加 `flanged_sides * lining_thickness_mm`，
-/// 并向上圆整至国标紧固件常用 5mm 长度增量。
-///
-/// TODO: 后续接入 GB/T 901 / HG/T 20613 紧固件官方长度系列表后，替换为精确查表圆整。
+/// 并按 `HG/T 20613-2009` 官方管法兰螺柱长度系列表向上精确圆整（超 300 mm 表上限按 10 mm 增量回退）。
 #[must_use]
 pub fn compute_extended_bolt_length(
     base_bolt_length_mm: f64,
@@ -359,7 +357,12 @@ pub fn compute_extended_bolt_length(
 ) -> BoltExtensionResult {
     let added = f64::from(flanged_sides.min(2)) * lining_thickness_mm.max(0.0);
     let raw = base_bolt_length_mm.max(0.0) + added;
-    let rounded = (raw / 5.0).ceil() * 5.0;
+    let rounded = if raw <= 0.0 {
+        0.0
+    } else {
+        pv_standards::round_hgt20613_stud_length_mm(raw)
+            .unwrap_or_else(|| (raw / 10.0).ceil() * 10.0)
+    };
     BoltExtensionResult {
         base_bolt_length_mm,
         added_length_mm: added,
@@ -416,9 +419,13 @@ mod tests {
 
     #[test]
     fn bolt_extension_rounds_up_to_5mm_step() {
-        // 双侧 4mm 翻边，原长 110mm -> 118mm -> 圆整至 120mm
+        // 双侧 4mm 翻边，原长 110mm -> 118mm -> 按 HG/T 20613 系列圆整至 120mm
         let res = compute_extended_bolt_length(110.0, 4.0, 2);
         assert_eq!(res.added_length_mm, 8.0);
         assert_eq!(res.recommended_bolt_length_mm, 120.0);
+
+        // 280mm 以上在 HG/T 20613 表内直接跨档至 290mm（无 285mm 档）
+        let large = compute_extended_bolt_length(275.0, 4.0, 2);
+        assert_eq!(large.recommended_bolt_length_mm, 290.0);
     }
 }

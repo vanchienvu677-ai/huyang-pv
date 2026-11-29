@@ -14,7 +14,11 @@ use crate::component_tables::{
 };
 use crate::fasteners::{
     AnchorBoltSpec, FlangeBoltSetSpec, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
-    find_hex_nut_washer, stud_length_for_facing_mm,
+    find_hex_nut_washer, round_hgt20613_stud_length_mm, stud_length_for_facing_mm,
+};
+use crate::groove_tables::{
+    Gb985GrooveRecord, Gb985RecommendedGeometry, find_gb985_groove_record,
+    recommend_gb985_geometry,
 };
 use crate::flange::{
     FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
@@ -37,6 +41,10 @@ use crate::lining_parts::{
     LiningFlangeSpec, VentHoleBossSpec, calc_lined_bolt_length_mm, find_lining_flange_spec,
     find_vent_hole_boss,
 };
+use crate::lug_details::{
+    ApLugDetailRecord, AxLugDetailRecord, PlateLugDetailRecord, find_ap_lug_detail,
+    find_ax_lug_detail, find_hp_lug_detail, find_tp_lug_detail,
+};
 use crate::pipe_fittings::{
     Elbow45Spec, ForgedFittingKind, ForgedFittingSpec, PipeCapSpec, ReducerSpec, TeeSpec,
     find_elbow_45, find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
@@ -49,6 +57,10 @@ use crate::steel_pipes::{PipeSeries, SteelPipeRecord, find_steel_pipe};
 use crate::structural_steel::{
     StructuralSectionKind, StructuralSectionRecord, find_structural_section,
     select_stiffening_section_by_ix,
+};
+use crate::support_details::{
+    EarLugDetailRecord, LegSupportDetailRecord, find_ear_lug_detail_by_code,
+    find_leg_support_detail,
 };
 use crate::vessel_flange::{
     VESSEL_FLANGE_STANDARDS, VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType,
@@ -576,6 +588,35 @@ impl StandardsCatalog {
         stud_length_for_facing_mm(base_rf_length_mm, facing)
     }
 
+    /// 按 HG/T 20613-2009 官方螺柱长度系列向上查表圆整（mm，超 300 mm 返回 `None`）
+    #[inline]
+    #[must_use]
+    pub fn round_hgt20613_stud_length_mm(required_length_mm: f64) -> Option<f64> {
+        round_hgt20613_stud_length_mm(required_length_mm)
+    }
+
+    /// GB/T 985.1-2008 / GB/T 985.2-2008 推荐坡口标准表记录检索
+    #[inline]
+    #[must_use]
+    pub fn find_gb985_groove_record(
+        standard_filter: Option<&str>,
+        mapped_groove_type: &str,
+        thickness_mm: f64,
+    ) -> Option<&'static Gb985GrooveRecord> {
+        find_gb985_groove_record(standard_filter, mapped_groove_type, thickness_mm)
+    }
+
+    /// GB/T 985.1-2008 / GB/T 985.2-2008 推荐坡口几何参数查表（mm / deg）
+    #[inline]
+    #[must_use]
+    pub fn recommend_gb985_geometry(
+        standard_filter: Option<&str>,
+        mapped_groove_type: &str,
+        thickness_mm: f64,
+    ) -> Option<Gb985RecommendedGeometry> {
+        recommend_gb985_geometry(standard_filter, mapped_groove_type, thickness_mm)
+    }
+
     /// HG/T 20631-2009 美标 Class 系列缠绕式垫片检索
     #[inline]
     #[must_use]
@@ -605,5 +646,50 @@ impl StandardsCatalog {
     #[must_use]
     pub fn find_small_accessory(code: &str) -> Option<&'static SmallAccessoryRecord> {
         find_small_accessory(code)
+    }
+
+    /// NB/T 47065.2-2018 腿式支座官方原表细部尺寸检索（型式 `"A"`/`"B"`/`"C"` + 公称直径 DN）
+    #[inline]
+    #[must_use]
+    pub fn find_leg_support_detail(
+        official_type: &str,
+        dn_mm: u32,
+    ) -> Option<&'static LegSupportDetailRecord> {
+        find_leg_support_detail(official_type, dn_mm)
+    }
+
+    /// NB/T 47065.3-2018 耳式支座官方原表细部尺寸检索（型号代号 `"A1"`~`"C8"`）
+    #[inline]
+    #[must_use]
+    pub fn find_ear_lug_detail_by_code(model_code: &str) -> Option<&'static EarLugDetailRecord> {
+        find_ear_lug_detail_by_code(model_code)
+    }
+
+    /// HG/T 21574-2018 轴式吊耳（AXA/AXB/AXC）细部几何检索（10t~300t，超上限返回 `None`）
+    #[inline]
+    #[must_use]
+    pub fn find_ax_lug_detail(rated_load_ton: f64) -> Option<&'static AxLugDetailRecord> {
+        find_ax_lug_detail(rated_load_ton)
+    }
+
+    /// HG/T 21574-2018 顶部板式吊耳（TPA/TPB）细部几何检索（1t~15t，超上限返回 `None`）
+    #[inline]
+    #[must_use]
+    pub fn find_tp_lug_detail(rated_load_ton: f64) -> Option<&'static PlateLugDetailRecord> {
+        find_tp_lug_detail(rated_load_ton)
+    }
+
+    /// HG/T 21574-2018 卧式设备板式吊耳（HP）细部几何检索（3.5t~15t，超上限返回 `None`）
+    #[inline]
+    #[must_use]
+    pub fn find_hp_lug_detail(rated_load_ton: f64) -> Option<&'static PlateLugDetailRecord> {
+        find_hp_lug_detail(rated_load_ton)
+    }
+
+    /// HG/T 21574-2018 尾部吊耳（APA/APB）细部几何检索（10t~300t，超上限返回 `None`）
+    #[inline]
+    #[must_use]
+    pub fn find_ap_lug_detail(rated_load_ton: f64) -> Option<&'static ApLugDetailRecord> {
+        find_ap_lug_detail(rated_load_ton)
     }
 }

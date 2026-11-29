@@ -37,16 +37,60 @@ pub struct LegSupportRecord {
 pub type LegDetailPlateDims = (f64, (f64, f64), (f64, f64), (f64, f64), f64);
 
 impl LegSupportRecord {
-    /// 按 NB/T 47065.2-2018 推导对应支腿垫板、盖板、底板标准细部尺寸（mm）
-    /// 返回 `(垫板厚δ2, 垫板宽×长(Aφ, Ax), 盖板边长l×厚δc, 底板边长B×厚δb, 螺栓孔db)`
+    /// 按 NB/T 47065.2-2018 官方原表返回对应支腿垫板、盖板、底板标准细部尺寸（mm）
+    ///
+    /// 返回 `(垫板推荐厚δ2, 垫板宽×长(Aφ1, Ax1), 盖板或孔距尺寸l×厚δc, 底板边长B×厚δb, 螺栓孔db)`。
+    /// 优先查 `LEG_SUPPORT_DETAIL_STANDARDS`（表 2/表 3/表 4）；
+    /// 注：NB/T 47065.2 中垫板厚 `δ2` 随设备壳体名义厚度选取，此处无壳体壁厚入参时按规格分级取推荐值；
+    /// 对未列入 2018 版表的旧系列（如槽钢、Φ219、∠75），沿用规格级配兜底。
     #[must_use]
     pub fn detail_plate_dims(&self) -> LegDetailPlateDims {
         let s = self.section_size_mm;
-        let pad_thk: f64 = if s <= 100.0 { 6.0 } else if s <= 140.0 { 8.0 } else if s <= 180.0 { 10.0 } else { 12.0 };
+        let pad_thk: f64 = if s <= 100.0 {
+            6.0
+        } else if s <= 140.0 {
+            8.0
+        } else if s <= 180.0 {
+            10.0
+        } else {
+            12.0
+        };
+        let cap_thk = pad_thk + 2.0;
+
+        let official_type = if self.section_spec.contains('Φ') {
+            Some("B")
+        } else if self.section_spec.contains('∠') || self.section_spec.contains("角钢") {
+            Some("A")
+        } else if self.section_spec.contains('H') {
+            Some("C")
+        } else {
+            None
+        };
+
+        if let Some(t) = official_type {
+            let matched = crate::support_details::LEG_SUPPORT_DETAIL_STANDARDS
+                .iter()
+                .filter(|r| r.official_type == t && (r.section_size_mm - s).abs() <= 1.0)
+                .find(|r| r.max_load_kn >= self.max_load_kn)
+                .or_else(|| {
+                    crate::support_details::LEG_SUPPORT_DETAIL_STANDARDS
+                        .iter()
+                        .find(|r| r.official_type == t && (r.section_size_mm - s).abs() <= 1.0)
+                });
+            if let Some(d) = matched {
+                return (
+                    pad_thk,
+                    (d.pad_width_mm, d.pad_length_mm),
+                    (d.cap_or_bolt_offset_mm, cap_thk),
+                    (d.base_plate_b_mm, d.base_plate_thk_mm),
+                    d.bolt_hole_dia_mm,
+                );
+            }
+        }
+
         let pad_w = (s + 80.0).ceil();
         let pad_h = (s + 140.0).ceil();
         let cap_len = (s + 30.0).ceil();
-        let cap_thk = pad_thk + 2.0;
         let base_len = (s + 100.0).ceil();
         let base_thk = (pad_thk + 6.0_f64).clamp(12.0, 26.0);
         let bolt_hole = match self.anchor_bolt {
@@ -221,16 +265,32 @@ pub struct EarLugSupportRecord {
 }
 
 impl EarLugSupportRecord {
-    /// 返回 NB/T 47065.3-2018 耳式支座细部尺寸（系列字母、底板厚 t1、筋板厚 t2、垫板 W×L×t3、孔间距）
+    /// 返回 NB/T 47065.3-2018 耳式支座细部尺寸（系列描述、底板厚 δ1、筋板厚 δ2、垫板 宽b3×长l3×厚δ3、螺栓孔距或偏心）
+    ///
+    /// 优先按型号代号查 `NB/T 47065.3-2018` 表 2/表 3/表 4 官方原表；若为自定义型号则按底板尺寸分级兜底。
     #[must_use]
     pub fn detail_dims(&self) -> (&'static str, f64, f64, (f64, f64, f64), f64) {
         let series = if self.model_code.starts_with('A') {
-            "A型无垫板"
+            "A型无长筋板"
         } else if self.model_code.starts_with('C') {
-            "C型重型加宽"
+            "C型重型双筋板"
         } else {
             "B型带垫板"
         };
+        if let Some(d) = crate::support_details::find_ear_lug_detail_by_code(self.model_code) {
+            let pitch = if d.bolt_pitch_c_mm > 0.0 {
+                d.bolt_pitch_c_mm
+            } else {
+                d.bolt_offset_s1_mm
+            };
+            return (
+                series,
+                d.base_thk_d1_mm,
+                d.rib_thk_d2_mm,
+                (d.pad_b3_mm, d.pad_l3_mm, d.pad_thk_d3_mm),
+                pitch,
+            );
+        }
         let t1 = (self.base_width_mm * 0.08).round().clamp(12.0, 28.0);
         let t2 = (self.base_width_mm * 0.05).round().clamp(8.0, 18.0);
         let pad_w = self.base_width_mm + 40.0;
@@ -241,72 +301,42 @@ impl EarLugSupportRecord {
     }
 }
 
-/// NB/T 47065.3-2018 耳式支座（A/B/C 型全系列）
+/// NB/T 47065.3-2018 耳式支座（表 2/表 3/表 4：A1~A8 / B1~B8 / C1~C8 全系列 24 档，按 I 类材料 Q235B 允许载荷排序）
 pub const EAR_LUG_SUPPORT_STANDARDS: &[EarLugSupportRecord] = &[
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A1", max_load_kn: 15.0,  base_width_mm: 120.0, base_length_mm: 140.0, height_mm: 185.0, anchor_bolt: "M16", unit_weight_kg: 5.4 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A2", max_load_kn: 30.0,  base_width_mm: 155.0, base_length_mm: 185.0, height_mm: 230.0, anchor_bolt: "M20", unit_weight_kg: 10.6 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A3", max_load_kn: 55.0,  base_width_mm: 195.0, base_length_mm: 230.0, height_mm: 280.0, anchor_bolt: "M24", unit_weight_kg: 19.2 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A4", max_load_kn: 95.0,  base_width_mm: 240.0, base_length_mm: 285.0, height_mm: 340.0, anchor_bolt: "M27", unit_weight_kg: 33.8 },
-    EarLugSupportRecord {
-        standard: "NB/T 47065.3-2018",
-        model_code: "B1",
-        max_load_kn: 20.0,
-        base_width_mm: 140.0,
-        base_length_mm: 160.0,
-        height_mm: 210.0,
-        anchor_bolt: "M20",
-        unit_weight_kg: 8.2,
-    },
-    EarLugSupportRecord {
-        standard: "NB/T 47065.3-2018",
-        model_code: "B2",
-        max_load_kn: 40.0,
-        base_width_mm: 180.0,
-        base_length_mm: 210.0,
-        height_mm: 260.0,
-        anchor_bolt: "M24",
-        unit_weight_kg: 15.6,
-    },
-    EarLugSupportRecord {
-        standard: "NB/T 47065.3-2018",
-        model_code: "B3",
-        max_load_kn: 70.0,
-        base_width_mm: 220.0,
-        base_length_mm: 260.0,
-        height_mm: 320.0,
-        anchor_bolt: "M27",
-        unit_weight_kg: 28.5,
-    },
-    EarLugSupportRecord {
-        standard: "NB/T 47065.3-2018",
-        model_code: "B4",
-        max_load_kn: 120.0,
-        base_width_mm: 270.0,
-        base_length_mm: 320.0,
-        height_mm: 380.0,
-        anchor_bolt: "M30",
-        unit_weight_kg: 49.0,
-    },
-    EarLugSupportRecord {
-        standard: "NB/T 47065.3-2018",
-        model_code: "B5",
-        max_load_kn: 180.0,
-        base_width_mm: 320.0,
-        base_length_mm: 380.0,
-        height_mm: 450.0,
-        anchor_bolt: "M36",
-        unit_weight_kg: 78.4,
-    },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C1", max_load_kn: 150.0, base_width_mm: 300.0, base_length_mm: 360.0, height_mm: 420.0, anchor_bolt: "M30", unit_weight_kg: 68.0 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C2", max_load_kn: 220.0, base_width_mm: 350.0, base_length_mm: 420.0, height_mm: 490.0, anchor_bolt: "M36", unit_weight_kg: 105.0 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C3", max_load_kn: 310.0, base_width_mm: 400.0, base_length_mm: 480.0, height_mm: 560.0, anchor_bolt: "M42", unit_weight_kg: 156.0 },
+    // --- 表 2：A 型耳式支座（A1 ~ A8） ---
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A1", max_load_kn: 12.0,  base_width_mm: 100.0, base_length_mm: 60.0,  height_mm: 125.0, anchor_bolt: "M20", unit_weight_kg: 1.7 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A2", max_load_kn: 21.0,  base_width_mm: 125.0, base_length_mm: 80.0,  height_mm: 160.0, anchor_bolt: "M20", unit_weight_kg: 3.0 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A3", max_load_kn: 37.0,  base_width_mm: 160.0, base_length_mm: 105.0, height_mm: 200.0, anchor_bolt: "M24", unit_weight_kg: 6.0 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A4", max_load_kn: 75.0,  base_width_mm: 200.0, base_length_mm: 140.0, height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 11.1 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A5", max_load_kn: 95.0,  base_width_mm: 250.0, base_length_mm: 180.0, height_mm: 320.0, anchor_bolt: "M24", unit_weight_kg: 21.6 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A6", max_load_kn: 148.0, base_width_mm: 320.0, base_length_mm: 230.0, height_mm: 400.0, anchor_bolt: "M30", unit_weight_kg: 42.7 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A7", max_load_kn: 173.0, base_width_mm: 375.0, base_length_mm: 280.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 69.8 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A8", max_load_kn: 254.0, base_width_mm: 480.0, base_length_mm: 360.0, height_mm: 600.0, anchor_bolt: "M30", unit_weight_kg: 123.9 },
+    // --- 表 3：B 型耳式支座（B1 ~ B8） ---
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B1", max_load_kn: 12.0,  base_width_mm: 100.0, base_length_mm: 60.0,  height_mm: 125.0, anchor_bolt: "M20", unit_weight_kg: 2.5 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B2", max_load_kn: 21.0,  base_width_mm: 125.0, base_length_mm: 80.0,  height_mm: 160.0, anchor_bolt: "M20", unit_weight_kg: 4.3 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B3", max_load_kn: 37.0,  base_width_mm: 160.0, base_length_mm: 105.0, height_mm: 200.0, anchor_bolt: "M24", unit_weight_kg: 8.3 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B4", max_load_kn: 75.0,  base_width_mm: 200.0, base_length_mm: 140.0, height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 15.7 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B5", max_load_kn: 95.0,  base_width_mm: 250.0, base_length_mm: 180.0, height_mm: 320.0, anchor_bolt: "M24", unit_weight_kg: 28.7 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B6", max_load_kn: 148.0, base_width_mm: 320.0, base_length_mm: 230.0, height_mm: 400.0, anchor_bolt: "M30", unit_weight_kg: 53.9 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B7", max_load_kn: 186.0, base_width_mm: 375.0, base_length_mm: 280.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 85.2 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B8", max_load_kn: 254.0, base_width_mm: 480.0, base_length_mm: 360.0, height_mm: 600.0, anchor_bolt: "M30", unit_weight_kg: 146.0 },
+    // --- 表 4：C 型耳式支座（C1 ~ C8） ---
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C1", max_load_kn: 28.0,  base_width_mm: 130.0, base_length_mm: 80.0,  height_mm: 200.0, anchor_bolt: "M20", unit_weight_kg: 6.2 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C2", max_load_kn: 49.0,  base_width_mm: 160.0, base_length_mm: 80.0,  height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 9.0 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C3", max_load_kn: 65.0,  base_width_mm: 200.0, base_length_mm: 105.0, height_mm: 300.0, anchor_bolt: "M24", unit_weight_kg: 16.1 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C4", max_load_kn: 105.0, base_width_mm: 250.0, base_length_mm: 140.0, height_mm: 360.0, anchor_bolt: "M24", unit_weight_kg: 28.9 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C5", max_load_kn: 158.0, base_width_mm: 300.0, base_length_mm: 180.0, height_mm: 430.0, anchor_bolt: "M24", unit_weight_kg: 47.8 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C6", max_load_kn: 188.0, base_width_mm: 360.0, base_length_mm: 230.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 74.8 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C7", max_load_kn: 268.0, base_width_mm: 440.0, base_length_mm: 280.0, height_mm: 540.0, anchor_bolt: "M30", unit_weight_kg: 114.6 },
+    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C8", max_load_kn: 292.0, base_width_mm: 540.0, base_length_mm: 360.0, height_mm: 650.0, anchor_bolt: "M30", unit_weight_kg: 181.3 },
 ];
 
 /// HG/T 21574-2018 化工设备吊耳标准记录
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LiftingLugRecord {
     pub standard: &'static str,
-    /// 型式代号："SP"(侧壁板式)、"AX"(轴式)、"TP"(顶板式)
+    /// 型式代号："SP"(侧壁板式)、"AX"(轴式)、"TP"(顶板式)、"HP"(卧式板式)、"AP"(尾部吊耳)
     pub lug_code: &'static str,
     /// 公称起重量（t）
     pub rated_load_ton: f64,
@@ -334,19 +364,43 @@ pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 100.0, projection_mm: 500.0, thickness_or_dia_mm: 70.0, pin_hole_dia_mm: 140.0, unit_weight_kg: 229.78 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 150.0, projection_mm: 600.0, thickness_or_dia_mm: 95.0, pin_hole_dia_mm: 160.0, unit_weight_kg: 373.62 },
     LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 200.0, projection_mm: 700.0, thickness_or_dia_mm: 120.0, pin_hole_dia_mm: 180.0, unit_weight_kg: 596.06 },
-    // AX 轴式吊耳（吊轴）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 5.0, projection_mm: 160.0, thickness_or_dia_mm: 76.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 12.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 10.0, projection_mm: 200.0, thickness_or_dia_mm: 108.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 24.6 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 15.0, projection_mm: 230.0, thickness_or_dia_mm: 133.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 39.2 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 20.0, projection_mm: 260.0, thickness_or_dia_mm: 159.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 58.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 30.0, projection_mm: 300.0, thickness_or_dia_mm: 194.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 92.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 50.0, projection_mm: 360.0, thickness_or_dia_mm: 245.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 162.0 },
-    // TP 顶板式吊耳
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 3.0, projection_mm: 150.0, thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 32.0, unit_weight_kg: 5.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 5.0, projection_mm: 180.0, thickness_or_dia_mm: 20.0, pin_hole_dia_mm: 40.0, unit_weight_kg: 10.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 10.0, projection_mm: 220.0, thickness_or_dia_mm: 26.0, pin_hole_dia_mm: 52.0, unit_weight_kg: 19.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 20.0, projection_mm: 280.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 72.0, unit_weight_kg: 46.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 30.0, projection_mm: 330.0, thickness_or_dia_mm: 44.0, pin_hole_dia_mm: 86.0, unit_weight_kg: 76.2 },
+    // AX 轴式吊耳（HG/T 21574-2018 表 10.0.2/10.0.4：AXA-1~AXC-12，10t~300t）
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 10.0,  projection_mm: 120.0, thickness_or_dia_mm: 159.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 16.7 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 12.5,  projection_mm: 130.0, thickness_or_dia_mm: 194.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 23.6 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 17.5,  projection_mm: 140.0, thickness_or_dia_mm: 219.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 30.7 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 30.0,  projection_mm: 150.0, thickness_or_dia_mm: 273.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 47.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 45.0,  projection_mm: 160.0, thickness_or_dia_mm: 325.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 63.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 60.0,  projection_mm: 180.0, thickness_or_dia_mm: 377.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 93.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 75.0,  projection_mm: 200.0, thickness_or_dia_mm: 426.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 136.2 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 85.0,  projection_mm: 220.0, thickness_or_dia_mm: 480.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 170.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 130.0, projection_mm: 250.0, thickness_or_dia_mm: 630.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 240.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 160.0, projection_mm: 250.0, thickness_or_dia_mm: 720.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 292.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 260.0, projection_mm: 250.0, thickness_or_dia_mm: 832.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 378.2 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 300.0, projection_mm: 300.0, thickness_or_dia_mm: 948.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 659.8 },
+    // TP 顶板式吊耳（HG/T 21574-2018 表 7.0.2/7.0.5-1：TP-1~TP-7，1t~15t）
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 1.0,  projection_mm: 80.0,  thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 1.7 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 3.5,  projection_mm: 140.0, thickness_or_dia_mm: 18.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 4.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 7.5,  projection_mm: 140.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 80.0,  unit_weight_kg: 8.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 10.0, projection_mm: 140.0, thickness_or_dia_mm: 32.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 12.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 12.5, projection_mm: 140.0, thickness_or_dia_mm: 34.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 12.8 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 15.0, projection_mm: 150.0, thickness_or_dia_mm: 42.0, pin_hole_dia_mm: 105.0, unit_weight_kg: 18.9 },
+    // HP 卧式板式吊耳（HG/T 21574-2018 表 8.0.2/8.0.4：HP-1~HP-6，3.5t~15t）
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 3.5,  projection_mm: 140.0, thickness_or_dia_mm: 18.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 7.3 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 7.5,  projection_mm: 140.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 80.0,  unit_weight_kg: 13.6 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 10.0, projection_mm: 140.0, thickness_or_dia_mm: 32.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 18.3 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 12.5, projection_mm: 140.0, thickness_or_dia_mm: 34.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 20.4 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 15.0, projection_mm: 140.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 23.4 },
+    // AP 尾部吊耳（HG/T 21574-2018 表 11.0.2/11.0.3：APA-1~APB-10，10t~300t）
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 10.0,  projection_mm: 240.0, thickness_or_dia_mm: 12.0,  pin_hole_dia_mm: 80.0,  unit_weight_kg: 6.3 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 15.0,  projection_mm: 240.0, thickness_or_dia_mm: 16.0,  pin_hole_dia_mm: 80.0,  unit_weight_kg: 8.3 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 25.0,  projection_mm: 245.0, thickness_or_dia_mm: 24.0,  pin_hole_dia_mm: 90.0,  unit_weight_kg: 15.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 35.0,  projection_mm: 250.0, thickness_or_dia_mm: 30.0,  pin_hole_dia_mm: 100.0, unit_weight_kg: 19.0 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 50.0,  projection_mm: 255.0, thickness_or_dia_mm: 40.0,  pin_hole_dia_mm: 110.0, unit_weight_kg: 23.5 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 75.0,  projection_mm: 260.0, thickness_or_dia_mm: 36.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 54.6 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 100.0, projection_mm: 260.0, thickness_or_dia_mm: 40.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 61.7 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 150.0, projection_mm: 260.0, thickness_or_dia_mm: 60.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 94.9 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 200.0, projection_mm: 260.0, thickness_or_dia_mm: 100.0, pin_hole_dia_mm: 120.0, unit_weight_kg: 142.3 },
+    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 300.0, projection_mm: 270.0, thickness_or_dia_mm: 120.0, pin_hole_dia_mm: 140.0, unit_weight_kg: 239.0 },
 ];
 
 /// HG/T 21574-2018 侧壁板式吊耳（SP）细部几何记录
