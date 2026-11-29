@@ -6,6 +6,7 @@ mod acp_client;
 mod ai_agent;
 mod ai_file_ingest;
 mod ai_modeling_panel;
+mod ai_prefs;
 mod app_commands;
 mod app_overlays;
 mod control_bridge;

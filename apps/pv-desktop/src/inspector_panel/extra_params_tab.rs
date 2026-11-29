@@ -1,7 +1,7 @@
 //! 右侧属性栏「附加/用户」子页签（1:1 对齐高惠 `附加参数` 与 `用户数据` + 来源只读溯源）
 
 use super::properties::{
-    KEY_COL_W, PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row,
+    PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row, key_col_width,
     track_field_hover,
 };
 use crate::PvStudioApp;
@@ -80,7 +80,8 @@ pub(super) fn render_extra_user_tab(
     let mut draft = load_draft(ui, tab_uid, rev, &original_meta.extra_params);
     let mut commit_meta = false;
 
-    let input_w = (ui.available_width() - KEY_COL_W - 36.0).clamp(80.0, 175.0);
+    let input_w = (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 36.0)
+        .clamp(80.0, 175.0);
 
     // 1. 工程附加参数区
     Frame::new()

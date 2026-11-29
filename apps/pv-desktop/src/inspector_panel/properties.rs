@@ -10,8 +10,83 @@ use pv_model::{
 };
 use pv_ui_kit::theme;
 
-/// 经典 CAD 双列属性表左列（Property）宽度
-pub(super) const KEY_COL_W: f32 = 102.0;
+/// 经典 CAD 双列属性表左列（Property）宽度：按面板宽比例可拖拽分栏。
+///
+/// 持久化口径：使用 egui persisted API 但**未开启** egui `persistence` feature——
+/// 左列比例仅在当前会话内记忆，应用重启后回落默认比例；不修改任何 Cargo.toml features。
+pub(super) const KEY_COL_DEFAULT_RATIO: f32 = 0.24;
+/// 左列宽度比例上限（相对基准宽）
+pub(super) const KEY_COL_MAX_RATIO: f32 = 0.45;
+/// 左列宽度下限（px）
+const KEY_COL_MIN_W: f32 = 80.0;
+/// 非有限基准宽兜底宽度（px），与原固定列宽口径一致
+const KEY_COL_W_FALLBACK: f32 = 102.0;
+/// 拖拽命中带宽度（px）
+const KEY_COL_STRIP_W: f32 = 6.0;
+/// 左列宽度比例持久化键（egui persisted，仅会话内记忆：未开启 persistence feature，不落盘）
+fn key_col_ratio_id() -> egui::Id {
+    egui::Id::NULL.with("pv_prop_key_col_ratio")
+}
+
+/// 按持久化比例与基准宽计算属性表左列宽度（比例钳位，非有限值回落默认口径：
+/// 比例非有限按默认比例代入；基准宽非有限直接回落 102px 兜底宽）
+fn clamped_key_col(ratio: f32, base_w: f32) -> f32 {
+    let ratio = if ratio.is_finite() {
+        ratio
+    } else {
+        KEY_COL_DEFAULT_RATIO
+    };
+    if !base_w.is_finite() || base_w <= 0.0 {
+        return KEY_COL_W_FALLBACK;
+    }
+    let upper = (base_w * KEY_COL_MAX_RATIO).max(KEY_COL_MIN_W);
+    (ratio * base_w).clamp(KEY_COL_MIN_W, upper)
+}
+
+/// 读取当前会话内拖拽记忆的属性表左列宽度
+pub(super) fn key_col_width(base_w: f32, ctx: &egui::Context) -> f32 {
+    let ratio = ctx
+        .data_mut(|d| d.get_persisted::<f32>(key_col_ratio_id()))
+        .unwrap_or(KEY_COL_DEFAULT_RATIO);
+    clamped_key_col(ratio, base_w)
+}
+
+/// 属性表左缘 6px 纵向拖拽命中带：横向拖动实时调整左列宽度比例（会话内记忆）。
+///
+/// 以 `ui.interact` 覆盖式命中（不占用流式布局，参照主窗口面板分隔手柄写法），
+/// 默认融入网格线色、悬停加粗、拖拽高亮主题蓝。
+pub(super) fn key_col_drag_strip(ui: &mut Ui, ctx: &egui::Context) {
+    let rect = egui::Rect::from_min_size(
+        ui.max_rect().left_top(),
+        egui::vec2(KEY_COL_STRIP_W, ui.max_rect().height()),
+    );
+    let resp = ui.interact(
+        rect,
+        egui::Id::NULL.with("pv_prop_key_col_drag"),
+        egui::Sense::click_and_drag(),
+    );
+    if resp.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        let base = ui.max_rect().width().max(200.0);
+        let delta = resp.drag_delta().x / base;
+        ctx.data_mut(|d| {
+            let cur = d
+                .get_persisted::<f32>(key_col_ratio_id())
+                .unwrap_or(KEY_COL_DEFAULT_RATIO);
+            let next = (cur + delta).clamp(0.05, 0.9);
+            d.insert_persisted(key_col_ratio_id(), next);
+        });
+        ui.painter().rect_filled(rect, 0.0, theme::ACCENT_BLUE);
+    } else if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        ui.painter().rect_filled(rect, 0.0, theme::TEXT_MUTED);
+    } else {
+        ui.painter().line_segment(
+            [rect.left_top(), rect.left_bottom()],
+            Stroke::new(1.0, theme::BORDER_SUBTLE),
+        );
+    }
+}
 const PROP_ROW_H: f32 = 21.0;
 pub(super) const PROP_CUSTOM_ROW_H: f32 = 23.0;
 
@@ -67,7 +142,7 @@ fn paint_pg_row_chrome(
     };
     ui.painter().rect_filled(row_rect, 0.0, bg);
 
-    let key_w = KEY_COL_W.min((row_rect.width() * 0.45).max(80.0));
+    let key_w = key_col_width(row_rect.width(), ui.ctx());
     let split_x = row_rect.left() + key_w;
     ui.painter().line_segment(
         [row_rect.left_bottom(), row_rect.right_bottom()],
@@ -256,6 +331,8 @@ fn summarize_assembly_point(ap: &AssemblyPoint) -> (usize, usize, f64, f64) {
 
 /// 渲染三联子页签「构件属性 | 整机参数 | DRC 门禁」
 pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
+    let strip_ctx = ui.ctx().clone();
+    key_col_drag_strip(ui, &strip_ctx);
     let mut open_edit = false;
     let mut open_tech_spec = false;
     let mut clear_sub_part = false;
@@ -2381,7 +2458,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             };
             let mut ap_editing = false;
             let mut ap_commit = false;
-            let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(90.0, 180.0);
+            let input_w =
+                (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 18.0)
+                    .clamp(90.0, 180.0);
             let (main_cnt, att_cnt, total_len_mm, max_di_mm) = summarize_assembly_point(ap);
 
             cad_prop_grid(ui, ("pv_ap_prop_grid", ap_idx), |ui| {
@@ -2584,7 +2663,8 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         let mut meta_editing = false;
         let mut meta_commit = false;
         let s = tab.scene.summary.clone();
-        let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(90.0, 180.0);
+        let input_w = (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 18.0)
+            .clamp(90.0, 180.0);
         cad_prop_grid(ui, "ghpv_doc_meta_grid", |ui| {
             glossary_custom_row(
                 ui,
@@ -3365,5 +3445,66 @@ mod tests {
         assert!(total_len > 1000.0, "轴向总长应大于 1000 mm");
         assert!(max_di >= 600.0, "最大包络内径应不小于 600 mm");
         Ok(())
+    }
+
+    #[test]
+    fn clamped_key_col_clamps_ratio_and_falls_back_on_non_finite() {
+        // 默认比例 0.24 × 1020 ≈ 244.8
+        let default_w = clamped_key_col(KEY_COL_DEFAULT_RATIO, 1020.0);
+        assert!(
+            (default_w - 244.8).abs() < 0.5,
+            "默认左列宽应约 244.8px，实际 {default_w}"
+        );
+        // 极小比例 → 下限 80px
+        assert!(
+            (clamped_key_col(0.001, 1020.0) - 80.0).abs() < 0.001,
+            "极小比例应钳到下限 80px"
+        );
+        // 过大比例 → 不超过 0.45 × base_w
+        let big = clamped_key_col(0.9, 1020.0);
+        assert!(
+            (80.0..=1020.0 * KEY_COL_MAX_RATIO + 0.001).contains(&big),
+            "过大比例应钳到 {:+.1} 以内，实际 {big}",
+            1020.0 * KEY_COL_MAX_RATIO
+        );
+        // NaN 比例 → 回落默认比例 0.24 口径
+        let nan = clamped_key_col(f32::NAN, 1020.0);
+        assert!(
+            (nan - default_w).abs() < 0.001,
+            "非有限比例应回落默认口径，实际 {nan}"
+        );
+        // 非有限基准宽 → 回落 102px 兜底
+        let bad_base = clamped_key_col(0.5, f32::NAN);
+        assert!(
+            (bad_base - 102.0).abs() < 0.001,
+            "非有限基准宽应回落 102px 兜底，实际 {bad_base}"
+        );
+        // 窄面板：下限 80px 与 0.45×base 竞争时保 80px（与原 KEY_COL_W.min 口径一致）
+        assert!(
+            (clamped_key_col(0.24, 150.0) - 80.0).abs() < 0.001,
+            "窄面板下左列宽应保住 80px 下限"
+        );
+    }
+
+    #[test]
+    fn key_col_width_roundtrips_through_persisted_context() {
+        let ctx = egui::Context::default();
+        // 首读：无 persisted 记录时应为默认比例 0.24 口径
+        let first = key_col_width(1020.0, &ctx);
+        let expected_default = clamped_key_col(KEY_COL_DEFAULT_RATIO, 1020.0);
+        assert!(
+            (first - expected_default).abs() < 0.001,
+            "首读应为默认比例口径 {expected_default}，实际 {first}"
+        );
+        // 模拟拖拽侧写入 persisted（若错误地只写 temp，此读数不会变化）
+        ctx.data_mut(|d| {
+            d.insert_persisted(egui::Id::NULL.with("pv_prop_key_col_ratio"), 0.5_f32);
+        });
+        let second = key_col_width(1020.0, &ctx);
+        let expected_dragged = clamped_key_col(0.5, 1020.0);
+        assert!(
+            (second - expected_dragged).abs() < 0.001,
+            "写入 persisted 后再读应为 {expected_dragged}，实际 {second}"
+        );
     }
 }

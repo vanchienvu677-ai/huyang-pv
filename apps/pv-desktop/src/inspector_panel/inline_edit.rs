@@ -1,7 +1,7 @@
 //! 右侧属性栏构件核心几何原地直接编辑与单构件覆盖设计条件 (`ComponentDesignCondition`) 面板
 
 use super::properties::{
-    KEY_COL_W, PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row,
+    PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row, key_col_width,
     track_field_hover,
 };
 use crate::PvStudioApp;
@@ -180,7 +180,8 @@ pub(super) fn render_inline_node_editors(
     if let Some(mut st) = state.take() {
         let mut editing = false;
         let mut commit = false;
-        let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(86.0, 175.0);
+        let input_w = (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 18.0)
+            .clamp(86.0, 175.0);
 
         ui.add_space(6.0);
         Frame::new()
@@ -874,7 +875,8 @@ fn render_design_cond_section(
         }
     });
 
-    let input_w = (ui.available_width() - KEY_COL_W - 18.0).clamp(86.0, 175.0);
+    let input_w = (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 18.0)
+        .clamp(86.0, 175.0);
 
     ui.add_space(4.0);
     Frame::new()

@@ -81,6 +81,10 @@ pub struct AiModelingState {
     /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
     pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
     pub picker: crate::project_dialogs::AsyncNativePicker,
+    /// AI 非敏感偏好是否已完成首帧加载（`ai_prefs` 会话内持久化，见 `crate::ai_prefs`）
+    pub prefs_loaded: bool,
+    /// 上一帧偏好快照文本（`ai_prefs` 变更检测用，变更即原子写盘）
+    pub saved_prefs_snapshot: String,
 }
 
 impl Default for AiModelingState {
@@ -143,6 +147,8 @@ impl Default for AiModelingState {
             test_conn_status: None,
             undoable_msg_revisions: HashMap::new(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
+            prefs_loaded: false,
+            saved_prefs_snapshot: String::new(),
         }
     }
 }
@@ -278,6 +284,8 @@ impl AiBottomStackProbe {
 }
 
 fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool) {
+    // 非敏感偏好会话内持久化：首帧加载、此后每帧比对快照变更即原子写盘
+    crate::ai_prefs::sync_ai_prefs(&mut app.ai_modeling);
     // 顶部会话栏（对标 GHPV 2.1：AI 建模 + 运行模式徽标 / 报告 / 独立窗口 / 新建对话 / 设置）
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
