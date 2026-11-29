@@ -564,3 +564,22 @@ fn tower_wind_seismic_supports_ghpv_native_and_bridged_extra_params() {
         );
     }
 }
+
+/// 审核 P1-S5 回归：计算书 HTML 对设备名 / 介质名 / 公司名注入必须转义，
+/// 不得产生可执行脚本
+#[test]
+fn printable_html_escapes_script_injection_in_user_fields() {
+    let mut doc = presets::preset_3e_128_kettle_exchanger();
+    doc.meta.equipment_name = "<script>alert(1)</script>".to_string();
+    doc.meta.medium = "<img src=x onerror=alert(2)>".to_string();
+    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+    let html = StrengthReportEngine::to_printable_html(&rep, "<script>co</script>");
+    assert!(!html.contains("<script>alert"), "设备名注入未转义");
+    assert!(!html.contains("<img src=x"), "介质名注入未转义");
+    assert!(!html.contains("<script>co"), "公司名注入未转义");
+    // 注入内容应以转义文本在场（证明是「被转义」而不是「字段未渲染」）
+    assert!(
+        html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "设备名应以 HTML 转义文本出现在计算书中"
+    );
+}

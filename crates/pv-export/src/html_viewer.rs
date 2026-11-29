@@ -530,4 +530,42 @@ mod tests {
         assert!(stats.byte_len > 4000);
         Ok(())
     }
+
+    /// 审核 P1-S5 回归：设备名 / 介质名 / 构件名携带 `<script>` 注入时，HTML 正文与内嵌 JS 两类
+    /// 上下文都必须转义（HTML 正文 `&lt;`，JS 字符串 `\u003c`），不得产生可执行脚本或逃逸出 script 块
+    #[test]
+    fn html_delivery_escapes_script_injection_in_user_fields() -> Result<(), ExportError> {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        doc.meta.equipment_name = "<script>alert(1)</script>".to_string();
+        doc.meta.medium = "</script><img src=x onerror=alert(2)>".to_string();
+        // 构件名走 parts_json 的 JS 字符串上下文（escape_js）
+        if let Some(mc) = doc
+            .assemblies
+            .first_mut()
+            .and_then(|a| a.main_chain.first_mut())
+        {
+            mc.name = "<script>alert(3)</script>".to_string();
+        }
+        let scene = evaluate_document(&doc);
+        let (html, _) = export_html_delivery_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &HtmlDeliveryOptions::default(),
+        )?;
+        assert!(!html.contains("<script>alert"), "设备名 / 构件名注入未转义");
+        assert!(
+            !html.contains("</script><img"),
+            "介质名逃逸出 script 上下文"
+        );
+        // 交付包自身不含任何 <img> 标签：介质名中的 img 标签必须以转义文本呈现
+        assert!(!html.contains("<img"), "介质名中的标签未转义为纯文本");
+        // JSON 上下文必须以 \u003c 呈现（escape_js 对 < 的转义）
+        assert!(
+            html.contains("\\u003cscript"),
+            "构件名 JSON 上下文应对 < 做 \\u003c 转义"
+        );
+        Ok(())
+    }
 }

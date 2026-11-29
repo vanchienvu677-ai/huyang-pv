@@ -1565,6 +1565,210 @@ fn perforated_shells_and_flanges_are_watertight_closed_solids() {
     );
 }
 
+/// 封闭立方体网格（12 个三角形，所有无向边成对出现）；传入较少的三角形即得到开口盒
+fn closed_box_mesh(triangle_count: usize) -> CadMesh {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 10.0],
+        [10.0, 0.0, 10.0],
+        [10.0, 10.0, 10.0],
+        [0.0, 10.0, 10.0],
+    ];
+    let tris: [[u32; 3]; 12] = [
+        [0, 2, 1],
+        [0, 3, 2],
+        [4, 5, 6],
+        [4, 6, 7],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 3, 7],
+        [2, 7, 6],
+        [0, 4, 7],
+        [0, 7, 3],
+        [1, 2, 6],
+        [1, 6, 5],
+    ];
+    CadMesh {
+        vertices: positions
+            .into_iter()
+            .map(|position| pv_geom::MeshVertex {
+                position,
+                normal: [0.0, 0.0, 1.0],
+            })
+            .collect(),
+        indices: tris
+            .iter()
+            .take(triangle_count.min(tris.len()))
+            .flatten()
+            .copied()
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// 审核 P1-渲染2 回归（按主干现状重写）。
+///
+/// 主干不设 `RenderPart.topo_closed` 字段：拓扑闭合语义由 `SharedMesh::is_closed_solid()`
+/// 惰性判定并缓存，GPU（`buffers.rs` → Stencil 实心封口阶段）与 CPU 光栅器直接消费该标记，
+/// 非闭合薄片被排除出封口以防 Stencil 泄漏。本测试在 kernel 的全部构建入口锁定这一语义：
+/// 外部 B-Rep 构件、只读参考底模、文档求值（主链 / 附件 / 实例化批，含增量缓存复用路径）
+/// 产出的网格句柄必须「水密实体判闭合、开口薄片判不闭合」，且缓存标记与对网格的即时重算
+/// 逐一吻合（防默认值 / 缓存错位造成 Stencil 泄漏或漏封口）。
+#[test]
+fn render_parts_carry_topology_closed_semantics() {
+    let solid_mesh = closed_box_mesh(12);
+    let open_mesh = closed_box_mesh(10); // 拆掉顶面 → 开口薄片
+    assert!(solid_mesh.is_watertight_closed());
+    assert!(!open_mesh.is_watertight_closed());
+
+    // ① 外部 B-Rep 工程包解码构件构建入口
+    let imported_solid = build_imported_brep_render_part(
+        7001,
+        "外部 B-Rep 实体".to_string(),
+        "外部 B-Rep".to_string(),
+        String::new(),
+        false,
+        PartVisual::default(),
+        MfgStage::NotStarted,
+        [0.0; 3],
+        solid_mesh.clone(),
+        PhysicalProps::default(),
+    );
+    let imported_sheet = build_imported_brep_render_part(
+        7002,
+        "外部 B-Rep 薄片".to_string(),
+        "外部 B-Rep".to_string(),
+        String::new(),
+        false,
+        PartVisual::default(),
+        MfgStage::NotStarted,
+        [0.0; 3],
+        open_mesh.clone(),
+        PhysicalProps::default(),
+    );
+    assert!(
+        imported_solid.mesh.is_closed_solid(),
+        "外部 B-Rep 水密实体在构建入口必须判闭合（可参与 Stencil 封口）"
+    );
+    assert!(
+        !imported_sheet.mesh.is_closed_solid(),
+        "外部 B-Rep 开口薄片在构建入口必须判不闭合（封口阶段必须跳过）"
+    );
+
+    // ② 只读外部参考底模构建入口
+    let reference_solid =
+        build_reference_render_part(0, "参考底模实体".to_string(), solid_mesh, 255, true);
+    let reference_sheet =
+        build_reference_render_part(1, "参考底模开口".to_string(), open_mesh, 255, true);
+    assert!(
+        reference_solid.mesh.is_closed_solid(),
+        "参考底模水密实体必须判闭合"
+    );
+    assert!(
+        !reference_sheet.mesh.is_closed_solid(),
+        "参考底模开口薄片必须判不闭合"
+    );
+
+    // ③ 文档求值：预设场景主链 + 附件 + 实例化批
+    for doc in [preset_3e_128_kettle_exchanger(), preset_u_tube_exchanger()] {
+        assert_scene_closed_semantics_consistent(&evaluate_document(&doc), "预设场景");
+    }
+
+    // ④ 附件构建点 + 增量缓存复用路径：首帧冷建与命中缓存的后续求值必须携带同一语义
+    let mut doc = preset_3e_128_kettle_exchanger();
+    if let Some(mc) = doc.assemblies[0].main_chain.first_mut() {
+        mc.attachments.extend([
+            Attachment {
+                id: 9301,
+                name: "C型支腿1".to_string(),
+                material: "Q235B".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::SupportLeg {
+                    leg_type: LegType::TypeC,
+                    count: 4,
+                    leg_height_mm: 1200.0,
+                    section_size_mm: 140.0,
+                    axial_offset_mm: 100.0,
+                    start_angle_deg: 45.0,
+                    has_repad: true,
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+            },
+            Attachment {
+                id: 9302,
+                name: "轴耳1".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::LiftingLug {
+                    lug_kind: LiftingLugKind::TrunnionShaft,
+                    count: 2,
+                    rated_load_ton: 15.0,
+                    axial_offset_mm: 300.0,
+                    start_angle_deg: 90.0,
+                    projection_mm: 240.0,
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+            },
+        ]);
+    }
+    let mut cache = GeometryCache::default();
+    let cold = evaluate_document_cached(&doc, &mut cache);
+    assert_scene_closed_semantics_consistent(&cold, "附件场景冷建");
+    let warm = evaluate_document_cached(&doc, &mut cache);
+    assert_scene_closed_semantics_consistent(&warm, "附件场景缓存命中");
+    let attachment_part_cnt = warm
+        .parts
+        .iter()
+        .filter(|p| p.node_id == 9301 || p.node_id == 9302)
+        .count();
+    assert!(attachment_part_cnt > 0, "附件构建点必须产出渲染部件");
+    for part in warm.parts.iter().filter(|p| p.node_id == 9301) {
+        assert!(
+            part.mesh.is_closed_solid(),
+            "支腿实体部件「{}」必须判闭合，否则剖切时支腿漏封口",
+            part.name
+        );
+    }
+}
+
+/// 逐部件核对场景的拓扑闭合语义：缓存标记与对网格的即时重算一致，且场景同时存在
+/// 水密实体（可参与 Stencil 封口）与带三角面的部件；实例化批单元网格必须水密闭合
+fn assert_scene_closed_semantics_consistent(scene: &EvaluatedScene, label: &str) {
+    assert!(!scene.parts.is_empty(), "{label}必须产出渲染部件");
+    let mut closed_cnt = 0_usize;
+    for part in &scene.parts {
+        if part.mesh.indices.is_empty() {
+            continue;
+        }
+        assert_eq!(
+            part.mesh.is_closed_solid(),
+            part.mesh.is_watertight_closed(),
+            "{label}部件「{}」的拓扑闭合标记与网格检查不一致",
+            part.name
+        );
+        if part.mesh.is_closed_solid() {
+            closed_cnt += 1;
+        }
+    }
+    assert!(closed_cnt > 0, "{label}必须存在水密实体部件（Solid 语义）");
+    for batch in &scene.instanced_batches {
+        assert_eq!(
+            batch.unit_mesh.is_closed_solid(),
+            batch.unit_mesh.is_watertight_closed(),
+            "{label}实例化批单元网格的拓扑闭合标记与网格检查不一致"
+        );
+        assert!(
+            batch.unit_mesh.is_closed_solid(),
+            "{label}换热管束单元网格必须水密闭合，否则 GPU 封口阶段会整批跳过管束封口"
+        );
+    }
+}
+
 #[test]
 fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
     use pv_model::{
