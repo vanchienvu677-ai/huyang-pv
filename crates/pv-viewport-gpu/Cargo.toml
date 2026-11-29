@@ -19,3 +19,8 @@ bytemuck = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
 wgpu = { workspace = true }
+
+[features]
+# 剖视黄金图回归开关：仅编译 `golden_section_render_matches_baseline` 三态基线测试
+# （基线与 GPU 型号相关，须本机显式启用）。空特性、零新增依赖，默认构建零开销。
+golden = []

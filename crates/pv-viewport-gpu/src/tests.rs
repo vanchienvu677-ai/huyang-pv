@@ -82,7 +82,11 @@ fn readback_rgba(device: &wgpu::Device, queue: &wgpu::Queue, res: &GpuCadResourc
     tight
 }
 
-fn write_uncompressed_rgba_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
+/// 把 RGBA8 像素编码为 PNG 字节流（8-bit RGBA，像素行过滤 None，deflate 仅用 stored 非压缩块）。
+///
+/// 刻意不引入 `image` 依赖：体积换零依赖，仅供测试夹具与黄金图基线读写
+/// （配合 [`read_uncompressed_rgba_png`]）。
+fn encode_uncompressed_rgba_png(out: &mut Vec<u8>, w: u32, h: u32, rgba: &[u8]) {
     fn crc32(bytes: &[u8]) -> u32 {
         let mut crc = 0xffff_ffff_u32;
         for &b in bytes {
@@ -129,16 +133,171 @@ fn write_uncompressed_rgba_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u
     }
     zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
 
-    let mut png = Vec::with_capacity(zlib.len() + 64);
-    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    out.reserve(zlib.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&w.to_be_bytes());
     ihdr.extend_from_slice(&h.to_be_bytes());
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
-    write_chunk(&mut png, *b"IHDR", &ihdr);
-    write_chunk(&mut png, *b"IDAT", &zlib);
-    write_chunk(&mut png, *b"IEND", &[]);
+    write_chunk(out, *b"IHDR", &ihdr);
+    write_chunk(out, *b"IDAT", &zlib);
+    write_chunk(out, *b"IEND", &[]);
+}
+
+/// 把 RGBA8 像素写为 PNG 文件（像素行过滤 None，deflate 仅用 stored 非压缩块，零依赖）
+fn write_uncompressed_rgba_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
+    let mut png = Vec::new();
+    encode_uncompressed_rgba_png(&mut png, w, h, rgba);
     let _ = std::fs::write(path, png);
+}
+
+/// 解析 [`encode_uncompressed_rgba_png`] 写出的 PNG（8-bit RGBA、行过滤 None、stored 非压缩块）。
+///
+/// 黄金图基线只由本夹具生成，故只支持这一种子集：遇到压缩块、其他位深 / 色彩类型 /
+/// 行过滤器或截断数据一律返回 `Err`，绝不 panic。
+fn read_uncompressed_rgba_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    fn be_u32(bytes: &[u8], at: usize, what: &str) -> Result<u32, String> {
+        let slice = bytes
+            .get(at..at + 4)
+            .ok_or_else(|| format!("PNG {what} 越界"))?;
+        Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    }
+
+    let mut cursor = bytes
+        .strip_prefix(PNG_SIGNATURE.as_slice())
+        .ok_or("不是 PNG 文件")?;
+    let mut size: Option<(u32, u32)> = None;
+    let mut zlib = Vec::new();
+    loop {
+        let len = be_u32(cursor, 0, "块长度")? as usize;
+        let kind = cursor.get(4..8).ok_or("PNG 块类型越界")?;
+        let data = cursor.get(8..8 + len).ok_or("PNG 块数据越界")?;
+        match kind {
+            b"IHDR" => {
+                if len != 13 {
+                    return Err(format!("PNG IHDR 长度异常: {len}"));
+                }
+                let (bit_depth, color_type) = (data[8], data[9]);
+                if bit_depth != 8 || color_type != 6 {
+                    return Err(format!(
+                        "仅支持 8-bit RGBA 基线，实际位深 {bit_depth} / 色彩类型 {color_type}"
+                    ));
+                }
+                size = Some((be_u32(data, 0, "宽度")?, be_u32(data, 4, "高度")?));
+            }
+            b"IDAT" => zlib.extend_from_slice(data),
+            b"IEND" => break,
+            _ => {}
+        }
+        cursor = cursor.get(8 + len + 4..).ok_or("PNG 块 CRC 越界")?;
+    }
+    let (w, h) = size.ok_or("PNG 缺少 IHDR")?;
+
+    // zlib 流：2 字节头 + 若干 stored 块（块头 1 字节 BFINAL/BTYPE + LEN 2 字节 + NLEN 2 字节 + 数据）+ 4 字节 adler32
+    let mut at = 2_usize;
+    let mut raw = Vec::new();
+    loop {
+        let header = zlib.get(at..at + 5).ok_or("PNG zlib 流越界")?;
+        if (header[0] >> 1) & 0b11 != 0 {
+            return Err("仅支持 stored 非压缩 deflate 块".to_string());
+        }
+        let len = u16::from_le_bytes([header[1], header[2]]) as usize;
+        let start = at + 5;
+        raw.extend_from_slice(zlib.get(start..start + len).ok_or("PNG zlib 块越界")?);
+        at = start + len;
+        if header[0] & 1 != 0 {
+            break;
+        }
+    }
+
+    let stride = w as usize * 4 + 1;
+    if raw.len() != stride * h as usize {
+        return Err(format!(
+            "PNG 像素数据长度异常: {} != {stride}×{h}",
+            raw.len()
+        ));
+    }
+    let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
+    for line in raw.chunks_exact(stride) {
+        if line[0] != 0 {
+            return Err(format!("不支持的 PNG 行过滤器 {}", line[0]));
+        }
+        rgba.extend_from_slice(&line[1..]);
+    }
+    Ok((w, h, rgba))
+}
+
+/// 统计超出容差的像素数：任一 RGB 通道差值大于 `tolerance` 即计为超差；
+/// 两图长度不一致时全部像素计为超差
+fn count_pixels_beyond_tolerance(current: &[u8], baseline: &[u8], tolerance: u8) -> usize {
+    if current.len() != baseline.len() {
+        return baseline.len().div_ceil(4).max(current.len().div_ceil(4));
+    }
+    current
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(baseline.as_chunks::<4>().0)
+        .filter(|(cur, base)| {
+            cur[0].abs_diff(base[0]) > tolerance
+                || cur[1].abs_diff(base[1]) > tolerance
+                || cur[2].abs_diff(base[2]) > tolerance
+        })
+        .count()
+}
+
+#[test]
+fn uncompressed_png_encoder_and_reader_roundtrip() -> Result<(), String> {
+    // 同时覆盖单 stored 块（小图）与跨 3 个 stored 块（> 131070 字节，同黄金图基线规模）
+    for (w, h) in [(5_u32, 3_u32), (256, 192)] {
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 251) as u8).collect();
+
+        let mut encoded = Vec::new();
+        encode_uncompressed_rgba_png(&mut encoded, w, h, &rgba);
+        assert!(
+            encoded.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "必须写出 PNG 签名"
+        );
+        let (rw, rh, decoded) = read_uncompressed_rgba_png(&encoded)?;
+        assert_eq!((rw, rh), (w, h), "解码尺寸必须与编码一致");
+        assert_eq!(decoded, rgba, "非压缩 PNG 编解码必须逐字节往返一致");
+    }
+
+    let (w, h) = (5_u32, 3_u32);
+    let mut encoded = Vec::new();
+    encode_uncompressed_rgba_png(&mut encoded, w, h, &[7_u8; 60]);
+
+    // 截断 / 非 PNG / 篡改块类型或色彩类型的输入必须返回 Err 而非 panic
+    assert!(read_uncompressed_rgba_png(b"not a png at all").is_err());
+    let half = &encoded[..encoded.len() / 2];
+    assert!(
+        read_uncompressed_rgba_png(half).is_err(),
+        "截断的 PNG 必须报错"
+    );
+    // IHDR 数据位于第 16..29 字节：第 24 字节为位深、第 25 字节为色彩类型
+    let mut wrong_color_type = encoded.clone();
+    wrong_color_type[25] = 2; // RGB（无 Alpha）
+    assert!(read_uncompressed_rgba_png(&wrong_color_type).is_err());
+    let mut wrong_chunk_kind = encoded.clone();
+    wrong_chunk_kind[37] = b'X'; // IDAT 块类型被改写 → 无像素数据
+    assert!(read_uncompressed_rgba_png(&wrong_chunk_kind).is_err());
+    Ok(())
+}
+
+#[test]
+fn pixel_tolerance_count_ignores_small_drift_but_catches_real_changes() {
+    let base = vec![100, 150, 200, 255, 10, 20, 30, 255];
+    // 仅 Alpha 通道不同不计超差；RGB 各通道差值 ≤ 容差不计超差
+    let drift = vec![108, 142, 208, 0, 18, 12, 22, 255];
+    assert_eq!(count_pixels_beyond_tolerance(&drift, &base, 8), 0);
+    // 任一通道超出容差才计超差
+    let changed = vec![109, 150, 200, 255, 10, 20, 39, 255];
+    assert_eq!(count_pixels_beyond_tolerance(&changed, &base, 8), 2);
+    assert_eq!(count_pixels_beyond_tolerance(&changed, &base, 9), 0);
+    // 长度不一致（尺寸变了）全部计为超差
+    assert_eq!(count_pixels_beyond_tolerance(&base[..4], &base, 8), 2);
+    assert_eq!(count_pixels_beyond_tolerance(&base, &base, 0), 0);
 }
 
 #[test]
@@ -950,4 +1109,127 @@ fn perf_baseline_gpu_render() {
         last_tubes,
         last_y_tubes,
     );
+}
+
+/// 剖视黄金图三态基线机制（`golden` feature 显式启用；默认构建零开销，无 GPU 环境静默跳过）
+#[cfg(all(feature = "golden", test))]
+mod golden_section {
+    use super::*;
+
+    /// 剖视黄金图离屏尺寸（px）
+    const SECTION_SIZE: [u32; 2] = [256, 192];
+    /// 黄金图逐像素容差：任一 RGB 通道差值不超过该值视为一致（吸收 GPU 浮点非确定性）
+    const PIXEL_TOLERANCE: u8 = 8;
+    /// 超容差像素占比上限：不超过该比例判整图一致
+    const MAX_MISMATCH_RATIO: f64 = 0.02;
+
+    /// 剖视黄金图三态基线机制（`golden` feature 显式启用；默认构建零开销）。
+    ///
+    /// 场景固定为 3E-128 釜式换热器 X/Y 双平面半剖 + 实心封口 + 剖面斜线，离屏 256×192
+    /// 渲染后经 [`readback_rgba`] 回读，与入库基线 PNG 逐像素比对，为剖视渲染（Pass B
+    /// Stencil 封口 / Plane Quad / Hatch）提供像素级回归防护。三态：
+    /// ① 基线不存在 → bootstrap：以当前渲染写出基线并打印人工复核指令，测试通过；
+    /// ② `PVSTUDIO_GOLDEN_UPDATE=1` → 以当前渲染重写基线 PNG（预期渲染变化时使用，须人工目视复核）；
+    /// ③ 基线存在 → 逐像素容差比对（超容差像素占比 ≤ 2% 判一致）。
+    ///
+    /// 无 GPU 环境（如无头 CI）静默跳过——同既有 headless GPU 测试约定；基线与 GPU 型号相关，
+    /// 换机后如超差请先人工目视确认再重写。
+    #[test]
+    fn golden_section_render_matches_baseline() -> Result<(), String> {
+        let Some((adapter, device, queue)) = shared_test_gpu() else {
+            eprintln!("[golden] 无可用 GPU 适配器，跳过黄金图比对");
+            return Ok(());
+        };
+
+        let mut res =
+            GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let scene = pv_kernel::evaluate_document(&doc);
+        let mut vp = ViewportState::default();
+        vp.camera.fit_aabb(&scene.total_aabb);
+        vp.tri_clip.x = pv_viewport::AxisClipPlane {
+            enabled: true,
+            ratio: 0.5,
+            invert: false,
+        };
+        vp.tri_clip.y = pv_viewport::AxisClipPlane {
+            enabled: true,
+            ratio: 0.5,
+            invert: false,
+        };
+        vp.show_section_cap = true;
+        vp.show_section_hatch = true;
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("golden_section_render"),
+        });
+        res.render_offscreen(
+            device,
+            queue,
+            &mut encoder,
+            &scene,
+            &vp,
+            WorkMode::Design,
+            None,
+            SECTION_SIZE,
+            1.0,
+        );
+        queue.submit(Some(encoder.finish()));
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        assert!(
+            res.last_frame_stats().draw_calls > 0,
+            "黄金图渲染必须产生绘制调用"
+        );
+
+        let [w, h] = SECTION_SIZE;
+        let rgba = readback_rgba(device, queue, &res);
+        if rgba.len() != (w * h * 4) as usize {
+            return Err(format!(
+                "黄金图回读长度异常: {} != {}×{}×4",
+                rgba.len(),
+                w,
+                h
+            ));
+        }
+
+        let baseline = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("golden")
+            .join("section_baseline.png");
+        let update = std::env::var("PVSTUDIO_GOLDEN_UPDATE").is_ok_and(|v| v == "1");
+        if update || !baseline.exists() {
+            if let Some(dir) = baseline.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("创建黄金图基线目录失败: {e}"))?;
+            }
+            let mut png = Vec::new();
+            encode_uncompressed_rgba_png(&mut png, w, h, &rgba);
+            std::fs::write(&baseline, png).map_err(|e| format!("写黄金图基线失败: {e}"))?;
+            if update {
+                println!("[golden] 基线已重写: {}", baseline.display());
+            } else {
+                eprintln!(
+                    "[golden] bootstrap：基线尚未生成，已跳过比对。人工生成/更新请运行 PVSTUDIO_GOLDEN_UPDATE=1 cargo test -p pv-viewport-gpu --features golden golden_section"
+                );
+            }
+            return Ok(());
+        }
+
+        let baseline_bytes = std::fs::read(&baseline)
+            .map_err(|e| format!("读取黄金图基线失败: {}: {e}", baseline.display()))?;
+        let (bw, bh, base) = read_uncompressed_rgba_png(&baseline_bytes)
+            .map_err(|e| format!("黄金图基线存在但无法解码: {}: {e}", baseline.display()))?;
+        assert_eq!((bw, bh), (w, h), "基线尺寸必须与当前渲染一致");
+        let total = (w * h) as usize;
+        let mismatch = count_pixels_beyond_tolerance(&rgba, &base, PIXEL_TOLERANCE);
+        let ratio = mismatch as f64 / total as f64;
+        assert!(
+            ratio <= MAX_MISMATCH_RATIO,
+            "黄金图比对失败：{mismatch}/{total} 像素超容差（比例 {ratio} > {MAX_MISMATCH_RATIO}）。若为预期渲染变化，请运行 PVSTUDIO_GOLDEN_UPDATE=1 重写基线并人工复核"
+        );
+        println!("[golden] 剖视黄金图比对通过（超容差像素 {mismatch}/{total}）");
+        Ok(())
+    }
 }
