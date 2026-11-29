@@ -1,10 +1,30 @@
 //! 主构件工程示意图绘制（封头、筒体、锥壳、法兰、膨胀节、平台平面图）
 
 use super::{
-    DIM_DARK, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h, draw_dim_v,
+    DIM_DARK, DiagramPalette, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h,
+    draw_dim_v,
 };
 use crate::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2};
+
+/// HG/T 21543 圆形塔平台平面布置图专用黑底 CAD 配色。
+///
+/// 该图刻意对标高惠平台弹窗右侧「黑底 CAD 实时平面图」，在亮色界面里也保持黑底高对比，
+/// 故不走随亮 / 暗主题切换的 [`DiagramPalette`]，仅在模块内集中命名，避免散落的字面量色值。
+const PLATFORM_PLAN_BG: Color32 = Color32::from_rgb(10, 12, 16);
+const PLATFORM_PLAN_BORDER: Color32 = Color32::from_rgb(56, 68, 82);
+/// 0°/90°/180°/270° 十字中心线
+const PLATFORM_PLAN_AXIS: Color32 = Color32::from_rgb(220, 62, 62);
+/// 方位角文字与托架截面标记
+const PLATFORM_PLAN_LABEL: Color32 = Color32::from_rgb(64, 224, 224);
+/// 设备外圆
+const PLATFORM_PLAN_SHELL: Color32 = Color32::from_rgb(236, 224, 58);
+/// 平台内外弧与端封线
+const PLATFORM_PLAN_PLATFORM: Color32 = Color32::from_rgb(56, 228, 96);
+/// 托架径向槽钢与方位线
+const PLATFORM_PLAN_BRACKET: Color32 = Color32::from_rgb(76, 152, 248);
+/// ain / aend 引出标注
+const PLATFORM_PLAN_ANGLE_TAG: Color32 = Color32::from_rgb(228, 74, 212);
 
 /// 绘制标准 2:1 椭圆封头工程剖面图（带 `δn / T.L. / h / Di` 精确引出标注）
 pub fn draw_elliptical_head_diagram(
@@ -55,9 +75,10 @@ pub fn draw_elliptical_head_diagram_clad(
         painter.add(Shape::line(pts, blue_thick));
     }
 
-    // 若启用复合板/堆焊复层，内壁叠加洋红色复层弧与 δc 标注
+    // 若启用复合板/堆焊复层，内壁叠加高亮色复层弧与 δc 标注（语义色取调色板 highlight_line）
     if clad_thk_mm > 0.05 {
         let clad_off = 9.0_f32;
+        let clad_line = DiagramPalette::current().highlight_line;
         let mut cpts = Vec::with_capacity(segs + 3);
         cpts.push(pos2(cx - rx + clad_off, base_y));
         cpts.push(pos2(cx - rx + clad_off, tl_y));
@@ -69,16 +90,13 @@ pub fn draw_elliptical_head_diagram_clad(
             ));
         }
         cpts.push(pos2(cx + rx - clad_off, base_y));
-        painter.add(Shape::line(
-            cpts,
-            Stroke::new(2.2, Color32::from_rgb(206, 56, 152)),
-        ));
+        painter.add(Shape::line(cpts, Stroke::new(2.2, clad_line)));
         painter.text(
             pos2(cx - rx + 16.0, tl_y - ry * 0.45),
             Align2::LEFT_CENTER,
             format!("δc={clad_thk_mm:.1}"),
             FontId::proportional(11.0),
-            Color32::from_rgb(186, 36, 132),
+            clad_line,
         );
     }
 
@@ -146,11 +164,11 @@ pub fn draw_platform_plan_preview(
     bracket_angles: &str,
 ) {
     // 黑底 CAD 画布（对齐高惠 HG/T 21543 平台弹窗右侧实时图）
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(10, 12, 16));
+    painter.rect_filled(rect, 3.0, PLATFORM_PLAN_BG);
     painter.rect_stroke(
         rect,
         3.0,
-        Stroke::new(1.0, Color32::from_rgb(56, 68, 82)),
+        Stroke::new(1.0, PLATFORM_PLAN_BORDER),
         egui::StrokeKind::Inside,
     );
 
@@ -165,10 +183,10 @@ pub fn draw_platform_plan_preview(
 
     // 红色 0°/90°/180°/270° 十字中心线
     let axis_r = max_px + 14.0;
-    let red_st = Stroke::new(0.9, Color32::from_rgb(220, 62, 62));
+    let red_st = Stroke::new(0.9, PLATFORM_PLAN_AXIS);
     painter.line_segment([pos2(cx, cy - axis_r), pos2(cx, cy + axis_r)], red_st);
     painter.line_segment([pos2(cx - axis_r, cy), pos2(cx + axis_r, cy)], red_st);
-    let cyan_txt = Color32::from_rgb(64, 224, 224);
+    let cyan_txt = PLATFORM_PLAN_LABEL;
     painter.text(
         pos2(cx, cy - axis_r - 7.0),
         Align2::CENTER_CENTER,
@@ -199,11 +217,7 @@ pub fn draw_platform_plan_preview(
     );
 
     // 黄色设备外圆
-    painter.circle_stroke(
-        pos2(cx, cy),
-        r_shell,
-        Stroke::new(1.5, Color32::from_rgb(236, 224, 58)),
-    );
+    painter.circle_stroke(pos2(cx, cy), r_shell, Stroke::new(1.5, PLATFORM_PLAN_SHELL));
 
     // 方位角映射：0° 朝上 (-Y)，顺时针递增
     let polar = |r: f32, deg: f64| -> Pos2 {
@@ -212,8 +226,8 @@ pub fn draw_platform_plan_preview(
     };
 
     // 绿色平台内外弧 + 端封线
-    let green_st = Stroke::new(1.6, Color32::from_rgb(56, 228, 96));
-    let blue_st = Stroke::new(1.1, Color32::from_rgb(76, 152, 248));
+    let green_st = Stroke::new(1.6, PLATFORM_PLAN_PLATFORM);
+    let blue_st = Stroke::new(1.1, PLATFORM_PLAN_BRACKET);
     let segs = 36_usize;
     let mut in_pts = Vec::with_capacity(segs + 1);
     let mut out_pts = Vec::with_capacity(segs + 1);
@@ -244,7 +258,7 @@ pub fn draw_platform_plan_preview(
     }
 
     // ain / aend 紫色引出标注
-    let magenta = Color32::from_rgb(228, 74, 212);
+    let magenta = PLATFORM_PLAN_ANGLE_TAG;
     let p_in_lbl = polar(r_out + 12.0, start_deg);
     let p_end_lbl = polar(r_out + 12.0, start_deg + sweep_deg);
     painter.text(
@@ -756,4 +770,31 @@ pub fn draw_expansion_joint_diagram(
         FontId::proportional(10.0),
         theme::TEXT_PRIMARY,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagrams::set_dark_cad_diagram_mode;
+
+    /// 复层封头（`clad_thk_mm > 0` 走调色板 `highlight_line` 分支）与 HG/T 21543 平台平面
+    /// 布置图（模块内具名配色常量）必须可在无头画布上完整绘制，亮 / 暗两种示意图模式都覆盖
+    #[test]
+    fn clad_head_and_platform_plan_preview_render_without_panic() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(320.0, 400.0));
+        for dark in [false, true] {
+            set_dark_cad_diagram_mode(dark);
+            ctx.begin_pass(egui::RawInput::default());
+            let painter = ctx.debug_painter();
+            draw_elliptical_head_diagram_clad(&painter, rect, 2000.0, 20.0, 40.0, 3.0);
+            draw_platform_plan_preview(
+                &painter, rect, 12_000.0, 1000.0, 1050.0, 800.0, 0.0, 180.0, "0*90*180",
+            );
+            // 边界输入：空托架串、零尺寸、零扫掠角
+            draw_platform_plan_preview(&painter, rect, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "");
+            ctx.end_pass().drop_without_applying_deltas();
+        }
+        set_dark_cad_diagram_mode(false);
+    }
 }

@@ -671,7 +671,7 @@ pub fn cad_modal_dialog<R>(
         desired_size[1],
         true,
         |ui, screen_rect| {
-            let max_body_h = (screen_rect.height() - 108.0).max(220.0);
+            let max_body_h = gh_modal_body_max_height(screen_rect.height());
             Frame::new()
                 .fill(theme::SURFACE_TOP)
                 .inner_margin(Margin::symmetric(10, 8))
@@ -946,6 +946,50 @@ pub fn gh_window_clamp_size(ctx: &egui::Context, desired_w: f32, desired_h: f32)
         desired_w.min((screen.x - 24.0).max(460.0)),
         desired_h.min((screen.y - 48.0).max(320.0)),
     ]
+}
+
+/// 三段式弹窗正文滚动区最大高度占屏幕高度的比例：高屏上保留上下余量，弹窗不再贴边拉满
+const GH_MODAL_BODY_MAX_SCREEN_RATIO: f32 = 0.85;
+/// 三段式弹窗固定 chrome（标题栏 + 上下边距 + Footer）与居中起始偏移的合计安全余量（px）；
+/// 矮屏上正文高度必须让出这段余量，Footer 才不出屏
+const GH_MODAL_BODY_SCREEN_RESERVE: f32 = 108.0;
+/// 三段式弹窗正文滚动区最小高度（px）
+const GH_MODAL_BODY_MIN_H: f32 = 220.0;
+
+/// 三段式弹窗（[`cad_modal_dialog`]）正文滚动区最大高度：按屏幕高度比例钳位。
+///
+/// 取 `min(屏高 × 0.85, 屏高 − 108px)` 再保底 220px：高屏上正文不再无限拉长（原固定
+/// 扣减在 2000px 高屏会放任正文长到 1892px）；矮于 720px 的屏幕上 0.85 倍已超过固定
+/// 扣减，此时取更小的固定扣减，标题栏 + 正文 + Footer 才始终落在屏幕内。只依赖屏幕
+/// 高度、不绑定 `available_height`，不存在逐帧塌缩风险。
+#[must_use]
+pub fn gh_modal_body_max_height(screen_h: f32) -> f32 {
+    let screen_h = if screen_h.is_finite() { screen_h } else { 0.0 };
+    ((screen_h * GH_MODAL_BODY_MAX_SCREEN_RATIO).min(screen_h - GH_MODAL_BODY_SCREEN_RESERVE))
+        .max(GH_MODAL_BODY_MIN_H)
+}
+
+/// 「左表单 + 右示意图」弹窗左栏宽度下限（px）：窄屏 / 窄弹窗时为右侧示意图让位
+const GH_FORM_LEFT_COL_MIN_W: f32 = 300.0;
+/// 「左表单 + 右示意图」弹窗左栏宽度上限（px）：弹窗拉宽后余量留给自适应示意图
+const GH_FORM_LEFT_COL_MAX_W: f32 = 520.0;
+/// 右侧示意图的预留宽度（px）：原设计「左栏 375px + 示意图 235px + 间距」下，
+/// 默认弹窗内容宽恰好得到约 375px 左栏，保持既有默认观感
+const GH_FORM_DIAGRAM_RESERVE_W: f32 = 245.0;
+
+/// 「左表单 + 右示意图」弹窗左栏宽度：随弹窗内容宽度弹性伸缩，钳位 `[300, 520]`。
+///
+/// 取代写死的 `set_width(375 / 380)`：默认弹窗宽度下与原设计一致；弹窗被拉宽时左栏
+/// 随之增宽（上限 520px，余量交给自适应示意图）；窄屏或弹窗被收窄时收缩到 300px 下限，
+/// 为右侧示意图让出空间，不再把示意图裁切出弹窗。
+#[must_use]
+pub fn gh_form_left_column_width(available_w: f32) -> f32 {
+    let available_w = if available_w.is_finite() {
+        available_w
+    } else {
+        0.0
+    };
+    (available_w - GH_FORM_DIAGRAM_RESERVE_W).clamp(GH_FORM_LEFT_COL_MIN_W, GH_FORM_LEFT_COL_MAX_W)
 }
 
 /// 获取当前文档的设备主材预设（借鉴 VCAD `mainmt`）
@@ -1516,5 +1560,60 @@ mod modal_layout_tests {
             "点击弹窗外遮罩区域后，弹窗内的「确定」按钮仍必须可以正常点击响应"
         );
         Ok(())
+    }
+
+    /// 三段式弹窗正文高度口径：高屏按 85% 屏高钳位，矮屏回落固定扣减，保证 Footer 始终在屏内
+    #[test]
+    fn modal_body_height_is_ratio_clamped_on_tall_screens_and_reserve_clamped_on_short_screens() {
+        // 高屏：正文 = 屏高 × 0.85（旧口径「屏高 − 108」在 2000px 高屏会放任正文到 1892px）
+        assert!(
+            (gh_modal_body_max_height(2000.0) - 1700.0).abs() < 1e-3,
+            "2000px 高屏正文应为 1700px: {}",
+            gh_modal_body_max_height(2000.0)
+        );
+        assert!((gh_modal_body_max_height(1080.0) - 918.0).abs() < 1e-3);
+        // 720px 以下：0.85 倍已超过「屏高 − 108」，取更小的固定扣减，Footer 才不出屏
+        for screen_h in [300.0_f32, 520.0, 680.0, 719.0] {
+            let body = gh_modal_body_max_height(screen_h);
+            assert!(
+                body + GH_MODAL_BODY_SCREEN_RESERVE <= screen_h || body == GH_MODAL_BODY_MIN_H,
+                "{screen_h}px 矮屏正文 {body}px 加上 chrome 不得超出屏幕"
+            );
+        }
+        assert!((gh_modal_body_max_height(520.0) - 412.0).abs() < 1e-3);
+        assert!((gh_modal_body_max_height(300.0) - 220.0).abs() < 1e-3);
+        // 退化输入保底
+        assert!((gh_modal_body_max_height(f32::NAN) - 220.0).abs() < 1e-3);
+        assert!((gh_modal_body_max_height(-10.0) - 220.0).abs() < 1e-3);
+    }
+
+    /// 「左表单 + 右示意图」弹窗左栏宽度：默认宽度保持原设计观感，拉宽增宽、收窄让位
+    #[test]
+    fn form_left_column_width_keeps_default_look_and_flexes_with_dialog_width() {
+        // 默认弹窗内容宽（约 610~630px，取决于滚动条是否出现）：左栏应接近原设计的 375px
+        // （±15px 以内），而不是被压到 300px 下限
+        for available_w in [610.0_f32, 620.0, 630.0] {
+            let left = gh_form_left_column_width(available_w);
+            assert!(
+                (360.0..=385.0).contains(&left),
+                "默认弹窗宽度 {available_w} 下左栏应接近原设计 375px: {left}"
+            );
+        }
+        // 弹窗被拉宽：左栏增宽，上限 520px，余量留给自适应示意图
+        assert!((gh_form_left_column_width(900.0) - 520.0).abs() < 1e-3);
+        assert!((gh_form_left_column_width(1200.0) - 520.0).abs() < 1e-3);
+        // 窄屏 / 窄弹窗：收缩到 300px 下限，为右侧示意图让位
+        for available_w in [200.0_f32, 480.0, 540.0] {
+            assert!(
+                (gh_form_left_column_width(available_w) - 300.0).abs() < 1e-3,
+                "窄弹窗 {available_w} 下左栏应收缩到 300px 下限"
+            );
+        }
+        // 退化输入
+        assert!((gh_form_left_column_width(f32::NAN) - 300.0).abs() < 1e-3);
+        assert!(
+            gh_form_left_column_width(700.0) < gh_form_left_column_width(800.0),
+            "弹窗越宽左栏应越宽（上限内单调）"
+        );
     }
 }

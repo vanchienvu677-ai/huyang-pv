@@ -444,7 +444,7 @@ pub fn show_stiffening_ring_dialog(
                 });
 
                 ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 178.0), egui::Sense::hover());
+                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 178.0);
                     diagrams::draw_stiffener_ring_diagram(
                         ui.painter(),
                         rect,

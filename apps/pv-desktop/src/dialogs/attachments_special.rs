@@ -113,8 +113,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 175.0);
                         diagrams::draw_insulation_ring_diagram(
                             ui.painter(),
                             rect,
@@ -290,8 +289,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 175.0);
                         diagrams::draw_internal_baffle_diagram(
                             ui.painter(),
                             rect,
@@ -468,7 +466,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 205.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 205.0);
                         diagrams::draw_bracket_support_diagram(
                             ui.painter(),
                             rect,
@@ -643,7 +641,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 210.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 210.0);
                         diagrams::draw_safety_relief_diagram(
                             ui.painter(),
                             rect,
@@ -876,8 +874,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 190.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 190.0);
                         diagrams::draw_jacket_coil_diagram(
                             ui.painter(),
                             rect,
@@ -1028,7 +1025,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 175.0);
                         diagrams::draw_agitator_diagram(
                             ui.painter(),
                             rect,
@@ -1210,8 +1207,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 195.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 195.0);
                         diagrams::draw_breather_arrestor_diagram(
                             ui.painter(),
                             rect,
@@ -1366,7 +1362,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     let total_kg = f64::from(*count) * *unit_weight_kg;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(375.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "牺牲阳极参数配置", |ui| {
                                 Grid::new("ca_form")
                                     .num_columns(2)
@@ -1420,8 +1416,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 170.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 170.0);
                         diagrams::draw_cathodic_anode_diagram(
                             ui.painter(),
                             rect,
@@ -1618,8 +1613,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 200.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 200.0);
                         let is_vent = name.contains("放空") || name.contains("排气");
                         diagrams::draw_drain_vent_diagram(
                             ui.painter(),
