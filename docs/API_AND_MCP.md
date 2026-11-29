@@ -27,6 +27,8 @@ cargo run --release -p pv-server -- \
 
 **传输层保护参数**：单连接读超时 `10s`（距上次收到字节）、单条连接总时长上限 `60s`（先到者断，防 Slowloris 慢连接占满并发槽位）、写超时 `30s`；HTTP 请求头上限 `16 KiB`、请求体上限 `2 MiB`（超限返回 `413`）；`POST .../workshop-log` 经进程内写锁串行化防并发写冲突。
 
+**错误响应脱敏**：导出（STEP / DXF / FEA / PDMS）、CAPP 工艺卡、预览图编码与项目列表读取等 500 响应统一经 `respond_internal_error` 出口，客户端只收到通用错误消息与 `req-` 请求追踪 ID，错误链与存储层绝对路径仅写入服务端日志（PR #71）；`422` 等客户端输入错误仍回显校验原因，不在脱敏范围。
+
 ### 2. 路由清单
 
 `{id}` 优先从 `--data-dir` 加载已存项目；未命中时回退至内置预置键：`3e128`、`e205`、`aes`（或 `floating`）、`y101`（或 `spray_tower`）、`v1101`、`tank`、`sphere`、`silo`、`wound`。
@@ -112,8 +114,8 @@ pv-cli mcp [--preset <key> | --file <doc.pvdoc>]
 | `check_parameters` | — | 无痕参数试算：临时应用压力/温度/腐蚀裕量/命令变更，对比影响并强制精准还原原模型 |
 | `undo` | — | 撤销当前文档上一步操作 |
 | `redo` | — | 重做当前文档已撤销的操作 |
-| `save_checkpoint` | — | 为当前文档保存命名恢复点（可选 `label`） |
-| `restore_checkpoint` | `index` | 回退恢复至指定索引的命名检查点 |
+| `save_checkpoint` | — | 为当前文档保存命名方案快照（可选 `label`） |
+| `restore_checkpoint` | `index` | 回退至指定索引的命名方案快照 |
 | `execute` | `command` | 分派强类型 `EngineCommand` JSON 执行建模、改型、切换模板或报工 |
 
 #### （3）可视化截图与多格式工程导出（8 项）

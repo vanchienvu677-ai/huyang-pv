@@ -138,12 +138,14 @@ flowchart TB
 
 ## 五、核心质量保障、可观测性与升级演进
 
+> 口径说明：本节描述的是**目标态**质量保障要求。截至 `origin/main@0825220`，现行落地项仅有根 `Cargo.toml` 红线、clippy 零违禁、`xtask layers`（手写解析器，已覆盖 `dev-dependencies` / `target.*` / `package` 改名三类绕过）与单平台 CI（`.github/workflows/ci.yml` 仅 `ubuntu-latest`，两个 job）；其余标注 **`[规划中]`** 的条目与 §三状态列一致，按解耦路线图分阶段落地。
+
 1. **静态与自动化门禁**：
    - 根 `Cargo.toml` 强制 `unsafe_code = "forbid"`，clippy 零 `unwrap`/`expect`/`panic`/`todo`/`unimplemented`/`dbg_macro`（逐步治理 `indexing_slicing`）；
-   - `xtask layers` 升级基于 `cargo metadata` 校验传递依赖与 `[dev-dependencies]`，并在重构过渡期启用旧 API 调用计数**棘轮门禁**；
-   - `xtask ci` 遇 `Cargo.toml` / `xtask` / `pub trait` / feature 定义改动强制全量测试 + `--no-default-features` 特征矩阵检查。
+   - **`[规划中]`** `xtask layers` 升级为基于 `cargo metadata` 校验传递依赖与 `[dev-dependencies]`，并在重构过渡期启用旧 API 调用计数**棘轮门禁**；
+   - **`[规划中]`** `xtask ci` 遇 `Cargo.toml` / `xtask` / `pub trait` / feature 定义改动强制全量测试 + `--no-default-features` 特征矩阵检查。
 2. **跨平台测试与供应链护栏**：
-   - CI 覆盖 `macos` + `linux` + `windows-latest`（重点验证 `AppPaths`、`atomic_fs` 占用重试、Job Object、Named Pipe 与中文长路径）；
+   - **`[规划中]`** CI 由现行单平台扩展至 `macos` + `linux` + `windows-latest`（重点验证 `AppPaths`、`atomic_fs` 占用重试、Job Object、Named Pipe 与中文长路径；`windows-latest` 基础流水线为 Phase 0 的验收项）；
    - 建立 `insta` 命令注册表/MCP 契约快照、历史 `.pvdoc`/`.ghpv` 向前兼容样本库、2D IR / 3D 剖视黄金图、夜间畸形文件 Fuzz 语料库与 2 万管性能回归基准；
    - 为上游 `solidcore` 维护私有只读镜像并按需在 Release CI 执行 `cargo vendor` 与 `cargo deny`。
 3. **运行期可观测性与商业发版**：
