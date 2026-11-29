@@ -724,7 +724,7 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     StandardCitation { code_with_year: "GB/T 12459-2025", full_title: "钢制对焊管件 类型与参数" },
     StandardCitation { code_with_year: "NB/T 11025-2022", full_title: "补强圈（替代 JB/T 4736）" },
     StandardCitation { code_with_year: "HG/T 21515-2014", full_title: "常压人孔" },
-    StandardCitation { code_with_year: "HG/T 21521-2014", full_title: "水平吊盖带颈对焊法兰人孔" },
+    StandardCitation { code_with_year: "HG/T 21524-2014", full_title: "水平吊盖带颈对焊法兰人孔" },
     StandardCitation { code_with_year: "HG/T 21529-2014", full_title: "板式平焊法兰手孔" },
     StandardCitation { code_with_year: "NB/T 47017-2011", full_title: "压力容器视镜" },
     StandardCitation { code_with_year: "NB/T 47065.1-2018", full_title: "容器支座 第1部分：鞍式支座" },

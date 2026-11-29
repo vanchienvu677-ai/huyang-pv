@@ -167,7 +167,7 @@ mod tests {
                     facing: "TG",
                 },
             );
-            draw_manhole_handhole_diagram(&painter, rect, false, "HG/T 21518-2014", "TG", 450.0, 1.6, 300.0, 640.0, "垂直右开", true);
+            draw_manhole_handhole_diagram(&painter, rect, false, "HG/T 21517-2014", "TG", 450.0, 1.6, 300.0, 640.0, "垂直右开", true);
             draw_manhole_handhole_diagram(&painter, rect, true, "HG/T 21528-2014", "RF", 200.0, 1.6, 205.0, 340.0, "回转开盖", true);
             draw_equatorial_columns_diagram(&painter, rect, 9200.0, 8, 530.0, 5600.0);
             draw_preweld_clip_diagram(&painter, rect, 4, 15.0, 180.0, 120.0, &[0.0, 90.0, 180.0, 270.0]);

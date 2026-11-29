@@ -180,14 +180,16 @@ fn parse_solidcraft_sc_archive<R: Read + Seek>(
 ) -> Result<SolidcraftImport, String> {
     let mut zip =
         ZipArchive::new(reader).map_err(|e| format!("无法作为 ZIP 归档读取 .sc 文件: {e}"))?;
+    validate_sc_archive(&mut zip)?;
 
-    let container_format = read_zip_string(&mut zip, "container.json")
+    let mut budget = ScZipBudget::default();
+    let container_format = read_zip_string(&mut zip, &mut budget, "container.json", 1024 * 1024)
         .ok()
         .and_then(|s| serde_json::from_str::<ScContainerMeta>(&s).ok())
         .map(|c| c.format)
         .unwrap_or_default();
 
-    let doc_raw = read_zip_string(&mut zip, "document.json")
+    let doc_raw = read_zip_string(&mut zip, &mut budget, "document.json", 32 * 1024 * 1024)
         .map_err(|e| format!(".sc 工程包缺少 document.json: {e}"))?;
     let doc_json: ScDocumentJson =
         serde_json::from_str(&doc_raw).map_err(|e| format!("解析 .sc document.json 失败: {e}"))?;
@@ -198,12 +200,12 @@ fn parse_solidcraft_sc_archive<R: Read + Seek>(
         return Err("归档缺少 SolidCraft 格式标记（container.json / format=solidcraft/*）".into());
     }
 
-    let model_raw = read_zip_string(&mut zip, "cache/model.json")
+    let model_raw = read_zip_string(&mut zip, &mut budget, "cache/model.json", 32 * 1024 * 1024)
         .map_err(|e| format!(".sc 工程包缺少几何缓存 cache/model.json: {e}"))?;
     let model_cache: ScModelCache = serde_json::from_str(&model_raw)
         .map_err(|e| format!("解析 .sc cache/model.json 失败: {e}"))?;
 
-    let bodies_bin = read_zip_bytes(&mut zip, "cache/bodies.bin")
+    let bodies_bin = read_zip_bytes(&mut zip, &mut budget, "cache/bodies.bin", 64 * 1024 * 1024)
         .map_err(|e| format!(".sc 工程包缺少 B-Rep 二进制缓存 cache/bodies.bin: {e}"))?;
 
     ensure_solidcore_session();
@@ -358,25 +360,95 @@ fn parse_solidcraft_sc_archive<R: Read + Seek>(
     })
 }
 
-fn read_zip_string<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<String, String> {
-    let mut entry = zip
-        .by_name(name)
-        .map_err(|e| format!("读取 {name} 失败: {e}"))?;
-    let mut text = String::new();
-    entry
-        .read_to_string(&mut text)
-        .map_err(|e| format!("解码 {name} UTF-8 失败: {e}"))?;
-    Ok(text)
+const SC_MAX_ENTRIES: usize = 512;
+const SC_MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const SC_MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
+const SC_MAX_COMPRESSION_RATIO: u64 = 100;
+const SC_RATIO_CHECK_MIN_BYTES: u64 = 1024 * 1024;
+
+#[derive(Default)]
+struct ScZipBudget {
+    total_read: u64,
 }
 
-fn read_zip_bytes<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
+fn validate_sc_archive<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(), String> {
+    if zip.len() > SC_MAX_ENTRIES {
+        return Err(format!(".sc ZIP 条目数超限：{} > {SC_MAX_ENTRIES}", zip.len()));
+    }
+    for i in 0..zip.len() {
+        let entry = zip
+            .by_index(i)
+            .map_err(|e| format!("读取 .sc ZIP 条目 #{i} 失败: {e}"))?;
+        let name = entry.name();
+        if name.is_empty()
+            || name.contains('\0')
+            || name.starts_with('/')
+            || name.starts_with('\\')
+            || name.split(['/', '\\']).any(|segment| segment == "..")
+        {
+            return Err(format!(".sc ZIP 条目路径非法：{name}"));
+        }
+        let bytes = name.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Err(format!(".sc ZIP 条目包含盘符前缀：{name}"));
+        }
+        if entry.unix_mode().is_some_and(|mode| ((mode >> 12) & 0o17) == 0o12) {
+            return Err(format!(".sc ZIP 包含符号链接：{name}"));
+        }
+    }
+    Ok(())
+}
+
+fn read_zip_string<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    budget: &mut ScZipBudget,
+    name: &str,
+    cap: u64,
+) -> Result<String, String> {
+    String::from_utf8(read_zip_bytes(zip, budget, name, cap)?)
+        .map_err(|e| format!("解码 {name} UTF-8 失败: {e}"))
+}
+
+fn read_zip_bytes<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    budget: &mut ScZipBudget,
+    name: &str,
+    cap: u64,
+) -> Result<Vec<u8>, String> {
+    let entry_cap = cap.min(SC_MAX_ENTRY_BYTES);
+    let remaining = SC_MAX_TOTAL_BYTES.saturating_sub(budget.total_read);
+    let allowed = entry_cap.min(remaining);
     let mut entry = zip
         .by_name(name)
         .map_err(|e| format!("读取 {name} 失败: {e}"))?;
-    let mut out = Vec::new();
+    let declared = entry.size();
+    let compressed = entry.compressed_size();
+    if declared > allowed {
+        return Err(format!(".sc ZIP 条目 {name} 解压大小超限：{declared} > {allowed}"));
+    }
+    if declared >= SC_RATIO_CHECK_MIN_BYTES
+        && compressed > 0
+        && declared / compressed > SC_MAX_COMPRESSION_RATIO
+    {
+        return Err(format!(".sc ZIP 条目 {name} 压缩比异常，疑似 ZIP 炸弹"));
+    }
+    let mut out = Vec::with_capacity(usize::try_from(declared.min(1024 * 1024)).unwrap_or(0));
     entry
+        .by_ref()
+        .take(allowed.saturating_add(1))
         .read_to_end(&mut out)
-        .map_err(|e| format!("读取 {name} 字节流失败: {e}"))?;
+        .map_err(|e| format!("读取 {name} 内容失败: {e}"))?;
+    let actual = out.len() as u64;
+    if actual > allowed {
+        return Err(format!(".sc ZIP 条目 {name} 实际解压超过安全预算"));
+    }
+    if actual >= SC_RATIO_CHECK_MIN_BYTES
+        && compressed > 0
+        && actual / compressed > SC_MAX_COMPRESSION_RATIO
+    {
+        return Err(format!(".sc ZIP 条目 {name} 实际压缩比异常，疑似 ZIP 炸弹"));
+    }
+    budget.total_read = budget.total_read.saturating_add(actual);
     Ok(out)
 }
 
@@ -766,9 +838,19 @@ mod tests {
         assert!((f1.props.cg_world_mm[0] - 500.0).abs() < 2.0);
         assert!((f2.props.cg_world_mm[0] + 500.0).abs() < 2.0);
 
-        // 非法的空 ZIP 应明确报错
-        let err = parse_solidcraft_sc_bytes(b"not_a_zip", "bad", 3).is_err();
-        assert!(err);
+        // 非法的空 ZIP 与 Zip Slip 条目均应明确报错
+        assert!(parse_solidcraft_sc_bytes(b"not_a_zip", "bad", 3).is_err());
+        let mut malicious = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut malicious);
+            zip.start_file("../escape.json", SimpleFileOptions::default())
+                .map_err(|e| e.to_string())?;
+            zip.write_all(b"{} ").map_err(|e| e.to_string())?;
+            zip.finish().map_err(|e| e.to_string())?;
+        }
+        let mut archive = ZipArchive::new(Cursor::new(malicious.into_inner()))
+            .map_err(|e| e.to_string())?;
+        assert!(validate_sc_archive(&mut archive).is_err());
         Ok(())
     }
 

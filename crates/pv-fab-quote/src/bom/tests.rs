@@ -463,7 +463,7 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
             pn_mpa: 1.6,
             is_manhole: true,
             flange_spec: pv_model::NozzleFlangeSpec {
-                manhole_standard: "HG/T 21518-2014".to_string(),
+                manhole_standard: "HG/T 21517-2014".to_string(),
                 manhole_facing: "TG".to_string(),
                 manhole_open_dir: "垂直右开".to_string(),
                 ..Default::default()
@@ -503,7 +503,7 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
     assert!(tg_item.cutting_size.contains("垂直右开"));
     assert!(matches!(
         &tg_item.weight_source,
-        WeightSource::StandardTable { standard } if standard.contains("HG/T 21518-2014") && standard.contains("TG")
+        WeightSource::StandardTable { standard } if standard.contains("HG/T 21517-2014") && standard.contains("TG")
     ));
     Ok(())
 }

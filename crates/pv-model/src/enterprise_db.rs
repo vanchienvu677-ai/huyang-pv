@@ -729,7 +729,7 @@ impl EnterpriseDatabase {
                     category: "接管人孔".to_string(),
                     enterprise_drawing_no: "HY-MH500-PN16".to_string(),
                     tags: vec!["人孔".to_string(), "DN500".to_string(), "Q345R".to_string()],
-                    notes: "HG/T 21518 水平吊盖/回转盖常用 DN500 人孔模块，带补强圈".to_string(),
+                    notes: "HG/T 21517 回转盖带颈平焊常用 DN500 人孔模块，带补强圈".to_string(),
                     payload: ReusableComponentPayload::Attachment {
                         name: "M1".to_string(),
                         material: "Q345R".to_string(),

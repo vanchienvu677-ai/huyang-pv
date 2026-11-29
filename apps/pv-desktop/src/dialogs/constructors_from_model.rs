@@ -58,7 +58,7 @@ impl ActiveDialog {
                 manhole_open_dir: flange_spec.manhole_open_dir.clone(),
                 manhole_standard: if flange_spec.manhole_standard.trim().is_empty() {
                     if *is_manhole {
-                        "HG/T 21518-2014".to_string()
+                        "HG/T 21517-2014".to_string()
                     } else {
                         String::new()
                     }
