@@ -1196,7 +1196,7 @@ fn build_flange_part_sheet(
     sheet
 }
 
-/// 3B. 1:1 人孔 / 手孔成套部件详图（A3：主视图含锥颈/密封台阶/启闭机构 + 俯视图真实螺栓孔均布 + H1/H3/H4 尺寸标注）
+/// 3B. 人孔 / 手孔成套部件详图，仅在标准表存在精确规格时输出尺寸图
 #[allow(clippy::too_many_arguments)]
 fn build_manhole_part_sheet(
     doc: &PvDocument,
@@ -1225,38 +1225,83 @@ fn build_manhole_part_sheet(
     } else {
         None
     };
-    let rec = StandardsCatalog::find_manhole_handhole_exact(
+    let requested_dn = dn_mm.round().max(100.0) as u32;
+    let candidate = StandardsCatalog::find_manhole_handhole_exact(
         is_handhole,
         std_opt,
         face_opt,
-        dn_mm.round().max(100.0) as u32,
+        requested_dn,
         pn_mpa,
     );
-    let std_ref = rec.map_or(
-        if is_handhole { "HG/T 21528-2014" } else { "HG/T 21518-2014" },
-        |r| r.standard,
-    );
-    let mech = rec.map_or("回转盖", |r| r.open_mechanism);
-    let facing = rec.map_or(face_opt.unwrap_or("RF"), |r| r.facing);
-    let od_mm = rec.map_or(dn_mm + 165.0, |r| r.flange_od_mm);
-    let bcd_mm = rec.map_or(od_mm - 55.0, |r| r.bolt_circle_mm);
-    let bolt_count = rec.map_or(if dn_mm >= 450.0 { 16 } else { 12 }, |r| r.bolt_count).clamp(6, 28);
-    let bolt_hole_mm = rec.map_or(22.0, |r| r.bolt_hole_dia_mm);
-    let bolt_spec = rec.map_or("M20", |r| r.bolt_spec);
-    let bolt_len_mm = rec.map_or(110.0, |r| r.bolt_length_mm);
-    let flg_thk = rec.map_or((dn_mm * 0.08).clamp(24.0, 48.0), |r| r.flange_thk_mm).max(16.0);
-    let cover_thk = rec.map_or((flg_thk * 0.92).max(16.0), |r| r.cover_thk_mm).max(14.0);
+    let rec = candidate.filter(|r| {
+        r.dn_mm == requested_dn
+            && (r.pn_mpa - pn_mpa).abs() <= 1e-6
+            && std_opt.is_none_or(|standard| {
+                r.standard.contains(standard) || r.series_code.eq_ignore_ascii_case(standard)
+            })
+            && face_opt.is_none_or(|facing| r.facing.eq_ignore_ascii_case(facing))
+    });
+    let Some(rec) = rec else {
+        let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+            PaperSize::A3,
+            1.0,
+            doc,
+            part_no,
+            &format!("{part_name} (尺寸待定)"),
+            material,
+            1,
+            "标准规格未匹配",
+        );
+        let text_x = (ix0 + ix1) * 0.5;
+        let text_y = iy0 + (iy1 - iy0) * 0.68;
+        sheet.add_text(
+            "PV_TEXT",
+            text_x,
+            text_y,
+            5.0,
+            0.0,
+            TextAlign::Center,
+            format!(
+                "未收录标准尺寸：{} DN{} PN{:.3}MPa",
+                if mh_std_hint.trim().is_empty() { "未指定标准" } else { mh_std_hint.trim() },
+                requested_dn,
+                pn_mpa
+            ),
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            text_x,
+            text_y - 12.0,
+            5.0,
+            0.0,
+            TextAlign::Center,
+            "尺寸未定，本图不可用于制造",
+        );
+        return sheet;
+    };
+
+    let std_ref = rec.standard;
+    let mech = rec.open_mechanism;
+    let facing = rec.facing;
+    let od_mm = rec.flange_od_mm;
+    let bcd_mm = rec.bolt_circle_mm;
+    let bolt_count = rec.bolt_count.clamp(6, 28);
+    let bolt_hole_mm = rec.bolt_hole_dia_mm;
+    let bolt_spec = rec.bolt_spec;
+    let bolt_len_mm = rec.bolt_length_mm;
+    let flg_thk = rec.flange_thk_mm.max(16.0);
+    let cover_thk = rec.cover_thk_mm.max(14.0);
     let h1_mm = if custom_h1_mm > 50.0 {
         custom_h1_mm
     } else {
-        rec.map_or(250.0, |r| r.total_height_mm)
+        rec.total_height_mm
     };
-    let h3_arm_mm = rec.map_or(0.0, |r| r.h3_arm_mm);
-    let h4_face_mm = rec.map_or(flg_thk + 30.0, |r| r.h4_face_mm);
-    let neck_thk = rec.map_or(10.0, |r| r.neck_thk_mm).max(6.0);
-    let repad_od = rec.map_or(if has_repad { dn_mm + 240.0 } else { 0.0 }, |r| r.repad_od_mm);
-    let gasket_std = rec.map_or("HG/T 20606", |r| r.gasket_std);
-    let mass_kg = rec.map_or(0.0, |r| r.mass_kg);
+    let h3_arm_mm = rec.h3_arm_mm;
+    let h4_face_mm = rec.h4_face_mm;
+    let neck_thk = rec.neck_thk_mm.max(6.0);
+    let repad_od = rec.repad_od_mm;
+    let gasket_std = rec.gasket_std;
+    let mass_kg = rec.mass_kg;
 
     // 标准表 h3_arm_mm 为从壳体基线至吊臂顶端的外廓总高 H3（应大于 H1）
     let h3_total_mm = if h3_arm_mm > h1_mm + 20.0 {
@@ -1293,7 +1338,7 @@ fn build_manhole_part_sheet(
     sheet.add_line("PV_OUTLINE", cx - shell_span, base_y, cx + shell_span, base_y);
     if has_repad || repad_od > 1.0 {
         let rp_r = (if repad_od > 1.0 { repad_od * 0.5 } else { r_out * 1.05 }).min(shell_span * 0.95);
-        let rp_t = rec.map_or(10.0, |r| r.repad_thk_mm).max(8.0);
+        let rp_t = rec.repad_thk_mm.max(8.0);
         sheet.add_rect("PV_OUTLINE", cx - rp_r, base_y, rp_r - r_neck_o, rp_t);
         sheet.add_rect("PV_OUTLINE", cx + r_neck_o, base_y, rp_r - r_neck_o, rp_t);
     }
@@ -1785,6 +1830,42 @@ mod tests {
     use super::*;
     use pv_kernel::evaluate_document;
     use pv_model::presets;
+
+    #[test]
+    fn unsupported_manhole_size_produces_non_manufacturing_notice() {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let sheet = build_manhole_part_sheet(
+            &doc,
+            "TEST-01",
+            "未收录规格人孔",
+            "Q345R",
+            false,
+            777.0,
+            1.6,
+            false,
+            "HG/T 21518-2014",
+            "RF",
+            "RF",
+            "垂直左开",
+            0.0,
+        );
+
+        let text = sheet
+            .entities
+            .iter()
+            .filter_map(|entity| match entity {
+                crate::dxf::sheet::Entity2D::Text { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(text.iter().any(|line| line.contains("未收录标准尺寸")));
+        assert!(text.iter().any(|line| line.contains("不可用于制造")));
+        assert!(!text.iter().any(|line| line.contains("D=Φ")));
+        assert!(!sheet
+            .entities
+            .iter()
+            .any(|entity| matches!(entity, crate::dxf::sheet::Entity2D::Circle { .. })));
+    }
 
     #[test]
     fn collects_all_four_part_drawing_categories_across_presets() {
