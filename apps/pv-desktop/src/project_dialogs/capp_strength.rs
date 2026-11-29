@@ -541,10 +541,11 @@ pub(super) fn try_show_capp_strength(
                                 .color(theme::TEXT_SECONDARY),
                             );
                             if let Some(vac) = &rep.vacuum_check {
-                                let vcol = if vac.is_stable {
-                                    Color32::from_rgb(16, 132, 58)
-                                } else {
-                                    Color32::from_rgb(206, 42, 42)
+                                // 审核 P0-3：图算法未接入前不用绿色"合格"标示弹性初算通过，以中性橙提示
+                                let vcol = match (vac.normative_check, vac.is_stable) {
+                                    (Some(true), true) => Color32::from_rgb(16, 132, 58),
+                                    (_, false) => Color32::from_rgb(206, 42, 42),
+                                    (_, true) => Color32::from_rgb(138, 83, 0),
                                 };
                                 ui.label(RichText::new(&vac.recommendation).size(11.0).color(vcol));
                             }

@@ -133,7 +133,12 @@ impl StrengthReportEngine {
                 vac.allowable_external_pressure_mpa,
                 vac.max_unsupported_length_mm
             );
-            let _ = writeln!(out, "- 校核结论：{}\n", vac.recommendation);
+            let _ = writeln!(out, "- 校核结论：{}", vac.recommendation);
+            // 审核 P0-3：弹性简易式未按图算法校核，显式声明不得作为规范签发依据
+            let _ = writeln!(
+                out,
+                "- ⚠ 本项为弹性失稳初算（GB/T 150.3-2024 A→B 图算法未接入），严禁作为规范校核签发依据\n"
+            );
         }
 
         if let Some(tw) = &rep.tower_wind {
@@ -703,11 +708,12 @@ impl StrengthReportEngine {
         }
 
         if let Some(vac) = &rep.vacuum_check {
-            let vcls = if vac.is_stable { "ok" } else { "fail" };
-            let vtxt = if vac.is_stable {
-                "稳定合格"
-            } else {
-                "失稳风险"
+            // 审核 P0-3：图算法未接入前不得签发「稳定合格」绿标，弹性初算通过一律标警示黄
+            let (vcls, vtxt) = match (vac.normative_check, vac.is_stable) {
+                (Some(true), true) => ("ok", "稳定合格"),
+                (Some(true), false) => ("fail", "失稳"),
+                (_, false) => ("fail", "失稳风险（弹性初算）"),
+                (_, true) => ("warn", "弹性初算通过·未按 GB/T 150.3 图算法校核"),
             };
             let _ = write!(
                 h,
@@ -1135,7 +1141,8 @@ impl StrengthReportEngine {
                     ),
                     result_value: vac.allowable_external_pressure_mpa,
                     unit: "MPa".to_string(),
-                    status_ok: Some(vac.is_stable),
+                    // 审核 P0-3：规范级结论随 normative_check 走（None=未按图算法校核）
+                    status_ok: vac.normative_check,
                 }],
             });
         }
