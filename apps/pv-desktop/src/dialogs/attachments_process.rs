@@ -160,7 +160,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 215.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 215.0);
                         diagrams::draw_support_leg_diagram(
                             ui.painter(),
                             rect,
@@ -455,7 +455,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 205.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 205.0);
                         diagrams::draw_lifting_lug_diagram(
                             ui.painter(),
                             rect,
@@ -756,7 +756,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 205.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 205.0);
                         diagrams::draw_sight_glass_diagram(
                             ui.painter(),
                             rect,
@@ -958,7 +958,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 195.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 195.0);
                         diagrams::draw_tower_internal_diagram(
                             ui.painter(),
                             rect,
@@ -1113,8 +1113,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 185.0);
                         diagrams::draw_nameplate_ground_diagram(
                             ui.painter(),
                             rect,
@@ -1312,7 +1311,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 235.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 235.0);
                         diagrams::draw_level_gauge_diagram(
                             ui.painter(),
                             rect,
@@ -1543,7 +1542,7 @@ pub(super) fn try_show_process_attachment_dialog(
                             });
                         });
                         let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 210.0), egui::Sense::hover());
+                            diagrams::adaptive_diagram_rect(ui, 235.0, 210.0);
                         let hh_std = matched_hh.map_or("HG/T 21528-2014", |h| h.standard);
                         let hh_mech = matched_hh.map_or(
                             if *is_quick_open {

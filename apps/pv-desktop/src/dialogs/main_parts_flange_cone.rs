@@ -199,7 +199,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 });
                             }
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, 195.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 240.0, 195.0);
                         diagrams::draw_cone_diagram(
                             ui.painter(),
                             rect,

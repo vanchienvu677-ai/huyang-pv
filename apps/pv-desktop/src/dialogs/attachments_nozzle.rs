@@ -985,7 +985,7 @@ pub(super) fn try_show_nozzle_dialog(
                                     _ => 1,
                                 },
                             };
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(252.0, 205.0), egui::Sense::hover());
+                            let (rect, _) = diagrams::adaptive_diagram_rect(ui, 252.0, 205.0);
                             match effective_mode {
                                 2 => {
                                     if let Some(flg) = std_flg {

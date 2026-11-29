@@ -509,7 +509,7 @@ pub fn show_skirt_dialog(
                 });
 
                 ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(255.0, 235.0), egui::Sense::hover());
+                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 255.0, 235.0);
                     diagrams::draw_skirt_diagram(
                         ui.painter(),
                         rect,
@@ -1091,8 +1091,7 @@ pub fn show_tubesheet_dialog(
                             });
                     });
                 });
-                let (rect, _) =
-                    ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
+                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 185.0);
                 diagrams::draw_tubesheet_diagram(
                     ui.painter(),
                     rect,

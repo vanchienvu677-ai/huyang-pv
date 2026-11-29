@@ -186,6 +186,97 @@ pub fn render_ai_modeling_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     render_ai_modeling_body(app, ui, false);
 }
 
+/// AI 面板消息区下方「输入栈」的让位布局（`feat/audit-v2-full` 的 `87f091f` 按主干现状移植）。
+///
+/// 输入栈 = 选中感知条 / 附件条 / ACP 权限卡 / 运行状态条 / 输入框 / 按钮行，其中多段按
+/// 条件显隐。旧实现把消息区写死为 `(可用高 − 144).clamp(120, 440)`：条件条出现时叠加高度
+/// 把发送按钮顶出面板，大屏又因 440 上限留白。这里沿用属性栏底部停靠区的做法——输入栈
+/// 高度逐帧**实测**并以 `egui` temp data 缓存，消息区按「可用高 − 上帧实测输入栈高」取高，
+/// 条件元素出现 / 消失时下一帧自动让位；不再设上限，大屏吃满剩余高度。
+///
+/// 与原提交的差异：原提交把实测起点记在消息区**之前**，会把消息区自身高度一并计入缓存，
+/// 对话超长时形成二帧振荡并持续请求重绘；移植版把起点移到消息区之后，只实测输入栈，
+/// 一次收敛。
+#[derive(Debug, Clone, Copy)]
+struct AiBottomStackFit {
+    height_id: egui::Id,
+}
+
+/// 输入栈高度尚未实测时的缺省值（与旧实现写死的 144px 一致）
+const AI_BOTTOM_STACK_DEFAULT_H: f32 = 144.0;
+/// 消息区最小高度：可用高度不足以同时容纳消息区与输入栈时消息区保底（输入栈随之被裁切）
+const AI_MESSAGES_MIN_H: f32 = 120.0;
+/// 实测高度与缓存相差超过该值才写回并请求重绘，避免逐帧抖动
+const AI_BOTTOM_STACK_H_EPSILON: f32 = 0.5;
+
+/// 消息区高度 = 可用高 − 上帧实测输入栈高（不低于下限；不设上限，大屏吃满剩余高度）
+fn ai_messages_height(available_h: f32, cached_stack_h: f32) -> f32 {
+    let usable = if available_h.is_finite() {
+        available_h
+    } else {
+        0.0
+    };
+    let stack = if cached_stack_h.is_finite() {
+        cached_stack_h
+    } else {
+        AI_BOTTOM_STACK_DEFAULT_H
+    };
+    (usable - stack).max(AI_MESSAGES_MIN_H)
+}
+
+/// 输入栈实测高度与缓存是否已发生实质变化（需要写回并重绘）
+fn ai_stack_height_changed(measured_h: f32, cached_h: f32) -> bool {
+    measured_h.is_finite() && (measured_h - cached_h).abs() > AI_BOTTOM_STACK_H_EPSILON
+}
+
+impl AiBottomStackFit {
+    /// 停靠栏与独立窗口各自缓存（二者宽度不同、文字换行高度不同，输入栈高度也不同）
+    fn new(is_detached: bool) -> Self {
+        Self {
+            height_id: egui::Id::NULL.with(("pv_ai_input_dock_h", is_detached)),
+        }
+    }
+
+    /// 上帧实测的输入栈高度（尚未实测时取缺省值）
+    fn cached_stack_height(&self, ctx: &egui::Context) -> f32 {
+        ctx.data_mut(|d| d.get_temp::<f32>(self.height_id))
+            .unwrap_or(AI_BOTTOM_STACK_DEFAULT_H)
+    }
+
+    /// 消息区应取的高度
+    fn messages_height(&self, ui: &Ui) -> f32 {
+        ai_messages_height(ui.available_height(), self.cached_stack_height(ui.ctx()))
+    }
+
+    /// 消息区结束后、输入栈第一段之前调用：记录输入栈栈顶
+    fn begin_stack(&self, ui: &Ui) -> AiBottomStackProbe {
+        AiBottomStackProbe {
+            fit: *self,
+            top_y: ui.cursor().top(),
+        }
+    }
+}
+
+/// 输入栈实测探针（[`AiBottomStackFit::begin_stack`] 发起，`end_stack` 结算）
+struct AiBottomStackProbe {
+    fit: AiBottomStackFit,
+    top_y: f32,
+}
+
+impl AiBottomStackProbe {
+    /// 输入栈绘制结束后调用：实测高度写回缓存；高度发生变化时请求下一帧重绘并返回 `true`
+    fn end_stack(self, ui: &Ui) -> bool {
+        let measured = (ui.cursor().top() - self.top_y).max(0.0);
+        if !ai_stack_height_changed(measured, self.fit.cached_stack_height(ui.ctx())) {
+            return false;
+        }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(self.fit.height_id, measured));
+        ui.ctx().request_repaint();
+        true
+    }
+}
+
 fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool) {
     // 顶部会话栏（对标 GHPV 2.1：AI 建模 + 运行模式徽标 / 报告 / 独立窗口 / 新建对话 / 设置）
     ui.horizontal_wrapped(|ui| {
@@ -613,7 +704,10 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     // 对话记录区
     let mut logged_feedback: Option<String> = None;
     let mut undo_msg_idx: Option<usize> = None;
-    let msg_height = (ui.available_height() - 144.0).clamp(120.0, 440.0);
+    // 输入栈实测高度缓存：条件状态条 / 权限卡出现或消失时消息区下一帧自动让位，
+    // 发送按钮不再被顶出面板；同时取消 440 上限，大屏时消息区吃满剩余高度
+    let bottom_fit = AiBottomStackFit::new(is_detached);
+    let msg_height = bottom_fit.messages_height(ui);
     ScrollArea::vertical()
         .id_salt(("pv_ai_modeling_chat_scroll", is_detached))
         .max_height(msg_height)
@@ -821,6 +915,9 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 "该 AI 卡片对应模型版本已过时，请使用 Ctrl+Z 按顺序撤销".to_string();
         }
     }
+
+    // 输入栈起点（消息区之后、选中感知条之前）：自此至函数尾逐帧实测高度
+    let bottom_probe = bottom_fit.begin_stack(ui);
 
     ui.add_space(4.0);
 
@@ -1036,6 +1133,9 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             AiRunMode::Offline => execute_natural_language_prompt(app, &prompt),
         }
     }
+
+    // 输入栈实测高度写回缓存，供下一帧消息区让位（有变化即时重绘）
+    bottom_probe.end_stack(ui);
 }
 
 fn export_ai_report_markdown(app: &mut PvStudioApp) {
@@ -2702,5 +2802,123 @@ mod tests {
         app.engine.dispatch(EngineCommand::Undo);
         let rev_undone = app.engine.current().map_or(0, |t| t.scene.revision);
         assert_ne!(rev_undone, rev_after);
+    }
+
+    /// 用固定高度的「面板」无头模拟 AI 面板布局：上方消息滚动区（对话超长）+ 下方输入栈
+    /// （选中感知条 / 条件显隐的附件条、权限卡、状态条 / 输入框 / 按钮行）。
+    /// 返回 `(发送按钮行底边, 输入栈实测缓存高度)`
+    fn run_ai_panel_layout_frame(
+        ctx: &egui::Context,
+        fit: &AiBottomStackFit,
+        panel_h: f32,
+        bars_on: bool,
+    ) -> (f32, f32) {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(360.0, panel_h));
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut send_row_bottom = f32::NAN;
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add_space(40.0); // 顶部会话栏 + 快捷指令芯片
+            ScrollArea::vertical()
+                .id_salt("pv_test_ai_msgs")
+                .max_height(fit.messages_height(ui))
+                .stick_to_bottom(true)
+                .show(ui, |ui| ui.add_space(2000.0)); // 超长对话
+            let probe = fit.begin_stack(ui);
+            let bar = |ui: &mut Ui, h: f32| {
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            };
+            ui.add_space(4.0);
+            bar(ui, 22.0); // 选中感知条
+            if bars_on {
+                bar(ui, 26.0); // 附件条
+                bar(ui, 60.0); // ACP 权限卡
+                bar(ui, 40.0); // 运行状态条
+            }
+            bar(ui, 64.0); // 输入框
+            let (send_rect, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
+            send_row_bottom = send_rect.bottom();
+            probe.end_stack(ui);
+        });
+        out.textures_delta.clear();
+        (send_row_bottom, fit.cached_stack_height(ctx))
+    }
+
+    /// 输入栈让位布局：条件条出现 / 消失、面板高度变化时，发送按钮行都必须恰好贴在面板底边
+    /// （既不被顶出面板，也不因 440 上限留下空白）
+    #[test]
+    fn ai_bottom_stack_fit_keeps_send_row_at_panel_bottom_across_conditional_bars() {
+        // 纯函数口径：消息区吃满「可用高 − 实测输入栈高」，不设 440 上限；可用高不足时保底
+        assert!(
+            (ai_messages_height(1200.0, 150.0) - 1050.0).abs() < 1e-3,
+            "大屏消息区应吃满剩余高度"
+        );
+        assert!(
+            (ai_messages_height(264.0, 2000.0) - 120.0).abs() < 1e-3,
+            "可用高不足时消息区保底 120px"
+        );
+        assert!((ai_messages_height(f32::NAN, f32::NAN) - 120.0).abs() < 1e-3);
+        assert!(ai_stack_height_changed(150.0, 144.0));
+        assert!(
+            !ai_stack_height_changed(144.2, 144.0),
+            "亚像素抖动不应触发写回与重绘"
+        );
+        assert!(!ai_stack_height_changed(f32::NAN, 144.0));
+
+        let ctx = egui::Context::default();
+        let fit = AiBottomStackFit::new(false);
+        let panel_h = 600.0;
+        let settle = |bars_on: bool| -> (f32, f32) {
+            let mut last = (f32::NAN, f32::NAN);
+            for _ in 0..8 {
+                last = run_ai_panel_layout_frame(&ctx, &fit, panel_h, bars_on);
+            }
+            last
+        };
+
+        let (bottom_plain, stack_plain) = settle(false);
+        let (bottom_bars, stack_bars) = settle(true);
+        let (bottom_gone, stack_gone) = settle(false);
+
+        for (label, bottom) in [
+            ("无条件条", bottom_plain),
+            ("附件条 + 权限卡 + 状态条出现", bottom_bars),
+            ("条件条消失", bottom_gone),
+        ] {
+            assert!(
+                (bottom - panel_h).abs() < 0.5,
+                "{label}：发送按钮行应恰好贴在面板底边 {panel_h}，实测 {bottom}"
+            );
+        }
+        assert!(
+            stack_bars > stack_plain + 100.0,
+            "条件条出现后输入栈缓存高度应增大: {stack_bars} vs {stack_plain}"
+        );
+        assert!(
+            (stack_gone - stack_plain).abs() < 0.5,
+            "条件条消失后输入栈缓存高度应回落: {stack_gone} vs {stack_plain}"
+        );
+        assert!(
+            stack_plain > 120.0 && stack_plain < panel_h - AI_MESSAGES_MIN_H,
+            "输入栈缓存高度应为真实输入栈高度: {stack_plain}"
+        );
+
+        // 大屏：消息区吃满剩余高度（旧实现 440 上限会让按钮行下方留出大片空白）
+        let tall_h = 1400.0;
+        let (bottom_tall, _) = (0..8).fold((f32::NAN, f32::NAN), |_, _| {
+            run_ai_panel_layout_frame(&ctx, &fit, tall_h, false)
+        });
+        assert!(
+            (bottom_tall - tall_h).abs() < 0.5,
+            "大屏下发送按钮行应贴在面板底边 {tall_h}（消息区吃满剩余高度），实测 {bottom_tall}"
+        );
+
+        // 停靠栏与独立窗口互不串用缓存
+        let detached_fit = AiBottomStackFit::new(true);
+        assert_ne!(detached_fit.height_id, fit.height_id);
     }
 }

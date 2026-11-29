@@ -134,7 +134,7 @@ pub(super) fn try_show_attachment_dialog(
                         // 左列：三视图标注图 + 垫板三条件实时校核卡
                         ui.vertical(|ui| {
                             ui.set_width(250.0);
-                            let (rect, _) = ui.allocate_exact_size(Vec2::new(245.0, 200.0), egui::Sense::hover());
+                            let (rect, _) = diagrams::adaptive_diagram_rect(ui, 245.0, 200.0);
                             diagrams::draw_saddle_diagram(
                                 ui.painter(),
                                 rect,
@@ -508,7 +508,7 @@ pub(super) fn try_show_attachment_dialog(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(375.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "支柱排布与截面参数", |ui| {
                                 Grid::new("sphere_cols_form")
                                     .num_columns(2)
@@ -556,8 +556,7 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 190.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 190.0);
                         diagrams::draw_equatorial_columns_diagram(
                             ui.painter(),
                             rect,
@@ -678,7 +677,7 @@ pub(super) fn try_show_attachment_dialog(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(375.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "预焊件排布与尺寸参数", |ui| {
                                 Grid::new("pre_weld_clip_form")
                                     .num_columns(2)
@@ -754,8 +753,7 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 200.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 200.0);
                         diagrams::draw_preweld_clip_diagram(
                             ui.painter(),
                             rect,
@@ -959,8 +957,7 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(235.0, 210.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 210.0);
                         diagrams::draw_helical_strake_diagram(
                             ui.painter(),
                             rect,

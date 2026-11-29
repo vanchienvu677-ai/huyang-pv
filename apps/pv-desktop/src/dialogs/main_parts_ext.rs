@@ -145,7 +145,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                             }
                         }
 
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 200.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 200.0);
                         diagrams::draw_spherical_dished_head_diagram(
                             ui.painter(),
                             rect,
@@ -357,7 +357,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                             });
                             ui.end_row();
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 168.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 168.0);
                         diagrams::draw_expansion_joint_diagram(
                             ui.painter(),
                             rect,
@@ -563,7 +563,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(380.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "球壳几何与分带参数", |ui| {
                                 Grid::new("sphere_shell_form")
                                     .num_columns(2)
@@ -609,7 +609,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 200.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 200.0);
                         diagrams::draw_sphere_shell_diagram(
                             ui.painter(),
                             rect,
@@ -703,7 +703,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(375.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(
                                 ui,
                                 "罐底板几何参数（中幅板 + 边缘弓形板）",
@@ -774,8 +774,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 },
                             );
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(230.0, 170.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 170.0);
                         diagrams::draw_tank_bottom_diagram(
                             ui.painter(),
                             rect,
@@ -888,7 +887,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(375.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "罐顶型式与几何参数", |ui| {
                                 Grid::new("tank_roof_form")
                                     .num_columns(2)
@@ -952,8 +951,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     });
                             });
                         });
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(230.0, 175.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 175.0);
                         diagrams::draw_tank_roof_diagram(
                             ui.painter(),
                             rect,
