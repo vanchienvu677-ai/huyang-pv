@@ -11,6 +11,7 @@ use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, InternalBaffleKind, JacketKind, MainComponent,
     MainComponentKind, PvDocument, SafetyReliefKind,
 };
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
 
@@ -692,7 +693,12 @@ pub(super) fn build_process_attachment_ext(
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
-                solid_volume_m3: weight / (if rho > 100.0 { rho } else { 7850.0 }),
+                solid_volume_m3: weight
+                    / (if rho > 100.0 {
+                        rho
+                    } else {
+                        CARBON_STEEL_DENSITY_KG_M3
+                    }),
                 internal_volume_m3: 0.0,
                 outer_area_m2: 0.22,
                 inner_area_m2: 0.0,
@@ -921,7 +927,12 @@ pub(super) fn build_process_attachment_ext(
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
-                solid_volume_m3: weight / (if rho > 100.0 { rho } else { 7850.0 }),
+                solid_volume_m3: weight
+                    / (if rho > 100.0 {
+                        rho
+                    } else {
+                        CARBON_STEEL_DENSITY_KG_M3
+                    }),
                 internal_volume_m3: 0.0,
                 outer_area_m2: 0.85,
                 inner_area_m2: 0.0,
@@ -993,7 +1004,12 @@ pub(super) fn build_process_attachment_ext(
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
-                solid_volume_m3: weight / (if rho > 100.0 { rho } else { 7850.0 }),
+                solid_volume_m3: weight
+                    / (if rho > 100.0 {
+                        rho
+                    } else {
+                        CARBON_STEEL_DENSITY_KG_M3
+                    }),
                 internal_volume_m3: 0.0,
                 outer_area_m2: 0.35,
                 inner_area_m2: 0.0,

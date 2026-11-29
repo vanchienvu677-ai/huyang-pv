@@ -22,6 +22,7 @@ use crate::liquid::document_max_level_mm;
 use crate::tower_wind::TowerWindSeismicResult;
 use crate::validation::{DocumentValidator, ValidationIssue};
 use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument, SphericalHeadKind};
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tower_wind::evaluate_tower_wind_if_applicable;
@@ -748,7 +749,7 @@ impl StrengthReportEngine {
                             let a_rho = if att.density_kg_m3 > 100.0 {
                                 att.density_kg_m3
                             } else {
-                                7850.0
+                                CARBON_STEEL_DENSITY_KG_M3
                             };
                             // 母体内径取该受压壳体的计算直径（GB/T 150.3-2024 计算基准）
                             let parent_di_mm =

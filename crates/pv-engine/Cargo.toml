@@ -14,6 +14,7 @@ default = []
 solidcore-brep = ["pv-kernel/solidcore-brep", "pv-export/solidcore-brep"]
 
 [dependencies]
+pv-standards = { workspace = true }
 pv-geom = { workspace = true }
 pv-model = { workspace = true }
 pv-lining = { workspace = true }

@@ -8,6 +8,7 @@ use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
     Orientation, PartVisual, PvDocument,
 };
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 
 impl PvEngine {
     pub(crate) fn handle_batch_add_tower_platforms(
@@ -311,7 +312,7 @@ impl PvEngine {
                     let density = if density_kg_m3 > 0.0 {
                         density_kg_m3
                     } else {
-                        7850.0
+                        CARBON_STEEL_DENSITY_KG_M3
                     };
                     // 优先插入当前选中节点所在的装配点，未选中则顺接至首个装配点
                     let target_ap_idx = tab
@@ -377,7 +378,7 @@ impl PvEngine {
                         let density = if density_kg_m3 > 0.0 {
                             density_kg_m3
                         } else {
-                            7850.0
+                            CARBON_STEEL_DENSITY_KG_M3
                         };
                         if let Some(mc) = tab.doc.find_main_mut(pid) {
                             mc.attachments.push(Attachment {
@@ -438,7 +439,7 @@ impl PvEngine {
                             let density = if member.density_kg_m3 > 0.0 {
                                 member.density_kg_m3
                             } else {
-                                7850.0
+                                CARBON_STEEL_DENSITY_KG_M3
                             };
                             let adapted_kind = if reference_parent_di_mm > 1.0
                                 && (target_di - reference_parent_di_mm).abs() > 1.0

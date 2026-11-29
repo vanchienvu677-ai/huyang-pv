@@ -17,6 +17,7 @@ use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual,
     PvDocument,
 };
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
 
@@ -909,7 +910,12 @@ pub(crate) fn build_attachment(
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
-                solid_volume_m3: weight / (if rho > 100.0 { rho } else { 7850.0 }),
+                solid_volume_m3: weight
+                    / (if rho > 100.0 {
+                        rho
+                    } else {
+                        CARBON_STEEL_DENSITY_KG_M3
+                    }),
                 internal_volume_m3: 0.0,
                 outer_area_m2: deck_area * 2.6,
                 inner_area_m2: 0.0,
@@ -1148,7 +1154,12 @@ pub(crate) fn build_attachment(
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
-                solid_volume_m3: weight / (if rho > 100.0 { rho } else { 7850.0 }),
+                solid_volume_m3: weight
+                    / (if rho > 100.0 {
+                        rho
+                    } else {
+                        CARBON_STEEL_DENSITY_KG_M3
+                    }),
                 internal_volume_m3: 0.0,
                 outer_area_m2: h_m * 1.4,
                 inner_area_m2: 0.0,

@@ -13,6 +13,7 @@ use pv_engine::{
 };
 use pv_model::ProjectMeta;
 use pv_model::policy::csv_escape;
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -974,7 +975,7 @@ pub(super) fn try_show_tech_quote_bom(
                             });
                             match compute_groove_area(&gp) {
                                 Ok(br) => {
-                                    let kg_per_m = br.total_area_mm2 * 1e-6 * 7850.0;
+                                    let kg_per_m = br.total_area_mm2 * 1e-6 * CARBON_STEEL_DENSITY_KG_M3;
                                     let est_total_kg = kg_per_m * rep.welds.total_weld_length_m;
                                     ui.label(
                                         RichText::new(format!(

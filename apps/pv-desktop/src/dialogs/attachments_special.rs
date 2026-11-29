@@ -1,6 +1,7 @@
 //! 特种与安全附属件三段式参数对话框（保温圈、防冲板/破涡器、支承式支座、安全泄放、夹套盘管、搅拌器、呼吸阀阻火器、牺牲阳极、排净放空）
 
 use super::*;
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_special_attachment_dialog(
@@ -55,7 +56,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         * ((parent_di + *ring_width_mm) / 1000.0)
                         * (*ring_width_mm / 1000.0)
                         * (*ring_thickness_mm / 1000.0)
-                        * 7850.0;
+                        * CARBON_STEEL_DENSITY_KG_M3;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(370.0);
@@ -220,8 +221,9 @@ pub(super) fn try_show_special_attachment_dialog(
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
-                    let est_mass_kg =
-                        (*size_mm / 1000.0).powi(2) * (*thickness_mm / 1000.0) * 7850.0;
+                    let est_mass_kg = (*size_mm / 1000.0).powi(2)
+                        * (*thickness_mm / 1000.0)
+                        * CARBON_STEEL_DENSITY_KG_M3;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(395.0);

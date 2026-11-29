@@ -4,6 +4,7 @@
 //! 未识别牌号显式返回 `FabQuoteError::UnknownMaterial`，绝不静默误判。
 
 use crate::error::FabQuoteError;
+use pv_standards::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +146,7 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
         let density = if gb150.exact_match {
             gb150.density_kg_m3
         } else {
-            7930.0
+            AUSTENITIC_STAINLESS_DENSITY_KG_M3
         };
         return Ok(MaterialClassification {
             normalized_grade: upper.to_string(),
@@ -159,7 +160,7 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
             normalized_grade: upper.to_string(),
             group: MaterialGroup::StainlessSteel,
             // 双相钢/镍基耐蚀合金参考密度（TODO: 按 GB/T 150.2 细分牌号表精确查表）
-            weld_metal_density_kg_m3: 7850.0,
+            weld_metal_density_kg_m3: CARBON_STEEL_DENSITY_KG_M3,
         });
     }
 
@@ -181,7 +182,7 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
             normalized_grade: upper.to_string(),
             group: MaterialGroup::CarbonSteel,
             // 碳钢/低合金钢通用密度 7850 kg/m³
-            weld_metal_density_kg_m3: 7850.0,
+            weld_metal_density_kg_m3: CARBON_STEEL_DENSITY_KG_M3,
         });
     }
 

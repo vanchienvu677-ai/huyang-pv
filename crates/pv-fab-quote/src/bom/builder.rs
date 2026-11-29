@@ -8,6 +8,7 @@ use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{MainComponentKind, PvDocument, SphericalHeadKind};
+use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use pv_standards::{StandardsCatalog, VesselFlangeType};
 
 impl BomBuilder {
@@ -327,7 +328,7 @@ impl BomBuilder {
                     let unit_bolt_wt = std::f64::consts::PI
                         * (bolt_d_mm / 2000.0).powi(2)
                         * bolt_len_m
-                        * 7850.0
+                        * CARBON_STEEL_DENSITY_KG_M3
                         * 1.15;
                     let tot_bolt_wt = unit_bolt_wt * f64::from(*anchor_bolt_count);
                     total_bolts = total_bolts.saturating_add(*anchor_bolt_count);
