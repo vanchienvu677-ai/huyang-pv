@@ -1,9 +1,9 @@
-use std::collections::HashMap;
 use super::raw::RawFlangeRow;
 use super::types::{
     FlangeFacingDims, FlangeIndexKey, FlangeStandard, FlangeStudLengths, FlangeType,
     UnifiedFlangeRecord,
 };
+use std::collections::HashMap;
 
 const JSON_20592: &str = include_str!("../../../../assets/standards/HGT20592-2009法兰数据.json");
 const JSON_20615: &str = include_str!("../../../../assets/standards/20615-2009法兰数据.json");
@@ -193,7 +193,10 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
 
         for row in rows {
             let nps = row.nps_inch.or_else(|| dn_to_nps_inch(row.dn_mm));
-            let rf_h = row.rf_f1.or(row.facing_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
+            let rf_h = row
+                .rf_f1
+                .or(row.facing_f2)
+                .unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
             let p_str = format!("Class {}", row.pressure.round() as u32);
             let p_val = row.pressure;
             let dn_fixed = row.dn_mm.round() as i64;
@@ -241,8 +244,18 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
 
     // 3. 加载 HG/T 20623A-2009 (大口径 A 系列, 124 条) 与 4. HG/T 20623B-2009 (大口径 B 系列, 96 条)
     for (std_enum, json_str, wn_key, bl_key) in [
-        (FlangeStandard::Hgt20623A_2009, JSON_20623A, "HG20623A-WN", "HG20623A-BL"),
-        (FlangeStandard::Hgt20623B_2009, JSON_20623B, "HG20623B-WN", "HG20623B-BL"),
+        (
+            FlangeStandard::Hgt20623A_2009,
+            JSON_20623A,
+            "HG20623A-WN",
+            "HG20623A-BL",
+        ),
+        (
+            FlangeStandard::Hgt20623B_2009,
+            JSON_20623B,
+            "HG20623B-WN",
+            "HG20623B-BL",
+        ),
     ] {
         let raw_groups: HashMap<String, Vec<RawFlangeRow>> =
             serde_json::from_str(json_str).unwrap_or_default();
@@ -256,7 +269,10 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
                 continue;
             };
             for row in rows {
-                let rf_h = row.rf_f1.or(row.facing_f2).unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
+                let rf_h = row
+                    .rf_f1
+                    .or(row.facing_f2)
+                    .unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
                 let p_str = format!("Class {}", row.pressure.round() as u32);
                 let p_val = row.pressure;
                 let dn_fixed = row.dn_mm.round() as i64;

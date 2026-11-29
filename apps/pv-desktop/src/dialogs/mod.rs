@@ -3,29 +3,28 @@
 
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
-    DialogAction, StandardDrivenHeaderState, active_material_preset,
-    dialog_footer_buttons_ui, dialog_footer_checked_buttons_ui, exact_gb150_material,
-    gh_bottom_summary_bar, gh_group_box, gh_kv_chip, gh_tab_bar, gh_validation_banner,
-    material_picker_ui, next_incremented_tag, primary_shell_material, render_parent_el_banner,
-    render_standard_driven_header, resolve_parent_context, show_flat_cover_dialog,
-    show_gasket_dialog, show_ladder_dialog, show_platform_dialog, show_skirt_dialog,
-    show_stiffening_ring_dialog, show_support_lug_dialog, show_tubesheet_dialog,
-    suggest_next_nozzle_tag,
+    DialogAction, StandardDrivenHeaderState, active_material_preset, dialog_footer_buttons_ui,
+    dialog_footer_checked_buttons_ui, exact_gb150_material, gh_bottom_summary_bar, gh_group_box,
+    gh_kv_chip, gh_tab_bar, gh_validation_banner, material_picker_ui, next_incremented_tag,
+    primary_shell_material, render_parent_el_banner, render_standard_driven_header,
+    resolve_parent_context, show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog,
+    show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
+    show_tubesheet_dialog, suggest_next_nozzle_tag,
 };
 use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::{
     BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, PvEngine, StrengthEstimator,
-    nozzle_schedule::{NozzleScheduleRow, extract_nozzle_schedule},
     WizardEquipmentType,
+    nozzle_schedule::{NozzleScheduleRow, extract_nozzle_schedule},
 };
 use pv_geom::formulas;
 use pv_model::{
     Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
     LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
-    Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind,
-    SightGlassKind, SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind,
-    TowerInternalKind, spherical_head_dome_height_mm,
+    Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind, SkirtChairSpec,
+    SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
+    spherical_head_dome_height_mm,
 };
 use pv_standards::{
     BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
@@ -35,18 +34,17 @@ use pv_standards::{
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 
-
-mod command_palette;
 mod attachments;
 mod attachments_nozzle;
 mod attachments_process;
 mod attachments_special;
-mod main_parts;
-mod main_parts_flange_cone;
-mod main_parts_ext;
-mod tools;
+mod command_palette;
 mod constructors;
 mod constructors_from_model;
+mod main_parts;
+mod main_parts_ext;
+mod main_parts_flange_cone;
+mod tools;
 pub mod vcad_tables;
 
 pub use command_palette::show_command_palette;
@@ -402,6 +400,7 @@ pub enum ActiveDialog {
         elbow_radius_kind: String,
         elbow_orient_deg: f64,
         manhole_open_dir: String,
+        manhole_open_angle_deg: f64,
         manhole_standard: String,
         manhole_facing: String,
         generate_part_drawing: bool,
@@ -639,7 +638,6 @@ pub enum ActiveDialog {
     },
 }
 
-
 /// 单帧弹窗渲染共享上下文（供主构件/附属件/工具子模块复用）
 pub(super) struct DialogFrameState {
     pub shell_mat: Option<String>,
@@ -847,14 +845,54 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
 
 /// 全套 8 种管法兰标准清单 `(持久化代号, 显示标签, 底层真源枚举, 是否 Class 体系)`
 pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] = [
-    ("HG/T 20592-2009", "HG/T 20592-2009 (PN)", FlangeStandard::Hgt20592_2009, false),
-    ("HG/T 20615-2009", "HG/T 20615-2009 (Class)", FlangeStandard::Hgt20615_2009, true),
-    ("HG/T 20623A-2009", "HG/T 20623A (大口径A)", FlangeStandard::Hgt20623A_2009, true),
-    ("HG/T 20623B-2009", "HG/T 20623B (大口径B)", FlangeStandard::Hgt20623B_2009, true),
-    ("GB/T 9124.1-2019", "GB/T 9124.1-2019 (PN)", FlangeStandard::Hgt20592_2009, false),
-    ("GB/T 9124.2-2019", "GB/T 9124.2-2019 (Class)", FlangeStandard::Hgt20615_2009, true),
-    ("SH/T 3406-2022 (PN)", "SH/T 3406-2022 (PN)", FlangeStandard::Hgt20592_2009, false),
-    ("SH/T 3406-2022 (Class)", "SH/T 3406-2022 (Class)", FlangeStandard::Hgt20615_2009, true),
+    (
+        "HG/T 20592-2009",
+        "HG/T 20592-2009 (PN)",
+        FlangeStandard::Hgt20592_2009,
+        false,
+    ),
+    (
+        "HG/T 20615-2009",
+        "HG/T 20615-2009 (Class)",
+        FlangeStandard::Hgt20615_2009,
+        true,
+    ),
+    (
+        "HG/T 20623A-2009",
+        "HG/T 20623A (大口径A)",
+        FlangeStandard::Hgt20623A_2009,
+        true,
+    ),
+    (
+        "HG/T 20623B-2009",
+        "HG/T 20623B (大口径B)",
+        FlangeStandard::Hgt20623B_2009,
+        true,
+    ),
+    (
+        "GB/T 9124.1-2019",
+        "GB/T 9124.1-2019 (PN)",
+        FlangeStandard::Hgt20592_2009,
+        false,
+    ),
+    (
+        "GB/T 9124.2-2019",
+        "GB/T 9124.2-2019 (Class)",
+        FlangeStandard::Hgt20615_2009,
+        true,
+    ),
+    (
+        "SH/T 3406-2022 (PN)",
+        "SH/T 3406-2022 (PN)",
+        FlangeStandard::Hgt20592_2009,
+        false,
+    ),
+    (
+        "SH/T 3406-2022 (Class)",
+        "SH/T 3406-2022 (Class)",
+        FlangeStandard::Hgt20615_2009,
+        true,
+    ),
 ];
 
 pub(super) fn is_class_flange_standard_code(code: &str, fallback: FlangeStandard) -> bool {
@@ -866,7 +904,8 @@ pub(super) fn is_class_flange_standard_code(code: &str, fallback: FlangeStandard
         return *is_class;
     }
     let up = trimmed.to_ascii_uppercase();
-    if up.contains("9124.2") || up.contains("CLASS") || up.contains("20615") || up.contains("20623") {
+    if up.contains("9124.2") || up.contains("CLASS") || up.contains("20615") || up.contains("20623")
+    {
         true
     } else if up.contains("9124.1") || up.contains("20592") || up.contains("3406") {
         false
@@ -934,10 +973,9 @@ pub(super) fn flange_types_for_standard(std: FlangeStandard) -> &'static [Flange
             FlangeType::SocketWeld,
             FlangeType::Threaded,
         ],
-        FlangeStandard::Hgt20623A_2009 | FlangeStandard::Hgt20623B_2009 => &[
-            FlangeType::WeldNeck,
-            FlangeType::Blind,
-        ],
+        FlangeStandard::Hgt20623A_2009 | FlangeStandard::Hgt20623B_2009 => {
+            &[FlangeType::WeldNeck, FlangeType::Blind]
+        }
     }
 }
 
@@ -1070,6 +1108,7 @@ pub(super) fn flange_spec_from_dialog(
     elbow_radius_kind: &str,
     elbow_orient_deg: f64,
     manhole_open_dir: &str,
+    manhole_open_angle_deg: f64,
     manhole_standard: &str,
     manhole_facing: &str,
     manhole_h1_mm: Option<f64>,
@@ -1107,6 +1146,7 @@ pub(super) fn flange_spec_from_dialog(
         },
         elbow_orient_deg,
         manhole_open_dir: manhole_open_dir.trim().to_string(),
+        manhole_open_angle_deg: manhole_open_angle_deg.clamp(0.0, 120.0),
         manhole_standard: manhole_standard.trim().to_string(),
         manhole_facing: manhole_facing.trim().to_string(),
         manhole_h1_mm: manhole_h1_mm.filter(|v| *v > 0.0).unwrap_or(0.0),

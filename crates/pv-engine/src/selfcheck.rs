@@ -106,7 +106,6 @@ pub fn run_selfcheck_on_tab(
         converged,
         tab_index,
     }
-
 }
 
 impl SelfcheckReport {

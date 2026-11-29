@@ -437,8 +437,7 @@ fn match_gb150_grade(material: &str) -> Option<&'static str> {
                 if exact_only {
                     continue;
                 }
-                if contains_grade_token(seg, alias)
-                    && best.is_none_or(|(len, _)| alias.len() > len)
+                if contains_grade_token(seg, alias) && best.is_none_or(|(len, _)| alias.len() > len)
                 {
                     best = Some((alias.len(), grade));
                 }
@@ -552,25 +551,177 @@ pub struct PipeScheduleRecord {
 }
 
 pub const PIPE_SCHEDULE_TABLE: &[PipeScheduleRecord] = &[
-    PipeScheduleRecord { dn_mm: 15, od_ia_mm: 21.3, od_ib_mm: 18.0, sch20_mm: 2.11, sch40_mm: 2.77, sch80_mm: 3.73, sch160_mm: 4.78 },
-    PipeScheduleRecord { dn_mm: 20, od_ia_mm: 26.7, od_ib_mm: 25.0, sch20_mm: 2.11, sch40_mm: 2.87, sch80_mm: 3.91, sch160_mm: 5.56 },
-    PipeScheduleRecord { dn_mm: 25, od_ia_mm: 33.4, od_ib_mm: 32.0, sch20_mm: 2.77, sch40_mm: 3.38, sch80_mm: 4.55, sch160_mm: 6.35 },
-    PipeScheduleRecord { dn_mm: 32, od_ia_mm: 42.2, od_ib_mm: 38.0, sch20_mm: 2.77, sch40_mm: 3.56, sch80_mm: 4.85, sch160_mm: 6.35 },
-    PipeScheduleRecord { dn_mm: 40, od_ia_mm: 48.3, od_ib_mm: 45.0, sch20_mm: 2.77, sch40_mm: 3.68, sch80_mm: 5.08, sch160_mm: 7.14 },
-    PipeScheduleRecord { dn_mm: 50, od_ia_mm: 60.3, od_ib_mm: 57.0, sch20_mm: 2.77, sch40_mm: 3.91, sch80_mm: 5.54, sch160_mm: 8.74 },
-    PipeScheduleRecord { dn_mm: 65, od_ia_mm: 73.0, od_ib_mm: 76.0, sch20_mm: 3.05, sch40_mm: 5.16, sch80_mm: 7.01, sch160_mm: 9.53 },
-    PipeScheduleRecord { dn_mm: 80, od_ia_mm: 88.9, od_ib_mm: 89.0, sch20_mm: 3.05, sch40_mm: 5.49, sch80_mm: 7.62, sch160_mm: 11.13 },
-    PipeScheduleRecord { dn_mm: 100, od_ia_mm: 114.3, od_ib_mm: 108.0, sch20_mm: 3.05, sch40_mm: 6.02, sch80_mm: 8.56, sch160_mm: 13.49 },
-    PipeScheduleRecord { dn_mm: 125, od_ia_mm: 141.3, od_ib_mm: 133.0, sch20_mm: 3.40, sch40_mm: 6.55, sch80_mm: 9.53, sch160_mm: 15.88 },
-    PipeScheduleRecord { dn_mm: 150, od_ia_mm: 168.3, od_ib_mm: 159.0, sch20_mm: 3.40, sch40_mm: 7.11, sch80_mm: 10.97, sch160_mm: 18.26 },
-    PipeScheduleRecord { dn_mm: 200, od_ia_mm: 219.1, od_ib_mm: 219.0, sch20_mm: 6.35, sch40_mm: 8.18, sch80_mm: 12.70, sch160_mm: 23.01 },
-    PipeScheduleRecord { dn_mm: 250, od_ia_mm: 273.1, od_ib_mm: 273.0, sch20_mm: 6.35, sch40_mm: 9.27, sch80_mm: 15.09, sch160_mm: 28.58 },
-    PipeScheduleRecord { dn_mm: 300, od_ia_mm: 323.9, od_ib_mm: 325.0, sch20_mm: 6.35, sch40_mm: 10.31, sch80_mm: 17.48, sch160_mm: 33.32 },
-    PipeScheduleRecord { dn_mm: 350, od_ia_mm: 355.6, od_ib_mm: 377.0, sch20_mm: 7.92, sch40_mm: 11.13, sch80_mm: 19.05, sch160_mm: 35.71 },
-    PipeScheduleRecord { dn_mm: 400, od_ia_mm: 406.4, od_ib_mm: 426.0, sch20_mm: 7.92, sch40_mm: 12.70, sch80_mm: 21.44, sch160_mm: 40.49 },
-    PipeScheduleRecord { dn_mm: 450, od_ia_mm: 457.2, od_ib_mm: 480.0, sch20_mm: 7.92, sch40_mm: 14.27, sch80_mm: 23.83, sch160_mm: 45.24 },
-    PipeScheduleRecord { dn_mm: 500, od_ia_mm: 508.0, od_ib_mm: 530.0, sch20_mm: 9.53, sch40_mm: 15.09, sch80_mm: 26.19, sch160_mm: 50.01 },
-    PipeScheduleRecord { dn_mm: 600, od_ia_mm: 610.0, od_ib_mm: 630.0, sch20_mm: 9.53, sch40_mm: 17.48, sch80_mm: 30.96, sch160_mm: 59.54 },
+    PipeScheduleRecord {
+        dn_mm: 15,
+        od_ia_mm: 21.3,
+        od_ib_mm: 18.0,
+        sch20_mm: 2.11,
+        sch40_mm: 2.77,
+        sch80_mm: 3.73,
+        sch160_mm: 4.78,
+    },
+    PipeScheduleRecord {
+        dn_mm: 20,
+        od_ia_mm: 26.7,
+        od_ib_mm: 25.0,
+        sch20_mm: 2.11,
+        sch40_mm: 2.87,
+        sch80_mm: 3.91,
+        sch160_mm: 5.56,
+    },
+    PipeScheduleRecord {
+        dn_mm: 25,
+        od_ia_mm: 33.4,
+        od_ib_mm: 32.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.38,
+        sch80_mm: 4.55,
+        sch160_mm: 6.35,
+    },
+    PipeScheduleRecord {
+        dn_mm: 32,
+        od_ia_mm: 42.2,
+        od_ib_mm: 38.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.56,
+        sch80_mm: 4.85,
+        sch160_mm: 6.35,
+    },
+    PipeScheduleRecord {
+        dn_mm: 40,
+        od_ia_mm: 48.3,
+        od_ib_mm: 45.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.68,
+        sch80_mm: 5.08,
+        sch160_mm: 7.14,
+    },
+    PipeScheduleRecord {
+        dn_mm: 50,
+        od_ia_mm: 60.3,
+        od_ib_mm: 57.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.91,
+        sch80_mm: 5.54,
+        sch160_mm: 8.74,
+    },
+    PipeScheduleRecord {
+        dn_mm: 65,
+        od_ia_mm: 73.0,
+        od_ib_mm: 76.0,
+        sch20_mm: 3.05,
+        sch40_mm: 5.16,
+        sch80_mm: 7.01,
+        sch160_mm: 9.53,
+    },
+    PipeScheduleRecord {
+        dn_mm: 80,
+        od_ia_mm: 88.9,
+        od_ib_mm: 89.0,
+        sch20_mm: 3.05,
+        sch40_mm: 5.49,
+        sch80_mm: 7.62,
+        sch160_mm: 11.13,
+    },
+    PipeScheduleRecord {
+        dn_mm: 100,
+        od_ia_mm: 114.3,
+        od_ib_mm: 108.0,
+        sch20_mm: 3.05,
+        sch40_mm: 6.02,
+        sch80_mm: 8.56,
+        sch160_mm: 13.49,
+    },
+    PipeScheduleRecord {
+        dn_mm: 125,
+        od_ia_mm: 141.3,
+        od_ib_mm: 133.0,
+        sch20_mm: 3.40,
+        sch40_mm: 6.55,
+        sch80_mm: 9.53,
+        sch160_mm: 15.88,
+    },
+    PipeScheduleRecord {
+        dn_mm: 150,
+        od_ia_mm: 168.3,
+        od_ib_mm: 159.0,
+        sch20_mm: 3.40,
+        sch40_mm: 7.11,
+        sch80_mm: 10.97,
+        sch160_mm: 18.26,
+    },
+    PipeScheduleRecord {
+        dn_mm: 200,
+        od_ia_mm: 219.1,
+        od_ib_mm: 219.0,
+        sch20_mm: 6.35,
+        sch40_mm: 8.18,
+        sch80_mm: 12.70,
+        sch160_mm: 23.01,
+    },
+    PipeScheduleRecord {
+        dn_mm: 250,
+        od_ia_mm: 273.1,
+        od_ib_mm: 273.0,
+        sch20_mm: 6.35,
+        sch40_mm: 9.27,
+        sch80_mm: 15.09,
+        sch160_mm: 28.58,
+    },
+    PipeScheduleRecord {
+        dn_mm: 300,
+        od_ia_mm: 323.9,
+        od_ib_mm: 325.0,
+        sch20_mm: 6.35,
+        sch40_mm: 10.31,
+        sch80_mm: 17.48,
+        sch160_mm: 33.32,
+    },
+    PipeScheduleRecord {
+        dn_mm: 350,
+        od_ia_mm: 355.6,
+        od_ib_mm: 377.0,
+        sch20_mm: 7.92,
+        sch40_mm: 11.13,
+        sch80_mm: 19.05,
+        sch160_mm: 35.71,
+    },
+    PipeScheduleRecord {
+        dn_mm: 400,
+        od_ia_mm: 406.4,
+        od_ib_mm: 426.0,
+        sch20_mm: 7.92,
+        sch40_mm: 12.70,
+        sch80_mm: 21.44,
+        sch160_mm: 40.49,
+    },
+    PipeScheduleRecord {
+        dn_mm: 450,
+        od_ia_mm: 457.2,
+        od_ib_mm: 480.0,
+        sch20_mm: 7.92,
+        sch40_mm: 14.27,
+        sch80_mm: 23.83,
+        sch160_mm: 45.24,
+    },
+    PipeScheduleRecord {
+        dn_mm: 500,
+        od_ia_mm: 508.0,
+        od_ib_mm: 530.0,
+        sch20_mm: 9.53,
+        sch40_mm: 15.09,
+        sch80_mm: 26.19,
+        sch160_mm: 50.01,
+    },
+    PipeScheduleRecord {
+        dn_mm: 600,
+        od_ia_mm: 610.0,
+        od_ib_mm: 630.0,
+        sch20_mm: 9.53,
+        sch40_mm: 17.48,
+        sch80_mm: 30.96,
+        sch160_mm: 59.54,
+    },
 ];
 
 /// 按公称直径 DN 速查无缝钢管外径与 SCH 壁厚
@@ -603,7 +754,11 @@ impl FlangeMatGroup {
         }
     }
 
-    pub const ALL: [Self; 3] = [Self::CarbonSteel3E0, Self::Stainless304, Self::Stainless316L];
+    pub const ALL: [Self; 3] = [
+        Self::CarbonSteel3E0,
+        Self::Stainless304,
+        Self::Stainless316L,
+    ];
 }
 
 /// 查询 HG/T 20592-2009 管法兰在指定温度下的最大允许工作压力 MAWP（MPa）
@@ -716,8 +871,12 @@ pub fn estimate_document_insulation_paint(
                     length_mm,
                 } => {
                     let (_, _, a_bare, _) = cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
-                    let (_, _, a_ins, _) =
-                        cone_props(d1_mm + 2.0 * t_ins, d2_mm + 2.0 * t_ins, thickness_mm, length_mm);
+                    let (_, _, a_ins, _) = cone_props(
+                        d1_mm + 2.0 * t_ins,
+                        d2_mm + 2.0 * t_ins,
+                        thickness_mm,
+                        length_mm,
+                    );
                     bare_area += a_bare;
                     ins_area += a_ins;
                     ins_vol += 0.5 * (a_bare + a_ins) * (t_ins / 1000.0);
@@ -804,16 +963,31 @@ mod tests {
         for (input, expected) in cases {
             let q = lookup_gb150_material(input, 12.0, 100.0);
             assert!(q.exact_match, "{input} 应命中 {expected}");
-            assert_eq!(&q.grade, expected, "{input} 应命中 {expected}，实际 {}", q.grade);
+            assert_eq!(
+                &q.grade, expected,
+                "{input} 应命中 {expected}，实际 {}",
+                q.grade
+            );
         }
     }
 
     /// 审核 P0-1 回归：不在库内的牌号必须 `exact_match = false`，不得被子串误认
     #[test]
     fn unknown_or_ambiguous_grades_are_not_matched() {
-        for input in ["UNLISTED_EXOTIC_ALLOY_999", "S30408H", "316H", "DN20", "DN20R", "Q345"] {
+        for input in [
+            "UNLISTED_EXOTIC_ALLOY_999",
+            "S30408H",
+            "316H",
+            "DN20",
+            "DN20R",
+            "Q345",
+        ] {
             let q = lookup_gb150_material(input, 12.0, 100.0);
-            assert!(!q.exact_match, "{input} 不应命中任何库内牌号，实际命中 {}", q.grade);
+            assert!(
+                !q.exact_match,
+                "{input} 不应命中任何库内牌号，实际命中 {}",
+                q.grade
+            );
         }
     }
 
@@ -823,13 +997,25 @@ mod tests {
         // Q345R 推荐上限 475℃，但本库温度表仅至 400℃ → 450℃ 越界
         let hot = lookup_gb150_material("Q345R", 12.0, 450.0);
         assert!(hot.exact_match);
-        assert!(hot.range_violation.as_deref().is_some_and(|r| r.contains("450")));
+        assert!(
+            hot.range_violation
+                .as_deref()
+                .is_some_and(|r| r.contains("450"))
+        );
         // 16MnDR 推荐上限 350℃ → 380℃ 越界，即使温度表有 400℃ 节点
         let dr = lookup_gb150_material("16MnDR", 12.0, 380.0);
         assert!(dr.range_violation.is_some());
         // 表内温度与 20℃ 以下均不算越界
-        assert!(lookup_gb150_material("Q345R", 12.0, 400.0).range_violation.is_none());
-        assert!(lookup_gb150_material("Q345R", 12.0, -10.0).range_violation.is_none());
+        assert!(
+            lookup_gb150_material("Q345R", 12.0, 400.0)
+                .range_violation
+                .is_none()
+        );
+        assert!(
+            lookup_gb150_material("Q345R", 12.0, -10.0)
+                .range_violation
+                .is_none()
+        );
     }
 
     /// 审核 P0-2 回归：名义厚度超出最后一档厚度分组时给出越界说明
@@ -837,8 +1023,17 @@ mod tests {
     fn over_thickness_lookup_reports_range_violation() {
         // Q245R 最后一档至 60 mm
         let thick = lookup_gb150_material("Q245R", 80.0, 100.0);
-        assert!(thick.range_violation.as_deref().is_some_and(|r| r.contains("厚度")));
-        assert!(lookup_gb150_material("Q245R", 60.0, 100.0).range_violation.is_none());
+        assert!(
+            thick
+                .range_violation
+                .as_deref()
+                .is_some_and(|r| r.contains("厚度"))
+        );
+        assert!(
+            lookup_gb150_material("Q245R", 60.0, 100.0)
+                .range_violation
+                .is_none()
+        );
     }
 
     /// 审核回归：NaN 温度、NaN/非正厚度必须触发越界，未命中牌号不借用回退牌号报越界

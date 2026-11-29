@@ -62,7 +62,11 @@ pub(super) fn select_cpu_tube_lod_mesh(
     }
     let inst = sample_inst?;
     let m = Mat4::from_cols_array_2d(&inst.model);
-    let world_r = m.x_axis.truncate().length().max(m.y_axis.truncate().length());
+    let world_r = m
+        .x_axis
+        .truncate()
+        .length()
+        .max(m.y_axis.truncate().length());
     if !world_r.is_finite() || world_r <= 1e-3 {
         return None;
     }
@@ -161,19 +165,7 @@ pub(super) fn rasterize_triangle_fast(
     }
 
     rasterize_tri_span(
-        raw_pixels,
-        depth_buf,
-        w,
-        0,
-        min_x,
-        max_x,
-        min_y,
-        max_y,
-        a,
-        b,
-        c,
-        area,
-        rgba,
+        raw_pixels, depth_buf, w, 0, min_x, max_x, min_y, max_y, a, b, c, area, rgba,
     );
 }
 
@@ -271,9 +263,11 @@ fn rasterize_tri_span(
             };
             let span_len = rx1 - rx0 + 1;
             let start_px = rx0 as f32 + 0.5;
-            let mut w0 = ((b.x - start_px) * (c.y - start_py) - (b.y - start_py) * (c.x - start_px))
+            let mut w0 = ((b.x - start_px) * (c.y - start_py)
+                - (b.y - start_py) * (c.x - start_px))
                 * inv_area;
-            let mut w1 = ((c.x - start_px) * (a.y - start_py) - (c.y - start_py) * (a.x - start_px))
+            let mut w1 = ((c.x - start_px) * (a.y - start_py)
+                - (c.y - start_py) * (a.x - start_px))
                 * inv_area;
             let mut z = w0 * a.z + w1 * b.z + (1.0 - w0 - w1) * c.z;
             let local_y = y - y_base;
@@ -307,9 +301,11 @@ fn rasterize_tri_span(
             };
             let span_len = rx1 - rx0 + 1;
             let start_px = rx0 as f32 + 0.5;
-            let mut w0 = ((b.x - start_px) * (c.y - start_py) - (b.y - start_py) * (c.x - start_px))
+            let mut w0 = ((b.x - start_px) * (c.y - start_py)
+                - (b.y - start_py) * (c.x - start_px))
                 * inv_area;
-            let mut w1 = ((c.x - start_px) * (a.y - start_py) - (c.y - start_py) * (a.x - start_px))
+            let mut w1 = ((c.x - start_px) * (a.y - start_py)
+                - (c.y - start_py) * (a.x - start_px))
                 * inv_area;
             let mut z = w0 * a.z + w1 * b.z + (1.0 - w0 - w1) * c.z;
             let local_y = y - y_base;

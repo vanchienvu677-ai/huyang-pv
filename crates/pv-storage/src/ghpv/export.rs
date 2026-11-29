@@ -72,8 +72,12 @@ pub fn save_ghpv_with_preview(
             .unwrap_or("document")
     );
     let tmp_path = target.with_file_name(tmp_name);
-    fs::write(&tmp_path, &bytes)
-        .map_err(|e| StorageError::Io(format!("写入临时 .ghpv 文件失败 {}: {e}", tmp_path.display())))?;
+    fs::write(&tmp_path, &bytes).map_err(|e| {
+        StorageError::Io(format!(
+            "写入临时 .ghpv 文件失败 {}: {e}",
+            tmp_path.display()
+        ))
+    })?;
     fs::rename(&tmp_path, target).map_err(|e| {
         let _ = fs::remove_file(&tmp_path);
         StorageError::Io(format!("原子替换 .ghpv 文件失败 {}: {e}", target.display()))
@@ -118,16 +122,43 @@ fn build_root_contrast_and_user_def(
     contrast.insert("Client".to_string(), doc.meta.client.clone());
     contrast.insert("CompanyName".to_string(), doc.meta.company_name.clone());
     contrast.insert("DESIGN_CODE".to_string(), doc.meta.design_code.clone());
-    contrast.insert("DESIGNLIFE".to_string(), format!("{}年", doc.meta.design_life_years));
-    contrast.insert("DesignPressureA".to_string(), format!("{}", doc.meta.design_pressure_a_mpa));
-    contrast.insert("DesignPressureB".to_string(), format!("{}", doc.meta.design_pressure_b_mpa));
-    contrast.insert("DesignTemperatureA".to_string(), format!("{}", doc.meta.design_temp_a_c));
-    contrast.insert("DesignTemperatureB".to_string(), format!("{}", doc.meta.design_temp_b_c));
-    contrast.insert("CORRALLOWA".to_string(), format!("{}", doc.meta.corr_allow_a_mm));
-    contrast.insert("CORRALLOWB".to_string(), format!("{}", doc.meta.corr_allow_b_mm));
-    contrast.insert("FLUIDDENSITYA".to_string(), format!("{}", doc.meta.fluid_density_kg_m3));
+    contrast.insert(
+        "DESIGNLIFE".to_string(),
+        format!("{}年", doc.meta.design_life_years),
+    );
+    contrast.insert(
+        "DesignPressureA".to_string(),
+        format!("{}", doc.meta.design_pressure_a_mpa),
+    );
+    contrast.insert(
+        "DesignPressureB".to_string(),
+        format!("{}", doc.meta.design_pressure_b_mpa),
+    );
+    contrast.insert(
+        "DesignTemperatureA".to_string(),
+        format!("{}", doc.meta.design_temp_a_c),
+    );
+    contrast.insert(
+        "DesignTemperatureB".to_string(),
+        format!("{}", doc.meta.design_temp_b_c),
+    );
+    contrast.insert(
+        "CORRALLOWA".to_string(),
+        format!("{}", doc.meta.corr_allow_a_mm),
+    );
+    contrast.insert(
+        "CORRALLOWB".to_string(),
+        format!("{}", doc.meta.corr_allow_b_mm),
+    );
+    contrast.insert(
+        "FLUIDDENSITYA".to_string(),
+        format!("{}", doc.meta.fluid_density_kg_m3),
+    );
     contrast.insert("FLUIDnameA".to_string(), doc.meta.medium.clone());
-    contrast.insert("JOINTEFFA".to_string(), format!("{}", doc.meta.weld_joint_efficiency));
+    contrast.insert(
+        "JOINTEFFA".to_string(),
+        format!("{}", doc.meta.weld_joint_efficiency),
+    );
     contrast.insert("calculateUnits".to_string(), "SI-MPa".to_string());
     contrast.insert("hasValue".to_string(), "1".to_string());
 
@@ -162,13 +193,28 @@ fn build_root_contrast_and_user_def(
         );
     }
     for (gh_key, val) in [
-        ("mtplatenameA", doc.meta.material_preset.shell_plate.as_str()),
+        (
+            "mtplatenameA",
+            doc.meta.material_preset.shell_plate.as_str(),
+        ),
         ("mtpipenameA", doc.meta.material_preset.nozzle_pipe.as_str()),
-        ("mtforgingnameA", doc.meta.material_preset.flange_forging.as_str()),
-        ("mtstudnameA", doc.meta.material_preset.fastener_bolt.as_str()),
+        (
+            "mtforgingnameA",
+            doc.meta.material_preset.flange_forging.as_str(),
+        ),
+        (
+            "mtstudnameA",
+            doc.meta.material_preset.fastener_bolt.as_str(),
+        ),
         ("mtgasketnameA", doc.meta.material_preset.gasket.as_str()),
-        ("mtstructureplatenameA", doc.meta.material_preset.support_steel.as_str()),
-        ("mtTube_Name", doc.meta.material_preset.internal_part.as_str()),
+        (
+            "mtstructureplatenameA",
+            doc.meta.material_preset.support_steel.as_str(),
+        ),
+        (
+            "mtTube_Name",
+            doc.meta.material_preset.internal_part.as_str(),
+        ),
     ] {
         if !val.trim().is_empty() {
             contrast.insert(gh_key.to_string(), val.trim().to_string());
@@ -213,11 +259,12 @@ fn convert_pvdoc_to_ghpv(doc: &PvDocument) -> GhpvDocumentRoot {
                 MainComponentKind::EllipticalHead { flipped: true, .. }
                     | MainComponentKind::SphericalDishedHead { flipped: true, .. }
             )
-            && !pv_model::is_skirt_nested_bottom_head(
-                Some(&ap.main_chain[0]),
-                &ap.main_chain[1],
-            )
-            && doc.get_main_placement(ap.main_chain[1].id).axial_gap_mm.abs() < 1.0
+            && !pv_model::is_skirt_nested_bottom_head(Some(&ap.main_chain[0]), &ap.main_chain[1])
+            && doc
+                .get_main_placement(ap.main_chain[1].id)
+                .axial_gap_mm
+                .abs()
+                < 1.0
         {
             ap.main_chain[0].kind.axial_advance_mm()
         } else {

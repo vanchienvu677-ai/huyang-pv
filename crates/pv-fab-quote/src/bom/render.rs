@@ -55,7 +55,9 @@ impl BomSummary {
                     WeightSource::Estimated { basis } => basis.as_str(),
                 };
                 let grp = it.nozzle_group.as_deref().unwrap_or("-");
-                let bolts = it.bolt_count.map_or_else(|| "-".to_string(), |b| b.to_string());
+                let bolts = it
+                    .bolt_count
+                    .map_or_else(|| "-".to_string(), |b| b.to_string());
                 let _ = writeln!(
                     csv,
                     "{item_no},{sec},{},{},{},{},{},{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{},{}",
@@ -129,7 +131,11 @@ impl BomSummary {
                 r.weight_ratio_pct,
                 r.outer_area_m2,
                 r.inner_area_m2,
-                if r.is_standard_purchased { "外购标准件" } else { "主材/自制件" }
+                if r.is_standard_purchased {
+                    "外购标准件"
+                } else {
+                    "主材/自制件"
+                }
             );
         }
         csv
@@ -264,7 +270,10 @@ impl BomSummary {
             if sec_items.is_empty() {
                 continue;
             }
-            let _ = writeln!(h, "      <tr class=\"sec\"><td colspan=\"13\">{sec}</td></tr>");
+            let _ = writeln!(
+                h,
+                "      <tr class=\"sec\"><td colspan=\"13\">{sec}</td></tr>"
+            );
             let (mut swt, mut sin, mut sout) = (0.0, 0.0, 0.0);
             for it in &sec_items {
                 let std_ref = match &it.weight_source {
@@ -327,7 +336,11 @@ impl BomSummary {
                 r.weight_ratio_pct,
                 r.outer_area_m2,
                 r.inner_area_m2,
-                if r.is_standard_purchased { "外购标准件" } else { "主材/自制件" },
+                if r.is_standard_purchased {
+                    "外购标准件"
+                } else {
+                    "主材/自制件"
+                },
             );
         }
         h.push_str(

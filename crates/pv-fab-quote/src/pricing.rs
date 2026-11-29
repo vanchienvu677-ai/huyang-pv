@@ -94,9 +94,8 @@ impl GrooveTemplateProfile {
     pub fn build_params(&self, groove_type: GrooveType, thickness_mm: f64) -> Option<GrooveParams> {
         let cap_h = self.cap_height_mm?;
         let cap_e = self.cap_extra_width_per_side_mm?;
-        let lookup = || {
-            pv_standards::recommend_gb985_geometry(None, groove_type.gb985_key(), thickness_mm)
-        };
+        let lookup =
+            || pv_standards::recommend_gb985_geometry(None, groove_type.gb985_key(), thickness_mm);
 
         match groove_type {
             GrooveType::FilletSingle | GrooveType::FilletDouble => {
@@ -109,7 +108,9 @@ impl GrooveTemplateProfile {
             }
             GrooveType::SquareI => {
                 let rec = lookup();
-                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                let root_gap_mm = self
+                    .root_gap_mm
+                    .or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
                 Some(GrooveParams {
                     groove_type,
                     thickness_mm,
@@ -131,8 +132,12 @@ impl GrooveTemplateProfile {
             }
             GrooveType::SingleV | GrooveType::DoubleX => {
                 let rec = lookup();
-                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
-                let root_face_mm = self.root_face_mm.or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
+                let root_gap_mm = self
+                    .root_gap_mm
+                    .or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                let root_face_mm = self
+                    .root_face_mm
+                    .or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
                 let groove_angle_deg = self
                     .v_groove_angle_deg
                     .or_else(|| rec.as_ref().map(|r| r.total_groove_angle_deg))?;
@@ -161,8 +166,12 @@ impl GrooveTemplateProfile {
             }
             GrooveType::SingleU | GrooveType::DoubleU => {
                 let rec = lookup();
-                let root_gap_mm = self.root_gap_mm.or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
-                let root_face_mm = self.root_face_mm.or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
+                let root_gap_mm = self
+                    .root_gap_mm
+                    .or_else(|| rec.as_ref().map(|r| r.root_gap_mm))?;
+                let root_face_mm = self
+                    .root_face_mm
+                    .or_else(|| rec.as_ref().map(|r| r.root_face_mm))?;
                 let groove_angle_deg = self
                     .u_groove_angle_deg
                     .or_else(|| rec.as_ref().map(|r| r.total_groove_angle_deg))?;
@@ -358,20 +367,53 @@ impl PricingProfile {
     pub fn missing_tbd_fields(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         let checks: [(&'static str, Option<f64>); 33] = [
-            ("carbon_steel_price_cny_per_kg", self.carbon_steel_price_cny_per_kg),
-            ("stainless_steel_price_cny_per_kg", self.stainless_steel_price_cny_per_kg),
-            ("clad_plate_price_cny_per_kg", self.clad_plate_price_cny_per_kg),
-            ("material_utilization_ratio", self.material_utilization_ratio),
-            ("standard_part_price_cny_per_kg", self.standard_part_price_cny_per_kg),
+            (
+                "carbon_steel_price_cny_per_kg",
+                self.carbon_steel_price_cny_per_kg,
+            ),
+            (
+                "stainless_steel_price_cny_per_kg",
+                self.stainless_steel_price_cny_per_kg,
+            ),
+            (
+                "clad_plate_price_cny_per_kg",
+                self.clad_plate_price_cny_per_kg,
+            ),
+            (
+                "material_utilization_ratio",
+                self.material_utilization_ratio,
+            ),
+            (
+                "standard_part_price_cny_per_kg",
+                self.standard_part_price_cny_per_kg,
+            ),
             ("bolt_set_price_cny_each", self.bolt_set_price_cny_each),
-            ("lining_nozzle_surcharge_factor", self.lining_nozzle_surcharge_factor),
-            ("carbon_weld_consumable_cny_per_kg", self.carbon_weld_consumable_cny_per_kg),
-            ("stainless_weld_consumable_cny_per_kg", self.stainless_weld_consumable_cny_per_kg),
-            ("transition_weld_consumable_cny_per_kg", self.transition_weld_consumable_cny_per_kg),
+            (
+                "lining_nozzle_surcharge_factor",
+                self.lining_nozzle_surcharge_factor,
+            ),
+            (
+                "carbon_weld_consumable_cny_per_kg",
+                self.carbon_weld_consumable_cny_per_kg,
+            ),
+            (
+                "stainless_weld_consumable_cny_per_kg",
+                self.stainless_weld_consumable_cny_per_kg,
+            ),
+            (
+                "transition_weld_consumable_cny_per_kg",
+                self.transition_weld_consumable_cny_per_kg,
+            ),
             ("saw_flux_cny_per_kg", self.saw_flux_cny_per_kg),
-            ("shielding_gas_cny_per_cylinder", self.shielding_gas_cny_per_cylinder),
+            (
+                "shielding_gas_cny_per_cylinder",
+                self.shielding_gas_cny_per_cylinder,
+            ),
             ("cold_work_cny_per_ton", self.cold_work_cny_per_ton),
-            ("tubesheet_drill_cny_per_hole", self.tubesheet_drill_cny_per_hole),
+            (
+                "tubesheet_drill_cny_per_hole",
+                self.tubesheet_drill_cny_per_hole,
+            ),
             ("welding_labor_cny_per_hr", self.welding_labor_cny_per_hr),
             ("welding_duty_cycle", self.welding_duty_cycle),
             ("rt_film_cny_each", self.rt_film_cny_each),
@@ -382,7 +424,10 @@ impl PricingProfile {
             ("pwht_cny_per_ton", self.pwht_cny_per_ton),
             ("pwht_min_furnace_cny", self.pwht_min_furnace_cny),
             ("carbon_paint_cny_per_m2", self.carbon_paint_cny_per_m2),
-            ("stainless_pickling_cny_per_m2", self.stainless_pickling_cny_per_m2),
+            (
+                "stainless_pickling_cny_per_m2",
+                self.stainless_pickling_cny_per_m2,
+            ),
             ("transport_distance_km", self.transport_distance_km),
             ("transport_cny_per_ton_km", self.transport_cny_per_ton_km),
             ("oversize_transport_factor", self.oversize_transport_factor),

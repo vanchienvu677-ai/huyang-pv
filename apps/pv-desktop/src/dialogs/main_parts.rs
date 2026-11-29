@@ -69,7 +69,8 @@ fn render_design_condition_tab(
     let q_ext = exact_gb150_material(material, nominal_thk_mm, dc.design_external_t_c);
     let p_eff = (dc.design_internal_p_mpa + dc.liquid_head_mpa).max(0.0);
     let phi = dc.long_weld_phi.clamp(0.6, 1.0);
-    let eff_t = (nominal_thk_mm - dc.mill_tolerance_mm - dc.inner_corr_mm - dc.outer_corr_mm).max(0.0);
+    let eff_t =
+        (nominal_thk_mm - dc.mill_tolerance_mm - dc.inner_corr_mm - dc.outer_corr_mm).max(0.0);
     let calc_t = if is_head {
         let denom = (2.0 * q_int.sigma_t_mpa * phi - 0.5 * p_eff).max(1.0);
         p_eff * di_mm / denom
@@ -121,7 +122,10 @@ fn render_design_condition_tab(
                             });
                         ui.label("材料规范:");
                         if ui
-                            .add(egui::TextEdit::singleline(&mut dc.material_standard).desired_width(115.0))
+                            .add(
+                                egui::TextEdit::singleline(&mut dc.material_standard)
+                                    .desired_width(115.0),
+                            )
                             .changed()
                         {
                             dc.override_enabled = true;
@@ -129,10 +133,19 @@ fn render_design_condition_tab(
                         ui.end_row();
 
                         ui.label("材料名称:");
-                        material_picker_ui(ui, &format!("{id_prefix}_dc_mat"), material, shell_mat, 95.0);
+                        material_picker_ui(
+                            ui,
+                            &format!("{id_prefix}_dc_mat"),
+                            material,
+                            shell_mat,
+                            95.0,
+                        );
                         ui.label("供货状态:");
                         if ui
-                            .add(egui::TextEdit::singleline(&mut dc.supply_state).desired_width(115.0))
+                            .add(
+                                egui::TextEdit::singleline(&mut dc.supply_state)
+                                    .desired_width(115.0),
+                            )
                             .changed()
                         {
                             dc.override_enabled = true;
@@ -148,7 +161,11 @@ fn render_design_condition_tab(
                     ui.checkbox(&mut clad.enabled, "启用复合板/堆焊复层");
                     if clad.enabled {
                         ui.label("δc(mm):");
-                        ui.add(egui::DragValue::new(&mut clad.clad_thickness_mm).range(1.0..=20.0).speed(0.5));
+                        ui.add(
+                            egui::DragValue::new(&mut clad.clad_thickness_mm)
+                                .range(1.0..=20.0)
+                                .speed(0.5),
+                        );
                     }
                 });
                 if clad.enabled {
@@ -176,7 +193,10 @@ fn render_design_condition_tab(
                                 95.0,
                             );
                             ui.label("材料规范:");
-                            ui.add(egui::TextEdit::singleline(&mut clad.clad_standard).desired_width(115.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut clad.clad_standard)
+                                    .desired_width(115.0),
+                            );
                             ui.end_row();
 
                             ui.label("处理方式:");
@@ -188,7 +208,10 @@ fn render_design_condition_tab(
                                 }
                             });
                             ui.label("供货状态:");
-                            ui.add(egui::TextEdit::singleline(&mut clad.clad_supply_state).desired_width(115.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut clad.clad_supply_state)
+                                    .desired_width(115.0),
+                            );
                             ui.end_row();
                         });
                 }
@@ -202,51 +225,121 @@ fn render_design_condition_tab(
                     .spacing([8.0, 4.0])
                     .show(ui, |ui| {
                         ui.label("液柱静压力 MPa:");
-                        if ui.add(egui::DragValue::new(&mut dc.liquid_head_mpa).range(0.0..=2.0).speed(0.01)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.liquid_head_mpa)
+                                    .range(0.0..=2.0)
+                                    .speed(0.01),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.label("负偏差 C1(mm):");
-                        if ui.add(egui::DragValue::new(&mut dc.mill_tolerance_mm).range(0.0..=3.0).speed(0.1)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.mill_tolerance_mm)
+                                    .range(0.0..=3.0)
+                                    .speed(0.1),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.end_row();
 
                         ui.label("纵缝焊缝系数:");
-                        if ui.add(egui::DragValue::new(&mut dc.long_weld_phi).range(0.6..=1.0).speed(0.05)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.long_weld_phi)
+                                    .range(0.6..=1.0)
+                                    .speed(0.05),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.label("环缝焊缝系数:");
-                        if ui.add(egui::DragValue::new(&mut dc.circ_weld_phi).range(0.6..=1.0).speed(0.05)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.circ_weld_phi)
+                                    .range(0.6..=1.0)
+                                    .speed(0.05),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.end_row();
 
                         ui.label("设计内压 MPa:");
-                        if ui.add(egui::DragValue::new(&mut dc.design_internal_p_mpa).range(0.0..=50.0).speed(0.1)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.design_internal_p_mpa)
+                                    .range(0.0..=50.0)
+                                    .speed(0.1),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.label("设计外压 MPa:");
-                        if ui.add(egui::DragValue::new(&mut dc.design_external_p_mpa).range(0.0..=5.0).speed(0.05)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.design_external_p_mpa)
+                                    .range(0.0..=5.0)
+                                    .speed(0.05),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.end_row();
 
                         ui.label("内压设计温度 ℃:");
-                        if ui.add(egui::DragValue::new(&mut dc.design_internal_t_c).range(-196.0..=650.0).speed(5.0)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.design_internal_t_c)
+                                    .range(-196.0..=650.0)
+                                    .speed(5.0),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.label("外压设计温度 ℃:");
-                        if ui.add(egui::DragValue::new(&mut dc.design_external_t_c).range(-196.0..=650.0).speed(5.0)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.design_external_t_c)
+                                    .range(-196.0..=650.0)
+                                    .speed(5.0),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.end_row();
 
                         ui.label("内部腐蚀裕量 mm:");
-                        if ui.add(egui::DragValue::new(&mut dc.inner_corr_mm).range(0.0..=12.0).speed(0.5)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.inner_corr_mm)
+                                    .range(0.0..=12.0)
+                                    .speed(0.5),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.label("外部腐蚀裕量 mm:");
-                        if ui.add(egui::DragValue::new(&mut dc.outer_corr_mm).range(0.0..=6.0).speed(0.5)).changed() {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut dc.outer_corr_mm)
+                                    .range(0.0..=6.0)
+                                    .speed(0.5),
+                            )
+                            .changed()
+                        {
                             dc.override_enabled = true;
                         }
                         ui.end_row();
@@ -255,58 +348,73 @@ fn render_design_condition_tab(
 
             ui.add_space(4.0);
             // 4. 三温力学性能计算结果表
-            gh_group_box(ui, "计算结果（常温 / 内压设计温度 / 外压设计温度）", |ui| {
-                Grid::new(format!("{id_prefix}_dc_res_tbl"))
-                    .striped(true)
-                    .num_columns(4)
-                    .spacing([14.0, 3.0])
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("力学性能指标").strong());
-                        ui.label(RichText::new("常温下的 (20℃)").strong());
-                        ui.label(RichText::new(format!("内压温度 ({:.0}℃)", dc.design_internal_t_c)).strong().color(theme::ACCENT_DARK));
-                        ui.label(RichText::new(format!("外压温度 ({:.0}℃)", dc.design_external_t_c)).strong());
-                        ui.end_row();
+            gh_group_box(
+                ui,
+                "计算结果（常温 / 内压设计温度 / 外压设计温度）",
+                |ui| {
+                    Grid::new(format!("{id_prefix}_dc_res_tbl"))
+                        .striped(true)
+                        .num_columns(4)
+                        .spacing([14.0, 3.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("力学性能指标").strong());
+                            ui.label(RichText::new("常温下的 (20℃)").strong());
+                            ui.label(
+                                RichText::new(format!("内压温度 ({:.0}℃)", dc.design_internal_t_c))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.label(
+                                RichText::new(format!("外压温度 ({:.0}℃)", dc.design_external_t_c))
+                                    .strong(),
+                            );
+                            ui.end_row();
 
-                        ui.label("许用应力 [σ] (MPa)");
-                        ui.label(format!("{:.1}", q_room.sigma_20_mpa));
-                        ui.label(RichText::new(format!("{:.1}", q_int.sigma_t_mpa)).strong().color(theme::ACCENT_DARK));
-                        ui.label(format!("{:.1}", q_ext.sigma_t_mpa));
-                        ui.end_row();
+                            ui.label("许用应力 [σ] (MPa)");
+                            ui.label(format!("{:.1}", q_room.sigma_20_mpa));
+                            ui.label(
+                                RichText::new(format!("{:.1}", q_int.sigma_t_mpa))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.label(format!("{:.1}", q_ext.sigma_t_mpa));
+                            ui.end_row();
 
-                        ui.label("屈服强度 ReL (MPa)");
-                        ui.label(format!("{rel_room:.1}"));
-                        ui.label(format!("{rel_int:.1}"));
-                        ui.label(format!("{rel_ext:.1}"));
-                        ui.end_row();
+                            ui.label("屈服强度 ReL (MPa)");
+                            ui.label(format!("{rel_room:.1}"));
+                            ui.label(format!("{rel_int:.1}"));
+                            ui.label(format!("{rel_ext:.1}"));
+                            ui.end_row();
 
-                        ui.label("弹性模量 E (GPa)");
-                        ui.label(format!("{:.1}", q_room.elastic_modulus_mpa / 1000.0));
-                        ui.label(format!("{:.1}", q_int.elastic_modulus_mpa / 1000.0));
-                        ui.label(format!("{:.1}", q_ext.elastic_modulus_mpa / 1000.0));
-                        ui.end_row();
+                            ui.label("弹性模量 E (GPa)");
+                            ui.label(format!("{:.1}", q_room.elastic_modulus_mpa / 1000.0));
+                            ui.label(format!("{:.1}", q_int.elastic_modulus_mpa / 1000.0));
+                            ui.label(format!("{:.1}", q_ext.elastic_modulus_mpa / 1000.0));
+                            ui.end_row();
 
-                        ui.label("高温持久强度极限平均值");
-                        ui.label("0.0");
-                        ui.label("0.0");
-                        ui.label("0.0");
-                        ui.end_row();
+                            ui.label("高温持久强度极限平均值");
+                            ui.label("0.0");
+                            ui.label("0.0");
+                            ui.label("0.0");
+                            ui.end_row();
 
-                        ui.label("热膨胀系数 (10⁻⁶/℃)");
-                        ui.label(format!("{:.2}", q_room.thermal_expansion_1e6_per_c));
-                        ui.label(format!("{:.2}", q_int.thermal_expansion_1e6_per_c));
-                        ui.label(format!("{:.2}", q_ext.thermal_expansion_1e6_per_c));
-                        ui.end_row();
-                    });
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new(format!(
-                        "抗拉强度 Rm ≈ {rm_approx:.0} MPa | 厚度分组：{} | 依据：{}",
-                        q_int.thickness_range_label, q_int.standard_full
-                    ))
-                    .size(10.3)
-                    .color(theme::TEXT_SECONDARY),
-                );
-            });
+                            ui.label("热膨胀系数 (10⁻⁶/℃)");
+                            ui.label(format!("{:.2}", q_room.thermal_expansion_1e6_per_c));
+                            ui.label(format!("{:.2}", q_int.thermal_expansion_1e6_per_c));
+                            ui.label(format!("{:.2}", q_ext.thermal_expansion_1e6_per_c));
+                            ui.end_row();
+                        });
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "抗拉强度 Rm ≈ {rm_approx:.0} MPa | 厚度分组：{} | 依据：{}",
+                            q_int.thickness_range_label, q_int.standard_full
+                        ))
+                        .size(10.3)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                },
+            );
         });
 
     // 底部高亮条：有效厚度 / 计算厚度 / MAWP
@@ -374,7 +482,9 @@ pub(super) fn try_show_main_part_dialog(
             design_cond,
         } => {
             let eh_tab_id = egui::Id::NULL.with("pv_eh_gh_tab");
-            let mut eh_tab = ctx.data_mut(|d| d.get_temp::<usize>(eh_tab_id)).unwrap_or(0);
+            let mut eh_tab = ctx
+                .data_mut(|d| d.get_temp::<usize>(eh_tab_id))
+                .unwrap_or(0);
             let min_formed = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
             let dome_hi = *di_mm * 0.25;
             let total_depth = dome_hi + *straight_flange_mm;
@@ -394,10 +504,26 @@ pub(super) fn try_show_main_part_dialog(
                 *straight_flange_mm,
                 *thickness_mm,
             );
-            let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
-            let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
-            let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
-            let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
+            let eff_p = if design_cond.override_enabled {
+                design_cond.design_internal_p_mpa
+            } else {
+                design_p
+            };
+            let eff_t = if design_cond.override_enabled {
+                design_cond.design_internal_t_c
+            } else {
+                design_t
+            };
+            let eff_c = if design_cond.override_enabled {
+                design_cond.inner_corr_mm
+            } else {
+                corr_a
+            };
+            let eff_phi = if design_cond.override_enabled {
+                design_cond.long_weld_phi
+            } else {
+                weld_phi
+            };
             let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
             let allow_s = mat_q.sigma_t_mpa;
             let head_calc = StrengthEstimator::estimate_elliptical_head_thickness(
@@ -410,8 +536,8 @@ pub(super) fn try_show_main_part_dialog(
             );
             let head_invalid_reason =
                 strength_invalid_reason(&mat_q, head_calc.applicability_note.as_deref());
-            let head_ok = head_invalid_reason.is_none()
-                && min_formed >= head_calc.design_thickness_mm;
+            let head_ok =
+                head_invalid_reason.is_none() && min_formed >= head_calc.design_thickness_mm;
 
             let is_edit = edit_id.is_some();
             let act = crate::dialog_helpers::cad_modal_dialog(
@@ -663,7 +789,10 @@ pub(super) fn try_show_main_part_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let min_formed_out = *blank_thickness_mm * (1.0 - *thinning_pct / 100.0);
                 let kind = MainComponentKind::EllipticalHead {
                     inner_diameter_mm: *di_mm,
@@ -730,7 +859,9 @@ pub(super) fn try_show_main_part_dialog(
             design_cond,
         } => {
             let cyl_tab_id = egui::Id::NULL.with("pv_cyl_gh_tab");
-            let mut cyl_tab = ctx.data_mut(|d| d.get_temp::<usize>(cyl_tab_id)).unwrap_or(0);
+            let mut cyl_tab = ctx
+                .data_mut(|d| d.get_temp::<usize>(cyl_tab_id))
+                .unwrap_or(0);
             let title = if insert_before.is_some() {
                 "插入主构件（筒节）"
             } else {
@@ -739,15 +870,33 @@ pub(super) fn try_show_main_part_dialog(
             let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
             let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
             let unfold = std::f64::consts::PI * (*di_mm + *thickness_mm);
-            let outer_area = std::f64::consts::PI * ((*di_mm + 2.0 * *thickness_mm) / 1000.0) * (*length_mm / 1000.0);
+            let outer_area = std::f64::consts::PI
+                * ((*di_mm + 2.0 * *thickness_mm) / 1000.0)
+                * (*length_mm / 1000.0);
             let inner_area = std::f64::consts::PI * (*di_mm / 1000.0) * (*length_mm / 1000.0);
             let clad_weight = clad.clad_weight_kg(inner_area);
             let cyl_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
             let weight = vol * cyl_rho + clad_weight;
-            let eff_p = if design_cond.override_enabled { design_cond.design_internal_p_mpa } else { design_p };
-            let eff_t = if design_cond.override_enabled { design_cond.design_internal_t_c } else { design_t };
-            let eff_c = if design_cond.override_enabled { design_cond.inner_corr_mm } else { corr_a };
-            let eff_phi = if design_cond.override_enabled { design_cond.long_weld_phi } else { weld_phi };
+            let eff_p = if design_cond.override_enabled {
+                design_cond.design_internal_p_mpa
+            } else {
+                design_p
+            };
+            let eff_t = if design_cond.override_enabled {
+                design_cond.design_internal_t_c
+            } else {
+                design_t
+            };
+            let eff_c = if design_cond.override_enabled {
+                design_cond.inner_corr_mm
+            } else {
+                corr_a
+            };
+            let eff_phi = if design_cond.override_enabled {
+                design_cond.long_weld_phi
+            } else {
+                weld_phi
+            };
             let mat_q = exact_gb150_material(material, *thickness_mm, eff_t);
             let allow_s = mat_q.sigma_t_mpa;
             let cyl_calc = StrengthEstimator::estimate_cylinder_thickness(
@@ -760,8 +909,8 @@ pub(super) fn try_show_main_part_dialog(
             );
             let cyl_invalid_reason =
                 strength_invalid_reason(&mat_q, cyl_calc.applicability_note.as_deref());
-            let cyl_ok = cyl_invalid_reason.is_none()
-                && *thickness_mm >= cyl_calc.design_thickness_mm;
+            let cyl_ok =
+                cyl_invalid_reason.is_none() && *thickness_mm >= cyl_calc.design_thickness_mm;
 
             let is_edit = edit_id.is_some();
             let act = crate::dialog_helpers::cad_modal_dialog(
@@ -992,7 +1141,10 @@ pub(super) fn try_show_main_part_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::Cylinder {
                     inner_diameter_mm: *di_mm,
                     thickness_mm: *thickness_mm,
@@ -1049,9 +1201,7 @@ pub(super) fn try_show_main_part_dialog(
             });
         }
         _ => {
-            return main_parts_flange_cone::try_show_cone_or_flange_dialog(
-                dlg, app, ctx, state,
-            );
+            return main_parts_flange_cone::try_show_cone_or_flange_dialog(dlg, app, ctx, state);
         }
     }
 

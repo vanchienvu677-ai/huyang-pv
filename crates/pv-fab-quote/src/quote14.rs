@@ -205,7 +205,10 @@ impl Quote14Engine {
             None => 1.0,
         };
         let col01_main_material = (bom.carbon_steel_weight_kg / util)
-            * profile.carbon_steel_price_cny_per_kg.unwrap_or(0.0).max(0.0)
+            * profile
+                .carbon_steel_price_cny_per_kg
+                .unwrap_or(0.0)
+                .max(0.0)
             + (bom.stainless_steel_weight_kg / util)
                 * profile
                     .stainless_steel_price_cny_per_kg
@@ -269,7 +272,8 @@ impl Quote14Engine {
 
         // 第 5 列：冷作与机加工费（吨冷作加工费 + 管板钻孔费）
         let total_tons = bom.total_net_weight_kg / 1000.0;
-        let col05_cold_machining = total_tons * profile.cold_work_cny_per_ton.unwrap_or(0.0).max(0.0)
+        let col05_cold_machining = total_tons
+            * profile.cold_work_cny_per_ton.unwrap_or(0.0).max(0.0)
             + f64::from(bom.total_tubesheet_holes)
                 * profile.tubesheet_drill_cny_per_hole.unwrap_or(0.0).max(0.0);
 
@@ -422,8 +426,7 @@ impl Quote14Engine {
         }) {
             tbd_columns.push(3);
         }
-        if (welds.carbon_consumable_kg > 0.0
-            && profile.carbon_weld_consumable_cny_per_kg.is_none())
+        if (welds.carbon_consumable_kg > 0.0 && profile.carbon_weld_consumable_cny_per_kg.is_none())
             || (welds.stainless_consumable_kg > 0.0
                 && profile.stainless_weld_consumable_cny_per_kg.is_none())
             || (welds.transition_consumable_kg > 0.0
@@ -546,20 +549,80 @@ impl QuoteReport {
         let c = &self.columns;
         let denom_cost = c.col12_total_cost.max(1e-6);
         let rows: [(&str, &str, f64, bool); 14] = [
-            ("第01列", "主材费（碳钢/不锈钢/复合板，含利用率折算）", c.col01_main_material, false),
-            ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts, false),
-            ("第03列", "特种防腐内衬费（含管口附加系数）", c.col03_lining_cost, false),
-            ("第04列", "焊材与保护气费（按坡口截面与工艺定额核算）", c.col04_welding_consumables, false),
-            ("第05列", "冷作与机加工费（含管板数控钻孔）", c.col05_cold_machining, false),
-            ("第06列", "焊接人工费（按燃弧工时与暂载率折算）", c.col06_welding_labor, false),
-            ("第07列", "无损检测与检验试验费（RT/PT/水压/电火花）", c.col07_ndt_inspection, false),
+            (
+                "第01列",
+                "主材费（碳钢/不锈钢/复合板，含利用率折算）",
+                c.col01_main_material,
+                false,
+            ),
+            (
+                "第02列",
+                "外购标准件及附件费（法兰/螺栓/垫片）",
+                c.col02_standard_parts,
+                false,
+            ),
+            (
+                "第03列",
+                "特种防腐内衬费（含管口附加系数）",
+                c.col03_lining_cost,
+                false,
+            ),
+            (
+                "第04列",
+                "焊材与保护气费（按坡口截面与工艺定额核算）",
+                c.col04_welding_consumables,
+                false,
+            ),
+            (
+                "第05列",
+                "冷作与机加工费（含管板数控钻孔）",
+                c.col05_cold_machining,
+                false,
+            ),
+            (
+                "第06列",
+                "焊接人工费（按燃弧工时与暂载率折算）",
+                c.col06_welding_labor,
+                false,
+            ),
+            (
+                "第07列",
+                "无损检测与检验试验费（RT/PT/水压/电火花）",
+                c.col07_ndt_inspection,
+                false,
+            ),
             ("第08列", "焊后热处理 (PWHT) 费", c.col08_pwht, false),
-            ("第09列", "表面处理与涂装费（油漆/酸洗钝化）", c.col09_surface_coating, false),
-            ("第10列", "包装与运输吊装费（含超限运输系数）", c.col10_packing_transport, false),
-            ("第11列", "设计、监检与工厂管理费", c.col11_design_mgmt, false),
-            ("第12列", "制造成本小计（不含税）= sum(第01..11列)", c.col12_total_cost, true),
+            (
+                "第09列",
+                "表面处理与涂装费（油漆/酸洗钝化）",
+                c.col09_surface_coating,
+                false,
+            ),
+            (
+                "第10列",
+                "包装与运输吊装费（含超限运输系数）",
+                c.col10_packing_transport,
+                false,
+            ),
+            (
+                "第11列",
+                "设计、监检与工厂管理费",
+                c.col11_design_mgmt,
+                false,
+            ),
+            (
+                "第12列",
+                "制造成本小计（不含税）= sum(第01..11列)",
+                c.col12_total_cost,
+                true,
+            ),
             ("第13列", "预期利润", c.col13_profit, false),
-            ("第14列", "含税出厂总报价（含增值税）", c.col14_tax_inclusive_total, true),
+            (
+                "第14列",
+                "含税出厂总报价（含增值税）",
+                c.col14_tax_inclusive_total,
+                true,
+            ),
         ];
 
         let _ = write!(
@@ -644,7 +707,11 @@ impl QuoteReport {
             prof = escape_html(&self.profile_name),
             cat = escape_html(&self.tsg21_category),
             vat = c.vat_rate * 100.0,
-            audit = if c.audit_invariants_ok() { "14列会计恒等式校验通过" } else { "校验异常" },
+            audit = if c.audit_invariants_ok() {
+                "14列会计恒等式校验通过"
+            } else {
+                "校验异常"
+            },
             total = round_cent(c.col14_tax_inclusive_total),
             cost = round_cent(c.col12_total_cost),
             wt = self.bom.total_net_weight_kg,
@@ -702,7 +769,11 @@ impl QuoteReport {
             vat = c.vat_rate * 100.0,
             vat_amt = round_cent(c.vat_amount),
             diff = c.cent_rounding_diff_cny,
-            over = if self.oversize_transport { "是（已计入超限系数）" } else { "否" },
+            over = if self.oversize_transport {
+                "是（已计入超限系数）"
+            } else {
+                "否"
+            },
         );
         h
     }
@@ -820,11 +891,13 @@ mod tests {
         assert!(report.columns.col04_welding_consumables > 0.0);
         assert!(report.columns.col14_tax_inclusive_total > report.columns.col12_total_cost);
         // 管头焊缝必须成功读取 InstancedTubeBatch.instances.len()
-        assert!(report
-            .welds
-            .seams
-            .iter()
-            .any(|s| s.weld_class == crate::weld_extractor::WeldClass::TubeToTubesheet));
+        assert!(
+            report
+                .welds
+                .seams
+                .iter()
+                .any(|s| s.weld_class == crate::weld_extractor::WeldClass::TubeToTubesheet)
+        );
         Ok(())
     }
 

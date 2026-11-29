@@ -23,21 +23,31 @@ fn print_usage() {
     println!("PVStudio CLI & MCP Server v{}", env!("CARGO_PKG_VERSION"));
     println!("用法:");
     println!("  pv-cli --version | -v       显示软件版本并退出");
-    println!("  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc> | <path>] [--warnings <n>]");
+    println!(
+        "  pv-cli inspect [--preset 3e128|e205|aes|y101|v1101|tank|sphere|silo|wound | --file <a.pvdoc> | <path>] [--warnings <n>]"
+    );
     println!("  pv-cli quote [--preset ...] [--profile <pricing.json>]");
     println!("  pv-cli capp [--out <capp.md>] [--preset ...]");
-    println!("  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]");
+    println!(
+        "  pv-cli export-step --out <out.stp> [--mode piping|instanced|expanded] [--preset ...]"
+    );
     println!("  pv-cli export-dxf --out <out.dxf> [--preset ...]");
     println!("  pv-cli export-dwg --out <out.dwg> [--preset ...]");
     println!("  pv-cli export-part-drawings --out-dir <dir> [--no-dwg] [--preset ...]");
     println!("  pv-cli export-fea --out <out.inp> [--preset ...]");
     println!("  pv-cli export-pdms --out <out.mac> [--preset ...]");
     println!("  pv-cli screenshot --out <out.png> [--width 800] [--height 600] [--preset ...]");
-    println!("  pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-dwg] [--export-step]");
+    println!(
+        "  pv-cli batch-build --input <list.xlsx|list.csv|dir> --out-dir <dir> [--export-dxf] [--export-dwg] [--export-step]"
+    );
     println!("  pv-cli ai-failures [--file output/ai_failures.jsonl] [--out <summary.json>]");
-    println!("  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]");
+    println!(
+        "  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]"
+    );
     println!("  pv-cli ai-bench promote --correction <id>");
-    println!("  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server（默认优先连线桌面端）");
+    println!(
+        "  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server（默认优先连线桌面端）"
+    );
 }
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -112,10 +122,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let bridge_addr = if headless {
                 None
             } else {
-                Some(
-                    flag_value(args, "--connect")
-                        .unwrap_or(mcp::DEFAULT_DESKTOP_CONTROL_ADDR),
-                )
+                Some(flag_value(args, "--connect").unwrap_or(mcp::DEFAULT_DESKTOP_CONTROL_ADDR))
             };
             mcp::run_stdio_mcp_with_bridge(&mut engine, bridge_addr)
         }
@@ -147,8 +154,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     Err(e) => serde_json::json!({ "error": e.to_string() }),
                 };
             }
-            let text = serde_json::to_string_pretty(&summary)
-                .map_err(|e| format!("序列化失败: {e}"))?;
+            let text =
+                serde_json::to_string_pretty(&summary).map_err(|e| format!("序列化失败: {e}"))?;
             println!("{text}");
             Ok(())
         }
@@ -277,7 +284,9 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("已渲染无头 PNG 预览图至 {out} ({w}x{h})");
             Ok(())
         }
-        other => Err(format!("未知子命令: {other}（运行 `pv-cli help` 查看用法）")),
+        other => Err(format!(
+            "未知子命令: {other}（运行 `pv-cli help` 查看用法）"
+        )),
     }
 }
 
@@ -308,7 +317,9 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
     }
     let files = pv_engine::batch_build::collect_batch_spec_files(input_path, 4);
     if files.is_empty() {
-        return Err(format!("未在 {input} 中找到支持的条件文件（.xlsx/.docx/.csv/.tsv/.json/.txt/.md）"));
+        return Err(format!(
+            "未在 {input} 中找到支持的条件文件（.xlsx/.docx/.csv/.tsv/.json/.txt/.md）"
+        ));
     }
 
     let mut all_entries = Vec::new();
@@ -336,7 +347,13 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
         let safe_tag: String = item
             .equipment_tag
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let stem = if safe_tag.trim_matches('_').is_empty() {
             format!("vessel_{}", tab_idx + 1)
@@ -373,8 +390,8 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
     let csv_path = out_dir.join("batch_summary.csv");
     std::fs::write(&csv_path, report.to_csv().as_bytes())
         .map_err(|e| format!("写出汇总 CSV 失败: {e}"))?;
-    let json_text = serde_json::to_string_pretty(&report)
-        .map_err(|e| format!("序列化批量报告失败: {e}"))?;
+    let json_text =
+        serde_json::to_string_pretty(&report).map_err(|e| format!("序列化批量报告失败: {e}"))?;
     let json_path = out_dir.join("batch_summary.json");
     std::fs::write(&json_path, json_text.as_bytes())
         .map_err(|e| format!("写出汇总 JSON 失败: {e}"))?;
@@ -392,8 +409,8 @@ fn run_ai_failures_cli(rest: &[String]) -> Result<(), String> {
     if !p.exists() {
         return Err(format!("偏差日志文件不存在: {file_path}"));
     }
-    let raw = std::fs::read_to_string(p)
-        .map_err(|e| format!("读取偏差日志 {file_path} 失败: {e}"))?;
+    let raw =
+        std::fs::read_to_string(p).map_err(|e| format!("读取偏差日志 {file_path} 失败: {e}"))?;
     let mut by_category: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     let mut by_source: std::collections::BTreeMap<String, usize> =
@@ -427,8 +444,14 @@ fn run_ai_failures_cli(rest: &[String]) -> Result<(), String> {
         .map(|(k, c)| serde_json::json!({ "category": k, "count": c }))
         .collect();
     ranked_categories.sort_by(|a, b| {
-        let ca = a.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
-        let cb = b.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let ca = a
+            .get("count")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let cb = b
+            .get("count")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
         cb.cmp(&ca)
     });
     let recent_tail: Vec<serde_json::Value> = recent.into_iter().rev().take(10).collect();
@@ -440,12 +463,11 @@ fn run_ai_failures_cli(rest: &[String]) -> Result<(), String> {
         "by_source": by_source,
         "recent_samples": recent_tail,
     });
-    let text = serde_json::to_string_pretty(&summary)
-        .map_err(|e| format!("序列化统计结果失败: {e}"))?;
+    let text =
+        serde_json::to_string_pretty(&summary).map_err(|e| format!("序列化统计结果失败: {e}"))?;
     println!("{text}");
     if let Some(out_path) = out {
-        std::fs::write(&out_path, text.as_bytes())
-            .map_err(|e| format!("写出统计文件失败: {e}"))?;
+        std::fs::write(&out_path, text.as_bytes()).map_err(|e| format!("写出统计文件失败: {e}"))?;
     }
     Ok(())
 }
@@ -453,7 +475,9 @@ fn run_ai_failures_cli(rest: &[String]) -> Result<(), String> {
 /// `pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]`
 fn run_ai_bench(rest: &[String]) -> Result<(), String> {
     let Some(sub) = rest.first().map(String::as_str) else {
-        println!("用法: pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]");
+        println!(
+            "用法: pv-cli ai-bench run [--dir ai-bench] [--mode template|spec-dir] [--spec-dir DIR] [--out FILE]"
+        );
         return Ok(());
     };
     if sub == "promote" {
@@ -462,23 +486,32 @@ fn run_ai_bench(rest: &[String]) -> Result<(), String> {
             .parse::<u64>()
             .map_err(|e| format!("id 非法: {e}"))?;
         let root = env::current_dir().map_err(|e| e.to_string())?;
-        let all = pv_storage::correction_store::load_corrections(&root)
-            .map_err(|e| e.to_string())?;
-        let rec = all.iter().find(|r| r.id == cid)
+        let all =
+            pv_storage::correction_store::load_corrections(&root).map_err(|e| e.to_string())?;
+        let rec = all
+            .iter()
+            .find(|r| r.id == cid)
             .ok_or_else(|| format!("修正样本 {cid} 不存在"))?;
         let draft = pv_storage::template_store::promote_draft_json(&rec.field_path, &rec.confirmed);
         let out_dir = PathBuf::from("ai-bench");
         std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
         let out = out_dir.join(format!("pending_{cid}.json"));
         std::fs::write(&out, draft).map_err(|e| e.to_string())?;
-        println!("草稿已写入 {}（人工审定后改名移入 cases/ 才计分）", out.display());
+        println!(
+            "草稿已写入 {}（人工审定后改名移入 cases/ 才计分）",
+            out.display()
+        );
         return Ok(());
     }
     if sub != "run" {
         return Err(format!("未知子命令: {sub}（仅支持 run | promote）"));
     }
-    let dir = flag_value(rest, "--dir").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ai-bench/cases"));
-    let mode = flag_value(rest, "--mode").map(str::to_string).unwrap_or_else(|| "template".to_string());
+    let dir = flag_value(rest, "--dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ai-bench/cases"));
+    let mode = flag_value(rest, "--mode")
+        .map(str::to_string)
+        .unwrap_or_else(|| "template".to_string());
     let out = flag_value(rest, "--out").map(PathBuf::from);
     let cases = ai_bench::load_cases(&dir)?;
     let bench_mode = match mode.as_str() {
@@ -499,8 +532,11 @@ fn run_ai_bench(rest: &[String]) -> Result<(), String> {
     let js = ai_bench::summary_json(&summary, label);
     println!("{}", serde_json::to_string_pretty(&js).unwrap_or_default());
     if let Some(out_path) = out {
-        std::fs::write(&out_path, serde_json::to_string_pretty(&js).unwrap_or_default())
-            .map_err(|e| format!("写成绩文件失败: {e}"))?;
+        std::fs::write(
+            &out_path,
+            serde_json::to_string_pretty(&js).unwrap_or_default(),
+        )
+        .map_err(|e| format!("写成绩文件失败: {e}"))?;
     }
     Ok(())
 }
@@ -585,4 +621,3 @@ mod tests {
         Ok(())
     }
 }
-

@@ -14,12 +14,16 @@ fn glass_flake_vent_hole_and_overheat_are_blocked() {
     doc.meta.design_temp_a_c = 150.0; // 超出玻璃鳞片 120℃ 耐温上限
 
     let issues = DocumentValidator::validate(&doc);
-    assert!(issues
-        .iter()
-        .any(|i| i.severity == IssueSeverity::Error && i.title.contains("通气孔")));
-    assert!(issues
-        .iter()
-        .any(|i| i.severity == IssueSeverity::Error && i.title.contains("温度")));
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.severity == IssueSeverity::Error && i.title.contains("通气孔"))
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.severity == IssueSeverity::Error && i.title.contains("温度"))
+    );
 }
 
 #[test]
@@ -50,8 +54,11 @@ fn sec13_repad_weld_coverage_is_released_with_three_gates() {
         for mc in &mut ap.main_chain {
             if let MainComponentKind::Cylinder { .. } = mc.kind {
                 for att in &mut mc.attachments {
-                    if let AttachmentKind::Nozzle { axial_offset_mm, has_repad, .. } =
-                        &mut att.kind
+                    if let AttachmentKind::Nozzle {
+                        axial_offset_mm,
+                        has_repad,
+                        ..
+                    } = &mut att.kind
                         && *has_repad
                     {
                         *axial_offset_mm = 380.0;
@@ -67,7 +74,10 @@ fn sec13_repad_weld_coverage_is_released_with_three_gates() {
     let repad_issue = issues
         .iter()
         .find(|i| i.title.contains("[SEC-13]") && i.title.contains("补强圈覆盖"));
-    assert!(repad_issue.is_some(), "应触发 SEC-13 补强圈覆盖门禁，实际：{issues:?}");
+    assert!(
+        repad_issue.is_some(),
+        "应触发 SEC-13 补强圈覆盖门禁，实际：{issues:?}"
+    );
     if let Some(repad_issue) = repad_issue {
         assert_eq!(
             repad_issue.severity,
@@ -96,8 +106,11 @@ fn sec13_hole_edge_violation_still_blocks() {
         for mc in &mut ap.main_chain {
             if let MainComponentKind::Cylinder { .. } = mc.kind {
                 for att in &mut mc.attachments {
-                    if let AttachmentKind::Nozzle { axial_offset_mm, has_repad, .. } =
-                        &mut att.kind
+                    if let AttachmentKind::Nozzle {
+                        axial_offset_mm,
+                        has_repad,
+                        ..
+                    } = &mut att.kind
                         && *has_repad
                     {
                         // 孔边净距 = 100 − 238 < 0，压过筒节环焊缝，必须绝对阻断
@@ -137,7 +150,10 @@ fn sec15_dynamic_drc3_reports_full_derivation_chain() {
     }
 
     let issues = DocumentValidator::validate(&doc);
-    let drc3: Vec<_> = issues.iter().filter(|i| i.title.contains("[DRC-3]")).collect();
+    let drc3: Vec<_> = issues
+        .iter()
+        .filter(|i| i.title.contains("[DRC-3]"))
+        .collect();
     assert!(!drc3.is_empty(), "外伸不足应触发 DRC-3，实际：{:?}", issues);
 
     // 告警必须包含完整的动态推导链，而非旧式的固定常数
@@ -191,7 +207,9 @@ fn sec08_sec25_and_drc_rules_trigger_properly() {
 
 #[test]
 fn spherical_dished_head_uses_gb150_formulas_without_false_positive() {
-    use pv_model::{AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+    use pv_model::{
+        AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode,
+    };
 
     // 1. 半球形封头按 4[σ]^t φ - P 计算（计算厚度约椭圆封头一半），取适当壁厚不应误报 SEC-08
     let make_hemi_doc = |thk: f64| PvDocument {
@@ -263,7 +281,11 @@ fn spherical_dished_head_uses_gb150_formulas_without_false_positive() {
         };
     }
     let ratio_issues = DocumentValidator::validate(&tori_doc);
-    assert!(ratio_issues.iter().any(|i| i.title.contains("碟形封头几何比例")));
+    assert!(
+        ratio_issues
+            .iter()
+            .any(|i| i.title.contains("碟形封头几何比例"))
+    );
 
     if let Some(mc) = tori_doc.assemblies[0].main_chain.first_mut() {
         mc.kind = MainComponentKind::SphericalDishedHead {
@@ -283,7 +305,10 @@ fn spherical_dished_head_uses_gb150_formulas_without_false_positive() {
 
 #[test]
 fn head_and_cone_nozzles_trigger_sec25_and_drc3() {
-    use pv_model::{AssemblyPoint, Attachment, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+    use pv_model::{
+        AssemblyPoint, Attachment, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta,
+        WorkMode,
+    };
 
     // 1. 默认 V-1101 预设顶/底封头管口不应误报 [DRC-3]
     let base_doc = presets::preset_v1101_vertical_ptfe_tank();
@@ -409,9 +434,7 @@ fn drc5_seam_layout_recommendation_is_reported() {
 /// DRC-5：厚壁多筒节必须仍满足 3δ 主导的错开要求。
 #[test]
 fn drc5_thick_wall_multi_course_still_compliant() {
-    use crate::seam_layout::{
-        ShellCourseSeamInput, recommend_longitudinal_seam_layout,
-    };
+    use crate::seam_layout::{ShellCourseSeamInput, recommend_longitudinal_seam_layout};
     let courses: Vec<_> = (0..6)
         .map(|i| ShellCourseSeamInput {
             name: format!("筒体{}", i + 1),
@@ -430,7 +453,9 @@ fn drc5_thick_wall_multi_course_still_compliant() {
 
 #[test]
 fn drc_flg_paired_equipment_flange_checks_facing_pn_and_bolts() {
-    use pv_model::{AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode};
+    use pv_model::{
+        AssemblyPoint, LiningSpec, MainComponent, MfgStatus, PartVisual, ProjectMeta, WorkMode,
+    };
 
     let make_flange = |id: u64, name: &str, facing: &str, pn: f64, bolts: u32| MainComponent {
         id,

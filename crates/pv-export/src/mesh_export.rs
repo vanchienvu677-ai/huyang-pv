@@ -264,9 +264,10 @@ fn build_high_precision_brep_meshes(
             let Ok((lo, hi)) = cut_body.bounds() else {
                 continue;
             };
-            let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
-                .sqrt()
-                .max(10.0);
+            let diag =
+                ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+                    .sqrt()
+                    .max(10.0);
             let chord = quality.chord_tol_mm(diag);
             let tol = MeshTolerance::display(chord);
             let Ok((tess_plan, _)) = plan(&record, &tol, diag) else {
@@ -460,17 +461,22 @@ fn encode_3mf(objects: &[ExportMeshObject]) -> Result<(Vec<u8>, usize), ExportEr
 
     let map_zip_err = |e: zip::result::ZipError| ExportError::Io(format!("3MF 压缩打包失败: {e}"));
     let map_io = |e: std::io::Error| ExportError::Io(format!("3MF 写入失败: {e}"));
-    zw.start_file("[Content_Types].xml", opts).map_err(map_zip_err)?;
+    zw.start_file("[Content_Types].xml", opts)
+        .map_err(map_zip_err)?;
     zw.write_all(content_types.as_bytes()).map_err(map_io)?;
     zw.start_file("_rels/.rels", opts).map_err(map_zip_err)?;
     zw.write_all(rels.as_bytes()).map_err(map_io)?;
-    zw.start_file("3D/3dmodel.model", opts).map_err(map_zip_err)?;
+    zw.start_file("3D/3dmodel.model", opts)
+        .map_err(map_zip_err)?;
     zw.write_all(model_xml.as_bytes()).map_err(map_io)?;
     let finished = zw.finish().map_err(map_zip_err)?;
     Ok((finished.into_inner(), total_tris))
 }
 
-fn encode_glb(objects: &[ExportMeshObject], y_up_meters: bool) -> Result<(Vec<u8>, usize), ExportError> {
+fn encode_glb(
+    objects: &[ExportMeshObject],
+    y_up_meters: bool,
+) -> Result<(Vec<u8>, usize), ExportError> {
     let mut bin: Vec<u8> = Vec::new();
     let mut buffer_views = Vec::new();
     let mut accessors = Vec::new();
@@ -653,7 +659,8 @@ pub fn export_mesh_to_file(
     }
     let (bytes, report) = export_mesh_to_bytes(doc, scene, options)?;
     let tmp = path_ref.with_extension("mesh.tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| ExportError::Io(format!("写入网格临时文件失败: {e}")))?;
+    std::fs::write(&tmp, &bytes)
+        .map_err(|e| ExportError::Io(format!("写入网格临时文件失败: {e}")))?;
     match std::fs::rename(&tmp, path_ref) {
         Ok(()) => Ok(report),
         Err(err) => {
@@ -670,7 +677,8 @@ mod tests {
     use pv_model::presets::preset_3e_128_kettle_exchanger;
 
     #[test]
-    fn mesh_export_generates_valid_stl_3mf_and_glb_with_quality_presets() -> Result<(), Box<dyn std::error::Error>> {
+    fn mesh_export_generates_valid_stl_3mf_and_glb_with_quality_presets()
+    -> Result<(), Box<dyn std::error::Error>> {
         let doc = preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
 

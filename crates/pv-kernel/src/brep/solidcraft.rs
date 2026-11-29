@@ -276,11 +276,16 @@ fn parse_solidcraft_sc_archive<R: Read + Seek>(
             .filter(|s| !s.is_empty())
             .unwrap_or("Steel")
             .to_string();
-        let (density_kg_m3, mat_appearance) = resolve_material_density_and_app(&mat_name, &user_mat_map);
+        let (density_kg_m3, mat_appearance) =
+            resolve_material_density_and_app(&mat_name, &user_mat_map);
 
         if info.component == 0 {
-            let (color_rgb, alpha) =
-                resolve_part_color(&info.name, None, mat_appearance, &doc_json.appearances.bodies);
+            let (color_rgb, alpha) = resolve_part_color(
+                &info.name,
+                None,
+                mat_appearance,
+                &doc_json.appearances.bodies,
+            );
             let props = scale_props_by_density(&cached.props_unit_density, density_kg_m3);
             let is_shell = infer_is_shell_part(&info.name);
             parts.push(SolidcraftPart {
@@ -336,8 +341,12 @@ fn parse_solidcraft_sc_archive<R: Read + Seek>(
                 });
             }
         } else {
-            let (color_rgb, alpha) =
-                resolve_part_color(&info.name, None, mat_appearance, &doc_json.appearances.bodies);
+            let (color_rgb, alpha) = resolve_part_color(
+                &info.name,
+                None,
+                mat_appearance,
+                &doc_json.appearances.bodies,
+            );
             let props = scale_props_by_density(&cached.props_unit_density, density_kg_m3);
             parts.push(SolidcraftPart {
                 name: info.name.clone(),
@@ -373,7 +382,10 @@ struct ScZipBudget {
 
 fn validate_sc_archive<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(), String> {
     if zip.len() > SC_MAX_ENTRIES {
-        return Err(format!(".sc ZIP 条目数超限：{} > {SC_MAX_ENTRIES}", zip.len()));
+        return Err(format!(
+            ".sc ZIP 条目数超限：{} > {SC_MAX_ENTRIES}",
+            zip.len()
+        ));
     }
     for i in 0..zip.len() {
         let entry = zip
@@ -392,7 +404,10 @@ fn validate_sc_archive<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(), St
         if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
             return Err(format!(".sc ZIP 条目包含盘符前缀：{name}"));
         }
-        if entry.unix_mode().is_some_and(|mode| ((mode >> 12) & 0o17) == 0o12) {
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| ((mode >> 12) & 0o17) == 0o12)
+        {
             return Err(format!(".sc ZIP 包含符号链接：{name}"));
         }
     }
@@ -424,7 +439,9 @@ fn read_zip_bytes<R: Read + Seek>(
     let declared = entry.size();
     let compressed = entry.compressed_size();
     if declared > allowed {
-        return Err(format!(".sc ZIP 条目 {name} 解压大小超限：{declared} > {allowed}"));
+        return Err(format!(
+            ".sc ZIP 条目 {name} 解压大小超限：{declared} > {allowed}"
+        ));
     }
     if declared >= SC_RATIO_CHECK_MIN_BYTES
         && compressed > 0
@@ -620,9 +637,24 @@ fn occurrence_local_matrix(occ: &ScOccurrence, unit_scale: f64) -> Mat4 {
         return Mat4::IDENTITY;
     };
     let cols = [
-        [m[0][0] as f32, m[0][1] as f32, m[0][2] as f32, m[0][3] as f32],
-        [m[1][0] as f32, m[1][1] as f32, m[1][2] as f32, m[1][3] as f32],
-        [m[2][0] as f32, m[2][1] as f32, m[2][2] as f32, m[2][3] as f32],
+        [
+            m[0][0] as f32,
+            m[0][1] as f32,
+            m[0][2] as f32,
+            m[0][3] as f32,
+        ],
+        [
+            m[1][0] as f32,
+            m[1][1] as f32,
+            m[1][2] as f32,
+            m[1][3] as f32,
+        ],
+        [
+            m[2][0] as f32,
+            m[2][1] as f32,
+            m[2][2] as f32,
+            m[2][3] as f32,
+        ],
         [
             (m[3][0] * unit_scale) as f32,
             (m[3][1] * unit_scale) as f32,
@@ -729,7 +761,8 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     #[test]
-    fn synthetic_sc_archive_decodes_instances_units_and_rejects_bad_archive() -> Result<(), String> {
+    fn synthetic_sc_archive_decodes_instances_units_and_rejects_bad_archive() -> Result<(), String>
+    {
         ensure_solidcore_session();
         let cyl = make_cylinder([0.0, 0.0, 0.0], 0.1, 1.0)
             .map_err(|e| format!("create test cylinder failed: {e}"))?;
@@ -809,13 +842,20 @@ mod tests {
         {
             let mut zip = zip::ZipWriter::new(&mut cursor);
             let opts = SimpleFileOptions::default();
-            zip.start_file("container.json", opts).map_err(|e| e.to_string())?;
-            zip.write_all(container_json.as_bytes()).map_err(|e| e.to_string())?;
-            zip.start_file("document.json", opts).map_err(|e| e.to_string())?;
-            zip.write_all(doc_json.to_string().as_bytes()).map_err(|e| e.to_string())?;
-            zip.start_file("cache/model.json", opts).map_err(|e| e.to_string())?;
-            zip.write_all(model_json.to_string().as_bytes()).map_err(|e| e.to_string())?;
-            zip.start_file("cache/bodies.bin", opts).map_err(|e| e.to_string())?;
+            zip.start_file("container.json", opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(container_json.as_bytes())
+                .map_err(|e| e.to_string())?;
+            zip.start_file("document.json", opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(doc_json.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+            zip.start_file("cache/model.json", opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(model_json.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+            zip.start_file("cache/bodies.bin", opts)
+                .map_err(|e| e.to_string())?;
             zip.write_all(&slice_bytes).map_err(|e| e.to_string())?;
             zip.finish().map_err(|e| e.to_string())?;
         }
@@ -848,8 +888,8 @@ mod tests {
             zip.write_all(b"{} ").map_err(|e| e.to_string())?;
             zip.finish().map_err(|e| e.to_string())?;
         }
-        let mut archive = ZipArchive::new(Cursor::new(malicious.into_inner()))
-            .map_err(|e| e.to_string())?;
+        let mut archive =
+            ZipArchive::new(Cursor::new(malicious.into_inner())).map_err(|e| e.to_string())?;
         assert!(validate_sc_archive(&mut archive).is_err());
         Ok(())
     }
@@ -892,7 +932,11 @@ mod tests {
 
         let mut total_wt = 0.0_f64;
         for pt in &imported.parts {
-            assert!(!pt.mesh.vertices.is_empty(), "零件 {} 网格顶点数为空", pt.name);
+            assert!(
+                !pt.mesh.vertices.is_empty(),
+                "零件 {} 网格顶点数为空",
+                pt.name
+            );
             assert!(!pt.mesh.indices.is_empty(), "零件 {} 索引数为空", pt.name);
             let ab = pt.mesh.compute_aabb();
             assert!(ab.is_valid(), "零件 {} AABB 无效", pt.name);

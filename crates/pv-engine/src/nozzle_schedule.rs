@@ -189,7 +189,9 @@ fn validate_row(row: &NozzleScheduleRow, tag: &str) -> Result<(), String> {
         }
         // 经验上限：GB/T 150.3 大开孔需专项应力分析，超出即拒
         if dn > 6000.0 {
-            return Err(format!("公称直径 DN={dn:.0}mm 超出 6000mm，需专项大开孔核算"));
+            return Err(format!(
+                "公称直径 DN={dn:.0}mm 超出 6000mm，需专项大开孔核算"
+            ));
         }
     }
     if let Some(pn) = row.pn_mpa {
@@ -205,7 +207,9 @@ fn validate_row(row: &NozzleScheduleRow, tag: &str) -> Result<(), String> {
             return Err(format!("外伸高度 H={p} 必须为非负有限数"));
         }
         if p > 12000.0 {
-            return Err(format!("外伸高度 H={p:.0}mm 超出 12000mm，请核查是否误填轴向距"));
+            return Err(format!(
+                "外伸高度 H={p:.0}mm 超出 12000mm，请核查是否误填轴向距"
+            ));
         }
     }
     if let Some(w) = row.wall_thickness_mm {
@@ -255,10 +259,7 @@ fn validate_row(row: &NozzleScheduleRow, tag: &str) -> Result<(), String> {
 /// 字段为 `None` 表示不指定，保持现值。因此仅含图面 5 列的回写不会清空
 /// 壁厚 / 轴向距 / 材料 / 人孔标记。
 #[must_use]
-pub fn apply_nozzle_schedule(
-    doc: &mut PvDocument,
-    rows: &[NozzleScheduleRow],
-) -> ApplyOutcome {
+pub fn apply_nozzle_schedule(doc: &mut PvDocument, rows: &[NozzleScheduleRow]) -> ApplyOutcome {
     let mut outcome = ApplyOutcome::default();
 
     // ---- 阶段 1：全量预校验（任一失败或存在未匹配位号即整体放弃，保证严格原子性） ----
@@ -432,7 +433,9 @@ mod tests {
 
         // 回读验证
         let after = extract_nozzle_schedule(&doc);
-        let row = after.iter().find(|r| r.tag.as_deref() == Some(target_tag.as_str()));
+        let row = after
+            .iter()
+            .find(|r| r.tag.as_deref() == Some(target_tag.as_str()));
         assert!(row.is_some(), "应仍能按位号找到");
         assert_eq!(row.and_then(|r| r.angle_deg), Some(137.0));
         assert_eq!(row.and_then(|r| r.dn_mm), Some(321.0));
@@ -462,11 +465,21 @@ mod tests {
         assert_eq!(outcome.updated, vec![tag.clone()]);
 
         let after = extract_nozzle_schedule(&doc);
-        let row = after.iter().find(|r| r.tag.as_deref() == Some(tag.as_str()));
+        let row = after
+            .iter()
+            .find(|r| r.tag.as_deref() == Some(tag.as_str()));
         assert!(row.is_some(), "应能找到");
         assert_eq!(row.and_then(|r| r.angle_deg), Some(45.0), "指定字段应生效");
-        assert_eq!(row.and_then(|r| r.wall_thickness_mm), Some(baseline_wall), "壁厚不得被清空");
-        assert_eq!(row.and_then(|r| r.axial_offset_mm), Some(baseline_axial), "轴向距不得被清空");
+        assert_eq!(
+            row.and_then(|r| r.wall_thickness_mm),
+            Some(baseline_wall),
+            "壁厚不得被清空"
+        );
+        assert_eq!(
+            row.and_then(|r| r.axial_offset_mm),
+            Some(baseline_axial),
+            "轴向距不得被清空"
+        );
         assert_eq!(
             row.and_then(|r| r.material.as_deref()),
             Some(baseline_mat.as_str()),
@@ -737,13 +750,19 @@ mod tests {
             return Err(format!("指定字段应生效：{:?}", row2.flange_facing));
         }
         if row2.flange_standard.as_deref() != Some("HG/T 20615-2009") {
-            return Err(format!("未指定的标准不得被清空：{:?}", row2.flange_standard));
+            return Err(format!(
+                "未指定的标准不得被清空：{:?}",
+                row2.flange_standard
+            ));
         }
         if row2.flange_type.as_deref() != Some("LWN") {
             return Err(format!("未指定的型式不得被清空：{:?}", row2.flange_type));
         }
         if row2.service_purpose.as_deref() != Some("气相出口") {
-            return Err(format!("未指定的用途不得被清空：{:?}", row2.service_purpose));
+            return Err(format!(
+                "未指定的用途不得被清空：{:?}",
+                row2.service_purpose
+            ));
         }
         Ok(())
     }

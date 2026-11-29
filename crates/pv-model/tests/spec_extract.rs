@@ -1,8 +1,6 @@
 //! DesignSpec 反提（document → spec）与字段级差异的契约。
 use pv_model::presets;
-use pv_model::spec::{
-    DesignSpec, EquipmentKind, Provenance, diff_specs, extract_spec,
-};
+use pv_model::spec::{DesignSpec, EquipmentKind, Provenance, diff_specs, extract_spec};
 
 /// 立式内衬储罐 V-1101 反提：型式、壳体、内衬、条件可取回
 #[test]

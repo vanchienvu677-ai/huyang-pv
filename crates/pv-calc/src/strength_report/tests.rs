@@ -38,7 +38,10 @@ fn stiffening_ring_inertia_reports_actual_value_only() {
     // V-1101（外加强圈1：h=95, t=14, 扁钢）与 S-401（仓壁加强圈：h=120, t=12, 扁钢）
     // 应各自产出一行实有惯性矩；扁钢 I = t·h³/12，可手算复核
     let mut found = 0;
-    for doc in [presets::preset_v1101_vertical_ptfe_tank(), presets::preset_s401_industrial_silo()] {
+    for doc in [
+        presets::preset_v1101_vertical_ptfe_tank(),
+        presets::preset_s401_industrial_silo(),
+    ] {
         let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
         assert!(
             !rep.stiffening_rings.is_empty(),
@@ -75,7 +78,11 @@ fn stiffening_ring_inertia_reports_actual_value_only() {
         assert!(html.contains("六、外/内压加强圈截面惯性矩实有值"));
         // 可视化公式视图（CalculateView）也应带上这一节
         let fr = StrengthReportEngine::to_formula_report(&rep);
-        assert!(fr.sections.iter().any(|sec| sec.heading.contains("加强圈截面惯性矩")));
+        assert!(
+            fr.sections
+                .iter()
+                .any(|sec| sec.heading.contains("加强圈截面惯性矩"))
+        );
     }
     assert!(found >= 2, "至少两个预设应产出加强圈行，实际 {found}");
 }
@@ -96,7 +103,10 @@ fn chair_rib_cap_check_reaches_all_four_exports() {
     let Some(tw) = &rep.tower_wind else {
         return;
     };
-    assert!(tw.chair_check.is_some(), "Y-101 带圈座螺栓座，应有筋板/盖板校核");
+    assert!(
+        tw.chair_check.is_some(),
+        "Y-101 带圈座螺栓座，应有筋板/盖板校核"
+    );
     let Some(chk) = &tw.chair_check else {
         return;
     };
@@ -115,12 +125,26 @@ fn chair_rib_cap_check_reaches_all_four_exports() {
     let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
     assert!(html.contains("地脚螺栓座校核"));
     let fr = StrengthReportEngine::to_formula_report(&rep);
-    assert!(fr.sections.iter().any(|sec| sec.heading.contains("塔式容器风载")));
-    let Some(tower) = fr.sections.iter().find(|sec| sec.heading.contains("塔式容器风载")) else {
+    assert!(
+        fr.sections
+            .iter()
+            .any(|sec| sec.heading.contains("塔式容器风载"))
+    );
+    let Some(tower) = fr
+        .sections
+        .iter()
+        .find(|sec| sec.heading.contains("塔式容器风载"))
+    else {
         return;
     };
-    assert!(tower.steps.iter().any(|st| st.symbol_lhs == "σ_G"), "公式视图应有筋板步");
-    assert!(tower.steps.iter().any(|st| st.symbol_lhs == "σ_z"), "公式视图应有盖板步");
+    assert!(
+        tower.steps.iter().any(|st| st.symbol_lhs == "σ_G"),
+        "公式视图应有筋板步"
+    );
+    assert!(
+        tower.steps.iter().any(|st| st.symbol_lhs == "σ_z"),
+        "公式视图应有盖板步"
+    );
 }
 
 #[test]
@@ -136,7 +160,11 @@ fn strength_report_evaluates_y101_atmospheric_spray_tower_with_wind_seismic() {
     assert_eq!(tw.foundation_passed, None);
     assert!(tw.base_ring_min_thickness_mm > 0.0);
     assert_eq!(tw.base_ring_passed, None);
-    assert!(rep.components.iter().all(|c| c.standard_basis.contains("NB/T 47003.1-2022")));
+    assert!(
+        rep.components
+            .iter()
+            .all(|c| c.standard_basis.contains("NB/T 47003.1-2022"))
+    );
     let md = StrengthReportEngine::to_markdown(&rep);
     assert!(md.contains("盛水试漏"));
     assert!(md.contains("NB/T 47041-2014"));
@@ -180,16 +208,20 @@ fn h2_unknown_material_and_s30403_are_strictly_handled() {
     assert!(q304l.sigma_t_mpa < q304.sigma_t_mpa);
 
     let mut doc = presets::preset_3e_128_kettle_exchanger();
-    if let Some(mc) = doc
-        .assemblies
-        .first_mut()
-        .and_then(|a| a.main_chain.iter_mut().find(|c| matches!(c.kind, MainComponentKind::Cylinder { .. })))
-    {
+    if let Some(mc) = doc.assemblies.first_mut().and_then(|a| {
+        a.main_chain
+            .iter_mut()
+            .find(|c| matches!(c.kind, MainComponentKind::Cylinder { .. }))
+    }) {
         mc.material = "UNLISTED_EXOTIC_ALLOY_999".to_string();
     }
     let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
     assert!(!rep.all_passed, "未命中标准表的材料禁止静默放行");
-    assert!(rep.components.iter().any(|c| !c.passed && c.formula_note.contains("TBD")));
+    assert!(
+        rep.components
+            .iter()
+            .any(|c| !c.passed && c.formula_note.contains("TBD"))
+    );
 }
 
 #[test]
@@ -199,7 +231,9 @@ fn h3_horizontal_atmospheric_vessel_includes_hydrostatic_head() {
     doc.meta.design_code = "NB/T 47003.1-2022".to_string();
     let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
     assert!(
-        rep.components.iter().any(|c| c.calculated_thickness_mm > 0.0),
+        rep.components
+            .iter()
+            .any(|c| c.calculated_thickness_mm > 0.0),
         "卧式常压容器必须计入液柱静压，不得得出零计算壁厚"
     );
 }
@@ -227,9 +261,9 @@ fn cylinder_beyond_formula_applicability_is_not_passed() {
     let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
     assert!(!rep.all_passed);
     assert!(
-        rep.components
-            .iter()
-            .any(|c| c.component_type == "圆筒体" && !c.passed && c.formula_note.contains("适用范围")),
+        rep.components.iter().any(|c| c.component_type == "圆筒体"
+            && !c.passed
+            && c.formula_note.contains("适用范围")),
         "超出适用范围的圆筒必须标注并判不合格"
     );
 }
@@ -252,24 +286,35 @@ fn unchecked_pressure_parts_are_disclosed() {
         rep.unchecked_components
     );
     let md = StrengthReportEngine::to_markdown(&rep);
-    assert!(md.contains("未纳入本计算书强度校核"), "Markdown 结论必须披露未校核元件");
+    assert!(
+        md.contains("未纳入本计算书强度校核"),
+        "Markdown 结论必须披露未校核元件"
+    );
     assert!(
         !md.contains("全部受压/承重主件校核合格"),
         "存在未校核受压元件时不得声称全部合格"
     );
 
     let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-    assert!(html.contains("未纳入本计算书强度校核"), "HTML 正文必须披露未校核清单");
+    assert!(
+        html.contains("未纳入本计算书强度校核"),
+        "HTML 正文必须披露未校核清单"
+    );
     assert!(html.contains("管板"), "HTML 清单必须点名管板");
 
     let csv = StrengthReportEngine::to_csv(&rep);
-    assert!(csv.contains("未纳入强度校核受压元件"), "CSV 必须输出未校核元件区段");
+    assert!(
+        csv.contains("未纳入强度校核受压元件"),
+        "CSV 必须输出未校核元件区段"
+    );
     assert!(csv.contains("管板"), "CSV 必须点名管板");
 
     let fr = StrengthReportEngine::to_formula_report(&rep);
     assert!(
-        fr.sections.iter().any(|s| s.heading.contains("未纳入强度校核")
-            && s.steps.iter().any(|st| st.substituted_rhs.contains("管板"))),
+        fr.sections
+            .iter()
+            .any(|s| s.heading.contains("未纳入强度校核")
+                && s.steps.iter().any(|st| st.substituted_rhs.contains("管板"))),
         "公式视图必须包含未校核受压元件章节并列出管板"
     );
 }
@@ -338,9 +383,7 @@ fn cone_angle_and_sphere_or_dished_head_denominator_limits_are_enforced() {
         cone_rep
             .components
             .iter()
-            .any(|c| c.component_type == "锥形壳体"
-                && !c.passed
-                && c.formula_note.contains("60°")),
+            .any(|c| c.component_type == "锥形壳体" && !c.passed && c.formula_note.contains("60°")),
         "半顶角超 60° 的锥壳必须判不合格并标注"
     );
 
@@ -354,7 +397,9 @@ fn cone_angle_and_sphere_or_dished_head_denominator_limits_are_enforced() {
         sphere_rep
             .components
             .iter()
-            .any(|c| c.component_type == "球形壳体" && !c.passed && c.formula_note.contains("无解")),
+            .any(|c| c.component_type == "球形壳体"
+                && !c.passed
+                && c.formula_note.contains("无解")),
         "球壳分母无解必须判不合格"
     );
 
@@ -384,15 +429,16 @@ fn cone_angle_and_sphere_or_dished_head_denominator_limits_are_enforced() {
         head_rep
             .components
             .iter()
-            .any(|c| c.component_type.contains("碟形封头") && !c.passed && c.formula_note.contains("无解")),
+            .any(|c| c.component_type.contains("碟形封头")
+                && !c.passed
+                && c.formula_note.contains("无解")),
         "碟形封头分母无解必须判不合格"
     );
 
     // 4. 公式视图 MAWP 步在元件超温时不判绿勾
     let mut hot_doc = presets::preset_3e_128_kettle_exchanger();
     hot_doc.meta.design_temp_a_c = 450.0;
-    let hot_rep =
-        StrengthReportEngine::evaluate(&hot_doc, MediumHazardGroup::Group2General, false);
+    let hot_rep = StrengthReportEngine::evaluate(&hot_doc, MediumHazardGroup::Group2General, false);
     let fr = StrengthReportEngine::to_formula_report(&hot_rep);
     assert!(
         fr.sections.iter().any(|s| s
@@ -501,10 +547,19 @@ fn tower_wind_seismic_supports_ghpv_native_and_bridged_extra_params() {
     let rep_nonseismic =
         StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
     if let Some(tw) = rep_nonseismic.tower_wind.as_ref() {
-        assert_eq!(tw.seismic_alpha_max, 0.0, "SEISMICINTENSITY=不设防 时地震影响系数必须为 0");
+        assert_eq!(
+            tw.seismic_alpha_max, 0.0,
+            "SEISMICINTENSITY=不设防 时地震影响系数必须为 0"
+        );
         assert_eq!(tw.seismic_base_moment_knm, 0.0, "不设防时地震弯矩必须为 0");
         assert!(
-            (tw.effective_wind_diameter_m - rep_base.tower_wind.as_ref().map_or(0.0, |b| b.effective_wind_diameter_m)).abs() < 1e-6,
+            (tw.effective_wind_diameter_m
+                - rep_base
+                    .tower_wind
+                    .as_ref()
+                    .map_or(0.0, |b| b.effective_wind_diameter_m))
+            .abs()
+                < 1e-6,
             "InsulationLayerA=1 开关不得被当成 1mm 保温层"
         );
     }

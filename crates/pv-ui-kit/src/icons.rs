@@ -490,7 +490,9 @@ impl CadIcon {
             | Self::Checkpoint
             | Self::CommandSearch
             | Self::Settings => "快速访问栏 (QAT)",
-            Self::Wizard | Self::TechTable | Self::StrengthCalc | Self::CalcTool => "开始与规范计算",
+            Self::Wizard | Self::TechTable | Self::StrengthCalc | Self::CalcTool => {
+                "开始与规范计算"
+            }
             Self::Cylinder
             | Self::EllipticalHead
             | Self::SphereHead
@@ -806,7 +808,11 @@ mod tests {
 
     #[test]
     fn all_svg_icons_rasterize_with_visible_pixels() {
-        assert_eq!(CadIcon::ALL.len(), 102, "图标清单数量应与 102 枚 SVG 资产严格对齐");
+        assert_eq!(
+            CadIcon::ALL.len(),
+            102,
+            "图标清单数量应与 102 枚 SVG 资产严格对齐"
+        );
         for &icon in CadIcon::ALL {
             let xml = std::str::from_utf8(icon.svg_bytes()).ok();
             assert!(xml.is_some(), "{} 应为合法 UTF-8 SVG", icon.id_name());

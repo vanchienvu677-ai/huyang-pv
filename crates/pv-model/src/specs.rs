@@ -205,7 +205,11 @@ impl CladSpec {
     #[must_use]
     pub fn combined_density_label(&self, base_rho_kg_m3: f64) -> String {
         if self.is_active() {
-            format!("{:.2}+{:.2}", self.clad_density_kg_m3 / 1000.0, base_rho_kg_m3 / 1000.0)
+            format!(
+                "{:.2}+{:.2}",
+                self.clad_density_kg_m3 / 1000.0,
+                base_rho_kg_m3 / 1000.0
+            )
         } else {
             format!("{:.2}", base_rho_kg_m3 / 1000.0)
         }
@@ -487,7 +491,11 @@ impl PlatformDetailSpec {
         let end = start_deg + span;
         let usable = (end - first).max(0.0);
         let count = ((usable / step).ceil() as usize).clamp(1, 24);
-        let actual_step = if count > 0 { usable / (count as f64) } else { step };
+        let actual_step = if count > 0 {
+            usable / (count as f64)
+        } else {
+            step
+        };
         let mut angles = Vec::with_capacity(count + 1);
         let mut dirs = Vec::with_capacity(count + 1);
         let is_right_in = self.platform_kind.contains("右侧进");
@@ -636,18 +644,42 @@ impl StiffeningRingSection {
         let t = thickness_mm.max(3.0);
         match self.profile_kind.as_str() {
             "等边角钢" => {
-                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                let b = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    h
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    t
+                };
                 h * t + (b - t).max(0.0) * tf
             }
             "槽钢" | "工字钢" => {
-                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.48).max(40.0) };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.3).min(24.0) };
+                let bf = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    (h * 0.48).max(40.0)
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    (t * 1.3).min(24.0)
+                };
                 (h - 2.0 * tf).max(10.0) * t + 2.0 * bf * tf
             }
             "T型钢" => {
-                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                let bf = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    (h * 0.8).max(50.0)
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    (t * 1.2).min(24.0)
+                };
                 (h - tf).max(10.0) * t + bf * tf
             }
             _ => h * t,
@@ -661,21 +693,45 @@ impl StiffeningRingSection {
         let t = thickness_mm.max(3.0);
         match self.profile_kind.as_str() {
             "等边角钢" => {
-                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                let b = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    h
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    t
+                };
                 let a1 = h * t;
                 let a2 = (b - t).max(0.0) * tf;
                 let a = a1 + a2;
-                if a > 0.0 { (a1 * (h * 0.5) + a2 * (tf * 0.5)) / a } else { h * 0.3 }
+                if a > 0.0 {
+                    (a1 * (h * 0.5) + a2 * (tf * 0.5)) / a
+                } else {
+                    h * 0.3
+                }
             }
             "T型钢" => {
-                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                let bf = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    (h * 0.8).max(50.0)
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    (t * 1.2).min(24.0)
+                };
                 let wh = (h - tf).max(10.0);
                 let a1 = wh * t;
                 let a2 = bf * tf;
                 let a = a1 + a2;
-                if a > 0.0 { (a1 * (wh * 0.5) + a2 * (wh + tf * 0.5)) / a } else { h * 0.65 }
+                if a > 0.0 {
+                    (a1 * (wh * 0.5) + a2 * (wh + tf * 0.5)) / a
+                } else {
+                    h * 0.65
+                }
             }
             _ => h * 0.5,
         }
@@ -689,8 +745,16 @@ impl StiffeningRingSection {
         let c = self.centroid_mm(h, t);
         match self.profile_kind.as_str() {
             "等边角钢" => {
-                let b = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { h };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { t };
+                let b = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    h
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    t
+                };
                 let a1 = h * t;
                 let a2 = (b - t).max(0.0) * tf;
                 let i1 = t * h.powi(3) / 12.0 + a1 * (h * 0.5 - c).powi(2);
@@ -698,16 +762,33 @@ impl StiffeningRingSection {
                 i1 + i2
             }
             "槽钢" | "工字钢" => {
-                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.48).max(40.0) };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.3).min(24.0) };
+                let bf = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    (h * 0.48).max(40.0)
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    (t * 1.3).min(24.0)
+                };
                 let wh = (h - 2.0 * tf).max(10.0);
                 let i_web = t * wh.powi(3) / 12.0;
-                let i_flange = 2.0 * (bf * tf.powi(3) / 12.0 + bf * tf * (0.5 * h - 0.5 * tf).powi(2));
+                let i_flange =
+                    2.0 * (bf * tf.powi(3) / 12.0 + bf * tf * (0.5 * h - 0.5 * tf).powi(2));
                 i_web + i_flange
             }
             "T型钢" => {
-                let bf = if self.flange_width_mm > 1.0 { self.flange_width_mm } else { (h * 0.8).max(50.0) };
-                let tf = if self.flange_thickness_mm > 0.5 { self.flange_thickness_mm } else { (t * 1.2).min(24.0) };
+                let bf = if self.flange_width_mm > 1.0 {
+                    self.flange_width_mm
+                } else {
+                    (h * 0.8).max(50.0)
+                };
+                let tf = if self.flange_thickness_mm > 0.5 {
+                    self.flange_thickness_mm
+                } else {
+                    (t * 1.2).min(24.0)
+                };
                 let wh = (h - tf).max(10.0);
                 let a1 = wh * t;
                 let a2 = bf * tf;
@@ -806,6 +887,9 @@ pub struct NozzleFlangeSpec {
     /// 人孔回转盖开盖方向（"垂直左开" / "垂直右开" / "水平转臂"）
     #[serde(default)]
     pub manhole_open_dir: String,
+    /// 人孔开盖动态预览角度（度，`0.0` 为闭合状态，范围 `0.0..=120.0`，同步驱动 3D 运动学与碰撞干涉校核）
+    #[serde(default)]
+    pub manhole_open_angle_deg: f64,
     /// 人孔选用具体行业标准号（如 `HG/T 21515-2014` / `HG/T 21518-2014` / `HG/T 21596-2014`）
     #[serde(default)]
     pub manhole_standard: String,
@@ -840,6 +924,7 @@ impl Default for NozzleFlangeSpec {
             elbow_radius_kind: default_elbow_radius_kind(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: String::new(),
+            manhole_open_angle_deg: 0.0,
             manhole_standard: String::new(),
             manhole_facing: String::new(),
             manhole_h1_mm: 0.0,
@@ -1170,4 +1255,3 @@ impl AttachmentExtraSpec {
             && self.bracket_height_mm.abs() <= 1e-4
     }
 }
-

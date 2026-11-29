@@ -12,9 +12,7 @@ use crate::mesh_builders::{
 };
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
-use pv_model::{
-    AssemblyPoint, MainComponent, MainComponentKind, spherical_head_dome_height_mm,
-};
+use pv_model::{AssemblyPoint, MainComponent, MainComponentKind, spherical_head_dome_height_mm};
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
 
@@ -191,7 +189,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             let ro = ri + (*thickness_mm as f32);
             let len = *length_mm as f32;
             let openings = collect_shell_openings(mc, ri);
-            let mesh = make_hollow_frustum_with_openings(ri, ro, ri, ro, 0.0, len, 48, true, &openings);
+            let mesh =
+                make_hollow_frustum_with_openings(ri, ro, ri, ro, 0.0, len, 48, true, &openings);
 
             let solid_vol =
                 formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, *length_mm);
@@ -231,8 +230,10 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 polar_hole_r,
                 &radial_openings,
             );
-            let inner_area =
-                formulas::elliptical_head_2to1_surface_area_m2(*inner_diameter_mm, *straight_flange_mm);
+            let inner_area = formulas::elliptical_head_2to1_surface_area_m2(
+                *inner_diameter_mm,
+                *straight_flange_mm,
+            );
             let outer_area = formulas::elliptical_head_2to1_surface_area_m2(
                 *inner_diameter_mm + 2.0 * *thickness_mm,
                 *straight_flange_mm,
@@ -315,16 +316,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                     40,
                     true,
                 );
-                let ring = make_perforated_flange_ring(
-                    ri,
-                    ro,
-                    h * 0.45,
-                    h,
-                    bcd_r,
-                    hole_r,
-                    n_bolts,
-                    true,
-                );
+                let ring =
+                    make_perforated_flange_ring(ri, ro, h * 0.45, h, bcd_r, hole_r, n_bolts, true);
                 neck.append_transformed(&ring, Mat4::IDENTITY);
                 neck
             } else {
@@ -370,7 +363,11 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 ),
                 outer_area_m2: outer_area,
                 inner_area_m2: PI * (*inner_diameter_mm / 1000.0) * (*height_mm / 1000.0),
-                cg_offset_mm: if *flipped { *height_mm * 0.55 } else { *height_mm * 0.45 },
+                cg_offset_mm: if *flipped {
+                    *height_mm * 0.55
+                } else {
+                    *height_mm * 0.45
+                },
                 cg_world_mm: [0.0; 3],
                 unfold_length_mm: *outer_diameter_mm,
             };
@@ -508,8 +505,12 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 true,
                 &openings,
             );
-            let (mut solid_vol, _, mut outer_area, inner_area) =
-                formulas::cone_props(*bottom_diameter_mm, *top_diameter_mm, *thickness_mm, *height_mm);
+            let (mut solid_vol, _, mut outer_area, inner_area) = formulas::cone_props(
+                *bottom_diameter_mm,
+                *top_diameter_mm,
+                *thickness_mm,
+                *height_mm,
+            );
 
             // 基础环 + 地脚螺栓座 + 径向筋板（NB/T 47041-2014，几何由 build_skirt_chair_mesh 独立输出以支持子件显隐，物理算量保持同源累加）
             let skirt_od = *bottom_diameter_mm + 2.0 * *thickness_mm;
@@ -520,7 +521,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
                 let br_area_m2 = PI
                     * ((f64::from(br_ro) / 1000.0).powi(2) - (f64::from(br_ri) / 1000.0).powi(2));
-                let br_side_m2 = 2.0 * PI
+                let br_side_m2 = 2.0
+                    * PI
                     * ((f64::from(br_ro) + f64::from(br_ri)) / 1000.0)
                     * (f64::from(br_t) / 1000.0);
                 solid_vol += br_area_m2 * (f64::from(br_t) / 1000.0);
@@ -603,10 +605,18 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 &radial_openings,
             );
             // 放射状径向加强筋与顶环（对标高惠料仓/储罐拱顶结构）
-            let rib_count = if *diameter_mm >= 4000.0 { 16usize } else { 12usize };
+            let rib_count = if *diameter_mm >= 4000.0 {
+                16usize
+            } else {
+                12usize
+            };
             let slant_len = (r_base * r_base + h * h).sqrt();
             let slope_ang = h.atan2(r_base);
-            let rib_box = make_box(slant_len * 0.92, (t * 1.4).max(10.0), (t * 4.5).clamp(32.0, 80.0));
+            let rib_box = make_box(
+                slant_len * 0.92,
+                (t * 1.4).max(10.0),
+                (t * 4.5).clamp(32.0, 80.0),
+            );
             for i in 0..rib_count {
                 let yaw = (i as f32) * TAU / (rib_count as f32);
                 let xf = Mat4::from_rotation_z(yaw)
@@ -668,8 +678,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             let inner_area = inner_dome_area + 2.0 * PI * r_in_m * sf_m;
             let outer_area = outer_dome_area + 2.0 * PI * r_out_m * sf_m;
             let solid_vol = 0.5 * (inner_area + outer_area) * (*thickness_mm / 1000.0);
-            let inner_vol =
-                (PI * h_m / 6.0) * (3.0 * r_in_m * r_in_m + h_m * h_m) + PI * r_in_m * r_in_m * sf_m;
+            let inner_vol = (PI * h_m / 6.0) * (3.0 * r_in_m * r_in_m + h_m * h_m)
+                + PI * r_in_m * r_in_m * sf_m;
             let total_h = dome_h + *straight_flange_mm;
             let props = PhysicalProps {
                 weight_kg: solid_vol * rho,
@@ -679,7 +689,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 inner_area_m2: inner_area,
                 cg_offset_mm: total_h * 0.52,
                 cg_world_mm: [0.0; 3],
-                unfold_length_mm: (2.0 * (r_in_m * r_in_m + h_m * h_m).sqrt() + 2.0 * sf_m) * 1000.0,
+                unfold_length_mm: (2.0 * (r_in_m * r_in_m + h_m * h_m).sqrt() + 2.0 * sf_m)
+                    * 1000.0,
             };
             (mesh, props, true)
         }
@@ -702,17 +713,21 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             let mesh = make_expansion_joint_mesh(ri, t, len, waves, wh, wp, 44);
             let bellows_thk_mm = (f64::from((*ply_count).max(1)) * 1.5).max(1.5);
             let end_len_mm = (*length_mm - f64::from(waves) * *wave_pitch_mm).max(60.0);
-            let end_vol = formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, end_len_mm);
+            let end_vol =
+                formulas::cylinder_solid_volume_m3(*inner_diameter_mm, *thickness_mm, end_len_mm);
             let developed_bellows_len_mm =
                 f64::from(waves) * (PI * *wave_height_mm + (*wave_pitch_mm * 0.5));
             let d_mean_mm = *inner_diameter_mm + *wave_height_mm;
-            let bellows_vol =
-                PI * (d_mean_mm / 1000.0) * (bellows_thk_mm / 1000.0) * (developed_bellows_len_mm / 1000.0);
+            let bellows_vol = PI
+                * (d_mean_mm / 1000.0)
+                * (bellows_thk_mm / 1000.0)
+                * (developed_bellows_len_mm / 1000.0);
             let solid_vol = end_vol + bellows_vol;
             let inner_vol = formulas::cylinder_internal_volume_m3(*inner_diameter_mm, *length_mm);
             let outer_area =
                 PI * ((d_mean_mm + *wave_height_mm) / 1000.0) * (developed_bellows_len_mm / 1000.0)
-                    + PI * ((*inner_diameter_mm + 2.0 * *thickness_mm) / 1000.0) * (end_len_mm / 1000.0);
+                    + PI * ((*inner_diameter_mm + 2.0 * *thickness_mm) / 1000.0)
+                        * (end_len_mm / 1000.0);
             let inner_area = PI * (*inner_diameter_mm / 1000.0) * (*length_mm / 1000.0);
             let props = PhysicalProps {
                 weight_kg: solid_vol * rho,
@@ -796,9 +811,9 @@ pub(crate) fn axial_head_outer_surface_z_mm(
                 *knuckle_radius_mm,
             );
             let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
-            let surf_z =
-                (*straight_flange_mm + (dome_h + *thickness_mm) * (1.0 - ratio * ratio).sqrt())
-                    as f32;
+            let surf_z = (*straight_flange_mm
+                + (dome_h + *thickness_mm) * (1.0 - ratio * ratio).sqrt())
+                as f32;
             Some((surf_z, kind.axial_advance_mm() as f32, *flipped))
         }
         MainComponentKind::TankRoof {
@@ -924,4 +939,3 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
     }
     Some(mesh)
 }
-

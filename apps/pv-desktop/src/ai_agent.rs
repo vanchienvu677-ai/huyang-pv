@@ -110,7 +110,12 @@ impl AiAgentConfig {
 
 #[must_use]
 pub fn resolve_env_api_key() -> Option<String> {
-    for var in ["PV_AI_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "DASHSCOPE_API_KEY"] {
+    for var in [
+        "PV_AI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY",
+        "DASHSCOPE_API_KEY",
+    ] {
         if let Ok(val) = std::env::var(var)
             && !val.trim().is_empty()
         {
@@ -211,7 +216,9 @@ impl AiAgentRunner {
             return Err("请先在「设置」中填写接口地址与模型名称".to_string());
         }
         if !config.has_usable_credentials() {
-            return Err("未配置 API Key（也可设置环境变量 PV_AI_API_KEY / DEEPSEEK_API_KEY）".to_string());
+            return Err(
+                "未配置 API Key（也可设置环境变量 PV_AI_API_KEY / DEEPSEEK_API_KEY）".to_string(),
+            );
         }
 
         let (event_tx, event_rx) = mpsc::channel();
@@ -343,9 +350,7 @@ impl AiAgentRunner {
 #[must_use]
 pub fn build_agent_system_prompt(engine: &PvEngine) -> String {
     let overview_json = skill_ref::skill_reference_text("overview");
-    let overview = overview_json["overview"]
-        .as_str()
-        .unwrap_or("");
+    let overview = overview_json["overview"].as_str().unwrap_or("");
     let doc_summary = if let Some(tab) = engine.current() {
         let sel = tab
             .selected_node
@@ -353,7 +358,11 @@ pub fn build_agent_system_prompt(engine: &PvEngine) -> String {
                 tab.doc
                     .find_main(sid)
                     .map(|m| format!("{} (#{sid})", m.name))
-                    .or_else(|| tab.doc.find_attachment(sid).map(|a| format!("{} (#{sid})", a.name)))
+                    .or_else(|| {
+                        tab.doc
+                            .find_attachment(sid)
+                            .map(|a| format!("{} (#{sid})", a.name))
+                    })
             })
             .unwrap_or_else(|| "无（整机）".to_string());
         format!(
@@ -392,7 +401,13 @@ pub fn run_tool_on_engine(
     };
     let mutated = matches!(
         tool_name,
-        "execute" | "batch" | "build_from_spec" | "undo" | "redo" | "restore_checkpoint" | "new_design"
+        "execute"
+            | "batch"
+            | "build_from_spec"
+            | "undo"
+            | "redo"
+            | "restore_checkpoint"
+            | "new_design"
     );
     match dispatch_ai_tool(engine, tool_name, args, &ctx) {
         Ok(res) => {
@@ -405,7 +420,12 @@ pub fn run_tool_on_engine(
         }
         Err((_code, err)) => {
             let err_json = json!({ "ok": false, "error": err }).to_string();
-            (err_json, None, format!("工具 `{tool_name}` 报错: {err}"), false)
+            (
+                err_json,
+                None,
+                format!("工具 `{tool_name}` 报错: {err}"),
+                false,
+            )
         }
     }
 }
@@ -489,7 +509,11 @@ fn parse_openai_choice(resp: &Value) -> Result<ParsedChoice, String> {
 }
 
 /// 发送 `/chat/completions` POST 请求（`http://` 走标准库 `TcpStream`，`https://` 走安全 `curl -K` 配置文件）
-pub fn post_chat_completions(endpoint: &str, api_key: &str, req_body: &Value) -> Result<Value, String> {
+pub fn post_chat_completions(
+    endpoint: &str,
+    api_key: &str,
+    req_body: &Value,
+) -> Result<Value, String> {
     let base = endpoint.trim().trim_end_matches('/');
     let url = if base.ends_with("/chat/completions") {
         base.to_string()
@@ -504,7 +528,9 @@ pub fn post_chat_completions(endpoint: &str, api_key: &str, req_body: &Value) ->
     if url.starts_with("https://") {
         return post_https_via_curl(&url, api_key, &payload_str);
     }
-    Err(format!("不支持的协议地址（仅支持 http:// 或 https://）：{url}"))
+    Err(format!(
+        "不支持的协议地址（仅支持 http:// 或 https://）：{url}"
+    ))
 }
 
 fn post_http_plain(host_and_path: &str, api_key: &str, body: &str) -> Result<Value, String> {
@@ -535,7 +561,9 @@ fn post_http_plain(host_and_path: &str, api_key: &str, body: &str) -> Result<Val
     stream
         .write_all(req.as_bytes())
         .map_err(|e| format!("发送 HTTP 请求失败：{e}"))?;
-    stream.flush().map_err(|e| format!("刷新 HTTP 请求失败：{e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("刷新 HTTP 请求失败：{e}"))?;
 
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
@@ -615,7 +643,15 @@ fn post_https_via_curl(url: &str, api_key: &str, body: &str) -> Result<Value, St
     use std::process::{Command, Stdio};
 
     let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "--max-time", "90", "-X", "POST", "-H", "Content-Type: application/json"]);
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "90",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+    ]);
 
     // API Key 通过临时配置文件 stdin/`-K` 传递，避免暴露于进程 `ps` 命令行
     let cfg_path = std::env::temp_dir().join(format!(

@@ -80,11 +80,35 @@ pub(super) fn project_assembly_front_view(
             } => {
                 let ri = inner_diameter_mm * 0.5;
                 let ro = ri + thickness_mm;
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + length_mm, ro, ro);
-                draw_symmetric_segment(sheet, "PV_HIDDEN", &to_xy, cursor, cursor + length_mm, ri, ri);
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    cursor,
+                    cursor + length_mm,
+                    ro,
+                    ro,
+                );
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_HIDDEN",
+                    &to_xy,
+                    cursor,
+                    cursor + length_mm,
+                    ri,
+                    ri,
+                );
                 if has_lining {
                     let rl = (ri - doc.lining.thickness_mm).max(ri * 0.9);
-                    draw_symmetric_segment(sheet, "PV_LINING", &to_xy, cursor, cursor + length_mm, rl, rl);
+                    draw_symmetric_segment(
+                        sheet,
+                        "PV_LINING",
+                        &to_xy,
+                        cursor,
+                        cursor + length_mm,
+                        rl,
+                        rl,
+                    );
                 }
             }
             MainComponentKind::Cone {
@@ -152,7 +176,15 @@ pub(super) fn project_assembly_front_view(
                 let (tl1x, tl1y) = to_xy(map_z(sf), ro + 45.0);
                 sheet.add_line("PV_CENTER", tl0x, tl0y, tl1x, tl1y);
                 let (tlt_x, tlt_y) = to_xy(map_z(sf), ro + 55.0);
-                sheet.add_text("PV_TEXT", tlt_x, tlt_y, text_h * 0.72, 0.0, TextAlign::Left, "T.L.");
+                sheet.add_text(
+                    "PV_TEXT",
+                    tlt_x,
+                    tlt_y,
+                    text_h * 0.72,
+                    0.0,
+                    TextAlign::Left,
+                    "T.L.",
+                );
 
                 if has_lining {
                     let rl = (ri - doc.lining.thickness_mm).max(ri * 0.9);
@@ -173,8 +205,24 @@ pub(super) fn project_assembly_front_view(
             } => {
                 let ri = inner_diameter_mm * 0.5;
                 let ro = outer_diameter_mm * 0.5;
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + height_mm, ro, ro);
-                draw_symmetric_segment(sheet, "PV_HIDDEN", &to_xy, cursor, cursor + height_mm, ri, ri);
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    cursor,
+                    cursor + height_mm,
+                    ro,
+                    ro,
+                );
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_HIDDEN",
+                    &to_xy,
+                    cursor,
+                    cursor + height_mm,
+                    ri,
+                    ri,
+                );
             }
             MainComponentKind::Gasket {
                 outer_diameter_mm,
@@ -191,7 +239,15 @@ pub(super) fn project_assembly_front_view(
                 thickness_mm,
             } => {
                 let ro = outer_diameter_mm * 0.5;
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + thickness_mm, ro, ro);
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    cursor,
+                    cursor + thickness_mm,
+                    ro,
+                    ro,
+                );
             }
             MainComponentKind::SphereShell {
                 inner_diameter_mm,
@@ -258,7 +314,15 @@ pub(super) fn project_assembly_front_view(
                 ..
             } => {
                 let ro = diameter_mm * 0.5;
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, cursor + plate_thickness_mm, ro, ro);
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    cursor,
+                    cursor + plate_thickness_mm,
+                    ro,
+                    ro,
+                );
             }
             MainComponentKind::TankRoof {
                 diameter_mm,
@@ -269,7 +333,11 @@ pub(super) fn project_assembly_front_view(
                 let (p0x, p0y) = to_xy(cursor, -ro);
                 let (ptx, pty) = to_xy(cursor + rise_height_mm, 0.0);
                 let (p1x, p1y) = to_xy(cursor, ro);
-                sheet.add_polyline("PV_OUTLINE", vec![(p0x, p0y), (ptx, pty), (p1x, p1y)], false);
+                sheet.add_polyline(
+                    "PV_OUTLINE",
+                    vec![(p0x, p0y), (ptx, pty), (p1x, p1y)],
+                    false,
+                );
             }
             MainComponentKind::SphericalDishedHead {
                 head_kind,
@@ -315,7 +383,10 @@ pub(super) fn project_assembly_front_view(
                 let mut ipts = Vec::with_capacity(21);
                 for i in 0..=20 {
                     let theta = PI - (i as f64 / 20.0) * PI;
-                    ipts.push(to_xy(map_z(sf + inner_dome_h * theta.sin()), ri * theta.cos()));
+                    ipts.push(to_xy(
+                        map_z(sf + inner_dome_h * theta.sin()),
+                        ri * theta.cos(),
+                    ));
                 }
                 sheet.add_polyline("PV_HIDDEN", ipts, false);
                 if sf > 0.5 {
@@ -353,8 +424,24 @@ pub(super) fn project_assembly_front_view(
 
                 // 左右两端短接管与内壁虚线
                 draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, cursor, z_b0, ro, ro);
-                draw_symmetric_segment(sheet, "PV_OUTLINE", &to_xy, z_b1, cursor + length_mm, ro, ro);
-                draw_symmetric_segment(sheet, "PV_HIDDEN", &to_xy, cursor, cursor + length_mm, ri, ri);
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    z_b1,
+                    cursor + length_mm,
+                    ro,
+                    ro,
+                );
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_HIDDEN",
+                    &to_xy,
+                    cursor,
+                    cursor + length_mm,
+                    ri,
+                    ri,
+                );
 
                 // 上下两侧 U 形波纹轮廓多段线（GB/T 16749-2018）
                 for side in [-1.0_f64, 1.0_f64] {
@@ -407,7 +494,15 @@ pub(super) fn project_assembly_front_view(
                             sheet.add_line("PV_OUTLINE", a1x, a1y, b1x, b1y);
                         }
                         let (tx, ty) = to_xy(z_end + dir_z * (text_h * 1.8), 0.0);
-                        sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
+                        sheet.add_text(
+                            "PV_NOZZLE_TAG",
+                            tx,
+                            ty,
+                            text_h,
+                            0.0,
+                            TextAlign::Center,
+                            &att.name,
+                        );
                     } else {
                         let z_noz = cursor + axial_offset_mm;
                         nozzle_elevs.push((z_noz, att.name.clone()));
@@ -467,11 +562,28 @@ pub(super) fn project_assembly_front_view(
                                     let (p1x, p1y) = to_xy(z_noz + r_pipe * 1.55, r0);
                                     sheet.add_line("PV_HATCH", p0x, p0y, p1x, p1y);
                                     // SEC-16: 补强圈显式标注 M10×1 检漏信号孔
-                                    let (mx, my) = to_xy(z_noz + r_pipe * 1.65, r0 + sign * (text_h * 0.65));
-                                    sheet.add_text("PV_TEXT", mx, my, text_h * 0.58, 0.0, TextAlign::Left, "M10x1");
+                                    let (mx, my) =
+                                        to_xy(z_noz + r_pipe * 1.65, r0 + sign * (text_h * 0.65));
+                                    sheet.add_text(
+                                        "PV_TEXT",
+                                        mx,
+                                        my,
+                                        text_h * 0.58,
+                                        0.0,
+                                        TextAlign::Left,
+                                        "M10x1",
+                                    );
                                 }
                                 let (tx, ty) = to_xy(z_noz, r1 + sign * (text_h * 1.6));
-                                sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h, 0.0, TextAlign::Center, &att.name);
+                                sheet.add_text(
+                                    "PV_NOZZLE_TAG",
+                                    tx,
+                                    ty,
+                                    text_h,
+                                    0.0,
+                                    TextAlign::Center,
+                                    &att.name,
+                                );
                             }
                         }
                     }
@@ -553,7 +665,8 @@ pub(super) fn project_assembly_front_view(
                     ..
                 } => {
                     let z_p = cursor + elevation_mm;
-                    let (draw_left, draw_right) = platform_visible_sides(*start_angle_deg, *sweep_angle_deg);
+                    let (draw_left, draw_right) =
+                        platform_visible_sides(*start_angle_deg, *sweep_angle_deg);
                     let brk_drop = (width_mm * 0.72).clamp(420.0, 900.0);
                     for (visible, side) in [(draw_left, -1.0_f64), (draw_right, 1.0_f64)] {
                         if !visible {
@@ -565,7 +678,11 @@ pub(super) fn project_assembly_front_view(
                         let (a1x, a1y) = to_xy(z_p, r1);
                         let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
                         let (a3x, a3y) = to_xy(z_p + guardrail_height_mm, r0);
-                        sheet.add_polyline("PV_OUTLINE", vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)], false);
+                        sheet.add_polyline(
+                            "PV_OUTLINE",
+                            vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)],
+                            false,
+                        );
                         let (m0x, m0y) = to_xy(z_p + guardrail_height_mm * 0.52, r0);
                         let (m1x, m1y) = to_xy(z_p + guardrail_height_mm * 0.52, r1);
                         sheet.add_line("PV_OUTLINE", m0x, m0y, m1x, m1y);
@@ -576,7 +693,10 @@ pub(super) fn project_assembly_front_view(
                         sheet.add_line("PV_OUTLINE", b0x, b0y, a1x, a1y);
                     }
                     let lbl_side = if draw_right { 1.0 } else { -1.0 };
-                    let (tx, ty) = to_xy(z_p + guardrail_height_mm + text_h * 0.6, lbl_side * (parent_r + width_mm * 0.5));
+                    let (tx, ty) = to_xy(
+                        z_p + guardrail_height_mm + text_h * 0.6,
+                        lbl_side * (parent_r + width_mm * 0.5),
+                    );
                     sheet.add_text(
                         "PV_DIM",
                         tx,
@@ -683,7 +803,10 @@ pub(super) fn project_assembly_front_view(
                                 text_h * 0.7,
                                 0.0,
                                 TextAlign::Left,
-                                format!("#{}", pv_model::tray_number(*tray_start_no, *tray_no_step, i)),
+                                format!(
+                                    "#{}",
+                                    pv_model::tray_number(*tray_start_no, *tray_no_step, i)
+                                ),
                             );
                         }
                         if *layer_thickness_mm >= 40.0 {
@@ -697,8 +820,7 @@ pub(super) fn project_assembly_front_view(
                     }
                 }
                 AttachmentKind::SupportLug {
-                    axial_offset_mm,
-                    ..
+                    axial_offset_mm, ..
                 } => {
                     // NB/T 47065.3-2018 对称耳式支座投影（立筋+底板）
                     let z_lug = cursor + axial_offset_mm;
@@ -852,7 +974,15 @@ pub(super) fn project_assembly_front_view(
                     let (c1x, c1y) = to_xy(z1 + 60.0, r1);
                     sheet.add_line("PV_OUTLINE", c0x, c0y, c1x, c1y);
                     let (tx, ty) = to_xy(0.5 * (z0 + z1), r1 + sign * (text_h * 1.8));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, &att.name);
+                    sheet.add_text(
+                        "PV_NOZZLE_TAG",
+                        tx,
+                        ty,
+                        text_h * 0.9,
+                        0.0,
+                        TextAlign::Center,
+                        &att.name,
+                    );
                 }
                 AttachmentKind::Handhole {
                     dn_mm,
@@ -876,7 +1006,15 @@ pub(super) fn project_assembly_front_view(
                     let (f1x, f1y) = to_xy(z_h + r_pipe * 1.4, r1);
                     sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
                     let (tx, ty) = to_xy(z_h, r1 + sign * (text_h * 1.5));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, &att.name);
+                    sheet.add_text(
+                        "PV_NOZZLE_TAG",
+                        tx,
+                        ty,
+                        text_h * 0.9,
+                        0.0,
+                        TextAlign::Center,
+                        &att.name,
+                    );
                 }
                 AttachmentKind::InsulationSupportRing {
                     axial_start_mm,
@@ -918,7 +1056,11 @@ pub(super) fn project_assembly_front_view(
                             if ang.cos() >= 0.0 {
                                 seg_pts.push(to_xy(z, r_out * ang.sin()));
                             } else if seg_pts.len() >= 2 {
-                                sheet.add_polyline("PV_OUTLINE", std::mem::take(&mut seg_pts), false);
+                                sheet.add_polyline(
+                                    "PV_OUTLINE",
+                                    std::mem::take(&mut seg_pts),
+                                    false,
+                                );
                             } else {
                                 seg_pts.clear();
                             }
@@ -994,7 +1136,15 @@ pub(super) fn project_assembly_front_view(
                     let (f1x, f1y) = to_xy(z_n + r_p * 1.6, r1);
                     sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
                     let (tx, ty) = to_xy(z_n, r1 + sign * (text_h * 1.6));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, &att.name);
+                    sheet.add_text(
+                        "PV_NOZZLE_TAG",
+                        tx,
+                        ty,
+                        text_h * 0.9,
+                        0.0,
+                        TextAlign::Center,
+                        &att.name,
+                    );
                 }
                 AttachmentKind::DrainAndVentSet {
                     dn_mm,
@@ -1037,7 +1187,15 @@ pub(super) fn project_assembly_front_view(
                         let (f1x, f1y) = to_xy(z_elbow + r_p * 1.6, r_end);
                         sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
                         let (tx, ty) = to_xy(z_elbow, r_end + sign * (text_h * 1.6));
-                        sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, &att.name);
+                        sheet.add_text(
+                            "PV_NOZZLE_TAG",
+                            tx,
+                            ty,
+                            text_h * 0.9,
+                            0.0,
+                            TextAlign::Center,
+                            &att.name,
+                        );
                     } else {
                         let z_n = cursor + axial_offset_mm;
                         let r0 = sign * parent_r;
@@ -1052,7 +1210,15 @@ pub(super) fn project_assembly_front_view(
                         let (f1x, f1y) = to_xy(z_n + r_p * 1.6, r1);
                         sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
                         let (tx, ty) = to_xy(z_n, r1 + sign * (text_h * 1.6));
-                        sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.9, 0.0, TextAlign::Center, &att.name);
+                        sheet.add_text(
+                            "PV_NOZZLE_TAG",
+                            tx,
+                            ty,
+                            text_h * 0.9,
+                            0.0,
+                            TextAlign::Center,
+                            &att.name,
+                        );
                     }
                 }
                 AttachmentKind::ExternalJacketOrCoil {
@@ -1110,7 +1276,15 @@ pub(super) fn project_assembly_front_view(
                     sheet.add_line("PV_OUTLINE", p2x, p2y, p3x, p3y);
                     sheet.add_line("PV_OUTLINE", p3x, p3y, p0x, p0y);
                     let (tx, ty) = to_xy(z_c, r1 + sign * (text_h * 1.4));
-                    sheet.add_text("PV_NOZZLE_TAG", tx, ty, text_h * 0.85, 0.0, TextAlign::Center, &att.name);
+                    sheet.add_text(
+                        "PV_NOZZLE_TAG",
+                        tx,
+                        ty,
+                        text_h * 0.85,
+                        0.0,
+                        TextAlign::Center,
+                        &att.name,
+                    );
                 }
                 AttachmentKind::CathodicAnode {
                     count,
@@ -1146,22 +1320,40 @@ pub(super) fn project_assembly_front_view(
             // 主要结构附属件同步挂载动态件号（鞍座/支腿/耳座/吊耳/管束/加强圈/平台/直梯）
             for att in &mc.attachments {
                 let anchor_zr = match &att.kind {
-                    AttachmentKind::Saddle { axial_offset_mm, center_height_mm, .. } => {
-                        Some((cursor + axial_offset_mm, (*center_height_mm).max(parent_r)))
+                    AttachmentKind::Saddle {
+                        axial_offset_mm,
+                        center_height_mm,
+                        ..
+                    } => Some((cursor + axial_offset_mm, (*center_height_mm).max(parent_r))),
+                    AttachmentKind::SupportLeg {
+                        axial_offset_mm, ..
                     }
-                    AttachmentKind::SupportLeg { axial_offset_mm, .. }
-                    | AttachmentKind::SupportLug { axial_offset_mm, .. }
-                    | AttachmentKind::BracketSupport { axial_offset_mm, .. }
-                    | AttachmentKind::LiftingLug { axial_offset_mm, .. }
-                    | AttachmentKind::StiffeningRing { axial_offset_mm, .. } => {
-                        Some((cursor + axial_offset_mm, parent_r))
+                    | AttachmentKind::SupportLug {
+                        axial_offset_mm, ..
                     }
-                    AttachmentKind::TubeBundle { axial_start_mm, length_mm, outer_limit_dia_mm, .. } => {
-                        Some((cursor + axial_start_mm + length_mm * 0.5, outer_limit_dia_mm * 0.5))
+                    | AttachmentKind::BracketSupport {
+                        axial_offset_mm, ..
                     }
-                    AttachmentKind::Platform { elevation_mm, width_mm, .. } => {
-                        Some((cursor + elevation_mm, parent_r + width_mm * 0.5))
+                    | AttachmentKind::LiftingLug {
+                        axial_offset_mm, ..
                     }
+                    | AttachmentKind::StiffeningRing {
+                        axial_offset_mm, ..
+                    } => Some((cursor + axial_offset_mm, parent_r)),
+                    AttachmentKind::TubeBundle {
+                        axial_start_mm,
+                        length_mm,
+                        outer_limit_dia_mm,
+                        ..
+                    } => Some((
+                        cursor + axial_start_mm + length_mm * 0.5,
+                        outer_limit_dia_mm * 0.5,
+                    )),
+                    AttachmentKind::Platform {
+                        elevation_mm,
+                        width_mm,
+                        ..
+                    } => Some((cursor + elevation_mm, parent_r + width_mm * 0.5)),
                     _ => None,
                 };
                 if let Some((az, ar)) = anchor_zr
@@ -1317,8 +1509,7 @@ fn draw_front_view_detail_callouts<F>(
     to_xy: &F,
     max_od: f64,
     text_h: f64,
-)
-where
+) where
     F: Fn(f64, f64) -> (f64, f64),
 {
     let details = select_welding_details_for_doc(doc);
@@ -1376,22 +1567,24 @@ where
         for att in &mc.attachments {
             match att.kind {
                 AttachmentKind::Nozzle {
-                    axial_offset_mm,
-                    ..
+                    axial_offset_mm, ..
                 } if nozzle_anchor.is_none() => {
                     nozzle_anchor = Some((cursor + axial_offset_mm, r));
                 }
                 AttachmentKind::Saddle {
-                    axial_offset_mm,
-                    ..
+                    axial_offset_mm, ..
                 } if saddle_anchor.is_none() => {
                     saddle_anchor = Some((cursor + axial_offset_mm, -r));
                 }
-                AttachmentKind::SupportLeg { axial_offset_mm, .. }
-                | AttachmentKind::SupportLug { axial_offset_mm, .. }
-                | AttachmentKind::BracketSupport { axial_offset_mm, .. }
-                    if vert_support_anchor.is_none() =>
-                {
+                AttachmentKind::SupportLeg {
+                    axial_offset_mm, ..
+                }
+                | AttachmentKind::SupportLug {
+                    axial_offset_mm, ..
+                }
+                | AttachmentKind::BracketSupport {
+                    axial_offset_mm, ..
+                } if vert_support_anchor.is_none() => {
                     vert_support_anchor = Some((cursor + axial_offset_mm, -r));
                 }
                 _ => {}
@@ -1434,4 +1627,3 @@ where
         );
     }
 }
-

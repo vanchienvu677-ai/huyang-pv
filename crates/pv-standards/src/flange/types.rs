@@ -19,16 +19,16 @@ pub struct FlangeSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum FlangeStandard {
     #[default]
-    Hgt20592_2009,   // 欧标/公制 (PN 体系)
-    Hgt20615_2009,   // 美标/英制 (Class 体系)
-    Hgt20623A_2009,  // 大直径 A 系列 (ASME B16.47 Series A)
-    Hgt20623B_2009,  // 大直径 B 系列 (ASME B16.47 Series B)
+    Hgt20592_2009, // 欧标/公制 (PN 体系)
+    Hgt20615_2009,  // 美标/英制 (Class 体系)
+    Hgt20623A_2009, // 大直径 A 系列 (ASME B16.47 Series A)
+    Hgt20623B_2009, // 大直径 B 系列 (ASME B16.47 Series B)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum FlangeType {
     #[default]
-    WeldNeck,        // WN 带颈对焊
+    WeldNeck, // WN 带颈对焊
     SlipOn,          // SO 带颈平焊
     PlateWeld,       // PL 板式平焊
     Blind,           // BL 法兰盖
@@ -158,16 +158,36 @@ impl UnifiedFlangeRecord {
     }
 
     // 向后兼容辅助字段访问器
-    pub fn pn_bar(&self) -> f64 { self.pressure_value }
-    pub fn pipe_od_a(&self) -> f64 { self.pipe_od }
-    pub fn pipe_od_b(&self) -> Option<f64> { self.pipe_od_b }
-    pub fn flange_od_d(&self) -> f64 { self.flange_od }
-    pub fn bolt_circle_k(&self) -> f64 { self.bolt_circle }
-    pub fn bolt_count_n(&self) -> u32 { self.bolt_count }
-    pub fn bolt_hole_l(&self) -> f64 { self.bolt_hole_dia }
-    pub fn thickness_c(&self) -> f64 { self.flange_thickness }
-    pub fn total_height_h(&self) -> f64 { self.total_height }
-    pub fn rf_dia_d(&self) -> f64 { self.rf_diameter.unwrap_or(0.0) }
+    pub fn pn_bar(&self) -> f64 {
+        self.pressure_value
+    }
+    pub fn pipe_od_a(&self) -> f64 {
+        self.pipe_od
+    }
+    pub fn pipe_od_b(&self) -> Option<f64> {
+        self.pipe_od_b
+    }
+    pub fn flange_od_d(&self) -> f64 {
+        self.flange_od
+    }
+    pub fn bolt_circle_k(&self) -> f64 {
+        self.bolt_circle
+    }
+    pub fn bolt_count_n(&self) -> u32 {
+        self.bolt_count
+    }
+    pub fn bolt_hole_l(&self) -> f64 {
+        self.bolt_hole_dia
+    }
+    pub fn thickness_c(&self) -> f64 {
+        self.flange_thickness
+    }
+    pub fn total_height_h(&self) -> f64 {
+        self.total_height
+    }
+    pub fn rf_dia_d(&self) -> f64 {
+        self.rf_diameter.unwrap_or(0.0)
+    }
 
     /// 优先返回标准法兰有效内径（bore_a -> bore_b -> dn_mm）
     #[must_use]

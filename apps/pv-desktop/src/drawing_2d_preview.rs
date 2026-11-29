@@ -41,7 +41,12 @@ pub struct Drawing2DPreviewCacheKey {
 pub struct Drawing2DPreviewCache {
     pub key: Drawing2DPreviewCacheKey,
     pub sheet: Result<Arc<DrawingSheet>, String>,
-    pub part_sheets: Vec<(String, String, pv_engine::PartDrawingKind, Arc<DrawingSheet>)>,
+    pub part_sheets: Vec<(
+        String,
+        String,
+        pv_engine::PartDrawingKind,
+        Arc<DrawingSheet>,
+    )>,
     pub seam_report: Option<ShellWeldSeamReport>,
 }
 
@@ -332,8 +337,12 @@ pub fn show_drawing_2d_preview_window(
                 if need_rebuild {
                     let mut part_sheets = Vec::new();
                     let sheet = match *mode {
-                        PreviewMode::FabUnfold => tab.build_fabrication_dxf_preview_sheet(fab_opts).map(Arc::new),
-                        PreviewMode::VisibleProjection => tab.build_visible_projection_preview_sheet().map(Arc::new),
+                        PreviewMode::FabUnfold => tab
+                            .build_fabrication_dxf_preview_sheet(fab_opts)
+                            .map(Arc::new),
+                        PreviewMode::VisibleProjection => {
+                            tab.build_visible_projection_preview_sheet().map(Arc::new)
+                        }
                         PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts).map(Arc::new),
                         PreviewMode::PartDrawings => {
                             part_sheets = tab.build_part_drawing_preview_entries();
@@ -379,7 +388,12 @@ pub fn show_drawing_2d_preview_window(
                     *selected_part_idx = 0;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("勾选生成部件详图:").size(11.0).strong().color(theme::ACCENT_DARK));
+                    ui.label(
+                        RichText::new("勾选生成部件详图:")
+                            .size(11.0)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
                     if ui.small_button("全选").clicked() {
                         for (pno, _, _, _) in &c.part_sheets {
                             checked_parts.insert(pno.clone());
@@ -404,9 +418,14 @@ pub fn show_drawing_2d_preview_window(
                         if cat_nos.is_empty() {
                             continue;
                         }
-                        let mut all_checked = cat_nos.iter().all(|pno| checked_parts.contains(*pno));
+                        let mut all_checked =
+                            cat_nos.iter().all(|pno| checked_parts.contains(*pno));
                         if ui
-                            .checkbox(&mut all_checked, RichText::new(format!("{}({})", cat.label_zh(), cat_nos.len())).size(11.0))
+                            .checkbox(
+                                &mut all_checked,
+                                RichText::new(format!("{}({})", cat.label_zh(), cat_nos.len()))
+                                    .size(11.0),
+                            )
                             .changed()
                         {
                             for pno in cat_nos {
@@ -420,7 +439,11 @@ pub fn show_drawing_2d_preview_window(
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("部件图预览/勾选:").size(11.0).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new("部件图预览/勾选:")
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                     for (idx, (pno, title, _, _)) in c.part_sheets.iter().enumerate() {
                         let mut is_checked = checked_parts.contains(pno);
                         if ui.checkbox(&mut is_checked, "").changed() {
@@ -445,16 +468,21 @@ pub fn show_drawing_2d_preview_window(
             if *mode == PreviewMode::FabUnfold
                 && let Some(seam_rep) = cache.as_ref().and_then(|c| c.seam_report.as_ref())
             {
-                let warn_col = if seam_rep.near_opening_count > 0 || !seam_rep.cross_course_stagger_ok {
-                    Color32::from_rgb(196, 102, 16)
-                } else {
-                    Color32::from_rgb(16, 132, 58)
-                };
+                let warn_col =
+                    if seam_rep.near_opening_count > 0 || !seam_rep.cross_course_stagger_ok {
+                        Color32::from_rgb(196, 102, 16)
+                    } else {
+                        Color32::from_rgb(16, 132, 58)
+                    };
                 let cross_note = match seam_rep.cross_course_min_stagger_mm {
                     Some(v) => format!(
                         " | 跨筒节最小错缝 {:.0} mm({})",
                         v,
-                        if seam_rep.cross_course_stagger_ok { "合规" } else { "超限" }
+                        if seam_rep.cross_course_stagger_ok {
+                            "合规"
+                        } else {
+                            "超限"
+                        }
                     ),
                     None => String::new(),
                 };
@@ -477,7 +505,11 @@ pub fn show_drawing_2d_preview_window(
 
             // CAD 14 标准工程图层独立显隐切换栏
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("图层:").size(11.0).color(theme::TEXT_SECONDARY));
+                ui.label(
+                    RichText::new("图层:")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
                 let labels = [
                     "图框",
                     "轮廓",
@@ -510,16 +542,17 @@ pub fn show_drawing_2d_preview_window(
             });
             ui.separator();
 
-            let active_sheet: Option<Result<&Arc<DrawingSheet>, &str>> = cache.as_deref().map(|c| {
-                if *mode == PreviewMode::PartDrawings {
-                    c.part_sheets
-                        .get(*selected_part_idx)
-                        .map(|(_, _, _, s)| s)
-                        .ok_or("当前设备未识别到可拆分的独立部件图")
-                } else {
-                    c.sheet.as_ref().map_err(String::as_str)
-                }
-            });
+            let active_sheet: Option<Result<&Arc<DrawingSheet>, &str>> =
+                cache.as_deref().map(|c| {
+                    if *mode == PreviewMode::PartDrawings {
+                        c.part_sheets
+                            .get(*selected_part_idx)
+                            .map(|(_, _, _, s)| s)
+                            .ok_or("当前设备未识别到可拆分的独立部件图")
+                    } else {
+                        c.sheet.as_ref().map_err(String::as_str)
+                    }
+                });
             match active_sheet {
                 Some(Ok(sheet)) => {
                     ui.label(
@@ -533,7 +566,15 @@ pub fn show_drawing_2d_preview_window(
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                     );
-                    render_2d_drawing_canvas(ui, sheet, zoom, pan, *dark_cad_bg, *monochrome_print, *layer_mask);
+                    render_2d_drawing_canvas(
+                        ui,
+                        sheet,
+                        zoom,
+                        pan,
+                        *dark_cad_bg,
+                        *monochrome_print,
+                        *layer_mask,
+                    );
                 }
                 Some(Err(err)) => {
                     ui.label(
@@ -545,7 +586,8 @@ pub fn show_drawing_2d_preview_window(
                     ui.label("当前无打开的设备文档");
                 }
             }
-        });
+        },
+    );
 }
 
 /// Liang-Barsky 2D 线段视口裁剪（在 CPU 端先裁掉视口外线段，杜绝放大时虚线/点划线分段爆炸）
@@ -875,7 +917,13 @@ fn render_2d_drawing_canvas(
                     let dash_dot = *layer == "PV_CENTER";
                     for w in pts.windows(2) {
                         if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
-                            draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.95, col), dash_dot);
+                            draw_cad_patterned_line(
+                                &painter,
+                                c1,
+                                c2,
+                                Stroke::new(0.95, col),
+                                dash_dot,
+                            );
                         }
                     }
                 } else {
@@ -910,9 +958,7 @@ fn render_2d_drawing_canvas(
                     for &(x, y) in points {
                         pts.push(to_screen(x, y));
                     }
-                    if *closed
-                        && let Some(&first) = pts.first()
-                    {
+                    if *closed && let Some(&first) = pts.first() {
                         pts.push(first);
                     }
                     let col = layer_color(layer);
@@ -920,7 +966,13 @@ fn render_2d_drawing_canvas(
                         let dash_dot = *layer == "PV_CENTER";
                         for w in pts.windows(2) {
                             if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
-                                draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.95, col), dash_dot);
+                                draw_cad_patterned_line(
+                                    &painter,
+                                    c1,
+                                    c2,
+                                    Stroke::new(0.95, col),
+                                    dash_dot,
+                                );
                             }
                         }
                     } else {
@@ -971,9 +1023,8 @@ fn render_2d_drawing_canvas(
                         sp.x + ox * cos_a - oy * sin_a,
                         sp.y + ox * sin_a + oy * cos_a,
                     );
-                    painter.add(
-                        egui::epaint::TextShape::new(pos, galley, col).with_angle(angle_rad),
-                    );
+                    painter
+                        .add(egui::epaint::TextShape::new(pos, galley, col).with_angle(angle_rad));
                 } else {
                     let anchor = match align {
                         TextAlign::Left => egui::Align2::LEFT_BOTTOM,
@@ -996,7 +1047,10 @@ fn render_2d_drawing_canvas(
     let hud_text = if let Some(ptr) = resp.hover_pos() {
         let wx = ((ptr.x - center.x) / px_per_mm) + world_cx;
         let wy = ((center.y - ptr.y) / px_per_mm) + world_cy;
-        format!("X: {wx:.0} mm   Y: {wy:.0} mm   |   缩放 {:.0}%", *zoom * 100.0)
+        format!(
+            "X: {wx:.0} mm   Y: {wy:.0} mm   |   缩放 {:.0}%",
+            *zoom * 100.0
+        )
     } else {
         format!("比例 1:{:.0}   |   缩放 {:.0}%", sheet.scale, *zoom * 100.0)
     };
@@ -1039,14 +1093,22 @@ mod tests {
         let clip = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0));
 
         // 完全在视口外
-        assert!(clip_segment_to_rect(egui::pos2(-50.0, 10.0), egui::pos2(-10.0, 90.0), clip).is_none());
+        assert!(
+            clip_segment_to_rect(egui::pos2(-50.0, 10.0), egui::pos2(-10.0, 90.0), clip).is_none()
+        );
 
         // 完全在视口内
         let inside = clip_segment_to_rect(egui::pos2(10.0, 20.0), egui::pos2(80.0, 90.0), clip);
-        assert_eq!(inside, Some((egui::pos2(10.0, 20.0), egui::pos2(80.0, 90.0))));
+        assert_eq!(
+            inside,
+            Some((egui::pos2(10.0, 20.0), egui::pos2(80.0, 90.0)))
+        );
 
         // 水平跨越视口左右边界
         let cross = clip_segment_to_rect(egui::pos2(-50.0, 50.0), egui::pos2(150.0, 50.0), clip);
-        assert_eq!(cross, Some((egui::pos2(0.0, 50.0), egui::pos2(100.0, 50.0))));
+        assert_eq!(
+            cross,
+            Some((egui::pos2(0.0, 50.0), egui::pos2(100.0, 50.0)))
+        );
     }
 }

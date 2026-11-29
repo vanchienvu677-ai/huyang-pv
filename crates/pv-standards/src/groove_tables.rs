@@ -207,7 +207,8 @@ pub fn find_gb985_groove_record(
         .iter()
         .filter(|r| {
             std_q.is_none_or(|q| r.standard.contains(q))
-                && r.mapped_groove_type.eq_ignore_ascii_case(mapped_groove_type)
+                && r.mapped_groove_type
+                    .eq_ignore_ascii_case(mapped_groove_type)
                 && r.matches_thickness(thickness_mm)
         })
         .collect();
@@ -220,7 +221,9 @@ pub fn find_gb985_groove_record(
     matches.into_iter().min_by(|a, b| {
         let a_span = a.thickness_max_mm.unwrap_or(1000.0) - a.thickness_min_mm;
         let b_span = b.thickness_max_mm.unwrap_or(1000.0) - b.thickness_min_mm;
-        a_span.total_cmp(&b_span).then_with(|| a.item_no.cmp(&b.item_no))
+        a_span
+            .total_cmp(&b_span)
+            .then_with(|| a.item_no.cmp(&b.item_no))
     })
 }
 

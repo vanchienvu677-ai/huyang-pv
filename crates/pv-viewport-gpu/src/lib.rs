@@ -597,7 +597,11 @@ impl GpuCadResources {
 
         let eye = vp_state.camera.eye();
         let look_dir = (vp_state.camera.target - eye).normalize_or_zero();
-        let persp_flag = if vp_state.camera.orthographic { 0.0 } else { 1.0 };
+        let persp_flag = if vp_state.camera.orthographic {
+            0.0
+        } else {
+            1.0
+        };
 
         let draw_hidden_line = vp_state.display_mode == DisplayMode::HiddenLine;
         let draw_wireframe_only = vp_state.display_mode == DisplayMode::Wireframe;
@@ -630,7 +634,11 @@ impl GpuCadResources {
                 f32::from(vp_state.background.top_rgb[0]) / 255.0,
                 f32::from(vp_state.background.top_rgb[1]) / 255.0,
                 f32::from(vp_state.background.top_rgb[2]) / 255.0,
-                if vp_state.background.gradient { 1.0 } else { 0.0 },
+                if vp_state.background.gradient {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
             bg_bottom: [
                 f32::from(vp_state.background.bottom_rgb[0]) / 255.0,
@@ -641,7 +649,11 @@ impl GpuCadResources {
             flags: [
                 clip_count as f32,
                 if use_section_cap { 1.0 } else { 0.0 },
-                if vp_state.show_section_hatch { 1.0 } else { 0.0 },
+                if vp_state.show_section_hatch {
+                    1.0
+                } else {
+                    0.0
+                },
                 sil_flag,
             ],
             viewport_px: [target.size[0] as f32, target.size[1] as f32, ppp, 0.0],
@@ -757,7 +769,8 @@ impl GpuCadResources {
             let shifted_aabb = offset_aabb(&batch.local_aabb, offset);
             let clip_class = classify_aabb_vs_planes(&shifted_aabb, active_planes);
             batch.clip_class = clip_class;
-            if clip_class == ClipClass::Culled || !frustum_intersects_aabb(&view_proj, &shifted_aabb)
+            if clip_class == ClipClass::Culled
+                || !frustum_intersects_aabb(&view_proj, &shifted_aabb)
             {
                 batch.visible = false;
                 continue;
@@ -987,7 +1000,11 @@ impl GpuCadResources {
             pass.set_bind_group(0, &self.frame_bg, &[]);
 
             let mut cur_inst_pipe: Option<bool> = None; // false=uncut, true=clip
-            for batch in self.cached_instanced.iter().filter(|b| b.visible && !b.is_transparent) {
+            for batch in self
+                .cached_instanced
+                .iter()
+                .filter(|b| b.visible && !b.is_transparent)
+            {
                 if !sectioned || batch.clip_class == ClipClass::Uncut {
                     if cur_inst_pipe != Some(false) {
                         pass.set_pipeline(&self.instanced_uncut_pipeline);
@@ -1003,9 +1020,15 @@ impl GpuCadResources {
                                 pass.set_pipeline(&self.instanced_uncut_pipeline);
                                 cur_inst_pipe = Some(false);
                             }
-                            draw_instanced_range(&mut pass, batch, true, 0..batch.section_uncut_count);
+                            draw_instanced_range(
+                                &mut pass,
+                                batch,
+                                true,
+                                0..batch.section_uncut_count,
+                            );
                             draw_calls += 1;
-                            instanced_tubes = instanced_tubes.saturating_add(batch.section_uncut_count);
+                            instanced_tubes =
+                                instanced_tubes.saturating_add(batch.section_uncut_count);
                         }
                         if batch.section_straddling_count > 0 {
                             if cur_inst_pipe != Some(true) {
@@ -1032,7 +1055,11 @@ impl GpuCadResources {
             }
 
             let mut cur_solid_pipe: Option<bool> = None; // false=uncut, true=clip
-            for part in self.cached_parts.iter().filter(|p| p.visible && !p.is_transparent) {
+            for part in self
+                .cached_parts
+                .iter()
+                .filter(|p| p.visible && !p.is_transparent)
+            {
                 let need_clip = sectioned && part.clip_class == ClipClass::Straddling;
                 if cur_solid_pipe != Some(need_clip) {
                     pass.set_pipeline(if need_clip {
@@ -1112,7 +1139,11 @@ impl GpuCadResources {
             if has_trans_inst {
                 pass.set_pipeline(&self.instanced_alpha_pipeline);
                 pass.set_bind_group(0, &self.frame_bg, &[]);
-                for batch in self.cached_instanced.iter().filter(|b| b.visible && b.is_transparent) {
+                for batch in self
+                    .cached_instanced
+                    .iter()
+                    .filter(|b| b.visible && b.is_transparent)
+                {
                     if !active_planes.is_empty()
                         && batch.clip_class == ClipClass::Straddling
                         && batch.section_inst_buf.is_some()
@@ -1128,7 +1159,10 @@ impl GpuCadResources {
                     }
                 }
             }
-            let has_trans_part = self.cached_parts.iter().any(|p| p.visible && p.is_transparent);
+            let has_trans_part = self
+                .cached_parts
+                .iter()
+                .any(|p| p.visible && p.is_transparent);
             let has_liquid = self
                 .cached_liquid
                 .as_ref()
@@ -1136,7 +1170,11 @@ impl GpuCadResources {
             if has_trans_part || has_liquid {
                 pass.set_pipeline(&self.solid_alpha_pipeline);
                 pass.set_bind_group(0, &self.frame_bg, &[]);
-                for part in self.cached_parts.iter().filter(|p| p.visible && p.is_transparent) {
+                for part in self
+                    .cached_parts
+                    .iter()
+                    .filter(|p| p.visible && p.is_transparent)
+                {
                     pass.set_bind_group(1, &part.part_bg, &[]);
                     pass.set_vertex_buffer(0, part.vbuf.slice(..));
                     pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1167,7 +1205,11 @@ impl GpuCadResources {
             if has_part_edges || has_liq_edges {
                 pass.set_pipeline(&self.edge_pipeline);
                 pass.set_bind_group(0, &self.frame_bg, &[]);
-                for part in self.cached_parts.iter().filter(|p| p.visible && p.draw_edges) {
+                for part in self
+                    .cached_parts
+                    .iter()
+                    .filter(|p| p.visible && p.draw_edges)
+                {
                     let seg_cnt = part.edge_vertex_count / 2;
                     if let Some(ebuf) = &part.edge_vbuf
                         && seg_cnt > 0

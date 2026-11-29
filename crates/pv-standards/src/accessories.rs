@@ -100,7 +100,13 @@ impl LegSupportRecord {
             "M27" => 32.0,
             _ => 36.0,
         };
-        (pad_thk, (pad_w, pad_h), (cap_len, cap_thk), (base_len, base_thk), bolt_hole)
+        (
+            pad_thk,
+            (pad_w, pad_h),
+            (cap_len, cap_thk),
+            (base_len, base_thk),
+            bolt_hole,
+        )
     }
 }
 
@@ -295,7 +301,11 @@ impl EarLugSupportRecord {
         let t2 = (self.base_width_mm * 0.05).round().clamp(8.0, 18.0);
         let pad_w = self.base_width_mm + 40.0;
         let pad_l = self.height_mm + 50.0;
-        let pad_t = if self.model_code.starts_with('A') { 0.0 } else { t2 };
+        let pad_t = if self.model_code.starts_with('A') {
+            0.0
+        } else {
+            t2
+        };
         let pitch = (self.base_width_mm * 0.52).round();
         (series, t1, t2, (pad_w, pad_l, pad_t), pitch)
     }
@@ -304,32 +314,248 @@ impl EarLugSupportRecord {
 /// NB/T 47065.3-2018 耳式支座（表 2/表 3/表 4：A1~A8 / B1~B8 / C1~C8 全系列 24 档，按 I 类材料 Q235B 允许载荷排序）
 pub const EAR_LUG_SUPPORT_STANDARDS: &[EarLugSupportRecord] = &[
     // --- 表 2：A 型耳式支座（A1 ~ A8） ---
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A1", max_load_kn: 12.0,  base_width_mm: 100.0, base_length_mm: 60.0,  height_mm: 125.0, anchor_bolt: "M20", unit_weight_kg: 1.7 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A2", max_load_kn: 21.0,  base_width_mm: 125.0, base_length_mm: 80.0,  height_mm: 160.0, anchor_bolt: "M20", unit_weight_kg: 3.0 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A3", max_load_kn: 37.0,  base_width_mm: 160.0, base_length_mm: 105.0, height_mm: 200.0, anchor_bolt: "M24", unit_weight_kg: 6.0 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A4", max_load_kn: 75.0,  base_width_mm: 200.0, base_length_mm: 140.0, height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 11.1 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A5", max_load_kn: 95.0,  base_width_mm: 250.0, base_length_mm: 180.0, height_mm: 320.0, anchor_bolt: "M24", unit_weight_kg: 21.6 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A6", max_load_kn: 148.0, base_width_mm: 320.0, base_length_mm: 230.0, height_mm: 400.0, anchor_bolt: "M30", unit_weight_kg: 42.7 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A7", max_load_kn: 173.0, base_width_mm: 375.0, base_length_mm: 280.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 69.8 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "A8", max_load_kn: 254.0, base_width_mm: 480.0, base_length_mm: 360.0, height_mm: 600.0, anchor_bolt: "M30", unit_weight_kg: 123.9 },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A1",
+        max_load_kn: 12.0,
+        base_width_mm: 100.0,
+        base_length_mm: 60.0,
+        height_mm: 125.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 1.7,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A2",
+        max_load_kn: 21.0,
+        base_width_mm: 125.0,
+        base_length_mm: 80.0,
+        height_mm: 160.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 3.0,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A3",
+        max_load_kn: 37.0,
+        base_width_mm: 160.0,
+        base_length_mm: 105.0,
+        height_mm: 200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 6.0,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A4",
+        max_load_kn: 75.0,
+        base_width_mm: 200.0,
+        base_length_mm: 140.0,
+        height_mm: 250.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 11.1,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A5",
+        max_load_kn: 95.0,
+        base_width_mm: 250.0,
+        base_length_mm: 180.0,
+        height_mm: 320.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 21.6,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A6",
+        max_load_kn: 148.0,
+        base_width_mm: 320.0,
+        base_length_mm: 230.0,
+        height_mm: 400.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 42.7,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A7",
+        max_load_kn: 173.0,
+        base_width_mm: 375.0,
+        base_length_mm: 280.0,
+        height_mm: 480.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 69.8,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "A8",
+        max_load_kn: 254.0,
+        base_width_mm: 480.0,
+        base_length_mm: 360.0,
+        height_mm: 600.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 123.9,
+    },
     // --- 表 3：B 型耳式支座（B1 ~ B8） ---
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B1", max_load_kn: 12.0,  base_width_mm: 100.0, base_length_mm: 60.0,  height_mm: 125.0, anchor_bolt: "M20", unit_weight_kg: 2.5 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B2", max_load_kn: 21.0,  base_width_mm: 125.0, base_length_mm: 80.0,  height_mm: 160.0, anchor_bolt: "M20", unit_weight_kg: 4.3 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B3", max_load_kn: 37.0,  base_width_mm: 160.0, base_length_mm: 105.0, height_mm: 200.0, anchor_bolt: "M24", unit_weight_kg: 8.3 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B4", max_load_kn: 75.0,  base_width_mm: 200.0, base_length_mm: 140.0, height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 15.7 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B5", max_load_kn: 95.0,  base_width_mm: 250.0, base_length_mm: 180.0, height_mm: 320.0, anchor_bolt: "M24", unit_weight_kg: 28.7 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B6", max_load_kn: 148.0, base_width_mm: 320.0, base_length_mm: 230.0, height_mm: 400.0, anchor_bolt: "M30", unit_weight_kg: 53.9 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B7", max_load_kn: 186.0, base_width_mm: 375.0, base_length_mm: 280.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 85.2 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "B8", max_load_kn: 254.0, base_width_mm: 480.0, base_length_mm: 360.0, height_mm: 600.0, anchor_bolt: "M30", unit_weight_kg: 146.0 },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B1",
+        max_load_kn: 12.0,
+        base_width_mm: 100.0,
+        base_length_mm: 60.0,
+        height_mm: 125.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 2.5,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B2",
+        max_load_kn: 21.0,
+        base_width_mm: 125.0,
+        base_length_mm: 80.0,
+        height_mm: 160.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 4.3,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B3",
+        max_load_kn: 37.0,
+        base_width_mm: 160.0,
+        base_length_mm: 105.0,
+        height_mm: 200.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 8.3,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B4",
+        max_load_kn: 75.0,
+        base_width_mm: 200.0,
+        base_length_mm: 140.0,
+        height_mm: 250.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 15.7,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B5",
+        max_load_kn: 95.0,
+        base_width_mm: 250.0,
+        base_length_mm: 180.0,
+        height_mm: 320.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 28.7,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B6",
+        max_load_kn: 148.0,
+        base_width_mm: 320.0,
+        base_length_mm: 230.0,
+        height_mm: 400.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 53.9,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B7",
+        max_load_kn: 186.0,
+        base_width_mm: 375.0,
+        base_length_mm: 280.0,
+        height_mm: 480.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 85.2,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "B8",
+        max_load_kn: 254.0,
+        base_width_mm: 480.0,
+        base_length_mm: 360.0,
+        height_mm: 600.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 146.0,
+    },
     // --- 表 4：C 型耳式支座（C1 ~ C8） ---
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C1", max_load_kn: 28.0,  base_width_mm: 130.0, base_length_mm: 80.0,  height_mm: 200.0, anchor_bolt: "M20", unit_weight_kg: 6.2 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C2", max_load_kn: 49.0,  base_width_mm: 160.0, base_length_mm: 80.0,  height_mm: 250.0, anchor_bolt: "M24", unit_weight_kg: 9.0 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C3", max_load_kn: 65.0,  base_width_mm: 200.0, base_length_mm: 105.0, height_mm: 300.0, anchor_bolt: "M24", unit_weight_kg: 16.1 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C4", max_load_kn: 105.0, base_width_mm: 250.0, base_length_mm: 140.0, height_mm: 360.0, anchor_bolt: "M24", unit_weight_kg: 28.9 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C5", max_load_kn: 158.0, base_width_mm: 300.0, base_length_mm: 180.0, height_mm: 430.0, anchor_bolt: "M24", unit_weight_kg: 47.8 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C6", max_load_kn: 188.0, base_width_mm: 360.0, base_length_mm: 230.0, height_mm: 480.0, anchor_bolt: "M30", unit_weight_kg: 74.8 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C7", max_load_kn: 268.0, base_width_mm: 440.0, base_length_mm: 280.0, height_mm: 540.0, anchor_bolt: "M30", unit_weight_kg: 114.6 },
-    EarLugSupportRecord { standard: "NB/T 47065.3-2018", model_code: "C8", max_load_kn: 292.0, base_width_mm: 540.0, base_length_mm: 360.0, height_mm: 650.0, anchor_bolt: "M30", unit_weight_kg: 181.3 },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C1",
+        max_load_kn: 28.0,
+        base_width_mm: 130.0,
+        base_length_mm: 80.0,
+        height_mm: 200.0,
+        anchor_bolt: "M20",
+        unit_weight_kg: 6.2,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C2",
+        max_load_kn: 49.0,
+        base_width_mm: 160.0,
+        base_length_mm: 80.0,
+        height_mm: 250.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 9.0,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C3",
+        max_load_kn: 65.0,
+        base_width_mm: 200.0,
+        base_length_mm: 105.0,
+        height_mm: 300.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 16.1,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C4",
+        max_load_kn: 105.0,
+        base_width_mm: 250.0,
+        base_length_mm: 140.0,
+        height_mm: 360.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 28.9,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C5",
+        max_load_kn: 158.0,
+        base_width_mm: 300.0,
+        base_length_mm: 180.0,
+        height_mm: 430.0,
+        anchor_bolt: "M24",
+        unit_weight_kg: 47.8,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C6",
+        max_load_kn: 188.0,
+        base_width_mm: 360.0,
+        base_length_mm: 230.0,
+        height_mm: 480.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 74.8,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C7",
+        max_load_kn: 268.0,
+        base_width_mm: 440.0,
+        base_length_mm: 280.0,
+        height_mm: 540.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 114.6,
+    },
+    EarLugSupportRecord {
+        standard: "NB/T 47065.3-2018",
+        model_code: "C8",
+        max_load_kn: 292.0,
+        base_width_mm: 540.0,
+        base_length_mm: 360.0,
+        height_mm: 650.0,
+        anchor_bolt: "M30",
+        unit_weight_kg: 181.3,
+    },
 ];
 
 /// HG/T 21574-2018 化工设备吊耳标准记录
@@ -353,54 +579,406 @@ pub struct LiftingLugRecord {
 /// HG/T 21574-2018 常用吊耳标准系列表
 pub const LIFTING_LUG_STANDARDS: &[LiftingLugRecord] = &[
     // SP 侧壁板式吊耳（单只公称吊重 3t~200t，大吨位 75t~200t 与 SP_LUG_DETAIL_STANDARDS 同源对齐）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 3.0, projection_mm: 140.0, thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 32.0, unit_weight_kg: 6.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 5.0, projection_mm: 170.0, thickness_or_dia_mm: 20.0, pin_hole_dia_mm: 38.0, unit_weight_kg: 11.2 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 10.0, projection_mm: 210.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 52.0, unit_weight_kg: 21.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 15.0, projection_mm: 250.0, thickness_or_dia_mm: 30.0, pin_hole_dia_mm: 62.0, unit_weight_kg: 36.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 20.0, projection_mm: 290.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 72.0, unit_weight_kg: 52.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 30.0, projection_mm: 340.0, thickness_or_dia_mm: 42.0, pin_hole_dia_mm: 85.0, unit_weight_kg: 84.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 50.0, projection_mm: 410.0, thickness_or_dia_mm: 50.0, pin_hole_dia_mm: 105.0, unit_weight_kg: 146.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 75.0, projection_mm: 440.0, thickness_or_dia_mm: 60.0, pin_hole_dia_mm: 120.0, unit_weight_kg: 168.31 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 100.0, projection_mm: 500.0, thickness_or_dia_mm: 70.0, pin_hole_dia_mm: 140.0, unit_weight_kg: 229.78 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 150.0, projection_mm: 600.0, thickness_or_dia_mm: 95.0, pin_hole_dia_mm: 160.0, unit_weight_kg: 373.62 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "SP", rated_load_ton: 200.0, projection_mm: 700.0, thickness_or_dia_mm: 120.0, pin_hole_dia_mm: 180.0, unit_weight_kg: 596.06 },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 3.0,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 16.0,
+        pin_hole_dia_mm: 32.0,
+        unit_weight_kg: 6.4,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 5.0,
+        projection_mm: 170.0,
+        thickness_or_dia_mm: 20.0,
+        pin_hole_dia_mm: 38.0,
+        unit_weight_kg: 11.2,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 10.0,
+        projection_mm: 210.0,
+        thickness_or_dia_mm: 24.0,
+        pin_hole_dia_mm: 52.0,
+        unit_weight_kg: 21.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 15.0,
+        projection_mm: 250.0,
+        thickness_or_dia_mm: 30.0,
+        pin_hole_dia_mm: 62.0,
+        unit_weight_kg: 36.0,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 20.0,
+        projection_mm: 290.0,
+        thickness_or_dia_mm: 36.0,
+        pin_hole_dia_mm: 72.0,
+        unit_weight_kg: 52.8,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 30.0,
+        projection_mm: 340.0,
+        thickness_or_dia_mm: 42.0,
+        pin_hole_dia_mm: 85.0,
+        unit_weight_kg: 84.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 50.0,
+        projection_mm: 410.0,
+        thickness_or_dia_mm: 50.0,
+        pin_hole_dia_mm: 105.0,
+        unit_weight_kg: 146.0,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 75.0,
+        projection_mm: 440.0,
+        thickness_or_dia_mm: 60.0,
+        pin_hole_dia_mm: 120.0,
+        unit_weight_kg: 168.31,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 100.0,
+        projection_mm: 500.0,
+        thickness_or_dia_mm: 70.0,
+        pin_hole_dia_mm: 140.0,
+        unit_weight_kg: 229.78,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 150.0,
+        projection_mm: 600.0,
+        thickness_or_dia_mm: 95.0,
+        pin_hole_dia_mm: 160.0,
+        unit_weight_kg: 373.62,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "SP",
+        rated_load_ton: 200.0,
+        projection_mm: 700.0,
+        thickness_or_dia_mm: 120.0,
+        pin_hole_dia_mm: 180.0,
+        unit_weight_kg: 596.06,
+    },
     // AX 轴式吊耳（HG/T 21574-2018 表 10.0.2/10.0.4：AXA-1~AXC-12，10t~300t）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 10.0,  projection_mm: 120.0, thickness_or_dia_mm: 159.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 16.7 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 12.5,  projection_mm: 130.0, thickness_or_dia_mm: 194.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 23.6 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 17.5,  projection_mm: 140.0, thickness_or_dia_mm: 219.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 30.7 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 30.0,  projection_mm: 150.0, thickness_or_dia_mm: 273.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 47.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 45.0,  projection_mm: 160.0, thickness_or_dia_mm: 325.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 63.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 60.0,  projection_mm: 180.0, thickness_or_dia_mm: 377.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 93.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 75.0,  projection_mm: 200.0, thickness_or_dia_mm: 426.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 136.2 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 85.0,  projection_mm: 220.0, thickness_or_dia_mm: 480.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 170.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 130.0, projection_mm: 250.0, thickness_or_dia_mm: 630.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 240.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 160.0, projection_mm: 250.0, thickness_or_dia_mm: 720.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 292.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 260.0, projection_mm: 250.0, thickness_or_dia_mm: 832.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 378.2 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AX", rated_load_ton: 300.0, projection_mm: 300.0, thickness_or_dia_mm: 948.0, pin_hole_dia_mm: 0.0, unit_weight_kg: 659.8 },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 10.0,
+        projection_mm: 120.0,
+        thickness_or_dia_mm: 159.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 16.7,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 12.5,
+        projection_mm: 130.0,
+        thickness_or_dia_mm: 194.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 23.6,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 17.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 219.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 30.7,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 30.0,
+        projection_mm: 150.0,
+        thickness_or_dia_mm: 273.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 47.4,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 45.0,
+        projection_mm: 160.0,
+        thickness_or_dia_mm: 325.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 63.8,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 60.0,
+        projection_mm: 180.0,
+        thickness_or_dia_mm: 377.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 93.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 75.0,
+        projection_mm: 200.0,
+        thickness_or_dia_mm: 426.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 136.2,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 85.0,
+        projection_mm: 220.0,
+        thickness_or_dia_mm: 480.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 170.0,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 130.0,
+        projection_mm: 250.0,
+        thickness_or_dia_mm: 630.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 240.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 160.0,
+        projection_mm: 250.0,
+        thickness_or_dia_mm: 720.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 292.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 260.0,
+        projection_mm: 250.0,
+        thickness_or_dia_mm: 832.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 378.2,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AX",
+        rated_load_ton: 300.0,
+        projection_mm: 300.0,
+        thickness_or_dia_mm: 948.0,
+        pin_hole_dia_mm: 0.0,
+        unit_weight_kg: 659.8,
+    },
     // TP 顶板式吊耳（HG/T 21574-2018 表 7.0.2/7.0.5-1：TP-1~TP-7，1t~15t）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 1.0,  projection_mm: 80.0,  thickness_or_dia_mm: 16.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 1.7 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 3.5,  projection_mm: 140.0, thickness_or_dia_mm: 18.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 4.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 7.5,  projection_mm: 140.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 80.0,  unit_weight_kg: 8.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 10.0, projection_mm: 140.0, thickness_or_dia_mm: 32.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 12.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 12.5, projection_mm: 140.0, thickness_or_dia_mm: 34.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 12.8 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "TP", rated_load_ton: 15.0, projection_mm: 150.0, thickness_or_dia_mm: 42.0, pin_hole_dia_mm: 105.0, unit_weight_kg: 18.9 },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 1.0,
+        projection_mm: 80.0,
+        thickness_or_dia_mm: 16.0,
+        pin_hole_dia_mm: 50.0,
+        unit_weight_kg: 1.7,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 3.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 18.0,
+        pin_hole_dia_mm: 50.0,
+        unit_weight_kg: 4.4,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 7.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 24.0,
+        pin_hole_dia_mm: 80.0,
+        unit_weight_kg: 8.4,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 10.0,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 32.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 12.0,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 12.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 34.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 12.8,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "TP",
+        rated_load_ton: 15.0,
+        projection_mm: 150.0,
+        thickness_or_dia_mm: 42.0,
+        pin_hole_dia_mm: 105.0,
+        unit_weight_kg: 18.9,
+    },
     // HP 卧式板式吊耳（HG/T 21574-2018 表 8.0.2/8.0.4：HP-1~HP-6，3.5t~15t）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 3.5,  projection_mm: 140.0, thickness_or_dia_mm: 18.0, pin_hole_dia_mm: 50.0,  unit_weight_kg: 7.3 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 7.5,  projection_mm: 140.0, thickness_or_dia_mm: 24.0, pin_hole_dia_mm: 80.0,  unit_weight_kg: 13.6 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 10.0, projection_mm: 140.0, thickness_or_dia_mm: 32.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 18.3 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 12.5, projection_mm: 140.0, thickness_or_dia_mm: 34.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 20.4 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "HP", rated_load_ton: 15.0, projection_mm: 140.0, thickness_or_dia_mm: 36.0, pin_hole_dia_mm: 100.0, unit_weight_kg: 23.4 },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "HP",
+        rated_load_ton: 3.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 18.0,
+        pin_hole_dia_mm: 50.0,
+        unit_weight_kg: 7.3,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "HP",
+        rated_load_ton: 7.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 24.0,
+        pin_hole_dia_mm: 80.0,
+        unit_weight_kg: 13.6,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "HP",
+        rated_load_ton: 10.0,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 32.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 18.3,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "HP",
+        rated_load_ton: 12.5,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 34.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 20.4,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "HP",
+        rated_load_ton: 15.0,
+        projection_mm: 140.0,
+        thickness_or_dia_mm: 36.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 23.4,
+    },
     // AP 尾部吊耳（HG/T 21574-2018 表 11.0.2/11.0.3：APA-1~APB-10，10t~300t）
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 10.0,  projection_mm: 240.0, thickness_or_dia_mm: 12.0,  pin_hole_dia_mm: 80.0,  unit_weight_kg: 6.3 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 15.0,  projection_mm: 240.0, thickness_or_dia_mm: 16.0,  pin_hole_dia_mm: 80.0,  unit_weight_kg: 8.3 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 25.0,  projection_mm: 245.0, thickness_or_dia_mm: 24.0,  pin_hole_dia_mm: 90.0,  unit_weight_kg: 15.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 35.0,  projection_mm: 250.0, thickness_or_dia_mm: 30.0,  pin_hole_dia_mm: 100.0, unit_weight_kg: 19.0 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 50.0,  projection_mm: 255.0, thickness_or_dia_mm: 40.0,  pin_hole_dia_mm: 110.0, unit_weight_kg: 23.5 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 75.0,  projection_mm: 260.0, thickness_or_dia_mm: 36.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 54.6 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 100.0, projection_mm: 260.0, thickness_or_dia_mm: 40.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 61.7 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 150.0, projection_mm: 260.0, thickness_or_dia_mm: 60.0,  pin_hole_dia_mm: 120.0, unit_weight_kg: 94.9 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 200.0, projection_mm: 260.0, thickness_or_dia_mm: 100.0, pin_hole_dia_mm: 120.0, unit_weight_kg: 142.3 },
-    LiftingLugRecord { standard: "HG/T 21574-2018", lug_code: "AP", rated_load_ton: 300.0, projection_mm: 270.0, thickness_or_dia_mm: 120.0, pin_hole_dia_mm: 140.0, unit_weight_kg: 239.0 },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 10.0,
+        projection_mm: 240.0,
+        thickness_or_dia_mm: 12.0,
+        pin_hole_dia_mm: 80.0,
+        unit_weight_kg: 6.3,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 15.0,
+        projection_mm: 240.0,
+        thickness_or_dia_mm: 16.0,
+        pin_hole_dia_mm: 80.0,
+        unit_weight_kg: 8.3,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 25.0,
+        projection_mm: 245.0,
+        thickness_or_dia_mm: 24.0,
+        pin_hole_dia_mm: 90.0,
+        unit_weight_kg: 15.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 35.0,
+        projection_mm: 250.0,
+        thickness_or_dia_mm: 30.0,
+        pin_hole_dia_mm: 100.0,
+        unit_weight_kg: 19.0,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 50.0,
+        projection_mm: 255.0,
+        thickness_or_dia_mm: 40.0,
+        pin_hole_dia_mm: 110.0,
+        unit_weight_kg: 23.5,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 75.0,
+        projection_mm: 260.0,
+        thickness_or_dia_mm: 36.0,
+        pin_hole_dia_mm: 120.0,
+        unit_weight_kg: 54.6,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 100.0,
+        projection_mm: 260.0,
+        thickness_or_dia_mm: 40.0,
+        pin_hole_dia_mm: 120.0,
+        unit_weight_kg: 61.7,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 150.0,
+        projection_mm: 260.0,
+        thickness_or_dia_mm: 60.0,
+        pin_hole_dia_mm: 120.0,
+        unit_weight_kg: 94.9,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 200.0,
+        projection_mm: 260.0,
+        thickness_or_dia_mm: 100.0,
+        pin_hole_dia_mm: 120.0,
+        unit_weight_kg: 142.3,
+    },
+    LiftingLugRecord {
+        standard: "HG/T 21574-2018",
+        lug_code: "AP",
+        rated_load_ton: 300.0,
+        projection_mm: 270.0,
+        thickness_or_dia_mm: 120.0,
+        pin_hole_dia_mm: 140.0,
+        unit_weight_kg: 239.0,
+    },
 ];
 
 /// HG/T 21574-2018 侧壁板式吊耳（SP）细部几何记录
@@ -461,19 +1039,240 @@ pub struct SpLugDetailRecord {
 ///
 /// 真源：VCAD `lug/splug.dat`（原始列序 S D D1 S2 F G H Hsp L1 L3 Lsp r S1 u W1）
 pub const SP_LUG_DETAIL_STANDARDS: &[SpLugDetailRecord] = &[
-    SpLugDetailRecord { code: "SP-1", rated_load_ton: 3.0, plate_s_mm: 8.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 6.0, edge_f_mm: 40.0, edge_g_mm: 15.0, plate_h_mm: 100.0, pad_len_mm: 130.0, arm_l1_mm: 60.0, arm_l3_mm: 80.0, pad_lsp_mm: 110.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 3.04 },
-    SpLugDetailRecord { code: "SP-2", rated_load_ton: 5.0, plate_s_mm: 10.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 6.0, edge_f_mm: 40.0, edge_g_mm: 15.0, plate_h_mm: 120.0, pad_len_mm: 150.0, arm_l1_mm: 60.0, arm_l3_mm: 80.0, pad_lsp_mm: 110.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 4.31 },
-    SpLugDetailRecord { code: "SP-3", rated_load_ton: 8.0, plate_s_mm: 10.0, pin_hole_dia_mm: 50.0, boss_dia_mm: 100.0, boss_thk_mm: 8.0, edge_f_mm: 50.0, edge_g_mm: 15.0, plate_h_mm: 150.0, pad_len_mm: 180.0, arm_l1_mm: 80.0, arm_l3_mm: 80.0, pad_lsp_mm: 135.0, weld_leg_mm: 10.0, pad_thk_mm: 8.0, unit_weight_kg: 6.30 },
-    SpLugDetailRecord { code: "SP-4", rated_load_ton: 10.0, plate_s_mm: 12.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 8.0, edge_f_mm: 70.0, edge_g_mm: 25.0, plate_h_mm: 200.0, pad_len_mm: 250.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 225.0, weld_leg_mm: 20.0, pad_thk_mm: 10.0, unit_weight_kg: 14.22 },
-    SpLugDetailRecord { code: "SP-5", rated_load_ton: 15.0, plate_s_mm: 16.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 25.0, plate_h_mm: 220.0, pad_len_mm: 270.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 230.0, weld_leg_mm: 20.0, pad_thk_mm: 12.0, unit_weight_kg: 20.65 },
-    SpLugDetailRecord { code: "SP-6", rated_load_ton: 20.0, plate_s_mm: 20.0, pin_hole_dia_mm: 80.0, boss_dia_mm: 160.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 30.0, plate_h_mm: 230.0, pad_len_mm: 290.0, arm_l1_mm: 140.0, arm_l3_mm: 110.0, pad_lsp_mm: 240.0, weld_leg_mm: 20.0, pad_thk_mm: 16.0, unit_weight_kg: 28.21 },
-    SpLugDetailRecord { code: "SP-7", rated_load_ton: 25.0, plate_s_mm: 24.0, pin_hole_dia_mm: 90.0, boss_dia_mm: 180.0, boss_thk_mm: 10.0, edge_f_mm: 80.0, edge_g_mm: 35.0, plate_h_mm: 240.0, pad_len_mm: 310.0, arm_l1_mm: 140.0, arm_l3_mm: 120.0, pad_lsp_mm: 250.0, weld_leg_mm: 20.0, pad_thk_mm: 20.0, unit_weight_kg: 37.06 },
-    SpLugDetailRecord { code: "SP-8", rated_load_ton: 35.0, plate_s_mm: 30.0, pin_hole_dia_mm: 100.0, boss_dia_mm: 200.0, boss_thk_mm: 12.0, edge_f_mm: 90.0, edge_g_mm: 40.0, plate_h_mm: 260.0, pad_len_mm: 340.0, arm_l1_mm: 160.0, arm_l3_mm: 145.0, pad_lsp_mm: 285.0, weld_leg_mm: 20.0, pad_thk_mm: 24.0, unit_weight_kg: 55.50 },
-    SpLugDetailRecord { code: "SP-9", rated_load_ton: 50.0, plate_s_mm: 40.0, pin_hole_dia_mm: 110.0, boss_dia_mm: 220.0, boss_thk_mm: 16.0, edge_f_mm: 100.0, edge_g_mm: 50.0, plate_h_mm: 280.0, pad_len_mm: 380.0, arm_l1_mm: 160.0, arm_l3_mm: 200.0, pad_lsp_mm: 310.0, weld_leg_mm: 30.0, pad_thk_mm: 30.0, unit_weight_kg: 88.80 },
-    SpLugDetailRecord { code: "SP-10", rated_load_ton: 75.0, plate_s_mm: 60.0, pin_hole_dia_mm: 120.0, boss_dia_mm: 240.0, boss_thk_mm: 16.0, edge_f_mm: 100.0, edge_g_mm: 60.0, plate_h_mm: 320.0, pad_len_mm: 440.0, arm_l1_mm: 160.0, arm_l3_mm: 280.0, pad_lsp_mm: 330.0, weld_leg_mm: 30.0, pad_thk_mm: 40.0, unit_weight_kg: 168.31 },
-    SpLugDetailRecord { code: "SP-11", rated_load_ton: 100.0, plate_s_mm: 70.0, pin_hole_dia_mm: 140.0, boss_dia_mm: 280.0, boss_thk_mm: 28.0, edge_f_mm: 130.0, edge_g_mm: 65.0, plate_h_mm: 350.0, pad_len_mm: 480.0, arm_l1_mm: 180.0, arm_l3_mm: 320.0, pad_lsp_mm: 365.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 229.78 },
-    SpLugDetailRecord { code: "SP-12", rated_load_ton: 150.0, plate_s_mm: 95.0, pin_hole_dia_mm: 160.0, boss_dia_mm: 320.0, boss_thk_mm: 30.0, edge_f_mm: 150.0, edge_g_mm: 65.0, plate_h_mm: 400.0, pad_len_mm: 530.0, arm_l1_mm: 220.0, arm_l3_mm: 380.0, pad_lsp_mm: 410.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 373.62 },
-    SpLugDetailRecord { code: "SP-13", rated_load_ton: 200.0, plate_s_mm: 120.0, pin_hole_dia_mm: 180.0, boss_dia_mm: 360.0, boss_thk_mm: 36.0, edge_f_mm: 150.0, edge_g_mm: 75.0, plate_h_mm: 450.0, pad_len_mm: 600.0, arm_l1_mm: 250.0, arm_l3_mm: 450.0, pad_lsp_mm: 480.0, weld_leg_mm: 40.0, pad_thk_mm: 40.0, unit_weight_kg: 596.06 },
+    SpLugDetailRecord {
+        code: "SP-1",
+        rated_load_ton: 3.0,
+        plate_s_mm: 8.0,
+        pin_hole_dia_mm: 50.0,
+        boss_dia_mm: 100.0,
+        boss_thk_mm: 6.0,
+        edge_f_mm: 40.0,
+        edge_g_mm: 15.0,
+        plate_h_mm: 100.0,
+        pad_len_mm: 130.0,
+        arm_l1_mm: 60.0,
+        arm_l3_mm: 80.0,
+        pad_lsp_mm: 110.0,
+        weld_leg_mm: 10.0,
+        pad_thk_mm: 8.0,
+        unit_weight_kg: 3.04,
+    },
+    SpLugDetailRecord {
+        code: "SP-2",
+        rated_load_ton: 5.0,
+        plate_s_mm: 10.0,
+        pin_hole_dia_mm: 50.0,
+        boss_dia_mm: 100.0,
+        boss_thk_mm: 6.0,
+        edge_f_mm: 40.0,
+        edge_g_mm: 15.0,
+        plate_h_mm: 120.0,
+        pad_len_mm: 150.0,
+        arm_l1_mm: 60.0,
+        arm_l3_mm: 80.0,
+        pad_lsp_mm: 110.0,
+        weld_leg_mm: 10.0,
+        pad_thk_mm: 8.0,
+        unit_weight_kg: 4.31,
+    },
+    SpLugDetailRecord {
+        code: "SP-3",
+        rated_load_ton: 8.0,
+        plate_s_mm: 10.0,
+        pin_hole_dia_mm: 50.0,
+        boss_dia_mm: 100.0,
+        boss_thk_mm: 8.0,
+        edge_f_mm: 50.0,
+        edge_g_mm: 15.0,
+        plate_h_mm: 150.0,
+        pad_len_mm: 180.0,
+        arm_l1_mm: 80.0,
+        arm_l3_mm: 80.0,
+        pad_lsp_mm: 135.0,
+        weld_leg_mm: 10.0,
+        pad_thk_mm: 8.0,
+        unit_weight_kg: 6.30,
+    },
+    SpLugDetailRecord {
+        code: "SP-4",
+        rated_load_ton: 10.0,
+        plate_s_mm: 12.0,
+        pin_hole_dia_mm: 80.0,
+        boss_dia_mm: 160.0,
+        boss_thk_mm: 8.0,
+        edge_f_mm: 70.0,
+        edge_g_mm: 25.0,
+        plate_h_mm: 200.0,
+        pad_len_mm: 250.0,
+        arm_l1_mm: 140.0,
+        arm_l3_mm: 110.0,
+        pad_lsp_mm: 225.0,
+        weld_leg_mm: 20.0,
+        pad_thk_mm: 10.0,
+        unit_weight_kg: 14.22,
+    },
+    SpLugDetailRecord {
+        code: "SP-5",
+        rated_load_ton: 15.0,
+        plate_s_mm: 16.0,
+        pin_hole_dia_mm: 80.0,
+        boss_dia_mm: 160.0,
+        boss_thk_mm: 10.0,
+        edge_f_mm: 80.0,
+        edge_g_mm: 25.0,
+        plate_h_mm: 220.0,
+        pad_len_mm: 270.0,
+        arm_l1_mm: 140.0,
+        arm_l3_mm: 110.0,
+        pad_lsp_mm: 230.0,
+        weld_leg_mm: 20.0,
+        pad_thk_mm: 12.0,
+        unit_weight_kg: 20.65,
+    },
+    SpLugDetailRecord {
+        code: "SP-6",
+        rated_load_ton: 20.0,
+        plate_s_mm: 20.0,
+        pin_hole_dia_mm: 80.0,
+        boss_dia_mm: 160.0,
+        boss_thk_mm: 10.0,
+        edge_f_mm: 80.0,
+        edge_g_mm: 30.0,
+        plate_h_mm: 230.0,
+        pad_len_mm: 290.0,
+        arm_l1_mm: 140.0,
+        arm_l3_mm: 110.0,
+        pad_lsp_mm: 240.0,
+        weld_leg_mm: 20.0,
+        pad_thk_mm: 16.0,
+        unit_weight_kg: 28.21,
+    },
+    SpLugDetailRecord {
+        code: "SP-7",
+        rated_load_ton: 25.0,
+        plate_s_mm: 24.0,
+        pin_hole_dia_mm: 90.0,
+        boss_dia_mm: 180.0,
+        boss_thk_mm: 10.0,
+        edge_f_mm: 80.0,
+        edge_g_mm: 35.0,
+        plate_h_mm: 240.0,
+        pad_len_mm: 310.0,
+        arm_l1_mm: 140.0,
+        arm_l3_mm: 120.0,
+        pad_lsp_mm: 250.0,
+        weld_leg_mm: 20.0,
+        pad_thk_mm: 20.0,
+        unit_weight_kg: 37.06,
+    },
+    SpLugDetailRecord {
+        code: "SP-8",
+        rated_load_ton: 35.0,
+        plate_s_mm: 30.0,
+        pin_hole_dia_mm: 100.0,
+        boss_dia_mm: 200.0,
+        boss_thk_mm: 12.0,
+        edge_f_mm: 90.0,
+        edge_g_mm: 40.0,
+        plate_h_mm: 260.0,
+        pad_len_mm: 340.0,
+        arm_l1_mm: 160.0,
+        arm_l3_mm: 145.0,
+        pad_lsp_mm: 285.0,
+        weld_leg_mm: 20.0,
+        pad_thk_mm: 24.0,
+        unit_weight_kg: 55.50,
+    },
+    SpLugDetailRecord {
+        code: "SP-9",
+        rated_load_ton: 50.0,
+        plate_s_mm: 40.0,
+        pin_hole_dia_mm: 110.0,
+        boss_dia_mm: 220.0,
+        boss_thk_mm: 16.0,
+        edge_f_mm: 100.0,
+        edge_g_mm: 50.0,
+        plate_h_mm: 280.0,
+        pad_len_mm: 380.0,
+        arm_l1_mm: 160.0,
+        arm_l3_mm: 200.0,
+        pad_lsp_mm: 310.0,
+        weld_leg_mm: 30.0,
+        pad_thk_mm: 30.0,
+        unit_weight_kg: 88.80,
+    },
+    SpLugDetailRecord {
+        code: "SP-10",
+        rated_load_ton: 75.0,
+        plate_s_mm: 60.0,
+        pin_hole_dia_mm: 120.0,
+        boss_dia_mm: 240.0,
+        boss_thk_mm: 16.0,
+        edge_f_mm: 100.0,
+        edge_g_mm: 60.0,
+        plate_h_mm: 320.0,
+        pad_len_mm: 440.0,
+        arm_l1_mm: 160.0,
+        arm_l3_mm: 280.0,
+        pad_lsp_mm: 330.0,
+        weld_leg_mm: 30.0,
+        pad_thk_mm: 40.0,
+        unit_weight_kg: 168.31,
+    },
+    SpLugDetailRecord {
+        code: "SP-11",
+        rated_load_ton: 100.0,
+        plate_s_mm: 70.0,
+        pin_hole_dia_mm: 140.0,
+        boss_dia_mm: 280.0,
+        boss_thk_mm: 28.0,
+        edge_f_mm: 130.0,
+        edge_g_mm: 65.0,
+        plate_h_mm: 350.0,
+        pad_len_mm: 480.0,
+        arm_l1_mm: 180.0,
+        arm_l3_mm: 320.0,
+        pad_lsp_mm: 365.0,
+        weld_leg_mm: 40.0,
+        pad_thk_mm: 40.0,
+        unit_weight_kg: 229.78,
+    },
+    SpLugDetailRecord {
+        code: "SP-12",
+        rated_load_ton: 150.0,
+        plate_s_mm: 95.0,
+        pin_hole_dia_mm: 160.0,
+        boss_dia_mm: 320.0,
+        boss_thk_mm: 30.0,
+        edge_f_mm: 150.0,
+        edge_g_mm: 65.0,
+        plate_h_mm: 400.0,
+        pad_len_mm: 530.0,
+        arm_l1_mm: 220.0,
+        arm_l3_mm: 380.0,
+        pad_lsp_mm: 410.0,
+        weld_leg_mm: 40.0,
+        pad_thk_mm: 40.0,
+        unit_weight_kg: 373.62,
+    },
+    SpLugDetailRecord {
+        code: "SP-13",
+        rated_load_ton: 200.0,
+        plate_s_mm: 120.0,
+        pin_hole_dia_mm: 180.0,
+        boss_dia_mm: 360.0,
+        boss_thk_mm: 36.0,
+        edge_f_mm: 150.0,
+        edge_g_mm: 75.0,
+        plate_h_mm: 450.0,
+        pad_len_mm: 600.0,
+        arm_l1_mm: 250.0,
+        arm_l3_mm: 450.0,
+        pad_lsp_mm: 480.0,
+        weld_leg_mm: 40.0,
+        pad_thk_mm: 40.0,
+        unit_weight_kg: 596.06,
+    },
 ];
 
 /// HG/T 21619~21620-1986 视镜标准记录
@@ -493,26 +1292,216 @@ pub struct SightGlassRecord {
 /// NB/T 47017-2011 与 HG/T 21619~21620-1986 视镜标准系列表
 pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
     // 现行 NB/T 47017-2011 《压力容器视镜》 带颈/平焊圆形视镜 (PN0.6 / PN1.0 / PN1.6 / PN2.5)
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 50,  pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 150.0, bolt_spec: "M12", bolt_count: 4, unit_weight_kg: 4.8 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 80,  pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 185.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 8.4 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 100, pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 210.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 11.2 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 150, pn_bar: 6,  slot_length_mm: 0.0, outer_dia_or_width_mm: 265.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 19.8 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 80,  pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 200.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 11.4 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 100, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 220.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 14.6 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 150, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 285.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 26.8 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: false, dn_mm: 200, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 340.0, bolt_spec: "M20", bolt_count: 12, unit_weight_kg: 41.2 },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 50,
+        pn_bar: 6,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 150.0,
+        bolt_spec: "M12",
+        bolt_count: 4,
+        unit_weight_kg: 4.8,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 80,
+        pn_bar: 6,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 185.0,
+        bolt_spec: "M16",
+        bolt_count: 4,
+        unit_weight_kg: 8.4,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 100,
+        pn_bar: 6,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 210.0,
+        bolt_spec: "M16",
+        bolt_count: 4,
+        unit_weight_kg: 11.2,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 150,
+        pn_bar: 6,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 265.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 19.8,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 80,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 200.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 11.4,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 100,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 220.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 14.6,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 150,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 285.0,
+        bolt_spec: "M20",
+        bolt_count: 8,
+        unit_weight_kg: 26.8,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: false,
+        dn_mm: 200,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 340.0,
+        bolt_spec: "M20",
+        bolt_count: 12,
+        unit_weight_kg: 41.2,
+    },
     // 传统 HG/T 21619(圆形) & HG/T 21620(长圆形)
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 50, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 4, unit_weight_kg: 6.2 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 80, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 200.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 10.5 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 100, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 220.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 13.8 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 125, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 250.0, bolt_spec: "M16", bolt_count: 8, unit_weight_kg: 18.6 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 150, pn_bar: 16, slot_length_mm: 0.0, outer_dia_or_width_mm: 285.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 25.4 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 100, pn_bar: 25, slot_length_mm: 0.0, outer_dia_or_width_mm: 235.0, bolt_spec: "M20", bolt_count: 8, unit_weight_kg: 17.5 },
-    SightGlassRecord { standard: "HG/T 21619-1986", is_oblong: false, dn_mm: 150, pn_bar: 25, slot_length_mm: 0.0, outer_dia_or_width_mm: 300.0, bolt_spec: "M24", bolt_count: 8, unit_weight_kg: 32.0 },
-    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 80, pn_bar: 16, slot_length_mm: 240.0, outer_dia_or_width_mm: 140.0, bolt_spec: "M16", bolt_count: 10, unit_weight_kg: 16.5 },
-    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 100, pn_bar: 16, slot_length_mm: 320.0, outer_dia_or_width_mm: 165.0, bolt_spec: "M16", bolt_count: 12, unit_weight_kg: 24.0 },
-    SightGlassRecord { standard: "HG/T 21620-1986", is_oblong: true, dn_mm: 125, pn_bar: 16, slot_length_mm: 400.0, outer_dia_or_width_mm: 195.0, bolt_spec: "M20", bolt_count: 14, unit_weight_kg: 34.5 },
-    SightGlassRecord { standard: "NB/T 47017-2011", is_oblong: true, dn_mm: 100, pn_bar: 25, slot_length_mm: 320.0, outer_dia_or_width_mm: 185.0, bolt_spec: "M20", bolt_count: 12, unit_weight_kg: 31.0 },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 50,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 165.0,
+        bolt_spec: "M16",
+        bolt_count: 4,
+        unit_weight_kg: 6.2,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 80,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 200.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 10.5,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 100,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 220.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 13.8,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 125,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 250.0,
+        bolt_spec: "M16",
+        bolt_count: 8,
+        unit_weight_kg: 18.6,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 150,
+        pn_bar: 16,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 285.0,
+        bolt_spec: "M20",
+        bolt_count: 8,
+        unit_weight_kg: 25.4,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 100,
+        pn_bar: 25,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 235.0,
+        bolt_spec: "M20",
+        bolt_count: 8,
+        unit_weight_kg: 17.5,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21619-1986",
+        is_oblong: false,
+        dn_mm: 150,
+        pn_bar: 25,
+        slot_length_mm: 0.0,
+        outer_dia_or_width_mm: 300.0,
+        bolt_spec: "M24",
+        bolt_count: 8,
+        unit_weight_kg: 32.0,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21620-1986",
+        is_oblong: true,
+        dn_mm: 80,
+        pn_bar: 16,
+        slot_length_mm: 240.0,
+        outer_dia_or_width_mm: 140.0,
+        bolt_spec: "M16",
+        bolt_count: 10,
+        unit_weight_kg: 16.5,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21620-1986",
+        is_oblong: true,
+        dn_mm: 100,
+        pn_bar: 16,
+        slot_length_mm: 320.0,
+        outer_dia_or_width_mm: 165.0,
+        bolt_spec: "M16",
+        bolt_count: 12,
+        unit_weight_kg: 24.0,
+    },
+    SightGlassRecord {
+        standard: "HG/T 21620-1986",
+        is_oblong: true,
+        dn_mm: 125,
+        pn_bar: 16,
+        slot_length_mm: 400.0,
+        outer_dia_or_width_mm: 195.0,
+        bolt_spec: "M20",
+        bolt_count: 14,
+        unit_weight_kg: 34.5,
+    },
+    SightGlassRecord {
+        standard: "NB/T 47017-2011",
+        is_oblong: true,
+        dn_mm: 100,
+        pn_bar: 25,
+        slot_length_mm: 320.0,
+        outer_dia_or_width_mm: 185.0,
+        bolt_spec: "M20",
+        bolt_count: 12,
+        unit_weight_kg: 31.0,
+    },
 ];
 
 /// NB/T 47027-2012 等长双头螺柱与螺母标准参数
@@ -530,19 +1519,97 @@ pub struct StudBoltThreadSpec {
 
 /// NB/T 47027-2012 常用公称直径系列（M16 ~ M52）
 pub const NBT47027_THREAD_SPECS: &[StudBoltThreadSpec] = &[
-    StudBoltThreadSpec { diameter_mm: 16, pitch_mm: 2.0, nut_height_mm: 16.0, washer_thickness_mm: 3.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 20, pitch_mm: 2.5, nut_height_mm: 20.0, washer_thickness_mm: 3.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 22, pitch_mm: 2.5, nut_height_mm: 22.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 24, pitch_mm: 3.0, nut_height_mm: 24.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 27, pitch_mm: 3.0, nut_height_mm: 27.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 30, pitch_mm: 3.5, nut_height_mm: 30.0, washer_thickness_mm: 4.0, length_step_mm: 5.0 },
-    StudBoltThreadSpec { diameter_mm: 33, pitch_mm: 3.5, nut_height_mm: 33.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 36, pitch_mm: 4.0, nut_height_mm: 36.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 39, pitch_mm: 4.0, nut_height_mm: 39.0, washer_thickness_mm: 5.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 42, pitch_mm: 4.5, nut_height_mm: 42.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 45, pitch_mm: 4.5, nut_height_mm: 45.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 48, pitch_mm: 5.0, nut_height_mm: 48.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
-    StudBoltThreadSpec { diameter_mm: 52, pitch_mm: 5.0, nut_height_mm: 52.0, washer_thickness_mm: 6.0, length_step_mm: 10.0 },
+    StudBoltThreadSpec {
+        diameter_mm: 16,
+        pitch_mm: 2.0,
+        nut_height_mm: 16.0,
+        washer_thickness_mm: 3.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 20,
+        pitch_mm: 2.5,
+        nut_height_mm: 20.0,
+        washer_thickness_mm: 3.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 22,
+        pitch_mm: 2.5,
+        nut_height_mm: 22.0,
+        washer_thickness_mm: 4.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 24,
+        pitch_mm: 3.0,
+        nut_height_mm: 24.0,
+        washer_thickness_mm: 4.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 27,
+        pitch_mm: 3.0,
+        nut_height_mm: 27.0,
+        washer_thickness_mm: 4.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 30,
+        pitch_mm: 3.5,
+        nut_height_mm: 30.0,
+        washer_thickness_mm: 4.0,
+        length_step_mm: 5.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 33,
+        pitch_mm: 3.5,
+        nut_height_mm: 33.0,
+        washer_thickness_mm: 5.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 36,
+        pitch_mm: 4.0,
+        nut_height_mm: 36.0,
+        washer_thickness_mm: 5.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 39,
+        pitch_mm: 4.0,
+        nut_height_mm: 39.0,
+        washer_thickness_mm: 5.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 42,
+        pitch_mm: 4.5,
+        nut_height_mm: 42.0,
+        washer_thickness_mm: 6.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 45,
+        pitch_mm: 4.5,
+        nut_height_mm: 45.0,
+        washer_thickness_mm: 6.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 48,
+        pitch_mm: 5.0,
+        nut_height_mm: 48.0,
+        washer_thickness_mm: 6.0,
+        length_step_mm: 10.0,
+    },
+    StudBoltThreadSpec {
+        diameter_mm: 52,
+        pitch_mm: 5.0,
+        nut_height_mm: 52.0,
+        washer_thickness_mm: 6.0,
+        length_step_mm: 10.0,
+    },
 ];
 
 /// NB/T 47027-2012 双头螺柱算长结果
@@ -573,7 +1640,8 @@ pub fn calc_nbt47027_stud(
 
     let grip = 2.0 * flange_ring_t_mm.max(16.0) + gasket_t_mm.max(1.5) + lining_extra_mm.max(0.0);
     // 两侧各含 1 个重型螺母 + 1 个垫圈 + 2.5 倍螺距外露丝扣
-    let min_len = grip + 2.0 * (spec.nut_height_mm + spec.washer_thickness_mm + 2.5 * spec.pitch_mm);
+    let min_len =
+        grip + 2.0 * (spec.nut_height_mm + spec.washer_thickness_mm + 2.5 * spec.pitch_mm);
     let step = spec.length_step_mm;
     let std_len = (min_len / step).ceil() * step;
     let protrusion = (std_len - grip) * 0.5;
@@ -608,15 +1676,96 @@ pub struct ExpansionJointStandardRecord {
 
 /// GB/T 16749-2018 压力容器波形膨胀节常用系列表
 pub const EXPANSION_JOINT_STANDARDS: &[ExpansionJointStandardRecord] = &[
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 400, wave_height_mm: 32.0, wave_pitch_mm: 40.0, ply_thickness_mm: 1.0, recommended_plies: 1, recommended_waves: 4, axial_comp_per_wave_mm: 3.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 600, wave_height_mm: 38.0, wave_pitch_mm: 48.0, ply_thickness_mm: 1.2, recommended_plies: 1, recommended_waves: 4, axial_comp_per_wave_mm: 4.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 800, wave_height_mm: 44.0, wave_pitch_mm: 56.0, ply_thickness_mm: 1.2, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 5.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1000, wave_height_mm: 48.0, wave_pitch_mm: 60.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 6.0 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1200, wave_height_mm: 52.0, wave_pitch_mm: 64.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 6.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 1600, wave_height_mm: 56.0, wave_pitch_mm: 72.0, ply_thickness_mm: 1.5, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 7.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 2000, wave_height_mm: 64.0, wave_pitch_mm: 80.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 8.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 2600, wave_height_mm: 72.0, wave_pitch_mm: 90.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 9.5 },
-    ExpansionJointStandardRecord { standard: "GB/T 16749-2018", dn_mm: 3000, wave_height_mm: 80.0, wave_pitch_mm: 100.0, ply_thickness_mm: 2.0, recommended_plies: 2, recommended_waves: 4, axial_comp_per_wave_mm: 10.5 },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 400,
+        wave_height_mm: 32.0,
+        wave_pitch_mm: 40.0,
+        ply_thickness_mm: 1.0,
+        recommended_plies: 1,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 3.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 600,
+        wave_height_mm: 38.0,
+        wave_pitch_mm: 48.0,
+        ply_thickness_mm: 1.2,
+        recommended_plies: 1,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 4.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 800,
+        wave_height_mm: 44.0,
+        wave_pitch_mm: 56.0,
+        ply_thickness_mm: 1.2,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 5.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 1000,
+        wave_height_mm: 48.0,
+        wave_pitch_mm: 60.0,
+        ply_thickness_mm: 1.5,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 6.0,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 1200,
+        wave_height_mm: 52.0,
+        wave_pitch_mm: 64.0,
+        ply_thickness_mm: 1.5,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 6.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 1600,
+        wave_height_mm: 56.0,
+        wave_pitch_mm: 72.0,
+        ply_thickness_mm: 1.5,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 7.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 2000,
+        wave_height_mm: 64.0,
+        wave_pitch_mm: 80.0,
+        ply_thickness_mm: 2.0,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 8.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 2600,
+        wave_height_mm: 72.0,
+        wave_pitch_mm: 90.0,
+        ply_thickness_mm: 2.0,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 9.5,
+    },
+    ExpansionJointStandardRecord {
+        standard: "GB/T 16749-2018",
+        dn_mm: 3000,
+        wave_height_mm: 80.0,
+        wave_pitch_mm: 100.0,
+        ply_thickness_mm: 2.0,
+        recommended_plies: 2,
+        recommended_waves: 4,
+        axial_comp_per_wave_mm: 10.5,
+    },
 ];
 
 /// HG/T 21618-1998 丝网除沫器标准系列参数
@@ -634,14 +1783,41 @@ pub struct DemisterStandardRecord {
 
 /// HG/T 21618-1998 丝网除沫器标准表
 pub const DEMISTER_STANDARDS: &[DemisterStandardRecord] = &[
-    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "SP", thickness_mm: 100.0, bulk_density_kg_m3: 128.0, specific_surface_m2_m3: 325.0 },
-    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "SP", thickness_mm: 150.0, bulk_density_kg_m3: 128.0, specific_surface_m2_m3: 325.0 },
-    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "HP", thickness_mm: 150.0, bulk_density_kg_m3: 182.0, specific_surface_m2_m3: 626.0 },
-    DemisterStandardRecord { standard: "HG/T 21618-1998", mesh_type: "DP", thickness_mm: 100.0, bulk_density_kg_m3: 98.0, specific_surface_m2_m3: 313.0 },
+    DemisterStandardRecord {
+        standard: "HG/T 21618-1998",
+        mesh_type: "SP",
+        thickness_mm: 100.0,
+        bulk_density_kg_m3: 128.0,
+        specific_surface_m2_m3: 325.0,
+    },
+    DemisterStandardRecord {
+        standard: "HG/T 21618-1998",
+        mesh_type: "SP",
+        thickness_mm: 150.0,
+        bulk_density_kg_m3: 128.0,
+        specific_surface_m2_m3: 325.0,
+    },
+    DemisterStandardRecord {
+        standard: "HG/T 21618-1998",
+        mesh_type: "HP",
+        thickness_mm: 150.0,
+        bulk_density_kg_m3: 182.0,
+        specific_surface_m2_m3: 626.0,
+    },
+    DemisterStandardRecord {
+        standard: "HG/T 21618-1998",
+        mesh_type: "DP",
+        thickness_mm: 100.0,
+        bulk_density_kg_m3: 98.0,
+        specific_surface_m2_m3: 313.0,
+    },
 ];
 
 /// 按系列与规格尺寸查找最近的 NB/T 47065.2-2018 腿式支座记录
-pub fn find_leg_support(series_group: &str, section_size_mm: f64) -> Option<&'static LegSupportRecord> {
+pub fn find_leg_support(
+    series_group: &str,
+    section_size_mm: f64,
+) -> Option<&'static LegSupportRecord> {
     let target = series_group.trim().to_uppercase();
     LEG_SUPPORT_STANDARDS
         .iter()
@@ -682,7 +1858,11 @@ pub fn find_sp_lug_detail(rated_load_ton: f64) -> Option<&'static SpLugDetailRec
 }
 
 /// 按型式（圆形/长圆形）、公称通径 DN 与公称压力 PN(bar) 查找 HG/T 21619~21620 视镜记录
-pub fn find_sight_glass(is_oblong: bool, dn_mm: u32, pn_bar: u32) -> Option<&'static SightGlassRecord> {
+pub fn find_sight_glass(
+    is_oblong: bool,
+    dn_mm: u32,
+    pn_bar: u32,
+) -> Option<&'static SightGlassRecord> {
     SIGHT_GLASS_STANDARDS
         .iter()
         .filter(|r| r.is_oblong == is_oblong)
@@ -716,170 +1896,632 @@ impl StandardCitation {
 /// 全部内置国家标准 / 行业标准总表（均带年号与完整标准名称，覆盖国标/行标/ASME 及工程常用标准）
 pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     // 容器规范与建造规程
-    StandardCitation { code_with_year: "GB/T 150.1~150.4-2024", full_title: "压力容器" },
-    StandardCitation { code_with_year: "GB/T 150.3-2024", full_title: "压力容器 第3部分：设计" },
-    StandardCitation { code_with_year: "GB/T 151-2014", full_title: "热交换器" },
-    StandardCitation { code_with_year: "GB/T 12337-2014", full_title: "钢制球形储罐" },
-    StandardCitation { code_with_year: "GB 50341-2014", full_title: "立式圆筒形钢制焊接油罐设计规范" },
-    StandardCitation { code_with_year: "NB/T 47003.1-2022", full_title: "常压容器 第1部分：钢制焊接常压容器" },
-    StandardCitation { code_with_year: "NB/T 47041-2014", full_title: "塔式容器" },
-    StandardCitation { code_with_year: "HG/T 20582-2020", full_title: "钢制化工容器强度计算规范" },
-    StandardCitation { code_with_year: "HG/T 20583-2020", full_title: "钢制化工容器结构设计规范" },
-    StandardCitation { code_with_year: "TSG 21-2016", full_title: "固定式压力容器安全技术监察规程" },
+    StandardCitation {
+        code_with_year: "GB/T 150.1~150.4-2024",
+        full_title: "压力容器",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 150.3-2024",
+        full_title: "压力容器 第3部分：设计",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 151-2014",
+        full_title: "热交换器",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 12337-2014",
+        full_title: "钢制球形储罐",
+    },
+    StandardCitation {
+        code_with_year: "GB 50341-2014",
+        full_title: "立式圆筒形钢制焊接油罐设计规范",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47003.1-2022",
+        full_title: "常压容器 第1部分：钢制焊接常压容器",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47041-2014",
+        full_title: "塔式容器",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20582-2020",
+        full_title: "钢制化工容器强度计算规范",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20583-2020",
+        full_title: "钢制化工容器结构设计规范",
+    },
+    StandardCitation {
+        code_with_year: "TSG 21-2016",
+        full_title: "固定式压力容器安全技术监察规程",
+    },
     // 封头与膨胀节
-    StandardCitation { code_with_year: "GB/T 25198-2023", full_title: "压力容器封头" },
-    StandardCitation { code_with_year: "GB/T 16749-2018", full_title: "压力容器波形膨胀节" },
+    StandardCitation {
+        code_with_year: "GB/T 25198-2023",
+        full_title: "压力容器封头",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 16749-2018",
+        full_title: "压力容器波形膨胀节",
+    },
     // 材料标准（钢板、钢管、锻件、型钢）
-    StandardCitation { code_with_year: "GB/T 713.2-2023", full_title: "承压设备用钢板和钢带 第2部分：规定温度性能的非合金钢和合金钢" },
-    StandardCitation { code_with_year: "GB/T 713.4-2023", full_title: "承压设备用钢板和钢带 第4部分：规定低温性能的镍合金钢" },
-    StandardCitation { code_with_year: "GB/T 713.7-2023", full_title: "承压设备用钢板和钢带 第7部分：不锈钢和耐热钢" },
-    StandardCitation { code_with_year: "GB/T 3274-2017", full_title: "碳素结构钢和低合金结构钢热轧钢板和钢带" },
-    StandardCitation { code_with_year: "GB/T 3077-2015", full_title: "合金结构钢" },
-    StandardCitation { code_with_year: "GB/T 706-2016", full_title: "热轧型钢" },
-    StandardCitation { code_with_year: "GB/T 9948-2025", full_title: "石油裂化用无缝钢管" },
-    StandardCitation { code_with_year: "GB/T 13296-2023", full_title: "锅炉、热交换器用不锈钢无缝钢管" },
-    StandardCitation { code_with_year: "GB/T 3091-2025", full_title: "低压流体输送用焊接钢管" },
-    StandardCitation { code_with_year: "GB/T 6479-2013", full_title: "高压化肥设备用无缝钢管" },
-    StandardCitation { code_with_year: "GB/T 33974-2017", full_title: "压力容器用不锈钢锻件" },
-    StandardCitation { code_with_year: "NB/T 47008-2017", full_title: "承压设备用碳素钢和合金钢锻件" },
-    StandardCitation { code_with_year: "NB/T 47009-2017", full_title: "低温承压设备用合金钢锻件" },
-    StandardCitation { code_with_year: "NB/T 47010-2017", full_title: "承压设备用不锈钢和耐热钢锻件" },
+    StandardCitation {
+        code_with_year: "GB/T 713.2-2023",
+        full_title: "承压设备用钢板和钢带 第2部分：规定温度性能的非合金钢和合金钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 713.4-2023",
+        full_title: "承压设备用钢板和钢带 第4部分：规定低温性能的镍合金钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 713.7-2023",
+        full_title: "承压设备用钢板和钢带 第7部分：不锈钢和耐热钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 3274-2017",
+        full_title: "碳素结构钢和低合金结构钢热轧钢板和钢带",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 3077-2015",
+        full_title: "合金结构钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 706-2016",
+        full_title: "热轧型钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9948-2025",
+        full_title: "石油裂化用无缝钢管",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 13296-2023",
+        full_title: "锅炉、热交换器用不锈钢无缝钢管",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 3091-2025",
+        full_title: "低压流体输送用焊接钢管",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 6479-2013",
+        full_title: "高压化肥设备用无缝钢管",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 33974-2017",
+        full_title: "压力容器用不锈钢锻件",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47008-2017",
+        full_title: "承压设备用碳素钢和合金钢锻件",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47009-2017",
+        full_title: "低温承压设备用合金钢锻件",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47010-2017",
+        full_title: "承压设备用不锈钢和耐热钢锻件",
+    },
     // 设备法兰、管法兰、垫片与紧固件
-    StandardCitation { code_with_year: "NB/T 47020-2012", full_title: "压力容器法兰分类与技术条件" },
-    StandardCitation { code_with_year: "NB/T 47021-2012", full_title: "甲型平焊法兰" },
-    StandardCitation { code_with_year: "NB/T 47022-2012", full_title: "乙型平焊法兰" },
-    StandardCitation { code_with_year: "NB/T 47023-2012", full_title: "长颈对焊法兰" },
-    StandardCitation { code_with_year: "NB/T 47024-2012", full_title: "非金属软垫片" },
-    StandardCitation { code_with_year: "NB/T 47025-2012", full_title: "缠绕垫片" },
-    StandardCitation { code_with_year: "NB/T 47027-2012", full_title: "压力容器法兰用紧固件" },
-    StandardCitation { code_with_year: "HG/T 20592-2009", full_title: "钢制管法兰（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20606-2009", full_title: "钢制管法兰用非金属平垫片（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20610-2009", full_title: "钢制管法兰用缠绕式垫片（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20613-2009", full_title: "钢制管法兰用紧固件（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20615-2009", full_title: "钢制管法兰（Class系列）" },
-    StandardCitation { code_with_year: "HG/T 20623-2009", full_title: "大直径钢制管法兰（Class系列）" },
-    StandardCitation { code_with_year: "HG/T 20631-2009", full_title: "钢制管法兰用缠绕式垫片（Class系列）" },
-    StandardCitation { code_with_year: "HG/T 20634-2009", full_title: "钢制管法兰用紧固件（Class系列）" },
-    StandardCitation { code_with_year: "SH/T 3430-2018", full_title: "石油化工钢制管法兰、垫片、紧固件选用规范" },
-    StandardCitation { code_with_year: "ASME B16.5-2025", full_title: "Pipe Flanges and Flanged Fittings (NPS 1/2 Through NPS 24)" },
-    StandardCitation { code_with_year: "ASME B16.20-2023", full_title: "Metallic Gaskets for Pipe Flanges" },
-    StandardCitation { code_with_year: "ASME B18.2.1-2012", full_title: "Square, Hex, Heavy Hex, and Askew Head Bolts" },
-    StandardCitation { code_with_year: "ASME B18.2.2-2022", full_title: "Nuts for General Applications" },
-    StandardCitation { code_with_year: "ASME B18.31.2-2014", full_title: "Continuous Thread Studs and Double-End Studs" },
-    StandardCitation { code_with_year: "ASME PCC-1-2022", full_title: "Pressure Boundary Bolted Flange Joint Assembly" },
-    StandardCitation { code_with_year: "GB/T 6170-2015", full_title: "1型六角螺母" },
-    StandardCitation { code_with_year: "GB/T 5783-2016", full_title: "六角头螺栓 全螺纹" },
-    StandardCitation { code_with_year: "GB/T 5782-2016", full_title: "六角头螺栓" },
-    StandardCitation { code_with_year: "GB/T 41-2016", full_title: "1型六角螺母 C级" },
-    StandardCitation { code_with_year: "GB/T 95-2002", full_title: "平垫圈 C级" },
-    StandardCitation { code_with_year: "GB/T 97.2-2002", full_title: "平垫圈 倒角型 A级" },
-    StandardCitation { code_with_year: "GB/T 1231-2024", full_title: "钢结构用高强度大六角头螺栓、大六角螺母、垫圈技术条件" },
+    StandardCitation {
+        code_with_year: "NB/T 47020-2012",
+        full_title: "压力容器法兰分类与技术条件",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47021-2012",
+        full_title: "甲型平焊法兰",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47022-2012",
+        full_title: "乙型平焊法兰",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47023-2012",
+        full_title: "长颈对焊法兰",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47024-2012",
+        full_title: "非金属软垫片",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47025-2012",
+        full_title: "缠绕垫片",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47027-2012",
+        full_title: "压力容器法兰用紧固件",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20592-2009",
+        full_title: "钢制管法兰（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20606-2009",
+        full_title: "钢制管法兰用非金属平垫片（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20610-2009",
+        full_title: "钢制管法兰用缠绕式垫片（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20613-2009",
+        full_title: "钢制管法兰用紧固件（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20615-2009",
+        full_title: "钢制管法兰（Class系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20623-2009",
+        full_title: "大直径钢制管法兰（Class系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20631-2009",
+        full_title: "钢制管法兰用缠绕式垫片（Class系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20634-2009",
+        full_title: "钢制管法兰用紧固件（Class系列）",
+    },
+    StandardCitation {
+        code_with_year: "SH/T 3430-2018",
+        full_title: "石油化工钢制管法兰、垫片、紧固件选用规范",
+    },
+    StandardCitation {
+        code_with_year: "ASME B16.5-2025",
+        full_title: "Pipe Flanges and Flanged Fittings (NPS 1/2 Through NPS 24)",
+    },
+    StandardCitation {
+        code_with_year: "ASME B16.20-2023",
+        full_title: "Metallic Gaskets for Pipe Flanges",
+    },
+    StandardCitation {
+        code_with_year: "ASME B18.2.1-2012",
+        full_title: "Square, Hex, Heavy Hex, and Askew Head Bolts",
+    },
+    StandardCitation {
+        code_with_year: "ASME B18.2.2-2022",
+        full_title: "Nuts for General Applications",
+    },
+    StandardCitation {
+        code_with_year: "ASME B18.31.2-2014",
+        full_title: "Continuous Thread Studs and Double-End Studs",
+    },
+    StandardCitation {
+        code_with_year: "ASME PCC-1-2022",
+        full_title: "Pressure Boundary Bolted Flange Joint Assembly",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 6170-2015",
+        full_title: "1型六角螺母",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 5783-2016",
+        full_title: "六角头螺栓 全螺纹",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 5782-2016",
+        full_title: "六角头螺栓",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 41-2016",
+        full_title: "1型六角螺母 C级",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 95-2002",
+        full_title: "平垫圈 C级",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 97.2-2002",
+        full_title: "平垫圈 倒角型 A级",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 1231-2024",
+        full_title: "钢结构用高强度大六角头螺栓、大六角螺母、垫圈技术条件",
+    },
     // 管件、补强圈、人孔、手孔、支座与化工附件
-    StandardCitation { code_with_year: "GB/T 12459-2025", full_title: "钢制对焊管件 类型与参数" },
-    StandardCitation { code_with_year: "NB/T 11025-2022", full_title: "补强圈（替代 JB/T 4736）" },
-    StandardCitation { code_with_year: "HG/T 21515-2014", full_title: "常压人孔" },
-    StandardCitation { code_with_year: "HG/T 21524-2014", full_title: "水平吊盖带颈对焊法兰人孔" },
-    StandardCitation { code_with_year: "HG/T 21529-2014", full_title: "板式平焊法兰手孔" },
-    StandardCitation { code_with_year: "NB/T 47017-2011", full_title: "压力容器视镜" },
-    StandardCitation { code_with_year: "NB/T 47065.1-2018", full_title: "容器支座 第1部分：鞍式支座" },
-    StandardCitation { code_with_year: "NB/T 47065.2-2018", full_title: "容器支座 第2部分：腿式支座" },
-    StandardCitation { code_with_year: "NB/T 47065.3-2018", full_title: "容器支座 第3部分：耳式支座" },
-    StandardCitation { code_with_year: "NB/T 47065.4-2018", full_title: "容器支座 第4部分：支承式支座" },
-    StandardCitation { code_with_year: "HG/T 21543-2018", full_title: "化工设备梯子、平台设计规范" },
-    StandardCitation { code_with_year: "HG/T 21574-2018", full_title: "化工设备吊耳设计选用规范" },
-    StandardCitation { code_with_year: "HG/T 21584-2016", full_title: "磁性浮子液位计" },
-    StandardCitation { code_with_year: "HG/T 21618-1998", full_title: "丝网除沫器" },
-    StandardCitation { code_with_year: "HG/T 21619-1986", full_title: "压力容器视镜（圆形带颈视镜）" },
-    StandardCitation { code_with_year: "HG/T 21620-1986", full_title: "压力容器视镜（长圆形视镜）" },
+    StandardCitation {
+        code_with_year: "GB/T 12459-2025",
+        full_title: "钢制对焊管件 类型与参数",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 11025-2022",
+        full_title: "补强圈（替代 JB/T 4736）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21515-2014",
+        full_title: "常压人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21524-2014",
+        full_title: "水平吊盖带颈对焊法兰人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21529-2014",
+        full_title: "板式平焊法兰手孔",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47017-2011",
+        full_title: "压力容器视镜",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47065.1-2018",
+        full_title: "容器支座 第1部分：鞍式支座",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47065.2-2018",
+        full_title: "容器支座 第2部分：腿式支座",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47065.3-2018",
+        full_title: "容器支座 第3部分：耳式支座",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47065.4-2018",
+        full_title: "容器支座 第4部分：支承式支座",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21543-2018",
+        full_title: "化工设备梯子、平台设计规范",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21574-2018",
+        full_title: "化工设备吊耳设计选用规范",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21584-2016",
+        full_title: "磁性浮子液位计",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21618-1998",
+        full_title: "丝网除沫器",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21619-1986",
+        full_title: "压力容器视镜（圆形带颈视镜）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21620-1986",
+        full_title: "压力容器视镜（长圆形视镜）",
+    },
     // 审核更正：HG/T 21639-2005 为《塔顶吊柱》（代替 HG/T 21639-1980），并非焊接接管标准
-    StandardCitation { code_with_year: "HG/T 21639-2005", full_title: "塔顶吊柱" },
-    StandardCitation { code_with_year: "HG/T 20569-2013", full_title: "机械搅拌设备" },
-    StandardCitation { code_with_year: "SH/T 3098-2011", full_title: "石油化工塔器设计规范（含保温支承圈）" },
-    StandardCitation { code_with_year: "GB 4053.1-2009", full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯" },
-    StandardCitation { code_with_year: "GB/T 12243-2021", full_title: "弹簧直接载荷式安全阀" },
-    StandardCitation { code_with_year: "SY/T 0511.1-2010", full_title: "石油储罐附件 第1部分：呼吸阀" },
-    StandardCitation { code_with_year: "GB/T 4948-2002", full_title: "铝-锌-铟系合金牺牲阳极" },
+    StandardCitation {
+        code_with_year: "HG/T 21639-2005",
+        full_title: "塔顶吊柱",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20569-2013",
+        full_title: "机械搅拌设备",
+    },
+    StandardCitation {
+        code_with_year: "SH/T 3098-2011",
+        full_title: "石油化工塔器设计规范（含保温支承圈）",
+    },
+    StandardCitation {
+        code_with_year: "GB 4053.1-2009",
+        full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 12243-2021",
+        full_title: "弹簧直接载荷式安全阀",
+    },
+    StandardCitation {
+        code_with_year: "SY/T 0511.1-2010",
+        full_title: "石油储罐附件 第1部分：呼吸阀",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 4948-2002",
+        full_title: "铝-锌-铟系合金牺牲阳极",
+    },
     // 防腐衬里、管法兰扩展与新增标准
-    StandardCitation { code_with_year: "GB/T 9124.1-2019", full_title: "钢制管法兰 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 9124.2-2019", full_title: "钢制管法兰 第2部分：Class系列" },
-    StandardCitation { code_with_year: "SH/T 3406-2022", full_title: "石油化工钢制管法兰" },
-    StandardCitation { code_with_year: "HG/T 20611-2009", full_title: "钢制管法兰用金属齿形组合垫片（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20612-2009", full_title: "钢制管法兰用金属环垫（PN/Class RTJ系列）" },
-    StandardCitation { code_with_year: "GB/T 14383-2021", full_title: "锻制承插焊和螺纹管件" },
-    StandardCitation { code_with_year: "GB/T 799-2020", full_title: "地脚螺栓" },
-    StandardCitation { code_with_year: "GB/T 97.1-2002", full_title: "平垫圈 A级" },
-    StandardCitation { code_with_year: "GB/T 11263-2017", full_title: "热轧H型钢和剖分T型钢" },
-    StandardCitation { code_with_year: "GB/T 8163-2018", full_title: "输送流体用无缝钢管" },
-    StandardCitation { code_with_year: "NB/T 47026-2012", full_title: "金属包垫片" },
-    StandardCitation { code_with_year: "NB/T 47065.5-2018", full_title: "容器支座 第5部分：刚性环支座" },
-    StandardCitation { code_with_year: "HG/T 21520-2014", full_title: "垂直吊盖带颈平焊法兰人孔" },
-    StandardCitation { code_with_year: "HG/T 21526-2014", full_title: "长圆形回转盖快开人孔" },
-    StandardCitation { code_with_year: "HG/T 21528-2014", full_title: "板式平焊法兰手孔" },
-    StandardCitation { code_with_year: "HG/T 21531-2014", full_title: "垂直吊盖带颈平焊法兰手孔" },
-    StandardCitation { code_with_year: "HG/T 21588-2016", full_title: "玻璃板液位计" },
-    StandardCitation { code_with_year: "GB/T 567.1-2012", full_title: "爆破片安全装置 第1部分：基本要求" },
-    StandardCitation { code_with_year: "GB/T 13347-2010", full_title: "石油气体管道阻火器" },
-    StandardCitation { code_with_year: "SH/T 3007-2014", full_title: "石油化工储运系统罐区设计规范" },
+    StandardCitation {
+        code_with_year: "GB/T 9124.1-2019",
+        full_title: "钢制管法兰 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9124.2-2019",
+        full_title: "钢制管法兰 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "SH/T 3406-2022",
+        full_title: "石油化工钢制管法兰",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20611-2009",
+        full_title: "钢制管法兰用金属齿形组合垫片（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20612-2009",
+        full_title: "钢制管法兰用金属环垫（PN/Class RTJ系列）",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 14383-2021",
+        full_title: "锻制承插焊和螺纹管件",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 799-2020",
+        full_title: "地脚螺栓",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 97.1-2002",
+        full_title: "平垫圈 A级",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 11263-2017",
+        full_title: "热轧H型钢和剖分T型钢",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 8163-2018",
+        full_title: "输送流体用无缝钢管",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47026-2012",
+        full_title: "金属包垫片",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47065.5-2018",
+        full_title: "容器支座 第5部分：刚性环支座",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21520-2014",
+        full_title: "垂直吊盖带颈平焊法兰人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21526-2014",
+        full_title: "长圆形回转盖快开人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21528-2014",
+        full_title: "板式平焊法兰手孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21531-2014",
+        full_title: "垂直吊盖带颈平焊法兰手孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21588-2016",
+        full_title: "玻璃板液位计",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 567.1-2012",
+        full_title: "爆破片安全装置 第1部分：基本要求",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 13347-2010",
+        full_title: "石油气体管道阻火器",
+    },
+    StandardCitation {
+        code_with_year: "SH/T 3007-2014",
+        full_title: "石油化工储运系统罐区设计规范",
+    },
     // 梯子、平台与钢格栅板标准体系
-    StandardCitation { code_with_year: "GB 4053.2-2009", full_title: "固定式钢梯及平台安全要求 第2部分：钢斜梯" },
-    StandardCitation { code_with_year: "GB 4053.3-2009", full_title: "固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台" },
-    StandardCitation { code_with_year: "D-CV510901C-2024", full_title: "设备平台标准图（中石化 SEI）" },
-    StandardCitation { code_with_year: "YB/T 4001.1-2019", full_title: "钢格栅板及配套件 第1部分：钢格栅板" },
+    StandardCitation {
+        code_with_year: "GB 4053.2-2009",
+        full_title: "固定式钢梯及平台安全要求 第2部分：钢斜梯",
+    },
+    StandardCitation {
+        code_with_year: "GB 4053.3-2009",
+        full_title: "固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台",
+    },
+    StandardCitation {
+        code_with_year: "D-CV510901C-2024",
+        full_title: "设备平台标准图（中石化 SEI）",
+    },
+    StandardCitation {
+        code_with_year: "YB/T 4001.1-2019",
+        full_title: "钢格栅板及配套件 第1部分：钢格栅板",
+    },
     // 防腐衬里体系（湖阳核心特色，溯源官方原件）
-    StandardCitation { code_with_year: "HG/T 20538-2016", full_title: "衬塑（PP、PE、PVC）钢管和管件" },
-    StandardCitation { code_with_year: "HG/T 20677-2013", full_title: "橡胶衬里化工设备设计规范" },
-    StandardCitation { code_with_year: "HG/T 20678-2023", full_title: "化工设备衬里钢壳设计标准" },
-    StandardCitation { code_with_year: "HG/T 4088-2009", full_title: "塑料衬里设备通用技术条件" },
-    StandardCitation { code_with_year: "HG/T 4089-2022", full_title: "塑料衬里设备 水压试验方法" },
-    StandardCitation { code_with_year: "HG/T 4090-2022", full_title: "塑料衬里设备 电火花试验方法" },
-    StandardCitation { code_with_year: "HG/T 4091-2022", full_title: "塑料衬里设备 耐温试验方法" },
-    StandardCitation { code_with_year: "HG/T 4092-2022", full_title: "塑料衬里设备 热胀冷缩试验方法" },
-    StandardCitation { code_with_year: "HG/T 4093-2022", full_title: "塑料衬里设备 衬里耐负压试验方法" },
-    StandardCitation { code_with_year: "GB/T 23711.1-2019", full_title: "塑料衬里压力容器试验方法 第1部分：电火花试验" },
-    StandardCitation { code_with_year: "T/ZZB 0242-2017", full_title: "聚四氟乙烯衬里容器" },
-    StandardCitation { code_with_year: "HG/T 4112-2009", full_title: "塑料衬里储槽和罐式容器技术条件" },
-    StandardCitation { code_with_year: "HG/T 4277-2011", full_title: "钢制塑料衬里塔式容器技术条件" },
-    StandardCitation { code_with_year: "HG/T 4304-2012", full_title: "耐蚀聚烯烃（PO）塑料衬里技术条件" },
-    StandardCitation { code_with_year: "HG 20528-1992", full_title: "衬里钢管用承插环松套钢制管法兰" },
+    StandardCitation {
+        code_with_year: "HG/T 20538-2016",
+        full_title: "衬塑（PP、PE、PVC）钢管和管件",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20677-2013",
+        full_title: "橡胶衬里化工设备设计规范",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20678-2023",
+        full_title: "化工设备衬里钢壳设计标准",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4088-2009",
+        full_title: "塑料衬里设备通用技术条件",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4089-2022",
+        full_title: "塑料衬里设备 水压试验方法",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4090-2022",
+        full_title: "塑料衬里设备 电火花试验方法",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4091-2022",
+        full_title: "塑料衬里设备 耐温试验方法",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4092-2022",
+        full_title: "塑料衬里设备 热胀冷缩试验方法",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4093-2022",
+        full_title: "塑料衬里设备 衬里耐负压试验方法",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 23711.1-2019",
+        full_title: "塑料衬里压力容器试验方法 第1部分：电火花试验",
+    },
+    StandardCitation {
+        code_with_year: "T/ZZB 0242-2017",
+        full_title: "聚四氟乙烯衬里容器",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4112-2009",
+        full_title: "塑料衬里储槽和罐式容器技术条件",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4277-2011",
+        full_title: "钢制塑料衬里塔式容器技术条件",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 4304-2012",
+        full_title: "耐蚀聚烯烃（PO）塑料衬里技术条件",
+    },
+    StandardCitation {
+        code_with_year: "HG 20528-1992",
+        full_title: "衬里钢管用承插环松套钢制管法兰",
+    },
     // 衬不锈钢人孔、管架、搅拌凸缘与管件/新国标垫片紧固件
-    StandardCitation { code_with_year: "HG/T 21596-2014", full_title: "回转盖衬不锈钢人孔" },
-    StandardCitation { code_with_year: "HG/T 21597-2014", full_title: "回转拱盖快开衬不锈钢人孔" },
-    StandardCitation { code_with_year: "HG/T 21598-2014", full_title: "水平吊盖衬不锈钢人孔" },
-    StandardCitation { code_with_year: "HG/T 21599-2014", full_title: "垂直吊盖衬不锈钢人孔" },
-    StandardCitation { code_with_year: "HG/T 21629-2021", full_title: "管架标准图" },
-    StandardCitation { code_with_year: "HG/T 21563-1995", full_title: "搅拌传动装置系统组合选用及技术要求" },
-    StandardCitation { code_with_year: "HG/T 21564-1995", full_title: "搅拌传动装置 凸缘法兰" },
-    StandardCitation { code_with_year: "GB/T 17185-2012", full_title: "钢制法兰管件" },
-    StandardCitation { code_with_year: "GB/T 13402-2019", full_title: "大直径钢制管法兰" },
-    StandardCitation { code_with_year: "GB/T 9125.1-2020", full_title: "钢制管法兰连接用紧固件 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 9125.2-2020", full_title: "钢制管法兰连接用紧固件 第2部分：Class系列" },
-    StandardCitation { code_with_year: "GB/T 9126.1-2023", full_title: "管法兰用非金属平垫片 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 9126.2-2023", full_title: "管法兰用非金属平垫片 第2部分：Class系列" },
-    StandardCitation { code_with_year: "GB/T 9128.1-2023", full_title: "钢制管法兰用金属环垫 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 9128.2-2023", full_title: "钢制管法兰用金属环垫 第2部分：Class系列" },
-    StandardCitation { code_with_year: "GB/T 19675.1-2023", full_title: "管法兰用柔性石墨复合增强垫片 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 19675.2-2023", full_title: "管法兰用柔性石墨复合增强垫片 第2部分：Class系列" },
-    StandardCitation { code_with_year: "GB/T 43079.1-2023", full_title: "钢制管法兰、垫片及紧固件选用规定 第1部分：PN系列" },
-    StandardCitation { code_with_year: "GB/T 43079.2-2023", full_title: "钢制管法兰、垫片及紧固件选用规定 第2部分：Class系列" },
-    StandardCitation { code_with_year: "HG/T 20607-2009", full_title: "钢制管法兰用聚四氟乙烯包覆垫片（PN系列）" },
-    StandardCitation { code_with_year: "HG/T 20628-2009", full_title: "钢制管法兰用聚四氟乙烯包覆垫片（Class系列）" },
+    StandardCitation {
+        code_with_year: "HG/T 21596-2014",
+        full_title: "回转盖衬不锈钢人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21597-2014",
+        full_title: "回转拱盖快开衬不锈钢人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21598-2014",
+        full_title: "水平吊盖衬不锈钢人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21599-2014",
+        full_title: "垂直吊盖衬不锈钢人孔",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21629-2021",
+        full_title: "管架标准图",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21563-1995",
+        full_title: "搅拌传动装置系统组合选用及技术要求",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 21564-1995",
+        full_title: "搅拌传动装置 凸缘法兰",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 17185-2012",
+        full_title: "钢制法兰管件",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 13402-2019",
+        full_title: "大直径钢制管法兰",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9125.1-2020",
+        full_title: "钢制管法兰连接用紧固件 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9125.2-2020",
+        full_title: "钢制管法兰连接用紧固件 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9126.1-2023",
+        full_title: "管法兰用非金属平垫片 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9126.2-2023",
+        full_title: "管法兰用非金属平垫片 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9128.1-2023",
+        full_title: "钢制管法兰用金属环垫 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 9128.2-2023",
+        full_title: "钢制管法兰用金属环垫 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 19675.1-2023",
+        full_title: "管法兰用柔性石墨复合增强垫片 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 19675.2-2023",
+        full_title: "管法兰用柔性石墨复合增强垫片 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 43079.1-2023",
+        full_title: "钢制管法兰、垫片及紧固件选用规定 第1部分：PN系列",
+    },
+    StandardCitation {
+        code_with_year: "GB/T 43079.2-2023",
+        full_title: "钢制管法兰、垫片及紧固件选用规定 第2部分：Class系列",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20607-2009",
+        full_title: "钢制管法兰用聚四氟乙烯包覆垫片（PN系列）",
+    },
+    StandardCitation {
+        code_with_year: "HG/T 20628-2009",
+        full_title: "钢制管法兰用聚四氟乙烯包覆垫片（Class系列）",
+    },
     // 无损检测、焊接与涂装
-    StandardCitation { code_with_year: "NB/T 47013.2-2015", full_title: "承压设备无损检测 第2部分：射线检测" },
-    StandardCitation { code_with_year: "NB/T 47013.3-2023", full_title: "承压设备无损检测 第3部分：超声检测" },
-    StandardCitation { code_with_year: "NB/T 47013.4-2015", full_title: "承压设备无损检测 第4部分：磁粉检测" },
-    StandardCitation { code_with_year: "NB/T 47013.5-2015", full_title: "承压设备无损检测 第5部分：渗透检测" },
-    StandardCitation { code_with_year: "NB/T 47013.11-2023", full_title: "承压设备无损检测 第11部分：射线数字成像检测" },
-    StandardCitation { code_with_year: "NB/T 47013.14-2023", full_title: "承压设备无损检测 第14部分：射线计算机辅助成像检测" },
-    StandardCitation { code_with_year: "NB/T 47015-2023", full_title: "压力容器焊接规程" },
-    StandardCitation { code_with_year: "NB/T 47018.1-2017", full_title: "承压设备用焊接材料订货技术条件 第1部分：采购通则" },
-    StandardCitation { code_with_year: "NB/T 47018.2-2017", full_title: "承压设备用焊接材料订货技术条件 第2部分：钢焊条" },
-    StandardCitation { code_with_year: "NB/T 47018.3-2017", full_title: "承压设备用焊接材料订货技术条件 第3部分：气体保护电弧焊丝和填充丝" },
-    StandardCitation { code_with_year: "NB/T 47018.4-2022", full_title: "承压设备用焊接材料订货技术条件 第4部分：埋弧焊钢焊丝和焊剂" },
-    StandardCitation { code_with_year: "NB/T 47018.5-2017", full_title: "承压设备用焊接材料订货技术条件 第5部分：堆焊用不锈钢焊带和焊剂" },
-    StandardCitation { code_with_year: "NB/T 47018.6-2022", full_title: "承压设备用焊接材料订货技术条件 第6部分：铝及铝合金焊丝和填充丝" },
-    StandardCitation { code_with_year: "NB/T 47018.7-2022", full_title: "承压设备用焊接材料订货技术条件 第7部分：钛及钛合金焊丝和填充丝" },
-    StandardCitation { code_with_year: "NB/T 47018.8-2022", full_title: "承压设备用焊接材料订货技术条件 第8部分：锆及锆合金焊丝和填充丝" },
-    StandardCitation { code_with_year: "NB/T 10558-2021", full_title: "压力容器涂敷与运输包装" },
+    StandardCitation {
+        code_with_year: "NB/T 47013.2-2015",
+        full_title: "承压设备无损检测 第2部分：射线检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47013.3-2023",
+        full_title: "承压设备无损检测 第3部分：超声检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47013.4-2015",
+        full_title: "承压设备无损检测 第4部分：磁粉检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47013.5-2015",
+        full_title: "承压设备无损检测 第5部分：渗透检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47013.11-2023",
+        full_title: "承压设备无损检测 第11部分：射线数字成像检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47013.14-2023",
+        full_title: "承压设备无损检测 第14部分：射线计算机辅助成像检测",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47015-2023",
+        full_title: "压力容器焊接规程",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.1-2017",
+        full_title: "承压设备用焊接材料订货技术条件 第1部分：采购通则",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.2-2017",
+        full_title: "承压设备用焊接材料订货技术条件 第2部分：钢焊条",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.3-2017",
+        full_title: "承压设备用焊接材料订货技术条件 第3部分：气体保护电弧焊丝和填充丝",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.4-2022",
+        full_title: "承压设备用焊接材料订货技术条件 第4部分：埋弧焊钢焊丝和焊剂",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.5-2017",
+        full_title: "承压设备用焊接材料订货技术条件 第5部分：堆焊用不锈钢焊带和焊剂",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.6-2022",
+        full_title: "承压设备用焊接材料订货技术条件 第6部分：铝及铝合金焊丝和填充丝",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.7-2022",
+        full_title: "承压设备用焊接材料订货技术条件 第7部分：钛及钛合金焊丝和填充丝",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 47018.8-2022",
+        full_title: "承压设备用焊接材料订货技术条件 第8部分：锆及锆合金焊丝和填充丝",
+    },
+    StandardCitation {
+        code_with_year: "NB/T 10558-2021",
+        full_title: "压力容器涂敷与运输包装",
+    },
 ];
 
 /// 按构件类型中文名返回推荐执行标准下拉候选项（覆盖全部主构件与附属件）
@@ -925,7 +2567,10 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
         ]
     } else if type_label.contains("膨胀节") {
         &["GB/T 16749-2018", "GB/T 150.3-2024", "HG/T 20583-2020"]
-    } else if type_label.contains("裙座") || type_label.contains("塔内件") || type_label.contains("破风") {
+    } else if type_label.contains("裙座")
+        || type_label.contains("塔内件")
+        || type_label.contains("破风")
+    {
         &[
             "NB/T 47041-2014",
             "SH/T 3098-2011",
@@ -935,7 +2580,12 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     } else if type_label.contains("球") {
         &["GB/T 12337-2014", "GB/T 150.3-2024", "GB/T 713.2-2023"]
     } else if type_label.contains("罐底") || type_label.contains("罐顶") {
-        &["NB/T 47003.1-2022", "GB 50341-2014", "SH/T 3007-2014", "GB/T 713.2-2023"]
+        &[
+            "NB/T 47003.1-2022",
+            "GB 50341-2014",
+            "SH/T 3007-2014",
+            "GB/T 713.2-2023",
+        ]
     } else if type_label.contains("人孔") {
         &[
             "HG/T 21515-2014",
@@ -970,7 +2620,10 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
             "GB/T 17185-2012",
             "HG/T 20538-2016",
         ]
-    } else if type_label.contains("接管") || type_label.contains("排净") || type_label.contains("放空") {
+    } else if type_label.contains("接管")
+        || type_label.contains("排净")
+        || type_label.contains("放空")
+    {
         &[
             "HG/T 20592-2009",
             "HG/T 20615-2009",
@@ -1030,14 +2683,32 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     } else if type_label.contains("保温") {
         &["SH/T 3098-2011", "HG/T 20583-2020"]
     } else if type_label.contains("安全阀") || type_label.contains("爆破") {
-        &["GB/T 12243-2021", "GB/T 567.1-2012", "TSG 21-2016", "HG/T 20592-2009"]
+        &[
+            "GB/T 12243-2021",
+            "GB/T 567.1-2012",
+            "TSG 21-2016",
+            "HG/T 20592-2009",
+        ]
     } else if type_label.contains("夹套") || type_label.contains("半管") {
         &["HG/T 20582-2020", "GB/T 150.3-2024", "GB/T 9948-2025"]
     } else if type_label.contains("搅拌") {
-        &["HG/T 20569-2013", "HG/T 21563-1995", "HG/T 21564-1995", "HG/T 20583-2020"]
+        &[
+            "HG/T 20569-2013",
+            "HG/T 21563-1995",
+            "HG/T 21564-1995",
+            "HG/T 20583-2020",
+        ]
     } else if type_label.contains("呼吸") || type_label.contains("阻火") {
-        &["SY/T 0511.1-2010", "GB/T 13347-2010", "SH/T 3007-2014", "NB/T 47003.1-2022"]
-    } else if type_label.contains("衬里") || type_label.contains("四氟") || type_label.contains("衬胶") {
+        &[
+            "SY/T 0511.1-2010",
+            "GB/T 13347-2010",
+            "SH/T 3007-2014",
+            "NB/T 47003.1-2022",
+        ]
+    } else if type_label.contains("衬里")
+        || type_label.contains("四氟")
+        || type_label.contains("衬胶")
+    {
         &[
             "HG/T 20678-2023",
             "HG/T 4088-2009",
@@ -1204,30 +2875,55 @@ mod tests {
         use crate::catalog::StandardsCatalog;
         use crate::flange::{FlangeStandard, FlangeType};
 
-        assert_eq!(StandardsCatalog::raw_flange_count(), 1866, "4 套管法兰 JSON 必须零丢行全量加载");
+        assert_eq!(
+            StandardsCatalog::raw_flange_count(),
+            1866,
+            "4 套管法兰 JSON 必须零丢行全量加载"
+        );
 
-        let wn_20592 = StandardsCatalog::find_flange(FlangeStandard::Hgt20592_2009, FlangeType::WeldNeck, 16.0, 100.0)
-            .ok_or("20592 wn dn100")?;
+        let wn_20592 = StandardsCatalog::find_flange(
+            FlangeStandard::Hgt20592_2009,
+            FlangeType::WeldNeck,
+            16.0,
+            100.0,
+        )
+        .ok_or("20592 wn dn100")?;
         assert!(wn_20592.facing_dims.w.is_some(), "缺少 TG 尺寸 W");
         assert!(wn_20592.facing_dims.x.is_some(), "缺少 MFM/TG 尺寸 X");
         assert!(wn_20592.facing_dims.f2.is_some(), "缺少密封面高度 f2");
         assert!(wn_20592.stud_lengths.lsr_mm.is_some(), "缺少螺柱长度 LSR");
 
-        let wn_20615 = StandardsCatalog::find_flange(FlangeStandard::Hgt20615_2009, FlangeType::WeldNeck, 300.0, 100.0)
-            .ok_or("20615 wn cl300 dn100")?;
-        assert!(wn_20615.facing_dims.rj_ring_no.is_some() || wn_20615.stud_lengths.lzm_mm.is_some());
+        let wn_20615 = StandardsCatalog::find_flange(
+            FlangeStandard::Hgt20615_2009,
+            FlangeType::WeldNeck,
+            300.0,
+            100.0,
+        )
+        .ok_or("20615 wn cl300 dn100")?;
+        assert!(
+            wn_20615.facing_dims.rj_ring_no.is_some() || wn_20615.stud_lengths.lzm_mm.is_some()
+        );
         assert!(wn_20615.stud_length_for_facing("TG").is_some());
 
-        let gb_lookup = StandardsCatalog::find_flange_by_standard_name("GB/T 9124.1-2019", FlangeType::WeldNeck, 16.0, 100.0)
-            .ok_or("gb9124")?;
+        let gb_lookup = StandardsCatalog::find_flange_by_standard_name(
+            "GB/T 9124.1-2019",
+            FlangeType::WeldNeck,
+            16.0,
+            100.0,
+        )
+        .ok_or("gb9124")?;
         assert_eq!(gb_lookup.target_standard, "GB/T 9124.1-2019");
         assert_eq!(gb_lookup.record.flange_od, wn_20592.flange_od);
 
-        let vf = StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700)
-            .ok_or("vessel flange dn700")?;
+        let vf =
+            StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700)
+                .ok_or("vessel flange dn700")?;
         let stud = vf.recommended_stud("MFM", 4.5);
         assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
-        assert!(crate::vessel_gaskets::find_vessel_gasket(crate::VesselGasketKind::SpiralWound, 700).is_some());
+        assert!(
+            crate::vessel_gaskets::find_vessel_gasket(crate::VesselGasketKind::SpiralWound, 700)
+                .is_some()
+        );
 
         Ok(())
     }

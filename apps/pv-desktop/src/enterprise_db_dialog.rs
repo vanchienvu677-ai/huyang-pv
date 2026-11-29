@@ -10,9 +10,9 @@
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::EngineCommand;
-use pv_model::{policy::csv_escape, 
+use pv_model::{
     DEFAULT_PVEDB_PATH, EnterpriseDatabase, PersonnelCertRecord, ReusableComponentItem,
-    WeldingPqrRecord,
+    WeldingPqrRecord, policy::csv_escape,
 };
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
@@ -152,11 +152,31 @@ pub fn show_enterprise_db_window(
 
             // 五大页签切换
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut state.active_tab, EnterpriseDbTab::Profile, "1. 企业与表头档案");
-                ui.selectable_value(&mut state.active_tab, EnterpriseDbTab::WeldingPqr, "2. 焊评库 (PQR/WPS)");
-                ui.selectable_value(&mut state.active_tab, EnterpriseDbTab::PersonnelCerts, "3. 持证库 (焊工/NDT)");
-                ui.selectable_value(&mut state.active_tab, EnterpriseDbTab::ReusableComponents, "4. 自定义元件复用库");
-                ui.selectable_value(&mut state.active_tab, EnterpriseDbTab::FileIoAndAudit, "5. .pvedb 打包与合规审计");
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    EnterpriseDbTab::Profile,
+                    "1. 企业与表头档案",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    EnterpriseDbTab::WeldingPqr,
+                    "2. 焊评库 (PQR/WPS)",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    EnterpriseDbTab::PersonnelCerts,
+                    "3. 持证库 (焊工/NDT)",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    EnterpriseDbTab::ReusableComponents,
+                    "4. 自定义元件复用库",
+                );
+                ui.selectable_value(
+                    &mut state.active_tab,
+                    EnterpriseDbTab::FileIoAndAudit,
+                    "5. .pvedb 打包与合规审计",
+                );
             });
             ui.separator();
 
@@ -277,16 +297,27 @@ fn render_profile_tab(ui: &mut egui::Ui, db: &mut EnterpriseDatabase) {
                         .spacing([12.0, 5.0])
                         .show(ui, |ui| {
                             ui.label("企业库名称:");
-                            ui.add(egui::TextEdit::singleline(&mut db.db_name).desired_width(480.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut db.db_name).desired_width(480.0),
+                            );
                             ui.end_row();
                             ui.label("企业/制造单位名称:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.company_name).desired_width(480.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.company_name)
+                                    .desired_width(480.0),
+                            );
                             ui.end_row();
                             ui.label("设计单位:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.design_unit).desired_width(480.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.design_unit)
+                                    .desired_width(480.0),
+                            );
                             ui.end_row();
                             ui.label("特种设备制造/设计许可证号:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.license_no).desired_width(480.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.license_no)
+                                    .desired_width(480.0),
+                            );
                             ui.end_row();
                         });
                 });
@@ -308,17 +339,32 @@ fn render_profile_tab(ui: &mut egui::Ui, db: &mut EnterpriseDatabase) {
                         .spacing([10.0, 5.0])
                         .show(ui, |ui| {
                             ui.label("项目名称:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.project_name).desired_width(210.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.project_name)
+                                    .desired_width(210.0),
+                            );
                             ui.label("装置或单元名称:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.unit_name).desired_width(210.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.unit_name)
+                                    .desired_width(210.0),
+                            );
                             ui.end_row();
                             ui.label("合同号:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.contract_no).desired_width(210.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.contract_no)
+                                    .desired_width(210.0),
+                            );
                             ui.label("图纸编号:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.drawing_no).desired_width(210.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.drawing_no)
+                                    .desired_width(210.0),
+                            );
                             ui.end_row();
                             ui.label("版次:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.revision).desired_width(210.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.revision)
+                                    .desired_width(210.0),
+                            );
                             ui.label("");
                             ui.label("");
                             ui.end_row();
@@ -342,22 +388,45 @@ fn render_profile_tab(ui: &mut egui::Ui, db: &mut EnterpriseDatabase) {
                         .spacing([10.0, 5.0])
                         .show(ui, |ui| {
                             ui.label("编制:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.prepared_by).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.prepared_by)
+                                    .desired_width(180.0),
+                            );
                             ui.label("校核:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.checked_by).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.checked_by)
+                                    .desired_width(180.0),
+                            );
                             ui.end_row();
                             ui.label("审核:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.reviewed_by).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.reviewed_by)
+                                    .desired_width(180.0),
+                            );
                             ui.label("审定:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.approved_by).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.approved_by)
+                                    .desired_width(180.0),
+                            );
                             ui.end_row();
                             ui.label("默认设计规范:");
-                            ui.add(egui::TextEdit::singleline(&mut profile.default_design_code).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut profile.default_design_code)
+                                    .desired_width(180.0),
+                            );
                             ui.label("默认腐蚀裕量(mm):");
-                            ui.add(egui::DragValue::new(&mut profile.default_corrosion_mm).range(0.0..=12.0).speed(0.5));
+                            ui.add(
+                                egui::DragValue::new(&mut profile.default_corrosion_mm)
+                                    .range(0.0..=12.0)
+                                    .speed(0.5),
+                            );
                             ui.end_row();
                             ui.label("默认焊缝系数 φ:");
-                            ui.add(egui::DragValue::new(&mut profile.default_weld_phi).range(0.6..=1.0).speed(0.05));
+                            ui.add(
+                                egui::DragValue::new(&mut profile.default_weld_phi)
+                                    .range(0.6..=1.0)
+                                    .speed(0.05),
+                            );
                             ui.label("");
                             ui.label("");
                             ui.end_row();
@@ -375,7 +444,10 @@ fn render_pqr_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                 .desired_width(300.0),
         );
         if ui
-            .add(egui::Button::new(RichText::new("+ 新增焊评 (PQR/WPS)").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+            .add(
+                egui::Button::new(RichText::new("+ 新增焊评 (PQR/WPS)").color(Color32::WHITE))
+                    .fill(theme::ACCENT_BLUE),
+            )
             .clicked()
         {
             let seq = state.db.pqr_library.len() + 1;
@@ -413,20 +485,35 @@ fn render_pqr_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(format!("#{:02}", idx + 1)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("#{:02}", idx + 1))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label("PQR:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.pqr_no).desired_width(130.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.pqr_no).desired_width(130.0),
+                            );
                             ui.label("WPS:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.wps_no).desired_width(120.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.wps_no).desired_width(120.0),
+                            );
                             ui.label("方法:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.welding_process).desired_width(95.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.welding_process)
+                                    .desired_width(95.0),
+                            );
                             ui.label("状态:");
                             egui::ComboBox::from_id_salt(format!("pqr_st_{idx}"))
                                 .width(64.0)
                                 .selected_text(&rec.valid_status)
                                 .show_ui(ui, |ui| {
                                     for st in ["有效", "暂停", "作废"] {
-                                        ui.selectable_value(&mut rec.valid_status, st.to_string(), st);
+                                        ui.selectable_value(
+                                            &mut rec.valid_status,
+                                            st.to_string(),
+                                            st,
+                                        );
                                     }
                                 });
                             ui.checkbox(&mut rec.pwht_required, "含PWHT");
@@ -436,21 +523,42 @@ fn render_pqr_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("母材A:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.base_metal_a).desired_width(145.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.base_metal_a)
+                                    .desired_width(145.0),
+                            );
                             ui.label("母材B:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.base_metal_b).desired_width(145.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.base_metal_b)
+                                    .desired_width(145.0),
+                            );
                             ui.label("厚范围(mm):");
-                            ui.add(egui::DragValue::new(&mut rec.thickness_min_mm).range(1.0..=300.0).speed(1.0));
+                            ui.add(
+                                egui::DragValue::new(&mut rec.thickness_min_mm)
+                                    .range(1.0..=300.0)
+                                    .speed(1.0),
+                            );
                             ui.label("~");
-                            ui.add(egui::DragValue::new(&mut rec.thickness_max_mm).range(1.0..=300.0).speed(1.0));
+                            ui.add(
+                                egui::DragValue::new(&mut rec.thickness_max_mm)
+                                    .range(1.0..=300.0)
+                                    .speed(1.0),
+                            );
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("焊材:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.filler_metal).desired_width(240.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.filler_metal)
+                                    .desired_width(240.0),
+                            );
                             ui.label("标准:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.standard).desired_width(120.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.standard).desired_width(120.0),
+                            );
                             ui.label("备注:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.remarks).desired_width(200.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.remarks).desired_width(200.0),
+                            );
                         });
                     });
                 ui.add_space(4.0);
@@ -472,7 +580,10 @@ fn render_cert_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                 .desired_width(300.0),
         );
         if ui
-            .add(egui::Button::new(RichText::new("+ 新增持证人").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+            .add(
+                egui::Button::new(RichText::new("+ 新增持证人").color(Color32::WHITE))
+                    .fill(theme::ACCENT_BLUE),
+            )
             .clicked()
         {
             let seq = state.db.cert_library.len() + 1;
@@ -509,11 +620,20 @@ fn render_cert_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(format!("#{:02}", idx + 1)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("#{:02}", idx + 1))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label("姓名:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.holder_name).desired_width(75.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.holder_name)
+                                    .desired_width(75.0),
+                            );
                             ui.label("钢印/签章:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.stamp_code).desired_width(75.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.stamp_code).desired_width(75.0),
+                            );
                             ui.label("类别:");
                             egui::ComboBox::from_id_salt(format!("cert_role_{idx}"))
                                 .width(135.0)
@@ -543,11 +663,20 @@ fn render_cert_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("证号:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.cert_no).desired_width(145.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.cert_no).desired_width(145.0),
+                            );
                             ui.label("方法:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.welding_process).desired_width(95.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.welding_process)
+                                    .desired_width(95.0),
+                            );
                             ui.label("最大壁厚(mm):");
-                            ui.add(egui::DragValue::new(&mut rec.max_thickness_mm).range(0.0..=300.0).speed(1.0));
+                            ui.add(
+                                egui::DragValue::new(&mut rec.max_thickness_mm)
+                                    .range(0.0..=300.0)
+                                    .speed(1.0),
+                            );
                             ui.label("有效期至:");
                             ui.add(
                                 egui::TextEdit::singleline(&mut rec.expiry_date)
@@ -564,9 +693,14 @@ fn render_cert_tab(ui: &mut egui::Ui, state: &mut EnterpriseDbDialogState) {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("合格项目代号:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.qualified_items).desired_width(350.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.qualified_items)
+                                    .desired_width(350.0),
+                            );
                             ui.label("备注:");
-                            ui.add(egui::TextEdit::singleline(&mut rec.remarks).desired_width(195.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut rec.remarks).desired_width(195.0),
+                            );
                         });
                     });
                 ui.add_space(4.0);
@@ -593,12 +727,21 @@ fn render_reusable_components_tab(
             Some((
                 sel,
                 mc.attachments.len(),
-                format!("主构件「{}」— {}（下挂 {} 件附属件）", mc.name, mc.kind.spec_description(), mc.attachments.len()),
+                format!(
+                    "主构件「{}」— {}（下挂 {} 件附属件）",
+                    mc.name,
+                    mc.kind.spec_description(),
+                    mc.attachments.len()
+                ),
             ))
         } else {
-            tab.doc
-                .find_attachment(sel)
-                .map(|att| (sel, 0_usize, format!("附属件「{}」— {}", att.name, att.kind.spec_description())))
+            tab.doc.find_attachment(sel).map(|att| {
+                (
+                    sel,
+                    0_usize,
+                    format!("附属件「{}」— {}", att.name, att.kind.spec_description()),
+                )
+            })
         }
     });
     Frame::new()
@@ -684,7 +827,10 @@ fn render_reusable_components_tab(
             ("梯台内件", "梯台内件"),
             ("组合模块", "组合模块"),
         ] {
-            if ui.selectable_label(state.comp_category == val, lbl).clicked() {
+            if ui
+                .selectable_label(state.comp_category == val, lbl)
+                .clicked()
+            {
                 state.comp_category = val.to_string();
             }
         }
@@ -745,29 +891,37 @@ fn render_reusable_components_tab(
                                 .size(10.8)
                                 .color(theme::TEXT_MUTED),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("删除").clicked() {
-                                    del_idx = Some(idx);
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("一键插入当前设备").color(Color32::WHITE),
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("删除").clicked() {
+                                        del_idx = Some(idx);
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("一键插入当前设备")
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .fill(theme::ACCENT_BLUE),
                                         )
-                                        .fill(theme::ACCENT_BLUE),
-                                    )
-                                    .clicked()
-                                {
-                                    cmds.push(EngineCommand::InsertReusableComponent {
-                                        item: item.clone(),
-                                        parent_main_id: sel_parent,
-                                    });
-                                }
-                            });
+                                        .clicked()
+                                    {
+                                        cmds.push(EngineCommand::InsertReusableComponent {
+                                            item: item.clone(),
+                                            parent_main_id: sel_parent,
+                                        });
+                                    }
+                                },
+                            );
                         });
                         ui.label(RichText::new(spec).size(11.0).color(theme::TEXT_PRIMARY));
                         if !item.notes.is_empty() {
-                            ui.label(RichText::new(&item.notes).size(10.5).color(theme::TEXT_SECONDARY));
+                            ui.label(
+                                RichText::new(&item.notes)
+                                    .size(10.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
                         }
                     });
                 ui.add_space(4.0);
@@ -932,7 +1086,14 @@ fn render_file_io_and_audit_tab(
                     .num_columns(6)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        for h in ["构件名称", "材料", "壁厚(mm)", "匹配焊评(PQR)", "匹配持证焊工", "审计结论"] {
+                        for h in [
+                            "构件名称",
+                            "材料",
+                            "壁厚(mm)",
+                            "匹配焊评(PQR)",
+                            "匹配持证焊工",
+                            "审计结论",
+                        ] {
                             ui.label(RichText::new(h).strong());
                         }
                         ui.end_row();
@@ -956,7 +1117,6 @@ fn render_file_io_and_audit_tab(
         ui.label("当前无打开的设备文档。");
     }
 }
-
 
 fn write_plain_file(path: &str, content: &str) -> String {
     let p = std::path::Path::new(path);

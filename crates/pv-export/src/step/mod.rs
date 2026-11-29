@@ -104,7 +104,8 @@ pub fn export_step_to_string(
             let (c, s, mut w) = BuiltinStepBackend.export_step(doc, scene, tech, options)?;
             w.insert(
                 0,
-                "当前构建未启用 solidcore-brep 特性，已自动回退至内置解析 STEP AP214 后端".to_string(),
+                "当前构建未启用 solidcore-brep 特性，已自动回退至内置解析 STEP AP214 后端"
+                    .to_string(),
             );
             (c, s, w, "STEP AP214")
         }
@@ -184,7 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn step_v1101_embeds_chinese_x2_property_tree_and_elliptical_nurbs() -> Result<(), ExportError> {
+    fn step_v1101_embeds_chinese_x2_property_tree_and_elliptical_nurbs() -> Result<(), ExportError>
+    {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
         let (step, _) = export_step_to_string(&doc, &scene, None, &StepExportOptions::default())?;

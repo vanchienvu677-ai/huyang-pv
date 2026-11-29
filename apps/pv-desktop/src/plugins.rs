@@ -114,10 +114,9 @@ impl PendingPluginJob {
         match self.rx.try_recv() {
             Ok(res) => Some(res),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(format!(
-                "插件「{}」后台线程意外中止",
-                self.plugin_name
-            ))),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(format!("插件「{}」后台线程意外中止", self.plugin_name)))
+            }
         }
     }
 
@@ -168,10 +167,9 @@ impl PluginRegistry {
                     manifest,
                     root_dir: dir,
                 }),
-                Err(err) => reg.load_warnings.push(format!(
-                    "{}: {err}",
-                    manifest_path.display()
-                )),
+                Err(err) => reg
+                    .load_warnings
+                    .push(format!("{}: {err}", manifest_path.display())),
             }
         }
         reg.plugins
@@ -388,12 +386,14 @@ fn run_command_plugin_with_timeout(
         .map_err(|e| format!("启动插件进程 `{program}` 失败：{e}"))?;
 
     // 先接管 stdout/stderr 并发读取，避免子进程输出写满管道导致双向死锁
-    let stdout_handle = child.stdout.take().map(|out| {
-        thread::spawn(move || read_bounded(out, MAX_PLUGIN_OUTPUT_BYTES))
-    });
-    let stderr_handle = child.stderr.take().map(|err| {
-        thread::spawn(move || read_bounded(err, MAX_PLUGIN_OUTPUT_BYTES))
-    });
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|out| thread::spawn(move || read_bounded(out, MAX_PLUGIN_OUTPUT_BYTES)));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|err| thread::spawn(move || read_bounded(err, MAX_PLUGIN_OUTPUT_BYTES)));
 
     if let Some(mut stdin) = child.stdin.take()
         && let Err(e) = stdin.write_all(&input_json)

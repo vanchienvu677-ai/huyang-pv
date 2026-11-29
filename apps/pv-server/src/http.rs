@@ -59,7 +59,6 @@ impl HttpResponse {
     }
 }
 
-
 #[derive(Debug)]
 pub(crate) struct ParsedHttpRequest {
     pub(crate) method: String,
@@ -67,7 +66,6 @@ pub(crate) struct ParsedHttpRequest {
     pub(crate) authorization: Option<String>,
     pub(crate) body: Vec<u8>,
 }
-
 
 /// 恒定时间字节比较（避免 Bearer Token 校验暴露时序侧信道）
 #[must_use]
@@ -94,7 +92,6 @@ pub(crate) fn is_bearer_authorized(auth_header: Option<&str>, expected_token: &s
     scheme.eq_ignore_ascii_case("bearer")
         && constant_time_eq(token.trim().as_bytes(), expected_token.as_bytes())
 }
-
 
 /// 从字节流解析完整 HTTP/1.1 请求头与 `Content-Length` 请求体（带大小上限与超时错误处理）
 ///
@@ -268,4 +265,3 @@ pub(crate) fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) {
     let _ = stream.write_all(&resp.body);
     let _ = stream.flush();
 }
-

@@ -56,6 +56,7 @@ impl ActiveDialog {
                 elbow_radius_kind: flange_spec.elbow_radius_kind.clone(),
                 elbow_orient_deg: flange_spec.elbow_orient_deg,
                 manhole_open_dir: flange_spec.manhole_open_dir.clone(),
+                manhole_open_angle_deg: flange_spec.manhole_open_angle_deg.clamp(0.0, 120.0),
                 manhole_standard: if flange_spec.manhole_standard.trim().is_empty() {
                     if *is_manhole {
                         "HG/T 21517-2014".to_string()
@@ -390,39 +391,92 @@ impl ActiveDialog {
                 is_purchased,
                 remark,
             } => {
-                let (shape_mode, length_mm, width_mm, height_mm, od_mm, id_mm, profile_text, mesh_path, mesh_scale) =
-                    match shape {
-                        pv_model::CustomPartShape::Box { length_mm, width_mm, height_mm } => (
-                            0, *length_mm, *width_mm, *height_mm, 220.0, 180.0,
-                            "60,0
+                let (
+                    shape_mode,
+                    length_mm,
+                    width_mm,
+                    height_mm,
+                    od_mm,
+                    id_mm,
+                    profile_text,
+                    mesh_path,
+                    mesh_scale,
+                ) = match shape {
+                    pv_model::CustomPartShape::Box {
+                        length_mm,
+                        width_mm,
+                        height_mm,
+                    } => (
+                        0,
+                        *length_mm,
+                        *width_mm,
+                        *height_mm,
+                        220.0,
+                        180.0,
+                        "60,0
 110,40
 90,140
-60,180".to_string(), String::new(), 1.0,
-                        ),
-                        pv_model::CustomPartShape::Cylinder { od_mm, id_mm, length_mm } => (
-                            1, *length_mm, 180.0, 160.0, *od_mm, *id_mm,
-                            "60,0
+60,180"
+                            .to_string(),
+                        String::new(),
+                        1.0,
+                    ),
+                    pv_model::CustomPartShape::Cylinder {
+                        od_mm,
+                        id_mm,
+                        length_mm,
+                    } => (
+                        1,
+                        *length_mm,
+                        180.0,
+                        160.0,
+                        *od_mm,
+                        *id_mm,
+                        "60,0
 110,40
 90,140
-60,180".to_string(), String::new(), 1.0,
-                        ),
-                        pv_model::CustomPartShape::RevolvedProfile { profile_rz_mm } => {
-                            let txt = profile_rz_mm
-                                .iter()
-                                .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
-                                .collect::<Vec<_>>()
-                                .join("
-");
-                            (2, 240.0, 180.0, 160.0, 220.0, 180.0, txt, String::new(), 1.0)
-                        }
-                        pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => (
-                            3, 240.0, 180.0, 160.0, 220.0, 180.0,
-                            "60,0
+60,180"
+                            .to_string(),
+                        String::new(),
+                        1.0,
+                    ),
+                    pv_model::CustomPartShape::RevolvedProfile { profile_rz_mm } => {
+                        let txt = profile_rz_mm
+                            .iter()
+                            .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
+                            .collect::<Vec<_>>()
+                            .join(
+                                "
+",
+                            );
+                        (
+                            2,
+                            240.0,
+                            180.0,
+                            160.0,
+                            220.0,
+                            180.0,
+                            txt,
+                            String::new(),
+                            1.0,
+                        )
+                    }
+                    pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => (
+                        3,
+                        240.0,
+                        180.0,
+                        160.0,
+                        220.0,
+                        180.0,
+                        "60,0
 110,40
 90,140
-60,180".to_string(), mesh_path.clone(), *scale,
-                        ),
-                    };
+60,180"
+                            .to_string(),
+                        mesh_path.clone(),
+                        *scale,
+                    ),
+                };
                 Some(Self::CustomPart {
                     edit_id: Some(att.id),
                     name: att.name.clone(),
@@ -616,7 +670,7 @@ impl ActiveDialog {
                     clad: CladSpec::default(),
                     design_cond: ComponentDesignCondition::default(),
                 }
-            },
+            }
             MainComponentKind::Cone {
                 d1_mm,
                 d2_mm,
@@ -674,7 +728,7 @@ impl ActiveDialog {
                     gasket_thickness_mm: 4.5,
                     bolt_dia_mm,
                 }
-            },
+            }
             MainComponentKind::SphericalDishedHead {
                 head_kind,
                 inner_diameter_mm,

@@ -4,9 +4,7 @@
 //! - 所有工艺损耗系数、熔敷率与耗气参数均来自 `PricingProfile.weld_quotas`，未配置（`None`/TBD）时记录审计告警而非编造数值。
 
 use crate::error::FabQuoteError;
-use crate::groove::{
-    compute_groove_area, split_clad_three_layers, split_root_and_fill_area,
-};
+use crate::groove::{compute_groove_area, split_clad_three_layers, split_root_and_fill_area};
 use crate::material::MaterialGroup;
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldClass, WeldProcess, WeldSeamRecord};
@@ -160,9 +158,10 @@ impl ConsumableCalculator {
             let q_root = profile.weld_quotas.for_process(WeldProcess::Gtaw);
             let q_fill = profile.weld_quotas.for_process(seam.primary_process);
 
-            let (Some(eta_fill), Some(rate_fill)) =
-                (q_fill.deposition_efficiency, q_fill.deposition_rate_kg_per_hr)
-            else {
+            let (Some(eta_fill), Some(rate_fill)) = (
+                q_fill.deposition_efficiency,
+                q_fill.deposition_rate_kg_per_hr,
+            ) else {
                 if !warned_missing_quota {
                     warnings.push(
                         "焊接工艺定额表 (WeldProcessQuotaTable) 含未配置 TBD 项，焊材实际定额与燃弧工时暂记为 0"
@@ -241,7 +240,12 @@ impl ConsumableCalculator {
                 0.0
             };
             let gas_back_l = if seam.requires_back_purge {
-                len_m * profile.weld_quotas.back_purge_gas_l_per_m.unwrap_or(0.0).max(0.0)
+                len_m
+                    * profile
+                        .weld_quotas
+                        .back_purge_gas_l_per_m
+                        .unwrap_or(0.0)
+                        .max(0.0)
             } else {
                 0.0
             };

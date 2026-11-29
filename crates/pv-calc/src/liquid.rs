@@ -231,7 +231,8 @@ fn horizontal_assembly_volume_and_height(ap: &AssemblyPoint, level_mm: f64) -> (
                 ..
             } if inner_diameter_mm > 0.0 => {
                 max_di = max_di.max(inner_diameter_mm);
-                other_vol_m3 += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+                other_vol_m3 +=
+                    elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
             }
             MainComponentKind::SphericalDishedHead {
                 head_kind,
@@ -420,11 +421,7 @@ mod tests {
     fn elliptical_dish_partial_nondegenerate_hand_calc_anchors() {
         let di = 1400.0;
         let crown = di * 0.25; // b = 0.35 m
-        let cases = [
-            (0.25, 0.030868),
-            (0.5, 0.112246),
-            (0.75, 0.227299),
-        ];
+        let cases = [(0.25, 0.030868), (0.5, 0.112246), (0.75, 0.227299)];
         for (frac, expected) in cases {
             let v = elliptical_dish_partial_volume_m3(di, crown, crown * frac);
             assert!(

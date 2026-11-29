@@ -381,15 +381,16 @@ impl TowerWindSeismicEngine {
         let n_bolts = input.anchor_bolt_count.max(4) as f64;
         let bcd_mm = input.anchor_bolt_circle_mm.max(d_sk_o);
         let w_empty_n = input.empty_weight_kg * G;
-        let bolt_tension_n = ((4.0 * m_max_nmm) / (n_bolts * bcd_mm) - w_empty_n / n_bolts).max(0.0);
+        let bolt_tension_n =
+            ((4.0 * m_max_nmm) / (n_bolts * bcd_mm) - w_empty_n / n_bolts).max(0.0);
         let anchor_bolt_tension_kn = bolt_tension_n / 1000.0;
         let anchor_bolt_root_area_mm2 = Self::bolt_stress_area_mm2(input.anchor_bolt_diameter_mm);
         let anchor_bolt_stress_mpa = bolt_tension_n / anchor_bolt_root_area_mm2;
 
         // 地脚螺栓座筋板 / 盖板应力校核（NB/T 47041-2014 7.13.3 / 7.13.4，公式 (93)~(99)）
-        let chair_check = input
-            .chair
-            .map(|c| Self::check_chair_rib_and_cap(bolt_tension_n, input.anchor_bolt_diameter_mm, &c));
+        let chair_check = input.chair.map(|c| {
+            Self::check_chair_rib_and_cap(bolt_tension_n, input.anchor_bolt_diameter_mm, &c)
+        });
 
         // 混凝土基础局部承压与基础环悬臂弯矩厚度校核（NB/T 47041-2014 第 8.3 节）
         let concrete_allowable = if input.concrete_allowable_bearing_mpa > 0.0 {
@@ -498,13 +499,18 @@ impl TowerWindSeismicEngine {
     /// 盖板：σ_z = k·F1·l3' / [(l2' − d3)·δ_c² (+ (l4' − d2)·δ_z²)]，
     /// k = 1（分块，式 96/97）或 3/4（环形，式 98/99）；无垫板时不含垫板项。
     /// d2 / d3（垫板 / 盖板上螺栓孔直径）标准未规定，按公称直径 + 2 mm 工程近似。
-    fn check_chair_rib_and_cap(f1_n: f64, bolt_d_mm: f64, c: &ChairGeometryInput) -> ChairRibCapCheck {
+    fn check_chair_rib_and_cap(
+        f1_n: f64,
+        bolt_d_mm: f64,
+        c: &ChairGeometryInput,
+    ) -> ChairRibCapCheck {
         let rib_area_mm2 = f64::from(c.ribs_per_bolt.max(1)) * c.rib_thickness_mm * c.rib_width_mm;
         let rib_stress_mpa = f1_n / rib_area_mm2.max(1.0);
 
         let rho_i = 0.289 * c.rib_thickness_mm;
         let slenderness = 0.5 * c.rib_length_mm / rho_i.max(1.0e-6);
-        let critical = (PI * PI * c.elastic_modulus_mpa / (0.6 * c.rib_allowable_stress_mpa)).sqrt();
+        let critical =
+            (PI * PI * c.elastic_modulus_mpa / (0.6 * c.rib_allowable_stress_mpa)).sqrt();
         let ratio = slenderness / critical.max(1.0e-6);
         let rib_allowable_mpa = if slenderness <= critical {
             let v = 1.5 + (2.0 / 3.0) * ratio * ratio;
@@ -516,7 +522,11 @@ impl TowerWindSeismicEngine {
         let d_hole_mm = bolt_d_mm + 2.0;
         let cap_term = (c.rib_width_mm - d_hole_mm).max(0.0) * c.cap_thickness_mm.max(0.0).powi(2);
         let pad_term = (c.pad_width_mm - d_hole_mm).max(0.0) * c.pad_thickness_mm.max(0.0).powi(2);
-        let denominator = if c.has_pad { cap_term + pad_term } else { cap_term };
+        let denominator = if c.has_pad {
+            cap_term + pad_term
+        } else {
+            cap_term
+        };
         let cap_factor = if c.is_ring_cap { 0.75 } else { 1.0 };
         let cap_geom_valid = denominator > 1e-6;
         let cap_stress_mpa = if cap_geom_valid {
@@ -571,30 +581,66 @@ mod tests {
         // 细长比：ρ_i = 0.289×16 = 4.624；λ = 0.5×300/4.624 = 32.44
         // 临界：λ_c = √(π²×206000/(0.6×130)) = 161.4；λ/λ_c = 0.2010
         // v = 1.5 + (2/3)×0.0404 = 1.5269；[σ]_c = (1−0.4×0.0404)×130/1.5269 = 83.71 MPa
-        let rib = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, true));
-        assert!((rib.rib_stress_mpa - 20.833_3).abs() < 0.01, "σ_G 手算不符：{}", rib.rib_stress_mpa);
-        assert!((rib.rib_slenderness - 32.44).abs() < 0.05, "λ 手算不符：{}", rib.rib_slenderness);
-        assert!((rib.rib_critical_slenderness - 161.4).abs() < 0.5, "λ_c 手算不符：{}", rib.rib_critical_slenderness);
-        assert!((rib.rib_allowable_mpa - 83.71).abs() < 0.2, "[σ]_c 手算不符：{}", rib.rib_allowable_mpa);
+        let rib = TowerWindSeismicEngine::check_chair_rib_and_cap(
+            f1_n,
+            48.0,
+            &typical_chair(false, true),
+        );
+        assert!(
+            (rib.rib_stress_mpa - 20.833_3).abs() < 0.01,
+            "σ_G 手算不符：{}",
+            rib.rib_stress_mpa
+        );
+        assert!(
+            (rib.rib_slenderness - 32.44).abs() < 0.05,
+            "λ 手算不符：{}",
+            rib.rib_slenderness
+        );
+        assert!(
+            (rib.rib_critical_slenderness - 161.4).abs() < 0.5,
+            "λ_c 手算不符：{}",
+            rib.rib_critical_slenderness
+        );
+        assert!(
+            (rib.rib_allowable_mpa - 83.71).abs() < 0.2,
+            "[σ]_c 手算不符：{}",
+            rib.rib_allowable_mpa
+        );
         assert!(rib.rib_passed, "20.8 ≤ 83.7 应通过");
 
         // 盖板（分块 + 垫板，式 97）：
         // d3 = 50；cap_term = (150−50)×24² = 57600；pad_term = (115.2−50)×20² = 26080
         // σ_z = 100000×174/(57600+26080) = 207.9 MPa > 130 → 不合格
-        assert!((rib.cap_stress_mpa - 207.94).abs() < 0.5, "σ_z 手算不符：{}", rib.cap_stress_mpa);
+        assert!(
+            (rib.cap_stress_mpa - 207.94).abs() < 0.5,
+            "σ_z 手算不符：{}",
+            rib.cap_stress_mpa
+        );
         assert!(!rib.cap_passed, "207.9 > 130 应不合格");
     }
 
     #[test]
     fn chair_ring_cap_uses_three_quarter_factor_and_pad_relaxes_stress() {
         let f1_n = 100_000.0;
-        let block = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, true));
-        let ring = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(true, true));
+        let block = TowerWindSeismicEngine::check_chair_rib_and_cap(
+            f1_n,
+            48.0,
+            &typical_chair(false, true),
+        );
+        let ring =
+            TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(true, true));
         // 环形盖板系数 3/4：同样几何下 σ_z 应为分块的 0.75 倍（式 98/99 与 96/97 的关系）
         assert!((ring.cap_stress_mpa - 0.75 * block.cap_stress_mpa).abs() < 0.01);
         // 无垫板时分母只剩盖板项，应力更高（式 96 vs 97）
-        let no_pad = TowerWindSeismicEngine::check_chair_rib_and_cap(f1_n, 48.0, &typical_chair(false, false));
-        assert!(no_pad.cap_stress_mpa > block.cap_stress_mpa, "去掉垫板后盖板应力应更高");
+        let no_pad = TowerWindSeismicEngine::check_chair_rib_and_cap(
+            f1_n,
+            48.0,
+            &typical_chair(false, false),
+        );
+        assert!(
+            no_pad.cap_stress_mpa > block.cap_stress_mpa,
+            "去掉垫板后盖板应力应更高"
+        );
         assert!((no_pad.cap_stress_mpa - f1_n * 174.0 / 57_600.0).abs() < 0.5);
     }
 
@@ -625,7 +671,11 @@ mod tests {
             concrete_allowable_bearing_mpa: 10.0,
             chair: None,
         };
-        assert!(TowerWindSeismicEngine::evaluate(&input).chair_check.is_none());
+        assert!(
+            TowerWindSeismicEngine::evaluate(&input)
+                .chair_check
+                .is_none()
+        );
         // 配置了螺栓座才出结果
         input.chair = Some(typical_chair(false, true));
         let res = TowerWindSeismicEngine::evaluate(&input);
@@ -672,13 +722,21 @@ mod tests {
         );
         // 审核 A4：近似公式阶段不出具判定——各项恒为 None（未校核，须人工复核）；
         // 应力数值本身仍参与断言以保留数值回归能力。
-        assert_eq!(res.skirt_passed, None, "Y-101 裙座底应为未校核: {}", res.note);
+        assert_eq!(
+            res.skirt_passed, None,
+            "Y-101 裙座底应为未校核: {}",
+            res.note
+        );
         assert_eq!(res.skirt_top_passed, None, "Y-101 裙座顶焊缝应为未校核");
         assert_eq!(res.bolts_passed, None, "Y-101 24-M48 螺栓应为未校核");
         assert_eq!(res.foundation_passed, None, "Y-101 基础承压应为未校核");
         assert_eq!(res.base_ring_passed, None, "Y-101 28mm 基础环应为未校核");
         assert_eq!(res.passed, None);
-        assert!(res.note.contains("未出具合格/超限判定"), "note 应含未校核披露: {}", res.note);
+        assert!(
+            res.note.contains("未出具合格/超限判定"),
+            "note 应含未校核披露: {}",
+            res.note
+        );
     }
 
     #[test]

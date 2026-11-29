@@ -51,11 +51,7 @@ pub fn gb150_pwht_threshold_mm(material: &str) -> Option<f64> {
     }
 
     // 高强低合金钢（Q370R, Q420R）与低温钢（09MnNiDR, 08Ni3DR）：厚度 > 25mm 必须 PWHT
-    if m.contains("Q370")
-        || m.contains("Q420")
-        || m.contains("09MNNIDR")
-        || m.contains("08NI3DR")
-    {
+    if m.contains("Q370") || m.contains("Q420") || m.contains("09MNNIDR") || m.contains("08NI3DR") {
         return Some(25.0);
     }
 

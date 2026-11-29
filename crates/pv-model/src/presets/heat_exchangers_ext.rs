@@ -1,22 +1,9 @@
 //! 换热器典型工程预置模板扩展（绕管式 SWHE、AES 浮头式）
 
 use crate::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    LiftingLugKind,
-    LiningSpec,
-    MainComponent,
-    MainComponentKind,
-    MfgStatus,
-    Orientation,
-    PartVisual,
-    ProjectMeta,
-    PvDocument,
-    ReviewNote,
-    TubeBundleKind,
-    TubeLayoutPattern,
-    WorkMode,
+    AssemblyPoint, Attachment, AttachmentKind, LiftingLugKind, LiningSpec, MainComponent,
+    MainComponentKind, MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, ReviewNote,
+    TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
 
 /// 预置示例：E-301 立式缠绕管式换热器 (SWHE)
@@ -32,7 +19,8 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
             equipment_name: "立式缠绕管式换热器 (SWHE)".to_string(),
             client: "煤化工低温甲醇洗装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+                .to_string(),
             design_life_years: 20,
             equipment_type: "GB绕管换热器".to_string(),
             design_pressure_a_mpa: 4.2,
@@ -80,7 +68,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
             anchor_bolt_count: 16,
             anchor_bolt_size: "M36".to_string(),
             anchor_bolt_circle_mm: 1900.0,
-                    chair_spec: Default::default(),
+            chair_spec: Default::default(),
         },
         visual: PartVisual::rgb(112, 134, 158),
         mfg: MfgStatus::default(),
@@ -276,7 +264,8 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
             equipment_name: "AES 浮头式换热器".to_string(),
             client: "化工炼化装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+                .to_string(),
             design_life_years: 20,
             equipment_type: "GB浮头式换热器 (AES)".to_string(),
             design_pressure_a_mpa: 1.6,
@@ -489,7 +478,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
                         center_height_mm: 920.0,
                         wrap_angle_deg: 120.0,
                         width_mm: 240.0,
-                                            spec: Default::default(),
+                        spec: Default::default(),
                     },
                     visual: PartVisual::rgb(138, 184, 52),
                     mfg: MfgStatus::default(),
@@ -504,7 +493,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
                         center_height_mm: 920.0,
                         wrap_angle_deg: 120.0,
                         width_mm: 240.0,
-                                            spec: Default::default(),
+                        spec: Default::default(),
                     },
                     visual: PartVisual::rgb(138, 184, 52),
                     mfg: MfgStatus::default(),

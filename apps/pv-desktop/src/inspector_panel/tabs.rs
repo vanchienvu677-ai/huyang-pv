@@ -35,7 +35,10 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 .selected_text(lining.kind.label())
                 .show_ui(ui, |ui| {
                     for k in LiningKind::ALL {
-                        if ui.selectable_value(&mut lining.kind, k, k.label()).clicked() {
+                        if ui
+                            .selectable_value(&mut lining.kind, k, k.label())
+                            .clicked()
+                        {
                             if k == LiningKind::None {
                                 lining.thickness_mm = 0.0;
                                 lining.vent_hole = false;
@@ -56,11 +59,19 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.end_row();
 
             ui.label("内衬厚度 (mm):");
-            ui.add(egui::DragValue::new(&mut lining.thickness_mm).range(0.0..=20.0).speed(0.5));
+            ui.add(
+                egui::DragValue::new(&mut lining.thickness_mm)
+                    .range(0.0..=20.0)
+                    .speed(0.5),
+            );
             ui.end_row();
 
             ui.label("电火花电压 (kV):");
-            ui.add(egui::DragValue::new(&mut lining.spark_test_kv).range(0.0..=30.0).speed(0.5));
+            ui.add(
+                egui::DragValue::new(&mut lining.spark_test_kv)
+                    .range(0.0..=30.0)
+                    .speed(0.5),
+            );
             ui.end_row();
 
             ui.label("通气检漏孔:");
@@ -73,7 +84,9 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 );
             } else {
                 ui.checkbox(&mut lining.vent_hole, "开设 Φ6 通气/检漏孔（选配）")
-                    .on_hover_text("衬塑/衬氟管件按 HG/T 20538-2016 设置，设备壳体按设计条件或工艺要求选用");
+                    .on_hover_text(
+                        "衬塑/衬氟管件按 HG/T 20538-2016 设置，设备壳体按设计条件或工艺要求选用",
+                    );
             }
             ui.end_row();
 
@@ -90,7 +103,10 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         let (tip_color, tip_text) = if vb.vent_hole_allowed {
             (
                 theme::TEXT_SECONDARY,
-                format!("通气孔选配参考（管件见 HG/T 20538-2016）：{} | {}", vb.boss_spec, vb.spacing_rule),
+                format!(
+                    "通气孔选配参考（管件见 HG/T 20538-2016）：{} | {}",
+                    vb.boss_spec, vb.spacing_rule
+                ),
             )
         } else {
             (
@@ -98,11 +114,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 format!("通气孔红线：{} | {}", vb.boss_spec, vb.spacing_rule),
             )
         };
-        ui.label(
-            RichText::new(tip_text)
-                .size(10.3)
-                .color(tip_color),
-        );
+        ui.label(RichText::new(tip_text).size(10.3).color(tip_color));
     }
 
     if lining != orig {
@@ -144,16 +156,40 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         .spacing([6.0, 3.0])
         .min_col_width(92.0)
         .show(ui, |ui| {
-            prop_row(ui, "金属净重 / 下料重", &format!("{:.1} / {:.1} kg", s.dry_weight_kg, s.dry_weight_kg / 0.85));
-            prop_row(ui, "内衬总面积", &format!("{:.2} m²", s.total_inner_area_m2));
+            prop_row(
+                ui,
+                "金属净重 / 下料重",
+                &format!("{:.1} / {:.1} kg", s.dry_weight_kg, s.dry_weight_kg / 0.85),
+            );
+            prop_row(
+                ui,
+                "内衬总面积",
+                &format!("{:.2} m²", s.total_inner_area_m2),
+            );
             prop_row(ui, "内衬估算重", &format!("{:.1} kg", s.lining_weight_kg));
-            prop_row(ui, "外壁涂装面积", &format!("{:.2} m²", s.total_outer_area_m2));
+            prop_row(
+                ui,
+                "外壁涂装面积",
+                &format!("{:.2} m²", s.total_outer_area_m2),
+            );
             if let Some(q) = &cached_quote {
                 let c = &q.columns;
                 prop_row(ui, "01列 主材费", &format!("¥{:.2}", c.col01_main_material));
-                prop_row(ui, "03列 特种防腐费", &format!("¥{:.2}", c.col03_lining_cost));
-                prop_row(ui, "09列 表面涂装费", &format!("¥{:.2}", c.col09_surface_coating));
-                prop_row(ui, "12列 不含税成本", &format!("¥{:.2}", c.col12_total_cost));
+                prop_row(
+                    ui,
+                    "03列 特种防腐费",
+                    &format!("¥{:.2}", c.col03_lining_cost),
+                );
+                prop_row(
+                    ui,
+                    "09列 表面涂装费",
+                    &format!("¥{:.2}", c.col09_surface_coating),
+                );
+                prop_row(
+                    ui,
+                    "12列 不含税成本",
+                    &format!("¥{:.2}", c.col12_total_cost),
+                );
                 prop_row(
                     ui,
                     "14列 含税总报价",
@@ -173,7 +209,11 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 prop_row(
                     ui,
                     "参考估价(仅估算)",
-                    &format!("¥{:.0} ({:.2} 万元)", s.estimated_quote_cny, s.estimated_quote_cny / 10_000.0),
+                    &format!(
+                        "¥{:.0} ({:.2} 万元)",
+                        s.estimated_quote_cny,
+                        s.estimated_quote_cny / 10_000.0
+                    ),
                 );
             }
         });
@@ -216,10 +256,13 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new(format!("整机完工进度：{done} / {total} 件 ({:.1}%)", ratio * 100.0))
-                        .size(12.5)
-                        .strong()
-                        .color(Color32::from_rgb(16, 122, 54)),
+                    RichText::new(format!(
+                        "整机完工进度：{done} / {total} 件 ({:.1}%)",
+                        ratio * 100.0
+                    ))
+                    .size(12.5)
+                    .strong()
+                    .color(Color32::from_rgb(16, 122, 54)),
                 );
                 ui.add(egui::ProgressBar::new(ratio).fill(theme::WORKSHOP_GREEN));
                 if tab.doc.work_mode != WorkMode::Workshop
@@ -235,7 +278,11 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 .doc
                 .find_main(sel_id)
                 .map(|m| (m.name.clone(), m.mfg.clone()))
-                .or_else(|| tab.doc.find_attachment(sel_id).map(|a| (a.name.clone(), a.mfg.clone())));
+                .or_else(|| {
+                    tab.doc
+                        .find_attachment(sel_id)
+                        .map(|a| (a.name.clone(), a.mfg.clone()))
+                });
 
             if let Some((name, mfg)) = cur {
                 ui.label(
@@ -275,7 +322,11 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     .striped(true)
                     .spacing([10.0, 4.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("负责班组").size(12.0).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("负责班组")
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.operator)
@@ -288,7 +339,11 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         ui.end_row();
 
-                        ui.label(RichText::new("炉批号追溯").size(12.0).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("炉批号追溯")
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.heat_no)
@@ -301,7 +356,11 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
                         ui.end_row();
 
-                        ui.label(RichText::new("检验备注").size(12.0).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("检验备注")
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut edit_mfg.remark)
@@ -333,10 +392,12 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     }
     if let Some((id, stage)) = stage_cmd {
-        app.engine.dispatch(EngineCommand::SetMfgStage { node_id: id, stage });
+        app.engine
+            .dispatch(EngineCommand::SetMfgStage { node_id: id, stage });
     }
     if let Some((id, mfg)) = mfg_update {
-        app.engine.dispatch(EngineCommand::UpdateMfgStatus { node_id: id, mfg });
+        app.engine
+            .dispatch(EngineCommand::UpdateMfgStatus { node_id: id, mfg });
     }
 }
 
@@ -390,7 +451,10 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .color(theme::TEXT_PRIMARY),
     );
     if let Some(tab) = app.engine.current_mut() {
-        ui.checkbox(&mut tab.viewport.show_review_notes, "在 3D 视口叠加显示审图批注气泡");
+        ui.checkbox(
+            &mut tab.viewport.show_review_notes,
+            "在 3D 视口叠加显示审图批注气泡",
+        );
     }
     ui.horizontal(|ui| {
         ui.add(
@@ -424,10 +488,18 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 .inner_margin(Margin::same(6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("#{} {}", note.id, note.author)).size(11.0).strong());
+                        ui.label(
+                            RichText::new(format!("#{} {}", note.id, note.author))
+                                .size(11.0)
+                                .strong(),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .small_button(if note.resolved { "已销项" } else { "待处理" })
+                                .small_button(if note.resolved {
+                                    "已销项"
+                                } else {
+                                    "待处理"
+                                })
                                 .clicked()
                             {
                                 cmds.push(EngineCommand::ToggleNoteResolved { note_id: note.id });
@@ -435,19 +507,28 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             if !note.resolved
                                 && ui
                                     .small_button("AI 试改")
-                                    .on_hover_text("自动打改前快照并带入 AI 面板试改，满意后可采纳或一键还原")
+                                    .on_hover_text(
+                                        "自动打改前快照并带入 AI 面板试改，满意后可采纳或一键还原",
+                                    )
                                     .clicked()
                             {
                                 trial_req = Some((note.id, note.target_node, note.content.clone()));
                             }
                             if let Some(tid) = note.target_node
-                                && ui.small_button("定位").on_hover_text("在树与3D视口选中并聚焦关联构件").clicked()
+                                && ui
+                                    .small_button("定位")
+                                    .on_hover_text("在树与3D视口选中并聚焦关联构件")
+                                    .clicked()
                             {
                                 focus_node = Some(tid);
                             }
                         });
                     });
-                    ui.label(RichText::new(&note.content).size(11.5).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new(&note.content)
+                            .size(11.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                 });
             ui.add_space(3.0);
         }
@@ -466,4 +547,3 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.begin_ai_trial_for_note(Some(nid), tid, content);
     }
 }
-

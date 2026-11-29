@@ -148,7 +148,8 @@ fn parse_primary(b: &[u8], pos: &mut usize, vars: &[(String, f64)]) -> Result<f6
         while *pos < b.len() && (b[*pos].is_ascii_alphanumeric() || b[*pos] == b'_') {
             *pos += 1;
         }
-        let name = std::str::from_utf8(&b[start..*pos]).map_err(|_| "变量名编码无效".to_string())?;
+        let name =
+            std::str::from_utf8(&b[start..*pos]).map_err(|_| "变量名编码无效".to_string())?;
         if name.eq_ignore_ascii_case("pi") {
             return Ok(std::f64::consts::PI);
         }
@@ -172,7 +173,8 @@ mod tests {
     }
 
     #[test]
-    fn eval_custom_expr_evaluates_pressure_vessel_formula_and_catches_div_zero() -> Result<(), String> {
+    fn eval_custom_expr_evaluates_pressure_vessel_formula_and_catches_div_zero()
+    -> Result<(), String> {
         let vars = vec![
             ("P".to_string(), 1.6),
             ("D".to_string(), 1200.0),

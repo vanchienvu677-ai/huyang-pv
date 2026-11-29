@@ -16,14 +16,7 @@ pub use vessels_and_towers::{
     preset_pressure_transfer_drum_10m3, preset_v1101_vertical_ptfe_tank, preset_y101_spray_tower,
 };
 
-use crate::{
-    AssemblyPoint,
-    LiningSpec,
-    Orientation,
-    ProjectMeta,
-    PvDocument,
-    WorkMode,
-};
+use crate::{AssemblyPoint, LiningSpec, Orientation, ProjectMeta, PvDocument, WorkMode};
 
 pub fn empty_document(index: usize) -> PvDocument {
     let mut doc = PvDocument {

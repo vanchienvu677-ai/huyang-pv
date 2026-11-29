@@ -43,11 +43,7 @@ impl ExportBomRow {
     #[must_use]
     pub fn effective_spec(&self) -> &str {
         let s = self.spec.trim();
-        if !s.is_empty() {
-            s
-        } else {
-            self.remark.trim()
-        }
+        if !s.is_empty() { s } else { self.remark.trim() }
     }
 
     /// 获取用于图面「备注」列的有效备注文本（若 `spec` 为空且 `remark` 已被用作规格，则返回空避免重复）

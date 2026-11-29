@@ -142,7 +142,10 @@ pub fn export_fea_inp_to_string(
                     }
                     for j in 0..=v_divs {
                         let phi = (j as f64 / v_divs as f64) * (FRAC_PI_2 * 0.96);
-                        prof.push((r_mid * phi.cos(), map_z(straight_flange_mm + dome_h * phi.sin())));
+                        prof.push((
+                            r_mid * phi.cos(),
+                            map_z(straight_flange_mm + dome_h * phi.sin()),
+                        ));
                     }
                     let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
                     sections.push((set_name, *thickness_mm, quads));
@@ -179,7 +182,10 @@ pub fn export_fea_inp_to_string(
                     }
                     for j in 0..=v_divs {
                         let phi = (j as f64 / v_divs as f64) * (FRAC_PI_2 * 0.96);
-                        prof.push((r_mid * phi.cos(), map_z(straight_flange_mm + dome_h * phi.sin())));
+                        prof.push((
+                            r_mid * phi.cos(),
+                            map_z(straight_flange_mm + dome_h * phi.sin()),
+                        ));
                     }
                     let quads = emit_revolved_shell(&mut nodes, c_divs, &prof);
                     sections.push((set_name, *thickness_mm, quads));

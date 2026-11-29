@@ -17,15 +17,17 @@ pub fn load_reference_mesh_file(path: &Path) -> Result<CadMesh, String> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("读取参考底模 {} 失败：{e}", path.display()))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("读取参考底模 {} 失败：{e}", path.display()))?;
     match ext.as_str() {
         "stl" => parse_stl_bytes(&bytes),
         "obj" => {
             let text = String::from_utf8_lossy(&bytes);
             parse_obj_str(&text)
         }
-        other => Err(format!("暂不支持的参考底模格式 '.{other}'（支持 .stl / .obj）")),
+        other => Err(format!(
+            "暂不支持的参考底模格式 '.{other}'（支持 .stl / .obj）"
+        )),
     }
 }
 
@@ -256,9 +258,7 @@ pub fn parse_obj_str(text: &str) -> Result<CadMesh, String> {
                 for k in 1..(face_verts.len() - 1) {
                     tri_count += 1;
                     if tri_count > MAX_REFERENCE_TRIANGLES {
-                        return Err(format!(
-                            "OBJ 三角面数超过上限 ({MAX_REFERENCE_TRIANGLES})"
-                        ));
+                        return Err(format!("OBJ 三角面数超过上限 ({MAX_REFERENCE_TRIANGLES})"));
                     }
                     let (i1, n1_opt) = face_verts[k];
                     let (i2, n2_opt) = face_verts[k + 1];
@@ -266,9 +266,15 @@ pub fn parse_obj_str(text: &str) -> Result<CadMesh, String> {
                     let p1 = positions[i1];
                     let p2 = positions[i2];
                     let face_n = (p1 - p0).cross(p2 - p0).normalize_or_zero();
-                    let n0 = n0_opt.and_then(|i| normals.get(i).copied()).unwrap_or(face_n);
-                    let n1 = n1_opt.and_then(|i| normals.get(i).copied()).unwrap_or(face_n);
-                    let n2 = n2_opt.and_then(|i| normals.get(i).copied()).unwrap_or(face_n);
+                    let n0 = n0_opt
+                        .and_then(|i| normals.get(i).copied())
+                        .unwrap_or(face_n);
+                    let n1 = n1_opt
+                        .and_then(|i| normals.get(i).copied())
+                        .unwrap_or(face_n);
+                    let n2 = n2_opt
+                        .and_then(|i| normals.get(i).copied())
+                        .unwrap_or(face_n);
                     let base = mesh.vertices.len() as u32;
                     mesh.vertices.push(MeshVertex {
                         position: p0.to_array(),

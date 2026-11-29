@@ -81,9 +81,7 @@ pub fn record_to_cad_mesh(
 
     out.indices.reserve(mesh.triangles.len() * 3);
     for tri in &mesh.triangles {
-        if (tri[0] as usize) < v_count
-            && (tri[1] as usize) < v_count
-            && (tri[2] as usize) < v_count
+        if (tri[0] as usize) < v_count && (tri[1] as usize) < v_count && (tri[2] as usize) < v_count
         {
             out.indices.push(tri[0]);
             out.indices.push(tri[1]);
@@ -143,7 +141,10 @@ pub fn measure_body_physical_props(
         out.cg_world_mm = est.centroid;
     }
     // 当开孔扣除显著影响壁面外积时，按精确闭合壳总表面积与内径比例折算修正
-    if est.area.is_finite() && est.area > 1.0 && fallback.outer_area_m2 + fallback.inner_area_m2 > 1e-6 {
+    if est.area.is_finite()
+        && est.area > 1.0
+        && fallback.outer_area_m2 + fallback.inner_area_m2 > 1e-6
+    {
         let total_area_m2 = est.area * 1e-6;
         let orig_sum = fallback.outer_area_m2 + fallback.inner_area_m2;
         if (total_area_m2 / orig_sum) > 0.35 && (total_area_m2 / orig_sum) < 1.5 {

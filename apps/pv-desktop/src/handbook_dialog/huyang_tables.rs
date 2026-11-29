@@ -136,7 +136,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.po_pipe_mm));
                             ui.label(format!("{:.1}", r.po_face_mm));
                             ui.label(format!("{:.1}", r.ptfe_mold_pipe_mm));
@@ -174,7 +178,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.od_isostatic_mm));
                             ui.label(format!("{:.1}", r.od_straight_mm));
                             ui.label(format!("{:.1}", r.id_mm));
@@ -190,7 +198,8 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                     .num_columns(4)
                     .spacing([18.0, 4.0])
                     .show(ui, |ui| {
-                        for h in ["DN", "适用压力", "垫片内径 d (mm)", "垫片外径 D (mm)"] {
+                        for h in ["DN", "适用压力", "垫片内径 d (mm)", "垫片外径 D (mm)"]
+                        {
                             ui.label(RichText::new(h).strong());
                         }
                         ui.end_row();
@@ -199,7 +208,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label("PN1.0 / PN1.6");
                             ui.label(format!("{:.1}", r.id_mm));
                             ui.label(RichText::new(format!("{:.1}", r.od_mm)).strong());
@@ -229,7 +242,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.bcd_mm));
                             ui.label(format!("{:.1}", r.bolt_hole_mm));
                             ui.label(format!("{}", r.bolt_count));
@@ -263,7 +280,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.asme_steel_od_mm));
                             ui.label(format!("{:.1}", r.asme_steel_thk_mm));
                             ui.label(format!("{:.1}", r.gb_steel_od_mm));
@@ -300,8 +321,12 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                         }
                         ui.end_row();
                         for r in HUYANG_DRAIN_RING_SPECS {
-                            if !matches_drain_filter(&filter, r.lining, r.main_dn_mm, r.branch_dn_mm)
-                            {
+                            if !matches_drain_filter(
+                                &filter,
+                                r.lining,
+                                r.main_dn_mm,
+                                r.branch_dn_mm,
+                            ) {
                                 continue;
                             }
                             matched += 1;
@@ -351,7 +376,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.elbow90_center_to_face_a_mm));
                             ui.label(format!("{:.1}", r.elbow45_center_to_face_b_mm));
                             ui.label(format!("{:.1}", r.tee_cross_center_to_face_c_mm));
@@ -401,7 +430,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.1}", r.seal_od_mm));
                             ui.label(format!("{:.1}", r.flange_id_mm));
                             ui.label(format!("{:.1}", r.ptfe_pipe_id_mm));
@@ -410,7 +443,10 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                             ui.label(format!("{:.1}", r.l3_mm));
                             ui.label(fmt_opt_mm(r.h2_mm));
                             ui.label(format!("{:.0}", r.h3_mm));
-                            ui.label(RichText::new(format!("{:.1}", r.flat_l4_mm)).color(Color32::from_rgb(16, 132, 58)));
+                            ui.label(
+                                RichText::new(format!("{:.1}", r.flat_l4_mm))
+                                    .color(Color32::from_rgb(16, 132, 58)),
+                            );
                             ui.label(format!("{:.0}", r.flat_h5_mm));
                             ui.end_row();
                         }
@@ -447,7 +483,11 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                             }
                             matched += 1;
                             ui.label(RichText::new(format!("PN{}", r.pn_bar)).strong());
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(format!("{:.0}", r.flange_od_mm));
                             ui.label(format!("{:.0}", r.bcd_mm));
                             ui.label(format!("{}×{}", r.bolt_count, r.bolt_spec));
@@ -490,14 +530,20 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(r.body_pipe_spec);
                             ui.label(r.sight_pipe_spec);
                             ui.label(format!("{:.0}", r.seal_od_mm));
                             ui.label(format!("{:.0}", r.bore_id_mm));
                             ui.label(RichText::new(format!("{:.0}", r.length_c1_mm)).strong());
                             ui.label(format!("{:.0}", r.sight_len_c2_mm));
-                            ui.label(RichText::new(r.glass_spec).color(Color32::from_rgb(16, 132, 58)));
+                            ui.label(
+                                RichText::new(r.glass_spec).color(Color32::from_rgb(16, 132, 58)),
+                            );
                             ui.label(format!("{:.0}/{:.0}", r.flange_od_mm, r.bcd_mm));
                             ui.label(format!("{:.0}", r.flange_thk_mm));
                             ui.end_row();
@@ -530,13 +576,21 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(r.steel_pipe_spec);
                             ui.label(format!("{:.0}", r.seal_od_mm));
                             ui.label(format!("{:.0}", r.bore_id_mm));
                             ui.label(format!("{:.1}", r.seal_thk_mm));
                             ui.label(format!("{:.0}", r.ptfe_od_mm));
-                            ui.label(RichText::new(format!("{:.1}", r.lining_thk_mm)).strong().color(Color32::from_rgb(16, 132, 58)));
+                            ui.label(
+                                RichText::new(format!("{:.1}", r.lining_thk_mm))
+                                    .strong()
+                                    .color(Color32::from_rgb(16, 132, 58)),
+                            );
                             ui.label(format!("{:.0}", r.flange_od_mm));
                             ui.label(format!("{:.0}", r.bcd_mm));
                             ui.label(format!("{:.0}", r.flange_thk_mm));
@@ -569,12 +623,20 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(r.body_pipe_spec);
                             ui.label(format!("{:.0}", r.seal_od_mm));
                             ui.label(format!("{:.0}", r.bore_id_mm));
                             ui.label(format!("{:.0}", r.seal_thk_mm));
-                            ui.label(RichText::new(format!("{:.0}", r.height_h_mm)).strong().color(Color32::from_rgb(16, 132, 58)));
+                            ui.label(
+                                RichText::new(format!("{:.0}", r.height_h_mm))
+                                    .strong()
+                                    .color(Color32::from_rgb(16, 132, 58)),
+                            );
                             ui.label(format!("{:.0}", r.small_flange_od_mm));
                             ui.label(format!("{:.0}", r.small_bcd_mm));
                             ui.label(format!("{:.0}", r.small_flange_thk_mm));
@@ -608,14 +670,23 @@ pub(super) fn render_huyang_enterprise_tab(ui: &mut egui::Ui, state: &mut CodeHa
                                 continue;
                             }
                             matched += 1;
-                            ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong().color(theme::ACCENT_DARK));
+                            ui.label(
+                                RichText::new(format!("DN{}", r.dn_mm))
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
                             ui.label(r.body_pipe_spec);
                             ui.label(format!("{:.0}", r.seal_od_mm));
                             ui.label(format!("{:.0}", r.bore_id_mm));
                             ui.label(format!("{:.0}", r.seal_thk_mm));
-                            ui.label(RichText::new(format!("{:.0}", r.center_height_c1_mm)).strong());
+                            ui.label(
+                                RichText::new(format!("{:.0}", r.center_height_c1_mm)).strong(),
+                            );
                             ui.label(format!("{:.0}", r.tee_cross_span_mm));
-                            ui.label(RichText::new(format!("{:.1}", r.lining_thk_mm)).color(Color32::from_rgb(16, 132, 58)));
+                            ui.label(
+                                RichText::new(format!("{:.1}", r.lining_thk_mm))
+                                    .color(Color32::from_rgb(16, 132, 58)),
+                            );
                             ui.label(format!("{:.0}/{:.0}", r.flange_od_mm, r.bcd_mm));
                             ui.label(format!("{:.0}", r.flange_thk_mm));
                             ui.end_row();

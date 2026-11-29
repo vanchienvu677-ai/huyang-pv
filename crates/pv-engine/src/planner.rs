@@ -11,8 +11,8 @@
 
 use crate::selfcheck::SelfcheckReport;
 use pv_model::spec::{
-    DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadSpec, NozzleSpec, Provenance,
-    ShellSpec, Sourced, SupportKind, SupportsSpec,
+    DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadSpec, NozzleSpec,
+    Provenance, ShellSpec, Sourced, SupportKind, SupportsSpec,
 };
 
 pub use pv_model::spec::TemplateDigest;
@@ -153,11 +153,17 @@ fn detect_nozzles_from_nl(nl: &str, shell_len: f64) -> Vec<NozzleSpec> {
         };
         let provenance_angle = || Sourced {
             value: match () {
-                _ if seg.contains("顶部") || seg.contains("顶端") || seg.contains("顶部中央") => 0.0,
-                _ if seg.contains("底部") || seg.contains("底端") || seg.contains("排净") => 180.0,
+                _ if seg.contains("顶部") || seg.contains("顶端") || seg.contains("顶部中央") => {
+                    0.0
+                }
+                _ if seg.contains("底部") || seg.contains("底端") || seg.contains("排净") => {
+                    180.0
+                }
                 _ => 90.0,
             },
-            provenance: Provenance::EngineeringDefault { needs_confirm: true },
+            provenance: Provenance::EngineeringDefault {
+                needs_confirm: true,
+            },
         };
         let axial = Sourced {
             value: if seg.contains("顶部") || seg.contains("顶端") {
@@ -167,7 +173,9 @@ fn detect_nozzles_from_nl(nl: &str, shell_len: f64) -> Vec<NozzleSpec> {
             } else {
                 shell_len * 0.35
             },
-            provenance: Provenance::EngineeringDefault { needs_confirm: true },
+            provenance: Provenance::EngineeringDefault {
+                needs_confirm: true,
+            },
         };
         let (name, _seq) = if is_manhole || handhole {
             m_seq += 1;
@@ -183,7 +191,9 @@ fn detect_nozzles_from_nl(nl: &str, shell_len: f64) -> Vec<NozzleSpec> {
                 provenance: if dn_given.is_some() {
                     Provenance::UserGiven
                 } else {
-                    Provenance::EngineeringDefault { needs_confirm: true }
+                    Provenance::EngineeringDefault {
+                        needs_confirm: true,
+                    }
                 },
             },
             projection_mm: None,
@@ -223,13 +233,23 @@ fn detect_heads_from_nl(nl: &str, shell_thk: f64, shell_mat: Option<&str>) -> Ve
     let _ = keyword;
     let thk = Sourced {
         value: (shell_thk + 2.0).max(6.0),
-        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        provenance: Provenance::EngineeringDefault {
+            needs_confirm: true,
+        },
     };
     let material = Sourced {
         value: shell_mat.unwrap_or("Q345R").to_string(),
-        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        provenance: Provenance::EngineeringDefault {
+            needs_confirm: true,
+        },
     };
-    (0..count).map(|_| HeadSpec { kind, thickness_mm: thk.clone(), material: material.clone() }).collect()
+    (0..count)
+        .map(|_| HeadSpec {
+            kind,
+            thickness_mm: thk.clone(),
+            material: material.clone(),
+        })
+        .collect()
 }
 
 /// 从 DRC 文案"建议外伸增至 ≥959mm"中取建议值（只认引擎给出的数字，取不到即不修）
@@ -241,7 +261,9 @@ fn recommended_projection_mm(message: &str) -> Option<f64> {
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
-    num.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    num.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
 }
 
 /// BYOK（用户自带 base_url/key）配置。凭证只在发请求时进入 Authorization 头：
@@ -263,7 +285,9 @@ impl ByokConfig {
             return Err(PlannerError::Config("api_key 为空".to_string()));
         }
         if !self.base_url.starts_with("https://") {
-            return Err(PlannerError::Config("base_url 必须以 https:// 开头".to_string()));
+            return Err(PlannerError::Config(
+                "base_url 必须以 https:// 开头".to_string(),
+            ));
         }
         if self.model.trim().is_empty() {
             return Err(PlannerError::Config("model 为空".to_string()));
@@ -361,8 +385,7 @@ fn build_byok_prompt(input: &PlannerInput, designspec_schema_json: &str) -> Stri
 
 /// 解析模型返回文本：容忍代码围栏，取首尾花括号之间的 JSON
 fn parse_model_spec_text(text: &str) -> Result<DesignSpec, PlannerError> {
-    let (Some(a), Some(b)) = (text.find('{'), text.rfind('}'))
-    else {
+    let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) else {
         return Err(PlannerError::Remote("远端返回不含 JSON 对象".to_string()));
     };
     if b <= a {
@@ -389,7 +412,9 @@ fn tbd<T: Default>() -> Sourced<T> {
 fn eng_default<T>(v: T) -> Sourced<T> {
     Sourced {
         value: v,
-        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        provenance: Provenance::EngineeringDefault {
+            needs_confirm: true,
+        },
     }
 }
 
@@ -467,8 +492,21 @@ fn number_after(text: &str, keys: &[&str]) -> Option<f64> {
 
 /// 材料牌号抽取（GB/T 150.2 常见牌号白名单）
 const KNOWN_MATERIALS: &[&str] = &[
-    "Q345R", "Q245R", "Q235B", "Q355B", "16MnII", "16MnIII", "S30408", "S30403", "S31608",
-    "S31603", "15CrMoR", "12Cr2Mo1R", "20#", "16MnDR", "09MnNiDR",
+    "Q345R",
+    "Q245R",
+    "Q235B",
+    "Q355B",
+    "16MnII",
+    "16MnIII",
+    "S30408",
+    "S30403",
+    "S31608",
+    "S31603",
+    "15CrMoR",
+    "12Cr2Mo1R",
+    "20#",
+    "16MnDR",
+    "09MnNiDR",
 ];
 
 fn detect_material(text: &str) -> Option<String> {
@@ -531,17 +569,19 @@ fn plan_from_nl(nl: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, Pl
             },
         })
     };
-    let di = di_user
-        .map(user)
-        .or_else(|| inherit(&|t| t.di_mm));
-    let len = number_after(nl, &["直段长", "筒体长", "长度", "高度", "塔高", "高", "长"])
-        .map(user)
-        .or_else(|| inherit(&|t| t.shell_length_mm));
+    let di = di_user.map(user).or_else(|| inherit(&|t| t.di_mm));
+    let len = number_after(
+        nl,
+        &["直段长", "筒体长", "长度", "高度", "塔高", "高", "长"],
+    )
+    .map(user)
+    .or_else(|| inherit(&|t| t.shell_length_mm));
     let thk = number_after(nl, &["壁厚", "厚度", "δ", "δn"])
         .map(user)
         .or_else(|| inherit(&|t| t.thickness_mm));
-    let mat = detect_material(nl)
-        .or_else(|| closest_template(templates, kind, di.as_ref().map(|s| s.value)).map(|t| t.material.clone()));
+    let mat = detect_material(nl).or_else(|| {
+        closest_template(templates, kind, di.as_ref().map(|s| s.value)).map(|t| t.material.clone())
+    });
     assemble_spec(kind, di, len, thk, mat, nl, templates)
 }
 
@@ -550,19 +590,16 @@ fn closest_template(
     kind: EquipmentKind,
     di_hint: Option<f64>,
 ) -> Option<&TemplateDigest> {
-    let same_kind: Vec<&TemplateDigest> =
-        templates.iter().filter(|t| t.kind == kind).collect();
+    let same_kind: Vec<&TemplateDigest> = templates.iter().filter(|t| t.kind == kind).collect();
     if same_kind.is_empty() {
         return None;
     }
     match di_hint {
-        Some(di) => same_kind
-            .into_iter()
-            .min_by(|a, b| {
-                let da = (a.di_mm - di).abs();
-                let db = (b.di_mm - di).abs();
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-            }),
+        Some(di) => same_kind.into_iter().min_by(|a, b| {
+            let da = (a.di_mm - di).abs();
+            let db = (b.di_mm - di).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        }),
         None => same_kind.first().copied(),
     }
 }
@@ -578,12 +615,8 @@ fn assemble_spec(
     templates: &[TemplateDigest],
 ) -> Result<DesignSpec, PlannerError> {
     let t_di = closest_template(templates, kind, di.as_ref().map(|s| s.value));
-    let di = di.unwrap_or_else(|| {
-        tbd()
-    });
-    let len = len.unwrap_or_else(|| {
-        tbd()
-    });
+    let di = di.unwrap_or_else(tbd);
+    let len = len.unwrap_or_else(tbd);
     // 壁厚：无依据时给工程经验默认（明确待确认，不算猜值——按 1% 内压初估取整）
     let thk = thk.unwrap_or_else(|| eng_default(((di.value * 0.01).ceil().max(6.0) * 2.0) / 2.0));
     let mat = mat.unwrap_or_else(|| "Q345R".to_string());
@@ -593,15 +626,11 @@ fn assemble_spec(
     let conditions = DesignConditions {
         design_pressure_a_mpa: match pressure {
             Some(p) => user(p),
-            None => {
-                tbd()
-            }
+            None => tbd(),
         },
         design_temp_a_c: match temp {
             Some(t) => user(t),
-            None => {
-                tbd()
-            }
+            None => tbd(),
         },
         corr_allow_a_mm: corr.map(user).unwrap_or_else(|| eng_default(1.0)),
         weld_joint_efficiency: eng_default(0.85),
@@ -671,16 +700,39 @@ fn detect_medium(text: &str) -> String {
 
 /// CSV 键别名表
 const CSV_KEYS: &[(&str, &str)] = &[
-    ("型式", "kind"), ("type", "kind"), ("kind", "kind"),
-    ("位号", "tag"), ("tag", "tag"),
-    ("内径", "di"), ("di", "di"), ("inner_diameter", "di"),
-    ("直段长", "len"), ("长度", "len"), ("筒体长", "len"), ("len", "len"), ("length", "len"),
-    ("壁厚", "thk"), ("厚度", "thk"), ("thk", "thk"), ("thickness", "thk"),
-    ("设计压力", "p"), ("压力", "p"), ("p", "p"), ("pressure", "p"),
-    ("设计温度", "t"), ("温度", "t"), ("t", "t"), ("temp", "t"),
-    ("材料", "mat"), ("材质", "mat"), ("mat", "mat"), ("material", "mat"),
-    ("介质", "medium"), ("medium", "medium"),
-    ("腐蚀裕量", "corr"), ("corr", "corr"),
+    ("型式", "kind"),
+    ("type", "kind"),
+    ("kind", "kind"),
+    ("位号", "tag"),
+    ("tag", "tag"),
+    ("内径", "di"),
+    ("di", "di"),
+    ("inner_diameter", "di"),
+    ("直段长", "len"),
+    ("长度", "len"),
+    ("筒体长", "len"),
+    ("len", "len"),
+    ("length", "len"),
+    ("壁厚", "thk"),
+    ("厚度", "thk"),
+    ("thk", "thk"),
+    ("thickness", "thk"),
+    ("设计压力", "p"),
+    ("压力", "p"),
+    ("p", "p"),
+    ("pressure", "p"),
+    ("设计温度", "t"),
+    ("温度", "t"),
+    ("t", "t"),
+    ("temp", "t"),
+    ("材料", "mat"),
+    ("材质", "mat"),
+    ("mat", "mat"),
+    ("material", "mat"),
+    ("介质", "medium"),
+    ("medium", "medium"),
+    ("腐蚀裕量", "corr"),
+    ("corr", "corr"),
 ];
 
 fn plan_from_csv(csv: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, PlannerError> {
@@ -750,12 +802,20 @@ fn plan_from_csv(csv: &str, templates: &[TemplateDigest]) -> Result<DesignSpec, 
             wall_thickness_mm: g(3).map(user),
             axial_offset_mm: g(4).map(user),
             angle_deg: g(5).map(user),
-            has_repad: parts.get(6).and_then(|s| s.parse::<u8>().ok()).is_some_and(|v| v == 1),
+            has_repad: parts
+                .get(6)
+                .and_then(|s| s.parse::<u8>().ok())
+                .is_some_and(|v| v == 1),
             pn_mpa: g(7).map(user),
             is_manhole: false,
             material: parts.get(8).map(|m| user(m.to_string())),
             flange: parts.get(9).filter(|s| !s.trim().is_empty()).map(|std| {
-                pv_flange_from_csv(std, parts.get(10).copied(), parts.get(11).copied(), parts.get(12).copied())
+                pv_flange_from_csv(
+                    std,
+                    parts.get(10).copied(),
+                    parts.get(11).copied(),
+                    parts.get(12).copied(),
+                )
             }),
         });
     }

@@ -167,7 +167,8 @@ pub fn show_material_preset_window(
         SaveOnly,
         SaveAndApplyShells,
     }
-    let mut close_clicked = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let mut close_clicked =
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let footer_btn = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_material_preset",
@@ -210,25 +211,45 @@ pub fn show_material_preset_window(
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
                             ui.label("1. 主壳体 / 封头 / 锥壳钢板:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.shell_plate).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.shell_plate)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("2. 工艺接管无缝钢管:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.nozzle_pipe).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.nozzle_pipe)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("3. 设备法兰 / 管板锻件:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.flange_forging).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.flange_forging)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("4. 双头螺柱 / 紧固件:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.fastener_bolt).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.fastener_bolt)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("5. 法兰密封垫片:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.gasket).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.gasket).desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("6. 支座 / 梯子平台结构钢:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.support_steel).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.support_steel)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                             ui.label("7. 塔内件 / 视镜 / 液位计:");
-                            ui.add(egui::TextEdit::singleline(&mut preset.internal_part).desired_width(220.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut preset.internal_part)
+                                    .desired_width(220.0),
+                            );
                             ui.end_row();
                         });
                 });
@@ -244,7 +265,9 @@ pub fn show_material_preset_window(
             ui.horizontal(|ui| {
                 if ui
                     .button("保存并同步替换当前全部主壳体")
-                    .on_hover_text("同时将当前设备已有的筒体、封头、锥壳、球壳统一替换为第 1 项主壳体材料")
+                    .on_hover_text(
+                        "同时将当前设备已有的筒体、封头、锥壳、球壳统一替换为第 1 项主壳体材料",
+                    )
                     .clicked()
                 {
                     picked = MatPresetBtn::SaveAndApplyShells;
@@ -393,7 +416,8 @@ pub fn show_code_handbook_window(
                     huyang_tables::render_huyang_enterprise_tab(ui, state);
                 }
             }
-        });
+        },
+    );
 }
 
 fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
@@ -474,7 +498,10 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     ui.label("典型负偏差 C1:");
                     ui.label(format!("{:.1} mm", q.mill_tolerance_mm));
                     ui.label("密度 / 推荐最高温:");
-                    ui.label(format!("{:.0} kg/m³ / ≤{:.0} ℃", q.density_kg_m3, q.max_temp_c));
+                    ui.label(format!(
+                        "{:.0} kg/m³ / ≤{:.0} ℃",
+                        q.density_kg_m3, q.max_temp_c
+                    ));
                     ui.end_row();
                 });
             if let Some(reason) = &mat_invalid_reason {
@@ -502,7 +529,13 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
             .num_columns(5)
             .spacing([18.0, 4.0])
             .show(ui, |ui| {
-                for h in ["温度(℃)", "[σ]^t (MPa)", "弹性模量 E^t (MPa)", "线膨胀系数 α (10⁻⁶/℃)", "相对常温折减"] {
+                for h in [
+                    "温度(℃)",
+                    "[σ]^t (MPa)",
+                    "弹性模量 E^t (MPa)",
+                    "线膨胀系数 α (10⁻⁶/℃)",
+                    "相对常温折减",
+                ] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
@@ -512,7 +545,10 @@ fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) 
                     ui.label(RichText::new(format!("{:.1}", row.sigma_t_mpa)).strong());
                     ui.label(format!("{:.0}", row.elastic_modulus_mpa));
                     ui.label(format!("{:.2}", row.thermal_expansion_1e6_per_c));
-                    ui.label(format!("{:.1}%", (row.sigma_t_mpa / row.sigma_20_mpa.max(1.0)) * 100.0));
+                    ui.label(format!(
+                        "{:.1}%",
+                        (row.sigma_t_mpa / row.sigma_20_mpa.max(1.0)) * 100.0
+                    ));
                     ui.end_row();
                 }
             });
@@ -575,13 +611,25 @@ fn render_pipe_sch_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
             .num_columns(7)
             .spacing([14.0, 3.0])
             .show(ui, |ui| {
-                for h in ["DN", "Ia外径(mm)", "Ib外径(mm)", "SCH20", "SCH40", "SCH80", "SCH160"] {
+                for h in [
+                    "DN",
+                    "Ia外径(mm)",
+                    "Ib外径(mm)",
+                    "SCH20",
+                    "SCH40",
+                    "SCH80",
+                    "SCH160",
+                ] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
                 for r in PIPE_SCHEDULE_TABLE {
                     let hit = r.dn_mm == state.pipe_dn_mm;
-                    let col = if hit { theme::ACCENT_DARK } else { theme::TEXT_PRIMARY };
+                    let col = if hit {
+                        theme::ACCENT_DARK
+                    } else {
+                        theme::TEXT_PRIMARY
+                    };
                     ui.label(RichText::new(format!("DN{}", r.dn_mm)).color(col).strong());
                     ui.label(format!("{:.1}", r.od_ia_mm));
                     ui.label(format!("{:.1}", r.od_ib_mm));
@@ -616,7 +664,8 @@ fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
         );
     });
     ui.add_space(6.0);
-    let mawp = lookup_flange_mawp_20592(state.flange_group, state.flange_pn_bar, state.flange_temp_c);
+    let mawp =
+        lookup_flange_mawp_20592(state.flange_group, state.flange_pn_bar, state.flange_temp_c);
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
@@ -643,12 +692,25 @@ fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
             .num_columns(8)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
-                for h in ["压力等级", "20℃", "100℃", "150℃", "200℃", "250℃", "300℃", "400℃"] {
+                for h in [
+                    "压力等级",
+                    "20℃",
+                    "100℃",
+                    "150℃",
+                    "200℃",
+                    "250℃",
+                    "300℃",
+                    "400℃",
+                ] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
                 for pn in [6_u32, 10, 16, 25, 40, 63, 100] {
-                    ui.label(RichText::new(format!("PN{pn}")).strong().color(theme::ACCENT_DARK));
+                    ui.label(
+                        RichText::new(format!("PN{pn}"))
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
                     for t in [20.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0] {
                         let v = lookup_flange_mawp_20592(state.flange_group, pn, t);
                         ui.label(format!("{v:.2}"));
@@ -687,7 +749,11 @@ fn render_insulation_liquid_tab(
                 .range(40.0..=400.0)
                 .speed(10.0),
         );
-        for (lbl, rho) in [("岩棉 120", 120.0), ("硅酸铝 160", 160.0), ("聚氨酯 60", 60.0)] {
+        for (lbl, rho) in [
+            ("岩棉 120", 120.0),
+            ("硅酸铝 160", 160.0),
+            ("聚氨酯 60", 60.0),
+        ] {
             if ui.small_button(lbl).clicked() {
                 state.insul_density_kg_m3 = rho;
             }
@@ -763,7 +829,10 @@ fn render_insulation_liquid_tab(
                 }
             }
         }
-        ui.label(format!("介质密度: {:.0} kg/m³", tab.doc.meta.fluid_density_kg_m3));
+        ui.label(format!(
+            "介质密度: {:.0} kg/m³",
+            tab.doc.meta.fluid_density_kg_m3
+        ));
     });
     let liq = tab.compute_liquid_level(state.liquid_level_mm);
     let hydro_mpa = (tab.doc.meta.fluid_density_kg_m3 * 9.80665 * (liq.level_mm / 1000.0)) / 1.0e6;
@@ -789,4 +858,3 @@ fn render_insulation_liquid_tab(
             });
         });
 }
-

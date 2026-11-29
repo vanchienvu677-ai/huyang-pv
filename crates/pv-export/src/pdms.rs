@@ -66,10 +66,7 @@ pub fn export_pdms_macro_to_string(
     let mut out = String::with_capacity(4096);
     let mut entity_count = 0_usize;
 
-    let _ = writeln!(
-        out,
-        "$* PVStudio AVEVA PDMS / E3D Equipment Macro (.mac)"
-    );
+    let _ = writeln!(out, "$* PVStudio AVEVA PDMS / E3D Equipment Macro (.mac)");
     let _ = writeln!(
         out,
         "$* Equipment: {} ({}) | Code: {}",
@@ -272,7 +269,14 @@ pub fn export_pdms_macro_to_string(
                         angle_deg,
                         pn_mpa,
                         ..
-                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "")),
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        *pn_mpa,
+                        "",
+                    )),
                     AttachmentKind::DrainAndVentSet {
                         dn_mm,
                         projection_mm,
@@ -295,7 +299,14 @@ pub fn export_pdms_macro_to_string(
                         angle_deg,
                         pn_mpa,
                         ..
-                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "手孔")),
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        *pn_mpa,
+                        "手孔",
+                    )),
                     AttachmentKind::SightGlass {
                         dn_mm,
                         projection_mm,
@@ -303,7 +314,14 @@ pub fn export_pdms_macro_to_string(
                         angle_deg,
                         pn_mpa,
                         ..
-                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, *pn_mpa, "视镜")),
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        *pn_mpa,
+                        "视镜",
+                    )),
                     AttachmentKind::SafetyReliefDevice {
                         dn_mm,
                         projection_mm,
@@ -325,7 +343,14 @@ pub fn export_pdms_macro_to_string(
                         axial_offset_mm,
                         angle_deg,
                         ..
-                    } => Some((*dn_mm, *projection_mm, *axial_offset_mm, *angle_deg, 0.25, "呼吸阀")),
+                    } => Some((
+                        *dn_mm,
+                        *projection_mm,
+                        *axial_offset_mm,
+                        *angle_deg,
+                        0.25,
+                        "呼吸阀",
+                    )),
                     _ => None,
                 };
                 if let Some((dn_mm, projection_mm, axial_offset_mm, angle_deg, pn_mpa, kind_note)) =
@@ -346,8 +371,7 @@ pub fn export_pdms_macro_to_string(
                         let _ = writeln!(
                             out,
                             "    CATREF {}/DN{:.0}_SLEEVE",
-                            options.nozzle_spec_prefix,
-                            dn_mm
+                            options.nozzle_spec_prefix, dn_mm
                         );
                     } else {
                         let _ = writeln!(
@@ -367,7 +391,11 @@ pub fn export_pdms_macro_to_string(
                     };
                     let clean_att_name = sanitize_pml_desc(&att.name);
                     if pn_mpa <= 0.0 {
-                        let _ = writeln!(out, "    DESC '{clean_att_name} DN{:.0} 无焊法兰{suffix}'", dn_mm);
+                        let _ = writeln!(
+                            out,
+                            "    DESC '{clean_att_name} DN{:.0} 无焊法兰{suffix}'",
+                            dn_mm
+                        );
                     } else {
                         let _ = writeln!(
                             out,
@@ -470,7 +498,10 @@ mod tests {
         let doc = presets::preset_y101_spray_tower();
         let (mac, _report) = export_pdms_macro_to_string(&doc, &PdmsExportOptions::default())?;
         assert!(mac.contains("BaseRing"), "应导出裙座基础环 CYLI 实体");
-        assert!(mac.contains("DIAM 2824.0 HEIG 28.0"), "基础环尺寸应为 Φ2824×28");
+        assert!(
+            mac.contains("DIAM 2824.0 HEIG 28.0"),
+            "基础环尺寸应为 Φ2824×28"
+        );
         assert!(mac.contains("排净/放空"), "应导出下封头排净弯管口作为 NOZZ");
         Ok(())
     }
@@ -479,7 +510,11 @@ mod tests {
     fn pdms_macro_exports_custom_part_box_and_escapes_quotes() -> Result<(), ExportError> {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
         doc.meta.equipment_name = "PTFE'衬氟罐".to_string();
-        if let Some(mc) = doc.assemblies.first_mut().and_then(|a| a.main_chain.get_mut(1)) {
+        if let Some(mc) = doc
+            .assemblies
+            .first_mut()
+            .and_then(|a| a.main_chain.get_mut(1))
+        {
             mc.attachments.push(pv_model::Attachment {
                 id: 99901,
                 name: "防爆接线箱".to_string(),
@@ -505,7 +540,10 @@ mod tests {
             });
         }
         let (mac, _) = export_pdms_macro_to_string(&doc, &PdmsExportOptions::default())?;
-        assert!(mac.contains("PTFE''衬氟罐"), "DESC 中的单引号应按 PML 规则转义");
+        assert!(
+            mac.contains("PTFE''衬氟罐"),
+            "DESC 中的单引号应按 PML 规则转义"
+        );
         assert!(mac.contains("NEW BOX"), "自定义部件应导出为 PDMS BOX 包络");
         assert!(mac.contains("XLEN 300.0 YLEN 200.0 ZLEN 150.0"));
         Ok(())

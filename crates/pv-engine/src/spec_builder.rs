@@ -80,35 +80,41 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
         | EquipmentKind::Tower
         | EquipmentKind::FixedHeatExchanger
         | EquipmentKind::UTubeHeatExchanger => {
-            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::GenerateFromWizard {
-                spec: EquipmentWizardSpec {
-                    equipment_type: to_wizard_type(spec.kind),
-                    equipment_tag: spec.identity.equipment_tag.clone(),
-                    equipment_name: spec.identity.equipment_name.clone(),
-                    material: spec.shell.material.value.clone(),
-                    inner_diameter_mm: spec.shell.di_mm.value,
-                    shell_length_mm: spec.shell.straight_length_mm.value,
-                    shell_thickness_mm: spec.shell.thickness_mm.value,
-                    design_pressure_mpa: spec.conditions.design_pressure_a_mpa.value,
-                    design_temp_c: spec.conditions.design_temp_a_c.value,
-                    include_supports: spec.supports.is_some(),
+            steps.push(BuildStep::Dispatch(Box::new(
+                EngineCommand::GenerateFromWizard {
+                    spec: EquipmentWizardSpec {
+                        equipment_type: to_wizard_type(spec.kind),
+                        equipment_tag: spec.identity.equipment_tag.clone(),
+                        equipment_name: spec.identity.equipment_name.clone(),
+                        material: spec.shell.material.value.clone(),
+                        inner_diameter_mm: spec.shell.di_mm.value,
+                        shell_length_mm: spec.shell.straight_length_mm.value,
+                        shell_thickness_mm: spec.shell.thickness_mm.value,
+                        design_pressure_mpa: spec.conditions.design_pressure_a_mpa.value,
+                        design_temp_c: spec.conditions.design_temp_a_c.value,
+                        include_supports: spec.supports.is_some(),
+                    },
                 },
-            })));
+            )));
         }
         EquipmentKind::AtmosphericStorageTank | EquipmentKind::SprayTower => {
             // 非向导型式：空文档 + 逐段顺接（不经向导 clamp）
-            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::NewEmptyDocument)));
-            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
-                name: "筒体1".to_string(),
-                material: spec.shell.material.value.clone(),
-                kind: MainComponentKind::Cylinder {
-                    inner_diameter_mm: spec.shell.di_mm.value,
-                    thickness_mm: spec.shell.thickness_mm.value,
-                    length_mm: spec.shell.straight_length_mm.value,
+            steps.push(BuildStep::Dispatch(Box::new(
+                EngineCommand::NewEmptyDocument,
+            )));
+            steps.push(BuildStep::Dispatch(Box::new(
+                EngineCommand::AppendMainComponent {
+                    assembly_index: 0,
+                    name: "筒体1".to_string(),
+                    material: spec.shell.material.value.clone(),
+                    kind: MainComponentKind::Cylinder {
+                        inner_diameter_mm: spec.shell.di_mm.value,
+                        thickness_mm: spec.shell.thickness_mm.value,
+                        length_mm: spec.shell.straight_length_mm.value,
+                    },
+                    visual: PartVisual::rgb(112, 186, 232),
                 },
-                visual: PartVisual::rgb(112, 186, 232),
-            })));
+            )));
         }
     }
     // 头部封头（非向导型式需要；向导自带封头不重复添加）
@@ -150,15 +156,18 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
                     MainComponentKind::FlatCover {
                         outer_diameter_mm: spec.shell.di_mm.value + 2.0 * thk + 40.0,
                         thickness_mm: thk,
-                    }),
+                    },
+                ),
             };
-            steps.push(BuildStep::Dispatch(Box::new(EngineCommand::AppendMainComponent {
-                assembly_index: 0,
-                name,
-                material: mat,
-                kind,
-                visual: PartVisual::rgb(74, 162, 218),
-            })));
+            steps.push(BuildStep::Dispatch(Box::new(
+                EngineCommand::AppendMainComponent {
+                    assembly_index: 0,
+                    name,
+                    material: mat,
+                    kind,
+                    visual: PartVisual::rgb(74, 162, 218),
+                },
+            )));
         }
     }
     // 向导型式的封头厚度对齐：规格断言了 heads 时逐个 Update（向导默认取壳体等厚）
@@ -175,11 +184,7 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
     if !spec.nozzles.is_empty() {
         steps.push(BuildStep::LocateCylinderShell);
         let shell_len = spec.shell.straight_length_mm.value;
-        let pn = spec
-            .conditions
-            .design_pressure_a_mpa
-            .value
-            .max(0.6);
+        let pn = spec.conditions.design_pressure_a_mpa.value.max(0.6);
         let nozzles: Vec<BatchNozzleSpec> = spec
             .nozzles
             .iter()
@@ -212,16 +217,20 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
                 flange_spec: n.flange.clone().unwrap_or_default(),
             })
             .collect();
-        steps.push(BuildStep::Dispatch(Box::new(EngineCommand::BatchAttachNozzles {
-            parent_main_id: pv_model::NodeId::default(),
-            nozzles,
-        })));
+        steps.push(BuildStep::Dispatch(Box::new(
+            EngineCommand::BatchAttachNozzles {
+                parent_main_id: pv_model::NodeId::default(),
+                nozzles,
+            },
+        )));
     }
     // 技术特性表合并（读-改-写）
     steps.push(BuildStep::MergeMeta);
     // 内衬
     if let Some(lining) = spec.lining.clone() {
-        steps.push(BuildStep::Dispatch(Box::new(EngineCommand::UpdateLining { lining })));
+        steps.push(BuildStep::Dispatch(Box::new(EngineCommand::UpdateLining {
+            lining,
+        })));
     }
     Ok(steps)
 }
@@ -247,21 +256,18 @@ pub fn run_plan(
                         .map(|t| t.doc.total_node_count())
                         .unwrap_or(0);
                     // BatchAttachNozzles 的 parent_main_id 由定位步骤填充
-                    let cmd_owned: EngineCommand = if let EngineCommand::BatchAttachNozzles {
-                        nozzles,
-                        ..
-                    } = cmd.as_ref()
-                    {
-                        let Some(id) = shell_id else {
-                            return Err(BuildFailure::LocateFailed { step: i });
+                    let cmd_owned: EngineCommand =
+                        if let EngineCommand::BatchAttachNozzles { nozzles, .. } = cmd.as_ref() {
+                            let Some(id) = shell_id else {
+                                return Err(BuildFailure::LocateFailed { step: i });
+                            };
+                            EngineCommand::BatchAttachNozzles {
+                                parent_main_id: id,
+                                nozzles: nozzles.clone(),
+                            }
+                        } else {
+                            cmd.as_ref().clone()
                         };
-                        EngineCommand::BatchAttachNozzles {
-                            parent_main_id: id,
-                            nozzles: nozzles.clone(),
-                        }
-                    } else {
-                        cmd.as_ref().clone()
-                    };
                     let creates_tab = matches!(
                         cmd_owned,
                         EngineCommand::NewEmptyDocument | EngineCommand::GenerateFromWizard { .. }
@@ -481,8 +487,7 @@ fn retarget_head_thickness(kind: &MainComponentKind, thk: f64) -> MainComponentK
             standard: standard.clone(),
         },
         MainComponentKind::FlatCover {
-            outer_diameter_mm,
-            ..
+            outer_diameter_mm, ..
         } => MainComponentKind::FlatCover {
             outer_diameter_mm: *outer_diameter_mm,
             thickness_mm: thk,

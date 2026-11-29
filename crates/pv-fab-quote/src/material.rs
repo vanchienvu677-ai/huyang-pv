@@ -111,7 +111,10 @@ pub fn parse_material(
             )));
         }
         return Ok(MaterialClassification {
-            normalized_grade: format!("{}+{}", base_cls.normalized_grade, clad_cls.normalized_grade),
+            normalized_grade: format!(
+                "{}+{}",
+                base_cls.normalized_grade, clad_cls.normalized_grade
+            ),
             group: MaterialGroup::CladPlate {
                 base_grade: base_cls.normalized_grade,
                 clad_grade: clad_cls.normalized_grade,

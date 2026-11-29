@@ -56,9 +56,8 @@ pub(super) fn convert_ghpv_to_pvdoc(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         };
-        let get_f64 = |k: &str| -> Option<f64> {
-            get_nonempty(k).and_then(|s| parse_first_f64_str(&s))
-        };
+        let get_f64 =
+            |k: &str| -> Option<f64> { get_nonempty(k).and_then(|s| parse_first_f64_str(&s)) };
         if let Some(v) = get_nonempty("Title") {
             meta.equipment_name = v;
         }
@@ -76,7 +75,9 @@ pub(super) fn convert_ghpv_to_pvdoc(
         }
         if let Some(v) = get_nonempty("DESIGNLIFE") {
             let digits: String = v.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(years) = digits.parse::<u32>() && years > 0 {
+            if let Ok(years) = digits.parse::<u32>()
+                && years > 0
+            {
                 meta.design_life_years = years;
             }
         }
@@ -98,13 +99,17 @@ pub(super) fn convert_ghpv_to_pvdoc(
         if let Some(v) = get_f64("CORRALLOWB") {
             meta.corr_allow_b_mm = v;
         }
-        if let Some(v) = get_f64("FLUIDDENSITYA") && v > 0.0 {
+        if let Some(v) = get_f64("FLUIDDENSITYA")
+            && v > 0.0
+        {
             meta.fluid_density_kg_m3 = v;
         }
         if let Some(v) = get_nonempty("FLUIDnameA") {
             meta.medium = v;
         }
-        if let Some(v) = get_f64("JOINTEFFA") && (0.5..=1.0).contains(&v) {
+        if let Some(v) = get_f64("JOINTEFFA")
+            && (0.5..=1.0).contains(&v)
+        {
             meta.weld_joint_efficiency = v;
         }
         for (k, v) in contrast {
@@ -319,7 +324,10 @@ pub(super) fn convert_ghpv_to_pvdoc(
             let mut has_any = false;
             for seg in mc.mfg.remark.split('|') {
                 let s = seg.trim();
-                if let Some(v) = s.strip_prefix("重量=").and_then(|x| x.trim_end_matches("kg").trim().parse::<f64>().ok()) {
+                if let Some(v) = s
+                    .strip_prefix("重量=")
+                    .and_then(|x| x.trim_end_matches("kg").trim().parse::<f64>().ok())
+                {
                     snap.weight_kg = v;
                     has_any = true;
                 }
@@ -338,10 +346,7 @@ pub(super) fn convert_ghpv_to_pvdoc(
 /// 2) 由高惠 `ax3_Loc` 重建径向偏心（`3E-128` 等釜式换热器）、液包母壳偏移与阶梯跳变 `MainPlacementOverride`；
 /// 3) 修正挂接于第二块管板上的 `TubeBundle` 为双向跨越两管板；
 /// 4) 将立式塔器直梯/操作平台/顶平台的全塔绝对标高局部化至各自父构件局部系，并清理全部暂存协同键。
-fn reconcile_ghpv_assembly_geometry(
-    doc: &mut PvDocument,
-    ap_raw_locs: &[Vec<Option<[f64; 3]>>],
-) {
+fn reconcile_ghpv_assembly_geometry(doc: &mut PvDocument, ap_raw_locs: &[Vec<Option<[f64; 3]>>]) {
     use pv_model::{AttachmentKind, MainPlacementOverride, TubeBundleKind};
 
     let dot3 = |a: [f64; 3], b: [f64; 3]| -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] };
@@ -397,7 +402,9 @@ fn reconcile_ghpv_assembly_geometry(
             if doc.meta.extra_params.contains_key(&fl_key) {
                 keys_to_cleanup.push(fl_key);
                 if let MainComponentKind::EquipmentFlange { flipped, .. } = &mut mc.kind {
-                    let prev_mate = idx.checked_sub(1).is_some_and(|i| is_flange_mate(&kinds_snapshot[i]));
+                    let prev_mate = idx
+                        .checked_sub(1)
+                        .is_some_and(|i| is_flange_mate(&kinds_snapshot[i]));
                     let next_mate = idx + 1 < len && is_flange_mate(&kinds_snapshot[idx + 1]);
                     if next_mate && !prev_mate {
                         *flipped = true;
@@ -546,11 +553,9 @@ fn reconcile_ghpv_assembly_geometry(
         for idx in 0..len {
             let has_later_ts = ts_indices.iter().any(|&t_idx| t_idx > idx);
             let prev_ts_opt = ts_indices.iter().copied().rfind(|&t_idx| t_idx < idx);
-            if !has_later_ts
-                && let Some(prev_idx) = prev_ts_opt
-            {
-                let c1 = seg_start_w[prev_idx]
-                    + 0.5 * ap.main_chain[prev_idx].kind.axial_advance_mm();
+            if !has_later_ts && let Some(prev_idx) = prev_ts_opt {
+                let c1 =
+                    seg_start_w[prev_idx] + 0.5 * ap.main_chain[prev_idx].kind.axial_advance_mm();
                 let c2 = seg_start_w[idx] + 0.5 * ap.main_chain[idx].kind.axial_advance_mm();
                 let ts_span = c2 - c1;
                 for att in &mut ap.main_chain[idx].attachments {
@@ -578,12 +583,10 @@ fn reconcile_ghpv_assembly_geometry(
                 MainComponentKind::EllipticalHead { flipped: true, .. }
                     | MainComponentKind::SphericalDishedHead { flipped: true, .. }
             )
-            && !pv_model::is_skirt_nested_bottom_head(
-                Some(&ap.main_chain[0]),
-                &ap.main_chain[1],
-            )
+            && !pv_model::is_skirt_nested_bottom_head(Some(&ap.main_chain[0]), &ap.main_chain[1])
             && axial_gaps[1].abs() < 1.5
-            && local_locs[0].is_some_and(|[_, _, w]| (w - ap.main_chain[0].kind.axial_advance_mm()).abs() < 2.0)
+            && local_locs[0]
+                .is_some_and(|[_, _, w]| (w - ap.main_chain[0].kind.axial_advance_mm()).abs() < 2.0)
         {
             ap.main_chain[0].kind.axial_advance_mm()
         } else {
@@ -616,7 +619,10 @@ fn reconcile_ghpv_assembly_geometry(
                         if has_abs_mark && !*is_spiral && (neg_base || pos_base) {
                             *start_elevation_mm -= w_tangent;
                             *end_elevation_mm -= w_tangent;
-                        } else if *is_spiral && (1.0..=120.0).contains(&w0) && *end_elevation_mm > w0 + 200.0 {
+                        } else if *is_spiral
+                            && (1.0..=120.0).contains(&w0)
+                            && *end_elevation_mm > w0 + 200.0
+                        {
                             *end_elevation_mm -= w0;
                         }
                     }
@@ -641,7 +647,9 @@ fn reconcile_ghpv_assembly_geometry(
                             .meta
                             .extra_params
                             .get(&format!("__plat.{}", att.id))
-                            .and_then(|s| serde_json::from_str::<pv_model::PlatformDetailSpec>(s).ok())
+                            .and_then(|s| {
+                                serde_json::from_str::<pv_model::PlatformDetailSpec>(s).ok()
+                            })
                             .is_some_and(|sp| sp.is_top_platform);
                         if is_top && *elevation_mm < -200.0 {
                             // 若高惠顶平台 ld_topHeight 滞后落后于父封头底标高 w0（如 C-1305: 59400 vs 62375），校正回封头基准高度
@@ -663,10 +671,7 @@ fn reconcile_ghpv_assembly_geometry(
 }
 
 /// 将高惠根 `contrast` 中的风压/地面粗糙度/抗震设防/保温/焊接/无损检测/油漆规范桥接为 HuyangPV 标准中文键
-fn bridge_ghpv_root_engineering_params(
-    meta: &mut ProjectMeta,
-    contrast: &HashMap<String, String>,
-) {
+fn bridge_ghpv_root_engineering_params(meta: &mut ProjectMeta, contrast: &HashMap<String, String>) {
     let get = |k: &str| -> Option<&str> {
         contrast
             .get(k)
@@ -813,7 +818,12 @@ fn bridge_ghpv_root_engineering_params(
     let std = get("NDEstd1A").unwrap_or("");
     let tech = get("NDEtechgrd1A").unwrap_or("");
     let crit = get("NDEaccecrit1A").unwrap_or("");
-    if !(method.is_empty() && pct.is_empty() && std.is_empty() && tech.is_empty() && crit.is_empty()) {
+    if !(method.is_empty()
+        && pct.is_empty()
+        && std.is_empty()
+        && tech.is_empty()
+        && crit.is_empty())
+    {
         let left = [method, pct]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -845,7 +855,8 @@ fn bridge_ghpv_root_engineering_params(
             (true, true) => String::new(),
         };
         if !combined.is_empty() {
-            meta.extra_params.insert("无损检测要求".to_string(), combined);
+            meta.extra_params
+                .insert("无损检测要求".to_string(), combined);
         }
     }
 }
@@ -866,7 +877,12 @@ pub(super) fn collect_meta_attachment(node: &GhpvNode, out: &mut Vec<(String, St
     match pt {
         3580 => {
             let thk = extract_f64_any(props_ref, contrast, &["insul_thk", "thk"], &["保温厚度"]);
-            let den = extract_f64_any(props_ref, contrast, &["insul_density", "density"], &["密度"]);
+            let den = extract_f64_any(
+                props_ref,
+                contrast,
+                &["insul_density", "density"],
+                &["密度"],
+            );
             let h = extract_f64_any(props_ref, contrast, &["insul_height", "height"], &["高度"]);
             let mut desc = Vec::new();
             if let Some(t) = thk {
@@ -999,7 +1015,12 @@ pub(super) fn format_ghpv_metadata_summary(
             format!("({:.1}, {:.1}, {:.1})", arr[0], arr[1], arr[2]),
         ));
     }
-    if let Some(key) = node.part_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(key) = node
+        .part_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         pairs.push(("原始构件键".to_string(), key.to_string()));
     }
     if let Some(slot) = node.shape_slot.filter(|&s| s >= 0) {
@@ -1017,4 +1038,3 @@ pub(super) fn format_ghpv_metadata_summary(
         .join(" | ");
     format!("[GHPV:{part_type}] {joined}")
 }
-

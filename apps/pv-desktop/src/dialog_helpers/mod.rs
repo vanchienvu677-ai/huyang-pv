@@ -203,7 +203,9 @@ pub fn gh_tab_bar(ui: &mut Ui, active: &mut usize, tabs: &[&str]) {
                             .family(theme::semibold_family())
                             .color(theme::ACCENT_DARK)
                     } else {
-                        RichText::new(*label).size(11.5).color(theme::TEXT_SECONDARY)
+                        RichText::new(*label)
+                            .size(11.5)
+                            .color(theme::TEXT_SECONDARY)
                     };
                     let fill = if selected {
                         theme::SURFACE_WHITE
@@ -249,11 +251,7 @@ pub fn gh_tab_bar(ui: &mut Ui, active: &mut usize, tabs: &[&str]) {
 }
 
 /// 紧凑白底分组卡片（GroupBox）
-pub fn gh_group_box<R>(
-    ui: &mut Ui,
-    title: &str,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> R {
+pub fn gh_group_box<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(theme::SURFACE_WHITE)
         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
@@ -305,11 +303,7 @@ pub fn gh_kv_chip(ui: &mut Ui, key: &str, value: &str, highlight: bool) {
 }
 
 /// 底部实时工程计算与标准查表摘要条
-pub fn gh_bottom_summary_bar(
-    ui: &mut Ui,
-    title: &str,
-    chips: &[(&str, String, bool)],
-) {
+pub fn gh_bottom_summary_bar(ui: &mut Ui, title: &str, chips: &[(&str, String, bool)]) {
     Frame::new()
         .fill(theme::SURFACE_WHITE)
         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
@@ -708,7 +702,10 @@ pub fn cad_modal_dialog<R>(
                     footer_out = Some(add_footer(ui));
                 });
             ui.painter().line_segment(
-                [footer.response.rect.left_top(), footer.response.rect.right_top()],
+                [
+                    footer.response.rect.left_top(),
+                    footer.response.rect.right_top(),
+                ],
                 Stroke::new(1.0, theme::BORDER_LIGHT),
             );
         },
@@ -780,7 +777,10 @@ pub fn cad_command_palette_window(
 
             let title_rect = egui::Rect::from_min_max(
                 egui::pos2(hdr_rect.left() + 10.0, hdr_rect.top()),
-                egui::pos2((hdr_rect.right() - 32.0).max(hdr_rect.left() + 60.0), hdr_rect.bottom()),
+                egui::pos2(
+                    (hdr_rect.right() - 32.0).max(hdr_rect.left() + 60.0),
+                    hdr_rect.bottom(),
+                ),
             );
             let mut title_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -930,12 +930,8 @@ pub fn cad_form_row<R>(
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_sized(
             [label_w, 21.0],
-            egui::Label::new(
-                RichText::new(label)
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-            )
-            .truncate(),
+            egui::Label::new(RichText::new(label).size(11.5).color(theme::TEXT_SECONDARY))
+                .truncate(),
         );
         add_control(ui)
     })
@@ -994,9 +990,20 @@ pub fn exact_gb150_material(
 #[must_use]
 pub fn infer_material_delivery_condition(material: &str) -> &'static str {
     let up = material.trim().to_ascii_uppercase();
-    if up.contains("S304") || up.contains("S316") || up.contains("S321") || up.contains("S2205") || up.contains("304") || up.contains("316") {
+    if up.contains("S304")
+        || up.contains("S316")
+        || up.contains("S321")
+        || up.contains("S2205")
+        || up.contains("304")
+        || up.contains("316")
+    {
         "固溶热处理"
-    } else if up.contains("16MN") || up.contains("20R") || up.contains("Q345") || up.contains("15CRMO") || up.contains("12CR1MOV") {
+    } else if up.contains("16MN")
+        || up.contains("20R")
+        || up.contains("Q345")
+        || up.contains("15CRMO")
+        || up.contains("12CR1MOV")
+    {
         "正火 / 正火加回火"
     } else if up.contains("09MNNIDR") || up.contains("16MND") {
         "正火 / 调质"
@@ -1006,12 +1013,7 @@ pub fn infer_material_delivery_condition(material: &str) -> &'static str {
 }
 
 /// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）
-pub fn render_material_mech_card(
-    ui: &mut Ui,
-    material: &str,
-    thickness_mm: f64,
-    design_t: f64,
-) {
+pub fn render_material_mech_card(ui: &mut Ui, material: &str, thickness_mm: f64, design_t: f64) {
     let q = exact_gb150_material(material, thickness_mm, design_t);
     let cond = infer_material_delivery_condition(material);
     Frame::new()
@@ -1083,7 +1085,10 @@ pub fn resolve_parent_context(
     } else {
         None
     }
-    .or_else(|| tab.selected_node.filter(|id| tab.doc.find_main(*id).is_some()))
+    .or_else(|| {
+        tab.selected_node
+            .filter(|id| tab.doc.find_main(*id).is_some())
+    })
     .or_else(|| {
         tab.doc
             .assemblies
@@ -1139,10 +1144,7 @@ pub fn render_parent_el_banner(
             Color32::from_rgb(255, 244, 232),
             Color32::from_rgb(218, 128, 36),
             Color32::from_rgb(176, 86, 12),
-            format!(
-                " ⚠ 超出父件长度 ({:.0}mm)",
-                pctx.parent_length_mm
-            ),
+            format!(" ⚠ 超出父件长度 ({:.0}mm)", pctx.parent_length_mm),
         )
     } else {
         (
@@ -1305,7 +1307,9 @@ pub fn render_standard_driven_header(
 
                 let lock_changed = ui
                     .checkbox(&mut state.lock_to_standard, "按标准锁定尺寸")
-                    .on_hover_text("勾选时关键尺寸按所选标准自动回填；取消勾选进入「非标覆写」可自由修改")
+                    .on_hover_text(
+                        "勾选时关键尺寸按所选标准自动回填；取消勾选进入「非标覆写」可自由修改",
+                    )
                     .changed();
                 if lock_changed && state.lock_to_standard {
                     outcome.standard_applied = true;
@@ -1340,8 +1344,7 @@ mod modal_layout_tests {
     #[test]
     fn cad_modal_dialog_footer_stays_within_small_viewport() -> Result<(), String> {
         let ctx = egui::Context::default();
-        let screen_rect =
-            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
+        let screen_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
         let mut keep_open = true;
         let mut footer_btn_rect: Option<egui::Rect> = None;
 
@@ -1395,8 +1398,7 @@ mod modal_layout_tests {
     #[test]
     fn cad_modal_mask_never_blocks_dialog_clicks_after_outside_click() -> Result<(), String> {
         let ctx = egui::Context::default();
-        let screen_rect =
-            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
+        let screen_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 520.0));
         let mut keep_open = true;
         let mut btn_rect: Option<egui::Rect> = None;
         let mut clicked_confirm = false;
@@ -1434,7 +1436,12 @@ mod modal_layout_tests {
 
         // 先稳态绘制 3 帧
         for _ in 0..3 {
-            run_frame(Vec::new(), &mut keep_open, &mut btn_rect, &mut clicked_confirm);
+            run_frame(
+                Vec::new(),
+                &mut keep_open,
+                &mut btn_rect,
+                &mut clicked_confirm,
+            );
         }
 
         // 在弹窗外遮罩区点击一次（此前相同 Order::Middle 会把全屏遮罩提至最前吃死窗口）
@@ -1502,5 +1509,3 @@ mod modal_layout_tests {
         Ok(())
     }
 }
-
-

@@ -87,55 +87,55 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
             });
             ui.separator();
 
-            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                if matched.is_empty() {
-                    ui.label(
-                        RichText::new("未找到匹配命令，请尝试更换关键词")
-                            .size(11.5)
-                            .color(theme::TEXT_MUTED),
-                    );
-                }
-                for (idx, cmd) in matched.iter().enumerate() {
-                    let is_sel = idx == selected_idx;
-                    let fill = if is_sel {
-                        theme::HOVER_FILL
-                    } else {
-                        theme::SURFACE_WHITE
-                    };
-                    let stroke = if is_sel {
-                        Stroke::new(1.0, theme::ACCENT_BLUE)
-                    } else {
-                        Stroke::new(0.6, theme::BORDER_LIGHT)
-                    };
-                    let label = if cmd.shortcut.is_empty() {
-                        format!("[{}] {}", cmd.category, cmd.title)
-                    } else {
-                        format!("[{}] {}  ({})", cmd.category, cmd.title, cmd.shortcut)
-                    };
-                    let resp = ui
-                        .add_sized(
-                            [ui.available_width(), 32.0],
-                            egui::Button::new(
-                                RichText::new(label)
-                                    .size(12.0)
-                                    .color(if is_sel {
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    if matched.is_empty() {
+                        ui.label(
+                            RichText::new("未找到匹配命令，请尝试更换关键词")
+                                .size(11.5)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    }
+                    for (idx, cmd) in matched.iter().enumerate() {
+                        let is_sel = idx == selected_idx;
+                        let fill = if is_sel {
+                            theme::HOVER_FILL
+                        } else {
+                            theme::SURFACE_WHITE
+                        };
+                        let stroke = if is_sel {
+                            Stroke::new(1.0, theme::ACCENT_BLUE)
+                        } else {
+                            Stroke::new(0.6, theme::BORDER_LIGHT)
+                        };
+                        let label = if cmd.shortcut.is_empty() {
+                            format!("[{}] {}", cmd.category, cmd.title)
+                        } else {
+                            format!("[{}] {}  ({})", cmd.category, cmd.title, cmd.shortcut)
+                        };
+                        let resp = ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                egui::Button::new(RichText::new(label).size(12.0).color(
+                                    if is_sel {
                                         theme::ACCENT_DARK
                                     } else {
                                         theme::TEXT_PRIMARY
-                                    }),
+                                    },
+                                ))
+                                .fill(fill)
+                                .stroke(stroke),
                             )
-                            .fill(fill)
-                            .stroke(stroke),
-                        )
-                        .on_hover_text(format!("{} ({})", cmd.description, cmd.id));
-                    if is_sel && (go_up || go_down) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
+                            .on_hover_text(format!("{} ({})", cmd.description, cmd.id));
+                        if is_sel && (go_up || go_down) {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if resp.clicked() {
+                            triggered = Some(cmd.id);
+                        }
                     }
-                    if resp.clicked() {
-                        triggered = Some(cmd.id);
-                    }
-                }
-            });
+                });
         },
     ) {
         open = false;

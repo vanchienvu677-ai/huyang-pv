@@ -11,9 +11,9 @@ mod audit;
 mod export;
 mod export_nodes;
 mod import;
-mod import_components;
 mod import_attachments;
 mod import_attachments_ext;
+mod import_components;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -22,8 +22,8 @@ pub use export::{
     export_ghpv_bytes, export_ghpv_bytes_with_preview, save_ghpv, save_ghpv_with_preview,
 };
 
-use audit::audit_ghpv_root;
 use crate::error::StorageError;
+use audit::audit_ghpv_root;
 use import::convert_ghpv_to_pvdoc;
 use pv_model::{AssemblyFrame, Orientation, PvDocument, TubeLayoutPattern};
 use serde::{Deserialize, Serialize};
@@ -137,7 +137,11 @@ struct GhpvNode {
     contrast: Option<HashMap<String, String>>,
     #[serde(rename = "additionalData", skip_serializing_if = "Option::is_none")]
     additional_data: Option<HashMap<String, GhpvProperty>>,
-    #[serde(rename = "userDefData", alias = "customData", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "userDefData",
+        alias = "customData",
+        skip_serializing_if = "Option::is_none"
+    )]
     user_def_data: Option<HashMap<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<GhpvColor>,
@@ -168,17 +172,25 @@ fn parse_ap_origin_from_name(name: &str) -> Option<[f64; 3]> {
     let mut coords = [0.0_f64; 3];
     let mut found_any = false;
     for token in inner.split(|c: char| c.is_whitespace() || c == ')' || c == '）' || c == ',') {
-        if let Some(rest) = token.strip_prefix("X:").or_else(|| token.strip_prefix("x:")) {
+        if let Some(rest) = token
+            .strip_prefix("X:")
+            .or_else(|| token.strip_prefix("x:"))
+        {
             if let Ok(v) = rest.parse::<f64>() {
                 coords[0] = v;
                 found_any = true;
             }
-        } else if let Some(rest) = token.strip_prefix("Y:").or_else(|| token.strip_prefix("y:")) {
+        } else if let Some(rest) = token
+            .strip_prefix("Y:")
+            .or_else(|| token.strip_prefix("y:"))
+        {
             if let Ok(v) = rest.parse::<f64>() {
                 coords[1] = v;
                 found_any = true;
             }
-        } else if let Some(rest) = token.strip_prefix("Z:").or_else(|| token.strip_prefix("z:"))
+        } else if let Some(rest) = token
+            .strip_prefix("Z:")
+            .or_else(|| token.strip_prefix("z:"))
             && let Ok(v) = rest.parse::<f64>()
         {
             coords[2] = v;
@@ -292,7 +304,10 @@ fn extract_f64_by_label_or_key(
     }
     for p in props.values() {
         if p.name.as_deref() == Some(label)
-            && let Some(val) = p.value.as_deref().and_then(|v| v.trim().parse::<f64>().ok())
+            && let Some(val) = p
+                .value
+                .as_deref()
+                .and_then(|v| v.trim().parse::<f64>().ok())
         {
             return Some(val);
         }
@@ -315,7 +330,10 @@ fn extract_f64_any(
     for p in props.values() {
         if let Some(name) = p.name.as_deref()
             && labels.contains(&name)
-            && let Some(val) = p.value.as_deref().and_then(|v| v.trim().parse::<f64>().ok())
+            && let Some(val) = p
+                .value
+                .as_deref()
+                .and_then(|v| v.trim().parse::<f64>().ok())
         {
             return Some(val);
         }
@@ -409,7 +427,10 @@ fn extract_f64_key_first(
     for p in props.values() {
         if let Some(name) = p.name.as_deref()
             && labels.contains(&name)
-            && let Some(val) = p.value.as_deref().and_then(|v| v.trim().parse::<f64>().ok())
+            && let Some(val) = p
+                .value
+                .as_deref()
+                .and_then(|v| v.trim().parse::<f64>().ok())
         {
             return Some(val);
         }
@@ -420,11 +441,7 @@ fn extract_f64_key_first(
 /// 判断属性节点 `props["L2"]` 是否为旧导出格式下的「轴向定位」而非高惠原生的「内伸长度」
 fn legacy_l2_axial_offset(props: &HashMap<String, GhpvProperty>) -> Option<f64> {
     let prop = props.get("L2")?;
-    if prop
-        .name
-        .as_deref()
-        .is_some_and(|n| n.contains("内伸"))
-    {
+    if prop.name.as_deref().is_some_and(|n| n.contains("内伸")) {
         return None;
     }
     prop.value
@@ -480,7 +497,11 @@ fn extract_str_any(
     }
     if let Some(c) = contrast {
         for &k in keys {
-            if let Some(val) = c.get(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            if let Some(val) = c
+                .get(k)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
                 return Some(val);
             }
         }
@@ -608,7 +629,8 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         && container_raw.contains("solidcraft-container")
     {
         return Err(StorageError::Ghpv(
-            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
+            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载"
+                .into(),
         ));
     }
 
@@ -620,7 +642,8 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         || json_str.contains("\"format\": \"solidcraft/")
     {
         return Err(StorageError::Ghpv(
-            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载".into(),
+            "该文件为 SolidCraft (.sc) 工程包，请直接使用「打开工程」或拖入窗口以 .sc 模式加载"
+                .into(),
         ));
     }
 
@@ -640,8 +663,9 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         .unwrap_or(0);
 
     // 3. 反序列化 document.json
-    let ghpv_root: GhpvDocumentRoot = serde_json::from_str(&json_str)
-        .map_err(|e| StorageError::Deserialize(format!("反序列化 .ghpv document.json 失败: {e}")))?;
+    let ghpv_root: GhpvDocumentRoot = serde_json::from_str(&json_str).map_err(|e| {
+        StorageError::Deserialize(format!("反序列化 .ghpv document.json 失败: {e}"))
+    })?;
 
     // 4. 转换前对原始树做只读审计（R1：零静默替换），再转换
     let report = audit_ghpv_root(&ghpv_root, default_title, brep_bytes_dropped);
@@ -783,9 +807,9 @@ const KNOWN_MAIN_PART_TYPES: &[u32] = &[
 
 /// 已映射到 `AttachmentKind` 的附件 partType（须与 `convert_attachment_node` 的 match 分支同步）
 const KNOWN_ATTACHMENT_PART_TYPES: &[u32] = &[
-    3000, 3010, 3020, 3030, 3040, 3050, 3060, 3070, 3090, 3110, 3120, 3121, 3140, 3150, 3160,
-    3170, 3180, 3190, 3200, 3240, 3250, 3260, 3270, 3310, 3320, 3340, 3350, 3370, 3390, 3401,
-    3430, 3460, 3490, 3510, 3520, 3550, 3600, 3640, 3670,
+    3000, 3010, 3020, 3030, 3040, 3050, 3060, 3070, 3090, 3110, 3120, 3121, 3140, 3150, 3160, 3170,
+    3180, 3190, 3200, 3240, 3250, 3260, 3270, 3310, 3320, 3340, 3350, 3370, 3390, 3401, 3430, 3460,
+    3490, 3510, 3520, 3550, 3600, 3640, 3670,
 ];
 
 /// 非实体/标注类高惠附件 partType（焊缝线/介质液位/保温层/液位标尺）：转为项目工程参数写入 meta.extra_params，不生成占位接管
@@ -949,7 +973,11 @@ fn split_flange_type_and_face(raw: &str) -> Option<(String, String)> {
     let (flange_type, facing) = raw.trim().split_once('+')?;
     let flange_type = flange_type.trim();
     // 去掉「大直径B系列」类前缀，仅保留型式代号
-    let flange_type = flange_type.rsplit("系列").next().unwrap_or(flange_type).trim();
+    let flange_type = flange_type
+        .rsplit("系列")
+        .next()
+        .unwrap_or(flange_type)
+        .trim();
     let facing = facing.trim();
     if flange_type.is_empty() || facing.is_empty() {
         return None;
@@ -962,15 +990,23 @@ fn extract_flange_type_and_face(
     props: &HashMap<String, GhpvProperty>,
     contrast: Option<&HashMap<String, String>>,
 ) -> Option<(String, String)> {
-    extract_str_any(props, contrast, &["att_gbfl_tpandface"], &["法兰型式与密封面"])
-        .and_then(|raw| split_flange_type_and_face(&raw))
+    extract_str_any(
+        props,
+        contrast,
+        &["att_gbfl_tpandface"],
+        &["法兰型式与密封面"],
+    )
+    .and_then(|raw| split_flange_type_and_face(&raw))
 }
 
 /// 接管 PN 原值 → (MPa, 所用近似说明)。≥100 视为 Class 磅级按 1 psi 近似（×0.006895）；6≤p<100 视为 bar（×0.1）。
 /// 换算规则为产品既有近似（审核 T2 §6 待证项），转换与审计共用，审计以 `ConstantAssumed` 告警。
 fn nozzle_pressure_to_mpa(raw: f64) -> (f64, Option<&'static str>) {
     if raw >= 100.0 {
-        (raw * 0.006_895, Some("Class 磅级按 1 psi≈0.006895 MPa 近似换算"))
+        (
+            raw * 0.006_895,
+            Some("Class 磅级按 1 psi≈0.006895 MPa 近似换算"),
+        )
     } else if raw >= 6.0 {
         (raw * 0.1, Some("6≤PN<100 按 bar×0.1 近似换算为 MPa"))
     } else {
@@ -981,7 +1017,10 @@ fn nozzle_pressure_to_mpa(raw: f64) -> (f64, Option<&'static str>) {
 /// 设备法兰 PN 原值 → (MPa, 所用近似说明)：≥100 视为 Class 磅级按 1 psi 近似（×0.006895）
 fn equipment_flange_pressure_to_mpa(raw: f64) -> (f64, Option<&'static str>) {
     if raw >= 100.0 {
-        (raw * 0.006_895, Some("Class 磅级按 1 psi≈0.006895 MPa 近似换算"))
+        (
+            raw * 0.006_895,
+            Some("Class 磅级按 1 psi≈0.006895 MPa 近似换算"),
+        )
     } else {
         (raw, None)
     }
@@ -989,7 +1028,10 @@ fn equipment_flange_pressure_to_mpa(raw: f64) -> (f64, Option<&'static str>) {
 
 /// `tierod_number` 形如 `6*5`（拉杆数*定距管数）：取首个数值
 fn first_count_token(raw: &str) -> Option<f64> {
-    raw.trim().split('*').next().and_then(|t| t.trim().parse::<f64>().ok())
+    raw.trim()
+        .split('*')
+        .next()
+        .and_then(|t| t.trim().parse::<f64>().ok())
 }
 
 /// 管排排列方式真实键文本 → 模型枚举
@@ -1034,7 +1076,10 @@ fn push_warning(
 fn count_ghpv_tree(node: &GhpvNode) -> (usize, usize, usize) {
     let mut total = 1_usize;
     let mut detail = usize::from(matches!(node.kind, Some(4..=6)));
-    let mut pairs = node.contrast.as_ref().map_or(0, <HashMap<String, String>>::len);
+    let mut pairs = node
+        .contrast
+        .as_ref()
+        .map_or(0, <HashMap<String, String>>::len);
     for child in node.children.as_deref().unwrap_or_default() {
         let (t, d, p) = count_ghpv_tree(child);
         total += t;
@@ -1043,4 +1088,3 @@ fn count_ghpv_tree(node: &GhpvNode) -> (usize, usize, usize) {
     }
     (total, detail, pairs)
 }
-

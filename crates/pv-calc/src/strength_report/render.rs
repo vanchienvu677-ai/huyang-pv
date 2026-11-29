@@ -39,7 +39,9 @@ impl StrengthReportEngine {
         let has_oversized_nozzle = rep.nozzle_checks.iter().any(|n| !n.passed);
         let unchecked_n = rep.unchecked_components.len();
         let unchecked_suffix = if unchecked_n > 0 {
-            format!("；另有 {unchecked_n} 个受压元件未纳入本计算书强度校核，须另行校核（见下方清单）")
+            format!(
+                "；另有 {unchecked_n} 个受压元件未纳入本计算书强度校核，须另行校核（见下方清单）"
+            )
         } else {
             String::new()
         };
@@ -48,7 +50,9 @@ impl StrengthReportEngine {
         } else if rep.components.is_empty() && unchecked_n > 0 {
             format!("无已校核受压/承重主件{unchecked_suffix}")
         } else if is_atm && has_oversized_nozzle {
-            format!("已校核受压/承重主件合格（另存在 d/Di > 0.50 大开孔专项加强待复核项，详见管口开孔补强表）{unchecked_suffix}")
+            format!(
+                "已校核受压/承重主件合格（另存在 d/Di > 0.50 大开孔专项加强待复核项，详见管口开孔补强表）{unchecked_suffix}"
+            )
         } else if unchecked_n > 0 {
             format!("已校核受压/承重主件合格{unchecked_suffix}")
         } else {
@@ -56,7 +60,10 @@ impl StrengthReportEngine {
         };
         let _ = writeln!(out, "- **整机校核结论**：{conclusion}\n");
         if unchecked_n > 0 {
-            let _ = writeln!(out, "- **未纳入本计算书强度校核的受压元件**（须另行校核，如 SW6）：");
+            let _ = writeln!(
+                out,
+                "- **未纳入本计算书强度校核的受压元件**（须另行校核，如 SW6）："
+            );
             for item in &rep.unchecked_components {
                 let _ = writeln!(out, "  - {item}");
             }
@@ -74,7 +81,11 @@ impl StrengthReportEngine {
         let _ = writeln!(
             out,
             "- **法定监检 / 制造许可**：{} | {}",
-            if rep.tsg21.requires_gov_inspection { "需要监检" } else { "免监检" },
+            if rep.tsg21.requires_gov_inspection {
+                "需要监检"
+            } else {
+                "免监检"
+            },
             rep.tsg21.min_license_level
         );
         let _ = writeln!(
@@ -134,7 +145,11 @@ impl StrengthReportEngine {
                     None => "未校核",
                 }
             };
-            let _ = writeln!(out, "## 塔式容器风载荷、抗震及裙座/地脚螺栓校核（{}）\n", tw.standard);
+            let _ = writeln!(
+                out,
+                "## 塔式容器风载荷、抗震及裙座/地脚螺栓校核（{}）\n",
+                tw.standard
+            );
             let _ = writeln!(
                 out,
                 "- 有效迎风直径 De：{:.2} m | 风振系数 βz：{:.2} | 底部风剪力 Fw：{:.1} kN | 风弯矩 Mw：{:.1} kN·m",
@@ -234,7 +249,10 @@ impl StrengthReportEngine {
         }
 
         if !rep.nozzle_checks.is_empty() {
-            let _ = writeln!(out, "\n## 五、管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章）\n");
+            let _ = writeln!(
+                out,
+                "\n## 五、管口开孔补强等面积法校核（GB/T 150.3-2024 第 6 章）\n"
+            );
             out.push_str("| 管口位号 | 母壳体 | DN(mm) | 接管壁厚(mm) | 补强圈 | 需补强A(mm²) | A1(mm²) | A2(mm²) | A3(mm²) | Ae(mm²) | 总有效(mm²) | 结论 | 校核依据标准 |\n");
             out.push_str("|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---|\n");
             for n in &rep.nozzle_checks {
@@ -439,7 +457,8 @@ impl StrengthReportEngine {
         } else {
             company_name.trim()
         };
-        let has_atm_oversized = rep.design_pressure_mpa <= 0.0 && rep.nozzle_checks.iter().any(|n| !n.passed);
+        let has_atm_oversized =
+            rep.design_pressure_mpa <= 0.0 && rep.nozzle_checks.iter().any(|n| !n.passed);
         let unchecked_n = rep.unchecked_components.len();
         let status_cls = if !rep.all_passed {
             "fail"
@@ -653,7 +672,11 @@ impl StrengthReportEngine {
             c2 = rep.corrosion_allowance_mm,
             phi = rep.weld_joint_efficiency,
             cat = html_escape(&rep.tsg21.category_name),
-            gov = if rep.tsg21.requires_gov_inspection { "需要法定监检" } else { "免监检" },
+            gov = if rep.tsg21.requires_gov_inspection {
+                "需要法定监检"
+            } else {
+                "免监检"
+            },
             lic = html_escape(&rep.tsg21.min_license_level),
             ndt = rep.tsg21.recommended_ndt_ratio_pct,
             test_label = if rep.design_pressure_mpa <= 0.0 {
@@ -681,7 +704,11 @@ impl StrengthReportEngine {
 
         if let Some(vac) = &rep.vacuum_check {
             let vcls = if vac.is_stable { "ok" } else { "fail" };
-            let vtxt = if vac.is_stable { "稳定合格" } else { "失稳风险" };
+            let vtxt = if vac.is_stable {
+                "稳定合格"
+            } else {
+                "失稳风险"
+            };
             let _ = write!(
                 h,
                 r#"  <h2>二、主壳体全负压 (-0.1 MPa) 外压稳定性校核</h2>
@@ -775,7 +802,11 @@ impl StrengthReportEngine {
 "#,
         );
         for c in &rep.components {
-            let (cls, lbl) = if c.passed { ("ok", "合格") } else { ("fail", "不合格") };
+            let (cls, lbl) = if c.passed {
+                ("ok", "合格")
+            } else {
+                ("fail", "不合格")
+            };
             let _ = write!(
                 h,
                 r#"      <tr>
@@ -821,7 +852,11 @@ impl StrengthReportEngine {
 "#,
             );
             for n in &rep.nozzle_checks {
-                let (cls, lbl) = if n.passed { ("ok", "合格") } else { ("fail", "需补强") };
+                let (cls, lbl) = if n.passed {
+                    ("ok", "合格")
+                } else {
+                    ("fail", "需补强")
+                };
                 let _ = write!(
                     h,
                     r#"      <tr>
@@ -852,7 +887,9 @@ impl StrengthReportEngine {
         }
 
         if !rep.validation_issues.is_empty() {
-            h.push_str("  <h2>五、工程与特种防腐内衬制造门禁自检</h2>\n  <div class=\"note-box\">\n");
+            h.push_str(
+                "  <h2>五、工程与特种防腐内衬制造门禁自检</h2>\n  <div class=\"note-box\">\n",
+            );
             for issue in &rep.validation_issues {
                 let _ = writeln!(
                     h,
@@ -949,7 +986,9 @@ impl StrengthReportEngine {
                 symbol_rhs: "p_design · V_internal".to_string(),
                 substituted_rhs: format!(
                     "{:.3} MPa × {:.3} m³ → {}",
-                    ch.design_pressure_mpa, ch.volume_m3, ch.category.display_name()
+                    ch.design_pressure_mpa,
+                    ch.volume_m3,
+                    ch.category.display_name()
                 ),
                 result_value: ch.pv_mpa_m3,
                 unit: "MPa·m³".to_string(),
@@ -999,8 +1038,7 @@ impl StrengthReportEngine {
                     symbol_rhs: "p_T + ρ·g·H / 10⁶".to_string(),
                     substituted_rhs: format!(
                         "{:.2} MPa + {:.3} MPa",
-                        rep.pressure_test.hydraulic_mpa,
-                        rep.pressure_test.liquid_static_head_mpa
+                        rep.pressure_test.hydraulic_mpa, rep.pressure_test.liquid_static_head_mpa
                     ),
                     result_value: rep.pressure_test.hydraulic_bottom_mpa,
                     unit: "MPa".to_string(),
@@ -1058,7 +1096,10 @@ impl StrengthReportEngine {
                 .nozzle_checks
                 .iter()
                 .map(|n| FormulaStep {
-                    title: format!("{}（母壳体 {}，DN{:.0}）有效补强面积", n.nozzle_tag, n.parent_name, n.dn_mm),
+                    title: format!(
+                        "{}（母壳体 {}，DN{:.0}）有效补强面积",
+                        n.nozzle_tag, n.parent_name, n.dn_mm
+                    ),
                     symbol_lhs: "A_avail".to_string(),
                     symbol_rhs: "A_1 + A_2 + A_3 + A_e".to_string(),
                     substituted_rhs: format!(
@@ -1108,15 +1149,28 @@ impl StrengthReportEngine {
                     title: format!(
                         "{}（{}{}，{}圈）实有惯性矩",
                         r.name,
-                        if r.section_model.is_empty() { r.profile_kind.clone() } else { r.section_model.clone() },
-                        if r.section_model.is_empty() { String::new() } else { format!(" {}", r.position) },
+                        if r.section_model.is_empty() {
+                            r.profile_kind.clone()
+                        } else {
+                            r.section_model.clone()
+                        },
+                        if r.section_model.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", r.position)
+                        },
                         r.count
                     ),
                     symbol_lhs: "I".to_string(),
-                    symbol_rhs: "f(型钢截面, h, t)（pv-model 单一真源，与管口弹窗同源）".to_string(),
+                    symbol_rhs: "f(型钢截面, h, t)（pv-model 单一真源，与管口弹窗同源）"
+                        .to_string(),
                     substituted_rhs: format!(
                         "h={:.0}mm, t={:.0}mm, C={:.1}mm, 单圈 {:.1}kg, Di={:.0}mm",
-                        r.height_mm, r.thickness_mm, r.centroid_mm, r.unit_weight_kg, r.parent_di_mm
+                        r.height_mm,
+                        r.thickness_mm,
+                        r.centroid_mm,
+                        r.unit_weight_kg,
+                        r.parent_di_mm
                     ),
                     result_value: r.inertia_mm4,
                     unit: "mm4".to_string(),
@@ -1125,7 +1179,8 @@ impl StrengthReportEngine {
                 })
                 .collect();
             sections.push(FormulaSection {
-                heading: "6 外/内压加强圈截面惯性矩实有值（I_req 判据待 GB/T 150.3-2024 原文接入）".to_string(),
+                heading: "6 外/内压加强圈截面惯性矩实有值（I_req 判据待 GB/T 150.3-2024 原文接入）"
+                    .to_string(),
                 steps: ring_steps,
             });
         }
@@ -1133,63 +1188,63 @@ impl StrengthReportEngine {
         // 5. 塔器风载荷与抗震校核
         if let Some(tw) = &rep.tower_wind {
             let mut tower_steps = vec![
-                    FormulaStep {
-                        title: format!("底部控制组合弯矩（{}）", tw.governing_case),
-                        symbol_lhs: "M_max".to_string(),
-                        symbol_rhs: "max(M_w, M_e)".to_string(),
-                        substituted_rhs: format!(
-                            "Mw={:.1} kN·m, Me={:.1} kN·m",
-                            tw.wind_base_moment_knm, tw.seismic_base_moment_knm
-                        ),
-                        result_value: tw.governing_moment_knm,
-                        unit: "kN·m".to_string(),
-                        status_ok: None,
+                FormulaStep {
+                    title: format!("底部控制组合弯矩（{}）", tw.governing_case),
+                    symbol_lhs: "M_max".to_string(),
+                    symbol_rhs: "max(M_w, M_e)".to_string(),
+                    substituted_rhs: format!(
+                        "Mw={:.1} kN·m, Me={:.1} kN·m",
+                        tw.wind_base_moment_knm, tw.seismic_base_moment_knm
+                    ),
+                    result_value: tw.governing_moment_knm,
+                    unit: "kN·m".to_string(),
+                    status_ok: None,
+                },
+                FormulaStep {
+                    title: "裙座底截面轴向压应力".to_string(),
+                    symbol_lhs: "σ_skirt".to_string(),
+                    symbol_rhs: "M_max / W_skirt + W_op / A_skirt".to_string(),
+                    substituted_rhs: format!(
+                        "许用压应力 [σ]_c = {:.1} MPa",
+                        tw.skirt_allowable_stress_mpa
+                    ),
+                    result_value: tw.skirt_compressive_stress_mpa,
+                    unit: "MPa".to_string(),
+                    // 审核 A4：近似公式阶段判定为 None（未校核）
+                    status_ok: tw.skirt_passed,
+                },
+                FormulaStep {
+                    title: "地脚螺栓最大拉应力".to_string(),
+                    symbol_lhs: "σ_bolt".to_string(),
+                    symbol_rhs: "F_b,max / A_root".to_string(),
+                    substituted_rhs: format!(
+                        "最大拉力 {:.1} kN，许用拉应力 {:.1} MPa",
+                        tw.anchor_bolt_tension_kn, tw.bolt_allowable_stress_mpa
+                    ),
+                    result_value: tw.anchor_bolt_stress_mpa,
+                    unit: "MPa".to_string(),
+                    // 审核 A4：近似公式阶段判定为 None（未校核）
+                    status_ok: tw.bolts_passed,
+                },
+                FormulaStep {
+                    title: "基础环最小所需厚度".to_string(),
+                    symbol_lhs: "δ_base,min".to_string(),
+                    symbol_rhs: "f(σ_concrete, a_cantilever)".to_string(),
+                    substituted_rhs: format!(
+                        "实取 δ_base={:.0}mm，基础承压 {:.2}/{:.1} MPa",
+                        tw.base_ring_thickness_mm,
+                        tw.foundation_bearing_stress_mpa,
+                        tw.concrete_allowable_bearing_mpa
+                    ),
+                    result_value: tw.base_ring_min_thickness_mm,
+                    unit: "mm".to_string(),
+                    // 审核 A4：近似公式阶段判定为 None（未校核）；两项均为 Some(true) 才算通过
+                    status_ok: match (tw.base_ring_passed, tw.foundation_passed) {
+                        (Some(true), Some(true)) => Some(true),
+                        (Some(false), _) | (_, Some(false)) => Some(false),
+                        _ => None,
                     },
-                    FormulaStep {
-                        title: "裙座底截面轴向压应力".to_string(),
-                        symbol_lhs: "σ_skirt".to_string(),
-                        symbol_rhs: "M_max / W_skirt + W_op / A_skirt".to_string(),
-                        substituted_rhs: format!(
-                            "许用压应力 [σ]_c = {:.1} MPa",
-                            tw.skirt_allowable_stress_mpa
-                        ),
-                        result_value: tw.skirt_compressive_stress_mpa,
-                        unit: "MPa".to_string(),
-                        // 审核 A4：近似公式阶段判定为 None（未校核）
-                        status_ok: tw.skirt_passed,
-                    },
-                    FormulaStep {
-                        title: "地脚螺栓最大拉应力".to_string(),
-                        symbol_lhs: "σ_bolt".to_string(),
-                        symbol_rhs: "F_b,max / A_root".to_string(),
-                        substituted_rhs: format!(
-                            "最大拉力 {:.1} kN，许用拉应力 {:.1} MPa",
-                            tw.anchor_bolt_tension_kn, tw.bolt_allowable_stress_mpa
-                        ),
-                        result_value: tw.anchor_bolt_stress_mpa,
-                        unit: "MPa".to_string(),
-                        // 审核 A4：近似公式阶段判定为 None（未校核）
-                        status_ok: tw.bolts_passed,
-                    },
-                    FormulaStep {
-                        title: "基础环最小所需厚度".to_string(),
-                        symbol_lhs: "δ_base,min".to_string(),
-                        symbol_rhs: "f(σ_concrete, a_cantilever)".to_string(),
-                        substituted_rhs: format!(
-                            "实取 δ_base={:.0}mm，基础承压 {:.2}/{:.1} MPa",
-                            tw.base_ring_thickness_mm,
-                            tw.foundation_bearing_stress_mpa,
-                            tw.concrete_allowable_bearing_mpa
-                        ),
-                        result_value: tw.base_ring_min_thickness_mm,
-                        unit: "mm".to_string(),
-                        // 审核 A4：近似公式阶段判定为 None（未校核）；两项均为 Some(true) 才算通过
-                        status_ok: match (tw.base_ring_passed, tw.foundation_passed) {
-                            (Some(true), Some(true)) => Some(true),
-                            (Some(false), _) | (_, Some(false)) => Some(false),
-                            _ => None,
-                        },
-                    },
+                },
             ];
             // 地脚螺栓座筋板 / 盖板校核（NB/T 47041-2014 7.13.3 / 7.13.4）
             if let Some(chk) = &tw.chair_check {
@@ -1211,7 +1266,11 @@ impl StrengthReportEngine {
                     symbol_rhs: "k·F1·l3' / [(l2' − d3)·δ_c² (+ (l4' − d2)·δ_z²)]".to_string(),
                     substituted_rhs: format!(
                         "{}盖板，[σ]_cap = {:.1} MPa",
-                        if chk.is_ring_cap { "环形（k=3/4）" } else { "分块（k=1）" },
+                        if chk.is_ring_cap {
+                            "环形（k=3/4）"
+                        } else {
+                            "分块（k=1）"
+                        },
                         chk.cap_allowable_mpa
                     ),
                     result_value: chk.cap_stress_mpa,
@@ -1246,7 +1305,10 @@ impl StrengthReportEngine {
         }
 
         FormulaReport {
-            title: format!("压力容器强度校核公式计算书 — {} ({})", rep.equipment_tag, rep.equipment_name),
+            title: format!(
+                "压力容器强度校核公式计算书 — {} ({})",
+                rep.equipment_tag, rep.equipment_name
+            ),
             standard_ref: format!("{} / TSG 21-2016", rep.design_code),
             summary_line: format!(
                 "{} | 设计条件 {:.3} MPa / {:.1} ℃ | C2={:.1} mm | φ={:.2} | 结论: {}",
@@ -1272,7 +1334,10 @@ impl StrengthReportEngine {
                         rep.unchecked_components.len()
                     )
                 } else {
-                    format!("已校核项合格，{} 个受压元件未校核", rep.unchecked_components.len())
+                    format!(
+                        "已校核项合格，{} 个受压元件未校核",
+                        rep.unchecked_components.len()
+                    )
                 }
             ),
             sections,

@@ -16,10 +16,6 @@ use crate::fasteners::{
     AnchorBoltSpec, FlangeBoltSetSpec, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
     find_hex_nut_washer, round_hgt20613_stud_length_mm, stud_length_for_facing_mm,
 };
-use crate::groove_tables::{
-    Gb985GrooveRecord, Gb985RecommendedGeometry, find_gb985_groove_record,
-    recommend_gb985_geometry,
-};
 use crate::flange::{
     FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
 };
@@ -28,6 +24,9 @@ use crate::flange_compat::{
 };
 use crate::forging::parser::load_all_forgings;
 use crate::forging::types::{ForgingIndexKey, ForgingNeckSpec};
+use crate::groove_tables::{
+    Gb985GrooveRecord, Gb985RecommendedGeometry, find_gb985_groove_record, recommend_gb985_geometry,
+};
 use crate::head::tables::{
     HEAD_DN_LIST, compute_eha_spec, compute_hha_spec, compute_sdh_spec, compute_tha_spec,
 };
@@ -180,13 +179,23 @@ impl StandardsCatalog {
     /// 欧标 HG/T 20592-2009 《钢制管法兰（PN系列）》带颈对焊 (WN) 快捷检索
     #[inline]
     pub fn find_flange_20592_wn(pn_bar: f64, dn_mm: f64) -> Option<&'static UnifiedFlangeRecord> {
-        Self::find_flange(FlangeStandard::Hgt20592_2009, FlangeType::WeldNeck, pn_bar, dn_mm)
+        Self::find_flange(
+            FlangeStandard::Hgt20592_2009,
+            FlangeType::WeldNeck,
+            pn_bar,
+            dn_mm,
+        )
     }
 
     /// 美标 HG/T 20615-2009 《钢制管法兰（Class系列）》带颈对焊 (WN) 快捷检索
     #[inline]
     pub fn find_flange_20615_wn(class: u32, dn_mm: f64) -> Option<&'static UnifiedFlangeRecord> {
-        Self::find_flange(FlangeStandard::Hgt20615_2009, FlangeType::WeldNeck, class as f64, dn_mm)
+        Self::find_flange(
+            FlangeStandard::Hgt20615_2009,
+            FlangeType::WeldNeck,
+            class as f64,
+            dn_mm,
+        )
     }
 
     /// 美标 HG/T 20615-2009 《钢制管法兰（Class系列）》长高颈 (LWN) 快捷检索
@@ -550,7 +559,10 @@ impl StandardsCatalog {
     /// GB/T 567.1-2012 爆破片安全装置检索
     #[inline]
     #[must_use]
-    pub fn find_rupture_disc(dn_mm: u32, pn_bar: u32) -> Option<&'static RuptureDiscStandardRecord> {
+    pub fn find_rupture_disc(
+        dn_mm: u32,
+        pn_bar: u32,
+    ) -> Option<&'static RuptureDiscStandardRecord> {
         find_rupture_disc(dn_mm, pn_bar)
     }
 

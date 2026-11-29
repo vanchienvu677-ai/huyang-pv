@@ -1,19 +1,8 @@
 //! 球罐、常压储罐与工业料仓典型工程预置模板（GB/T 12337 球罐、T-301 储罐、S-401 料仓）
 
 use crate::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    LiningSpec,
-    MainComponent,
-    MainComponentKind,
-    MfgStatus,
-    Orientation,
-    PartVisual,
-    ProjectMeta,
-    PvDocument,
-    ReviewNote,
-    WorkMode,
+    AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+    MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, ReviewNote, WorkMode,
 };
 
 pub fn preset_spherical_tank() -> PvDocument {
@@ -350,7 +339,9 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
             equipment_name: "200m³ 工业散料筒仓".to_string(),
             client: "粉体储运项目".to_string(),
             company_name: String::new(),
-            design_code: "GB 50077-2017 《钢筋混凝土筒仓设计标准》 / GB 50884-2013 《钢筒仓技术规范》".to_string(),
+            design_code:
+                "GB 50077-2017 《钢筋混凝土筒仓设计标准》 / GB 50884-2013 《钢筒仓技术规范》"
+                    .to_string(),
             design_life_years: 20,
             equipment_type: "工业料仓".to_string(),
             design_pressure_a_mpa: 0.005,
@@ -399,7 +390,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
             anchor_bolt_count: 24,
             anchor_bolt_size: "M36".to_string(),
             anchor_bolt_circle_mm: 5360.0,
-                    chair_spec: Default::default(),
+            chair_spec: Default::default(),
         },
         visual: PartVisual::rgb(122, 140, 162),
         mfg: MfgStatus::default(),
@@ -469,7 +460,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
                     axial_offset_mm: 4500.0,
                     height_mm: 120.0,
                     thickness_mm: 12.0,
-                                    section: Default::default(),
+                    section: Default::default(),
                 },
                 visual: PartVisual::rgb(232, 168, 52),
                 mfg: MfgStatus::default(),

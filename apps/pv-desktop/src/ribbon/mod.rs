@@ -315,23 +315,23 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     };
                     let resp = ui.add(
                         egui::Button::new(tab_text)
-                        .min_size(egui::vec2(52.0, 23.0))
-                        .fill(if active {
-                            theme::SURFACE_WHITE
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .stroke(if active {
-                            Stroke::new(1.0, theme::BORDER_LIGHT)
-                        } else {
-                            Stroke::NONE
-                        })
-                        .corner_radius(CornerRadius {
-                            nw: 2,
-                            ne: 2,
-                            sw: 0,
-                            se: 0,
-                        }),
+                            .min_size(egui::vec2(52.0, 23.0))
+                            .fill(if active {
+                                theme::SURFACE_WHITE
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .stroke(if active {
+                                Stroke::new(1.0, theme::BORDER_LIGHT)
+                            } else {
+                                Stroke::NONE
+                            })
+                            .corner_radius(CornerRadius {
+                                nw: 2,
+                                ne: 2,
+                                sw: 0,
+                                se: 0,
+                            }),
                     );
                     if active && !app.ribbon_collapsed {
                         active_tab_rect = Some(resp.rect);
@@ -351,7 +351,11 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 // 右侧：Ribbon 折叠开关
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let toggle_txt = if app.ribbon_collapsed { "▼ 展开" } else { "▲ 折叠" };
+                    let toggle_txt = if app.ribbon_collapsed {
+                        "▼ 展开"
+                    } else {
+                        "▲ 折叠"
+                    };
                     if ui
                         .add(
                             egui::Button::new(
@@ -373,7 +377,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     if let Some(r) = active_tab_rect {
         let y = row3.response.rect.bottom();
         ui.painter().line_segment(
-            [egui::pos2(r.left() + 1.0, y), egui::pos2(r.right() - 1.0, y)],
+            [
+                egui::pos2(r.left() + 1.0, y),
+                egui::pos2(r.right() - 1.0, y),
+            ],
             Stroke::new(2.0, theme::ACCENT_BLUE),
         );
     }
@@ -412,7 +419,6 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     draw_row_bottom_line(ui, row4.response.rect, theme::BORDER_LIGHT);
 }
 
-
 fn find_target_main_id(app: &mut PvStudioApp) -> Option<u64> {
     let tab = app.engine.current()?;
     if let Some(sel) = tab.selected_node
@@ -424,8 +430,17 @@ fn find_target_main_id(app: &mut PvStudioApp) -> Option<u64> {
         .doc
         .assemblies
         .first()
-        .and_then(|a| a.main_chain.iter().find(|m| matches!(m.kind, pv_model::MainComponentKind::Cylinder { .. })))
-        .or_else(|| tab.doc.assemblies.first().and_then(|a| a.main_chain.first()))
+        .and_then(|a| {
+            a.main_chain
+                .iter()
+                .find(|m| matches!(m.kind, pv_model::MainComponentKind::Cylinder { .. }))
+        })
+        .or_else(|| {
+            tab.doc
+                .assemblies
+                .first()
+                .and_then(|a| a.main_chain.first())
+        })
         .map(|m| m.id);
     if fallback.is_none() {
         app.engine.status_message = "请先至少添加一个主构件（如筒体），再挂载附属件".to_string();

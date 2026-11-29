@@ -3,9 +3,9 @@
 use crate::main_parts::{axial_head_outer_surface_z_mm, shell_local_inner_radius_mm};
 use crate::mesh_builders::{
     infer_standard_metric_dia_from_hole_mm, make_hollow_elbow_90, make_hollow_frustum,
-    make_perforated_blind_flange, make_perforated_flange_ring, make_saddle_cut_nozzle_pipe,
-    make_saddle_cut_repad, make_solid_cylinder, make_standard_stud_bolt_assembly_with_len,
-    parse_metric_bolt_dia_mm,
+    make_perforated_blind_flange, make_perforated_flange_ring,
+    make_perforated_profile_with_openings, make_saddle_cut_nozzle_pipe, make_saddle_cut_repad,
+    make_solid_cylinder, make_standard_stud_bolt_assembly_with_len, parse_metric_bolt_dia_mm,
 };
 use crate::{
     EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb,
@@ -118,7 +118,11 @@ pub(super) fn build_nozzle_attachment(
             if let Some((head_surf_z, _, _)) = head_axial {
                 let p = (*projection_mm as f32)
                     .max(head_surf_z + 100.0)
-                    .max(if mh_min_h1 > 0.0 { head_surf_z + mh_min_h1 } else { 0.0 });
+                    .max(if mh_min_h1 > 0.0 {
+                        head_surf_z + mh_min_h1
+                    } else {
+                        0.0
+                    });
                 let sr = (head_surf_z - 45.0).max(0.0);
                 let len = (f64::from(p) - f64::from(head_surf_z) + 25.0).max(100.0);
                 (
@@ -133,7 +137,11 @@ pub(super) fn build_nozzle_attachment(
                 let sphere_r_out = parent_radius_mm as f32 + shell_thk;
                 let p = (*projection_mm as f32)
                     .max(sphere_r_out + 120.0)
-                    .max(if mh_min_h1 > 0.0 { sphere_r_out + mh_min_h1 } else { 0.0 });
+                    .max(if mh_min_h1 > 0.0 {
+                        sphere_r_out + mh_min_h1
+                    } else {
+                        0.0
+                    });
                 let sr = (parent_radius_mm as f32 * 0.92).max(10.0);
                 let len = (f64::from(p) - parent_radius_mm).max(120.0);
                 (
@@ -147,7 +155,11 @@ pub(super) fn build_nozzle_attachment(
             } else {
                 let p = (*projection_mm as f32)
                     .max(shell_r_in + 120.0)
-                    .max(if mh_min_h1 > 0.0 { shell_r_out + mh_min_h1 } else { 0.0 });
+                    .max(if mh_min_h1 > 0.0 {
+                        shell_r_out + mh_min_h1
+                    } else {
+                        0.0
+                    });
                 let sr = (shell_r_in * 0.85).max(10.0);
                 let saddle_extra = if is_radial_cyl_shell {
                     let r_clamped = (*dn_mm * 0.5).min(local_parent_r * 0.95);
@@ -246,7 +258,44 @@ pub(super) fn build_nozzle_attachment(
         } else {
             0.0
         };
-        let pipe_local = if l2_mm > 1.0 {
+        // HG/T 21526 长圆形快开人孔（450×350 / 500×400）跑道型三维截面参数（长轴沿 Y）
+        let requests_oblong_manhole = *is_manhole
+            && (mh_rec.is_some_and(|m| m.series_code == "21526")
+                || flange_spec.manhole_standard.contains("21526"));
+        let requested_dn = dn_mm.round().max(0.0) as u32;
+        let has_exact_oblong_size = (*dn_mm - f64::from(requested_dn)).abs() < 1e-6
+            && pv_standards::oblong_manhole_short_axis_mm(requested_dn).is_some();
+        let is_oblong_manhole = requests_oblong_manhole && has_exact_oblong_size;
+        let (oblong_r_in, oblong_r_out, oblong_half_flat_y) = if is_oblong_manhole {
+            let b_in = pv_standards::oblong_manhole_short_axis_mm(requested_dn)
+                .map(|width| width as f32)
+                .unwrap_or(*dn_mm as f32);
+            let hf = ((*dn_mm as f32 - b_in) * 0.5).max(30.0);
+            let ri = b_in * 0.5;
+            (ri, ri + (*wall_thickness_mm as f32), hf)
+        } else {
+            (r_in, r_out, 0.0_f32)
+        };
+        let pipe_local = if is_oblong_manhole {
+            let z_start = if l2_mm > 1.0 {
+                let inner_base = if is_axial_head_nozzle {
+                    (repad_z0 - shell_thk).max(0.0)
+                } else {
+                    shell_r_in
+                };
+                (inner_base - l2_mm as f32).max(0.0)
+            } else {
+                start_r
+            };
+            super::manhole_mech::make_racetrack_tube_mesh(
+                oblong_r_in,
+                oblong_r_out,
+                oblong_half_flat_y,
+                z_start,
+                pipe_end,
+                18,
+            )
+        } else if l2_mm > 1.0 {
             let inner_base = if is_axial_head_nozzle {
                 (repad_z0 - shell_thk).max(0.0)
             } else {
@@ -313,7 +362,7 @@ pub(super) fn build_nozzle_attachment(
                 .map(|m| (m.bolt_circle_mm as f32 * 0.5).clamp(bcd_lo, bcd_hi))
                 .or_else(|| std_flange.map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi)))
                 .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
-            // 1:1 密封面凸台高度（RF/MFM/TG 突面 2mm，FF 全平面为 0）
+            // 1:1 密封面凸台高度（RF/MFM/TG/GF 突面 2mm，FF 全平面为 0）
             let eff_facing = mh_rec.map_or(flange_spec.facing.as_str(), |m| m.facing);
             let rf_h = if eff_facing.eq_ignore_ascii_case("FF") {
                 0.0_f32
@@ -321,78 +370,259 @@ pub(super) fn build_nozzle_attachment(
                 2.0_f32
             };
             let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
-            // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于 flange_back_z，终止于 proj - rf_h）
-            let mut flg = make_perforated_flange_ring(
-                r_in,
-                flg_ro,
-                flange_back_z,
-                proj - rf_h,
-                bcd,
-                hole_r,
-                n_bolts,
-                true,
-            );
-            // 1:1 带颈法兰锥形过渡颈（WN/SO）与 RF/MFM/TG 突面密封台阶
-            if hub_h > 0.0 && flange_back_z > pipe_end + 1.0 {
-                let hub_ro = (r_out + (bcd - hole_r - r_out) * 0.58)
-                    .clamp(r_out + 6.0, (bcd - hole_r - 2.0).max(r_out + 6.0));
-                let hub_mesh = make_hollow_frustum(
-                    r_in,
-                    r_out + 1.0,
-                    r_in,
-                    hub_ro,
-                    pipe_end,
-                    flange_back_z,
-                    segs,
-                    true,
+            let oblong_flg_ro = (flg_ro - oblong_half_flat_y).max(oblong_r_out + 18.0);
+            let oblong_bcd = (bcd - oblong_half_flat_y).max(oblong_r_out + hole_r + 2.0);
+            let oblong_gasket_ro = (oblong_bcd - hole_r - 1.5).max(oblong_r_out + 6.0);
+            let oblong_bolt_xy = if is_oblong_manhole {
+                super::manhole_mech::racetrack_bolt_positions(
+                    oblong_bcd,
+                    oblong_half_flat_y,
+                    n_bolts,
+                )
+            } else {
+                Vec::new()
+            };
+            let oblong_bolt_holes: Vec<(f32, f32, f32)> = oblong_bolt_xy
+                .iter()
+                .map(|&(x, y)| (x, y, hole_r))
+                .collect();
+
+            let flg = if is_oblong_manhole {
+                let annulus_sdf = |x: f32, y: f32| {
+                    let center_y = y.clamp(-oblong_half_flat_y, oblong_half_flat_y);
+                    let distance = x.hypot(y - center_y);
+                    (oblong_flg_ro - distance).min(distance - oblong_r_in)
+                };
+                let mut f = make_perforated_profile_with_openings(
+                    oblong_flg_ro,
+                    oblong_half_flat_y + oblong_flg_ro,
+                    proj - rf_h - flange_back_z,
+                    &oblong_bolt_holes,
+                    36,
+                    annulus_sdf,
                 );
-                flg.append_transformed(&hub_mesh, Mat4::IDENTITY);
-            }
-            if rf_h > 0.5 {
-                let rf_ring = make_hollow_frustum(
-                    r_in,
-                    gasket_ro,
-                    r_in,
-                    gasket_ro,
-                    proj - rf_h,
-                    proj,
-                    segs,
-                    true,
+                let mut translated = CadMesh::default();
+                translated.append_transformed(
+                    &f,
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, flange_back_z)),
                 );
-                flg.append_transformed(&rf_ring, Mat4::IDENTITY);
-            }
-            // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
-            let gasket_mesh = make_hollow_frustum(
-                r_in + 1.0,
-                gasket_ro,
-                r_in + 1.0,
-                gasket_ro,
-                proj + 0.15,
-                proj + 2.85,
-                segs,
-                true,
-            );
-            // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
-            let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
-            let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
-            let cover_z0 = proj + 3.0;
-            let cover_z1 = cover_z0 + cover_thk;
-            let blind_opt = if has_blind {
-                let mut cover_mesh = make_perforated_blind_flange(
+                f = translated;
+                if rf_h > 0.5 {
+                    let rf_annulus_sdf = |x: f32, y: f32| {
+                        let center_y = y.clamp(-oblong_half_flat_y, oblong_half_flat_y);
+                        let distance = x.hypot(y - center_y);
+                        (oblong_gasket_ro - distance).min(distance - oblong_r_in)
+                    };
+                    let rf_ring = make_perforated_profile_with_openings(
+                        oblong_gasket_ro,
+                        oblong_half_flat_y + oblong_gasket_ro,
+                        rf_h,
+                        &oblong_bolt_holes,
+                        36,
+                        rf_annulus_sdf,
+                    );
+                    let mut translated_rf = CadMesh::default();
+                    translated_rf.append_transformed(
+                        &rf_ring,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, proj - rf_h)),
+                    );
+                    let rf_ring = translated_rf;
+                    f.append_transformed(&rf_ring, Mat4::IDENTITY);
+                }
+                f
+            } else {
+                // 真实打孔管法兰盘：按 SEC-17 跨中角向开设圆形通孔及内壁轮廓边（起始于 flange_back_z，终止于 proj - rf_h）
+                let mut f = make_perforated_flange_ring(
+                    r_in,
                     flg_ro,
-                    cover_z0 + rf_h,
-                    cover_z1,
+                    flange_back_z,
+                    proj - rf_h,
                     bcd,
                     hole_r,
                     n_bolts,
                     true,
                 );
-                if rf_h > 0.5 {
-                    let cov_rf = make_solid_cylinder(gasket_ro, rf_h, segs);
-                    cover_mesh.append_transformed(
-                        &cov_rf,
-                        Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z0)),
+                // 1:1 带颈法兰锥形过渡颈（WN/SO）与 RF/MFM/TG 突面密封台阶
+                if hub_h > 0.0 && flange_back_z > pipe_end + 1.0 {
+                    let hub_ro = (r_out + (bcd - hole_r - r_out) * 0.58)
+                        .clamp(r_out + 6.0, (bcd - hole_r - 2.0).max(r_out + 6.0));
+                    let hub_mesh = make_hollow_frustum(
+                        r_in,
+                        r_out + 1.0,
+                        r_in,
+                        hub_ro,
+                        pipe_end,
+                        flange_back_z,
+                        segs,
+                        true,
                     );
+                    f.append_transformed(&hub_mesh, Mat4::IDENTITY);
+                }
+                if rf_h > 0.5 {
+                    let rf_ring = make_hollow_frustum(
+                        r_in,
+                        gasket_ro,
+                        r_in,
+                        gasket_ro,
+                        proj - rf_h,
+                        proj,
+                        segs,
+                        true,
+                    );
+                    f.append_transformed(&rf_ring, Mat4::IDENTITY);
+                }
+                f
+            };
+            // 独立垫片环（缠绕垫/非金属平垫，位于法兰密封面外侧 3mm）
+            let gasket_mesh = if is_oblong_manhole {
+                let gasket_sdf = |x: f32, y: f32| {
+                    let center_y = y.clamp(-oblong_half_flat_y, oblong_half_flat_y);
+                    let distance = x.hypot(y - center_y);
+                    (oblong_gasket_ro - distance).min(distance - (oblong_r_in + 1.0))
+                };
+                let mut gasket = make_perforated_profile_with_openings(
+                    oblong_gasket_ro,
+                    oblong_half_flat_y + oblong_gasket_ro,
+                    2.7,
+                    &oblong_bolt_holes,
+                    36,
+                    gasket_sdf,
+                );
+                let mut translated_gasket = CadMesh::default();
+                translated_gasket.append_transformed(
+                    &gasket,
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 0.15)),
+                );
+                gasket = translated_gasket;
+                gasket
+            } else {
+                make_hollow_frustum(
+                    r_in + 1.0,
+                    gasket_ro,
+                    r_in + 1.0,
+                    gasket_ro,
+                    proj + 0.15,
+                    proj + 2.85,
+                    segs,
+                    true,
+                )
+            };
+            // 盲板法兰盖 (BL) 与 标准紧固件组（HG/T 20613/20634 + GB/T 6170六角螺母 + GB/T 97.1平垫圈）拆分独立子件
+            let has_blind = flange_spec.has_effective_blind_flange(*is_manhole);
+            let has_mating = flange_spec.has_effective_gasket_and_bolts(*is_manhole);
+            let cover_z0 = proj + 3.0;
+            let cover_z1 = cover_z0 + cover_thk;
+
+            // 人孔专属启闭机构（同步计算开盖运动学变换矩阵，应用于盲盖与活动件以支持 0°–120° 预览与碰撞干涉校核）
+            let (mech_opt, cover_open_xform) = if *is_manhole && has_blind {
+                let mech_kind = mh_rec.map_or("回转盖", |m| m.open_mechanism);
+                let arm_rise_mm = mh_rec
+                    .map(|m| ((m.h3_arm_mm - m.total_height_mm) as f32).clamp(65.0, 180.0))
+                    .unwrap_or(95.0);
+                let mech_flg_ro = if is_oblong_manhole {
+                    oblong_flg_ro
+                } else {
+                    flg_ro
+                };
+                let mech_r_out = if is_oblong_manhole {
+                    oblong_r_out
+                } else {
+                    r_out
+                };
+                let open_deg = (flange_spec.manhole_open_angle_deg as f32).clamp(0.0, 120.0);
+                let (mech_mesh, open_xf) = super::manhole_mech::build_manhole_mechanism_kinematic(
+                    mech_kind,
+                    &flange_spec.manhole_open_dir,
+                    mech_flg_ro,
+                    mech_r_out,
+                    flange_back_z,
+                    proj,
+                    cover_z0,
+                    cover_z1,
+                    arm_rise_mm,
+                    open_deg,
+                );
+                let angle_tag = if open_deg > 0.5 {
+                    format!(" · 开盖 {open_deg:.0}°")
+                } else {
+                    String::new()
+                };
+                let mech_spec = if flange_spec.manhole_open_dir.trim().is_empty() {
+                    format!(
+                        "示意模型 · {} {}{}（尺寸未定，不可用于制造）",
+                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
+                        mech_kind,
+                        angle_tag
+                    )
+                } else {
+                    format!(
+                        "示意模型 · {} {} ({}){}（尺寸未定，不可用于制造）",
+                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
+                        mech_kind,
+                        flange_spec.manhole_open_dir.trim(),
+                        angle_tag
+                    )
+                };
+                (Some((mech_mesh, mech_spec)), open_xf)
+            } else {
+                (None, Mat4::IDENTITY)
+            };
+
+            let blind_opt = if has_blind {
+                let mut cover_mesh = if is_oblong_manhole {
+                    let cover_sdf = |x: f32, y: f32| {
+                        let center_y = y.clamp(-oblong_half_flat_y, oblong_half_flat_y);
+                        oblong_flg_ro - x.hypot(y - center_y)
+                    };
+                    let mut cm = make_perforated_profile_with_openings(
+                        oblong_flg_ro,
+                        oblong_half_flat_y + oblong_flg_ro,
+                        cover_z1 - (cover_z0 + rf_h),
+                        &oblong_bolt_holes,
+                        36,
+                        cover_sdf,
+                    );
+                    let mut translated_cover = CadMesh::default();
+                    translated_cover.append_transformed(
+                        &cm,
+                        Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z0 + rf_h)),
+                    );
+                    cm = translated_cover;
+                    if rf_h > 0.5 {
+                        // 凸台位于螺栓圆内，无螺孔穿过，用严格水密的跑道实心板生成器
+                        let cov_rf = super::manhole_mech::make_racetrack_solid_plate_mesh(
+                            oblong_gasket_ro,
+                            oblong_half_flat_y,
+                            cover_z0,
+                            cover_z0 + rf_h,
+                            18,
+                        );
+                        cm.append_transformed(&cov_rf, Mat4::IDENTITY);
+                    }
+                    cm
+                } else {
+                    let mut cm = make_perforated_blind_flange(
+                        flg_ro,
+                        cover_z0 + rf_h,
+                        cover_z1,
+                        bcd,
+                        hole_r,
+                        n_bolts,
+                        true,
+                    );
+                    if rf_h > 0.5 {
+                        let cov_rf = make_solid_cylinder(gasket_ro, rf_h, segs);
+                        cm.append_transformed(
+                            &cov_rf,
+                            Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z0)),
+                        );
+                    }
+                    cm
+                };
+                if cover_open_xform != Mat4::IDENTITY {
+                    let mut opened = CadMesh::default();
+                    opened.append_transformed(&cover_mesh, cover_open_xform);
+                    cover_mesh = opened;
                 }
                 Some(cover_mesh)
             } else {
@@ -424,9 +654,7 @@ pub(super) fn build_nozzle_attachment(
                 };
                 let base_stud_len = mh_rec
                     .map(|m| m.bolt_length_mm)
-                    .or_else(|| {
-                        std_bolt_set.map(|s| s.stud_length_for_facing(&flange_spec.facing))
-                    })
+                    .or_else(|| std_bolt_set.map(|s| s.stud_length_for_facing(&flange_spec.facing)))
                     .unwrap_or_else(|| {
                         pv_standards::StandardsCatalog::calc_nbt47027_stud(
                             f64::from(bolt_dia_mm),
@@ -456,47 +684,22 @@ pub(super) fn build_nozzle_attachment(
                     false,
                     Some(std_stud_len as f32),
                 );
+                let bolt_xy = if is_oblong_manhole {
+                    oblong_bolt_xy
+                } else {
+                    (0..n_bolts)
+                        .map(|i| {
+                            let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
+                            (bcd * a.cos(), bcd * a.sin())
+                        })
+                        .collect()
+                };
                 (
                     Some(gasket_mesh),
-                    Some((bolt_unit, n_bolts, bcd, bolts_spec_str)),
+                    Some((bolt_unit, bolt_xy, bolts_spec_str)),
                 )
             } else {
                 (None, None)
-            };
-            // 人孔专属启闭机构（回转盖铰链/垂直吊盖吊柱/水平吊盖转臂/快开手轮/常压吊耳）
-            let mech_opt = if *is_manhole && has_blind {
-                let mech_kind = mh_rec.map_or("回转盖", |m| m.open_mechanism);
-                let arm_rise_mm = mh_rec
-                    .map(|m| ((m.h3_arm_mm - m.total_height_mm) as f32).clamp(65.0, 180.0))
-                    .unwrap_or(95.0);
-                let mech_mesh = super::manhole_mech::build_manhole_mechanism_mesh(
-                    mech_kind,
-                    &flange_spec.manhole_open_dir,
-                    flg_ro,
-                    r_out,
-                    flange_back_z,
-                    proj,
-                    cover_z0,
-                    cover_z1,
-                    arm_rise_mm,
-                );
-                let mech_spec = if flange_spec.manhole_open_dir.trim().is_empty() {
-                    format!(
-                        "示意模型 · {} {}（尺寸未定，不可用于制造）",
-                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
-                        mech_kind
-                    )
-                } else {
-                    format!(
-                        "示意模型 · {} {} ({})（尺寸未定，不可用于制造）",
-                        mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
-                        mech_kind,
-                        flange_spec.manhole_open_dir.trim()
-                    )
-                };
-                Some((mech_mesh, mech_spec))
-            } else {
-                None
             };
             (Some(flg), gasket_opt, blind_opt, bolts_opt, mech_opt)
         } else {
@@ -507,17 +710,33 @@ pub(super) fn build_nozzle_attachment(
         // 1. 依据 JB/T 4736 标准，内孔预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
         // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
         let repad_local = if *has_repad {
-            let repad_ri = r_out + 1.5;
-            let repad_ro = (repad_ri * 1.48)
-                .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
-                .max(repad_ri + 45.0);
             let repad_thk = shell_thk.clamp(8.0, 20.0);
-            let repad = if is_radial_cyl_shell {
-                make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
-            } else {
+            let repad = if is_oblong_manhole {
+                let repad_ri = oblong_r_out + 1.5;
+                let repad_ro = (repad_ri + 55.0).max(oblong_r_out * 1.42);
                 let rz0 = repad_z0.max(start_r) + 0.35;
-                let rz1 = rz0 + repad_thk;
-                make_hollow_frustum(repad_ri, repad_ro, repad_ri, repad_ro, rz0, rz1, segs, true)
+                super::manhole_mech::make_racetrack_tube_mesh(
+                    repad_ri,
+                    repad_ro,
+                    oblong_half_flat_y,
+                    rz0,
+                    rz0 + repad_thk,
+                    18,
+                )
+            } else {
+                let repad_ri = r_out + 1.5;
+                let repad_ro = (repad_ri * 1.48)
+                    .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                    .max(repad_ri + 45.0);
+                if is_radial_cyl_shell {
+                    make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
+                } else {
+                    let rz0 = repad_z0.max(start_r) + 0.35;
+                    let rz1 = rz0 + repad_thk;
+                    make_hollow_frustum(
+                        repad_ri, repad_ro, repad_ri, repad_ro, rz0, rz1, segs, true,
+                    )
+                }
             };
             Some(repad)
         } else {
@@ -748,20 +967,18 @@ pub(super) fn build_nozzle_attachment(
             });
         }
 
-        if let Some((bolt_unit, n_bolts, bcd, bolts_spec_str)) = bolts_local {
+        if let Some((bolt_unit, bolt_xy, bolts_spec_str)) = bolts_local {
             let unit_aabb = bolt_unit.compute_aabb();
             let mut bolts_aabb = Aabb::empty();
-            let mut instances = Vec::with_capacity(n_bolts as usize);
+            let mut instances = Vec::with_capacity(bolt_xy.len());
             let rgba = [
                 224.0 / 255.0,
                 196.0 / 255.0,
                 66.0 / 255.0,
                 f32::from(att.visual.alpha) / 255.0,
             ];
-            for i in 0..n_bolts {
-                let a = bolt_hole_angle_deg(n_bolts, i).to_radians() as f32;
-                let bxform =
-                    xform * Mat4::from_translation(Vec3::new(bcd * a.cos(), bcd * a.sin(), 0.0));
+            for (bx, by) in bolt_xy {
+                let bxform = xform * Mat4::from_translation(Vec3::new(bx, by, 0.0));
                 bolts_aabb.union(&transform_aabb(&unit_aabb, bxform));
                 instances.push(InstanceRaw {
                     model: bxform.to_cols_array_2d(),
@@ -879,5 +1096,3 @@ pub(super) fn build_nozzle_attachment(
         });
     }
 }
-
-

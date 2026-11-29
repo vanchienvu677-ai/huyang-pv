@@ -21,8 +21,7 @@ pub fn load_templates(dir: &Path) -> Result<Vec<TemplateDigest>, String> {
 }
 
 fn save_all(dir: &Path, all: &[TemplateDigest]) -> Result<(), String> {
-    let text =
-        serde_json::to_string_pretty(all).map_err(|e| format!("序列化底模库失败: {e}"))?;
+    let text = serde_json::to_string_pretty(all).map_err(|e| format!("序列化底模库失败: {e}"))?;
     std::fs::write(templates_path(dir), text).map_err(|e| format!("写底模库失败: {e}"))
 }
 
@@ -34,12 +33,24 @@ pub fn seed_from_presets_if_empty(dir: &Path) -> Result<usize, String> {
     }
     let docs = [
         ("3e128", pv_model::presets::preset_3e_128_kettle_exchanger()),
-        ("v1101", pv_model::presets::preset_v1101_vertical_ptfe_tank()),
+        (
+            "v1101",
+            pv_model::presets::preset_v1101_vertical_ptfe_tank(),
+        ),
         ("e205", pv_model::presets::preset_u_tube_exchanger()),
-        ("t301", pv_model::presets::preset_t301_atmospheric_storage_tank()),
+        (
+            "t301",
+            pv_model::presets::preset_t301_atmospheric_storage_tank(),
+        ),
         ("y101", pv_model::presets::preset_y101_spray_tower()),
-        ("aes", pv_model::presets::preset_aes_floating_head_exchanger()),
-        ("drum", pv_model::presets::preset_pressure_transfer_drum_10m3()),
+        (
+            "aes",
+            pv_model::presets::preset_aes_floating_head_exchanger(),
+        ),
+        (
+            "drum",
+            pv_model::presets::preset_pressure_transfer_drum_10m3(),
+        ),
     ];
     let mut seeds = Vec::new();
     for (key, doc) in &docs {
@@ -70,7 +81,11 @@ pub fn save_template_from_doc(
 ) -> Result<String, String> {
     let spec = extract_spec(doc, None).map_err(|e| format!("文档不可规格化: {e:?}"))?;
     let tag = doc.meta.equipment_tag.trim();
-    let template_id = if tag.is_empty() { "tpl-untitled".to_string() } else { format!("tpl-{tag}") };
+    let template_id = if tag.is_empty() {
+        "tpl-untitled".to_string()
+    } else {
+        format!("tpl-{tag}")
+    };
     let digest = TemplateDigest {
         template_id: template_id.clone(),
         name: name.to_string(),

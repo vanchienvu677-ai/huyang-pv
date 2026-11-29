@@ -7,7 +7,9 @@
 //! - 测量模式单击：表面两点精准测距（mm 虚线标注）
 //! - 右上角可点击 3D 中文 ViewCube（前/后/左/右/上/下）+ 左下角 XYZ 三轴坐标
 
-use egui::{Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
+};
 use glam::Vec3;
 use pv_kernel::{EvaluatedScene, pick_ray_with_clip_equations};
 use pv_model::{NodeId, WorkMode};
@@ -87,7 +89,8 @@ pub fn show_cad_viewport(
     });
 
     // 2. 鼠标导航（支持 Classic / SolidWorks / AutoCAD 预设）+ 触摸板手势控制
-    let (zoom_delta, scroll, modifiers) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.modifiers));
+    let (zoom_delta, scroll, modifiers) =
+        ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.modifiers));
     let mut live_measure_hover: Option<(Option<Vec3>, Pos2)> = None;
     if !pointer_in_cube {
         let delta = response.drag_delta();
@@ -248,9 +251,8 @@ pub fn show_cad_viewport(
         }
 
         // 测量模式悬停实时射线预览：带相机/场景/光标位置缓存，且拖拽缩放期间跳过悬停拾取
-        let camera_moving = response.dragged()
-            || (zoom_delta - 1.0).abs() > 1e-4
-            || scroll.length_sq() > 0.01;
+        let camera_moving =
+            response.dragged() || (zoom_delta - 1.0).abs() > 1e-4 || scroll.length_sq() > 0.01;
         if vp_state.measure_mode
             && vp_state.pending_measure_start.is_some()
             && !camera_moving
@@ -352,7 +354,9 @@ pub fn show_cad_viewport(
                 let world_pos = *base_pos
                     + part.explode_offset_mm * vp_state.effective_explode_for_stage(stage)
                     + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
-                if let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
+                if let Some([sx, sy]) = vp_state
+                    .camera
+                    .project_to_screen(world_pos, vp_origin, vp_size)
                     && rect.contains(pos2(sx, sy))
                 {
                     let base_font = vp_state.nozzle_label_font_size.clamp(8.0, 24.0);
@@ -364,7 +368,11 @@ pub fn show_cad_viewport(
                     let (pre_galley, tag_rect_opt) = if vp_state.measure_mode && !default_pill {
                         (None, None)
                     } else {
-                        let pre_font = if default_pill { pill_font_size } else { base_font };
+                        let pre_font = if default_pill {
+                            pill_font_size
+                        } else {
+                            base_font
+                        };
                         let pre_col = if is_sel {
                             Color32::WHITE
                         } else {
@@ -375,10 +383,8 @@ pub fn show_cad_viewport(
                             FontId::proportional(pre_font),
                             pre_col,
                         );
-                        let r = Rect::from_center_size(
-                            pos2(sx, sy),
-                            g.size() + Vec2::new(10.0, 4.0),
-                        );
+                        let r =
+                            Rect::from_center_size(pos2(sx, sy), g.size() + Vec2::new(10.0, 4.0));
                         (Some(g), Some(r))
                     };
 
@@ -450,7 +456,13 @@ pub fn show_cad_viewport(
                                 Color32::from_rgba_unmultiplied(168, 184, 202, 220)
                             },
                         );
-                        painter.rect(draw_rect, CornerRadius::same(3), fill, stroke, egui::StrokeKind::Inside);
+                        painter.rect(
+                            draw_rect,
+                            CornerRadius::same(3),
+                            fill,
+                            stroke,
+                            egui::StrokeKind::Inside,
+                        );
                         painter.galley(
                             pos2(draw_rect.left() + 5.0, draw_rect.top() + 2.0),
                             galley,
@@ -462,9 +474,21 @@ pub fn show_cad_viewport(
                         let font = FontId::proportional(base_font);
                         let halo = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
                         for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                            painter.text(pos2(center.x + ox, center.y + oy), Align2::CENTER_CENTER, label, font.clone(), halo);
+                            painter.text(
+                                pos2(center.x + ox, center.y + oy),
+                                Align2::CENTER_CENTER,
+                                label,
+                                font.clone(),
+                                halo,
+                            );
                         }
-                        painter.text(center, Align2::CENTER_CENTER, label, font, Color32::from_rgb(16, 22, 30));
+                        painter.text(
+                            center,
+                            Align2::CENTER_CENTER,
+                            label,
+                            font,
+                            Color32::from_rgb(16, 22, 30),
+                        );
                     }
                 }
             }
@@ -482,8 +506,14 @@ pub fn show_cad_viewport(
             let p = pos2(sx, sy);
             painter.circle_filled(p, 7.0, Color32::from_rgb(245, 166, 35));
             painter.circle_stroke(p, 7.0, Stroke::new(2.0, Color32::from_rgb(185, 32, 32)));
-            painter.line_segment([pos2(p.x - 11.0, p.y), pos2(p.x + 11.0, p.y)], Stroke::new(1.5, Color32::BLACK));
-            painter.line_segment([pos2(p.x, p.y - 11.0), pos2(p.x, p.y + 11.0)], Stroke::new(1.5, Color32::BLACK));
+            painter.line_segment(
+                [pos2(p.x - 11.0, p.y), pos2(p.x + 11.0, p.y)],
+                Stroke::new(1.5, Color32::BLACK),
+            );
+            painter.line_segment(
+                [pos2(p.x, p.y - 11.0), pos2(p.x, p.y + 11.0)],
+                Stroke::new(1.5, Color32::BLACK),
+            );
             painter.text(
                 pos2(p.x + 12.0, p.y - 10.0),
                 Align2::LEFT_CENTER,
@@ -497,7 +527,9 @@ pub fn show_cad_viewport(
     // 6. 绘制两点表面测量线段与 L / ΔX / ΔY / ΔZ 分量读数（含悬停实时预览线）
     for m in &vp_state.measurements {
         if let (Some([x0, y0]), Some([x1, y1])) = (
-            vp_state.camera.project_to_screen(m.start, vp_origin, vp_size),
+            vp_state
+                .camera
+                .project_to_screen(m.start, vp_origin, vp_size),
             vp_state.camera.project_to_screen(m.end, vp_origin, vp_size),
         ) {
             let p0 = pos2(x0, y0);
@@ -528,7 +560,11 @@ pub fn show_cad_viewport(
                 Stroke::new(1.0, red),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(pos2(box_r.left() + 5.0, box_r.top() + 2.0), galley, Color32::BLACK);
+            painter.galley(
+                pos2(box_r.left() + 5.0, box_r.top() + 2.0),
+                galley,
+                Color32::BLACK,
+            );
         }
     }
     if let Some(start) = vp_state.pending_measure_start
@@ -610,7 +646,9 @@ pub fn show_cad_viewport(
                 None
             };
             if let Some(world_pos) = anchor_world
-                && let Some([sx, sy]) = vp_state.camera.project_to_screen(world_pos, vp_origin, vp_size)
+                && let Some([sx, sy]) = vp_state
+                    .camera
+                    .project_to_screen(world_pos, vp_origin, vp_size)
                 && rect.contains(pos2(sx, sy))
             {
                 let mut pin_y = sy - 22.0;
@@ -636,10 +674,8 @@ pub fn show_cad_viewport(
                         Color32::from_rgb(148, 76, 8)
                     },
                 );
-                let pin_rect = Rect::from_center_size(
-                    pos2(sx, pin_y),
-                    galley.size() + Vec2::new(10.0, 5.0),
-                );
+                let pin_rect =
+                    Rect::from_center_size(pos2(sx, pin_y), galley.size() + Vec2::new(10.0, 5.0));
                 let fill = if note.resolved {
                     Color32::from_rgba_unmultiplied(238, 250, 242, 236)
                 } else {
@@ -654,7 +690,13 @@ pub fn show_cad_viewport(
                     },
                 );
                 painter.line_segment([pos2(sx, sy), pos2(sx, pin_rect.bottom())], stroke);
-                painter.rect(pin_rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                painter.rect(
+                    pin_rect,
+                    CornerRadius::same(4),
+                    fill,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
                 painter.galley(
                     pos2(pin_rect.left() + 5.0, pin_rect.top() + 2.5),
                     galley,
@@ -662,7 +704,11 @@ pub fn show_cad_viewport(
                 );
                 if let Some(tid) = note.target_node {
                     let pin_resp = ui
-                        .interact(pin_rect, ui.scope_id().with(("note_pin", note.id)), Sense::click())
+                        .interact(
+                            pin_rect,
+                            ui.scope_id().with(("note_pin", note.id)),
+                            Sense::click(),
+                        )
                         .on_hover_text(format!("[{}] {}", note.author, note.content));
                     if pin_resp.clicked() {
                         events.picked_node = Some(tid);
@@ -680,9 +726,21 @@ pub fn show_cad_viewport(
         } else {
             0.0
         };
-        let banner = Rect::from_min_size(pos2(rect.left() + 14.0, rect.top() + 12.0), Vec2::new(340.0, 32.0));
-        painter.rect_filled(banner, CornerRadius::same(5), Color32::from_rgba_unmultiplied(255, 255, 255, 235));
-        painter.rect_stroke(banner, CornerRadius::same(5), Stroke::new(1.2, theme::WORKSHOP_GREEN), egui::StrokeKind::Inside);
+        let banner = Rect::from_min_size(
+            pos2(rect.left() + 14.0, rect.top() + 12.0),
+            Vec2::new(340.0, 32.0),
+        );
+        painter.rect_filled(
+            banner,
+            CornerRadius::same(5),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+        );
+        painter.rect_stroke(
+            banner,
+            CornerRadius::same(5),
+            Stroke::new(1.2, theme::WORKSHOP_GREEN),
+            egui::StrokeKind::Inside,
+        );
         painter.text(
             pos2(banner.left() + 12.0, banner.center().y),
             Align2::LEFT_CENTER,
@@ -699,7 +757,11 @@ pub fn show_cad_viewport(
         events.view_cube_clicked = Some(view);
     }
     let home_resp = ui
-        .interact(home_rect, ui.scope_id().with("view_cube_home"), Sense::click())
+        .interact(
+            home_rect,
+            ui.scope_id().with("view_cube_home"),
+            Sense::click(),
+        )
         .on_hover_text("主页视角：重置为等轴测并缩放适配全机");
     let home_fill = if home_resp.hovered() {
         Color32::from_rgb(208, 232, 252)
@@ -713,14 +775,24 @@ pub fn show_cad_viewport(
         Stroke::new(1.0, Color32::from_rgb(122, 148, 178)),
         egui::StrokeKind::Inside,
     );
-    pv_ui_kit::icons::paint_icon(&painter, home_rect.shrink(2.0), pv_ui_kit::icons::CadIcon::HomeView, false);
+    pv_ui_kit::icons::paint_icon(
+        &painter,
+        home_rect.shrink(2.0),
+        pv_ui_kit::icons::CadIcon::HomeView,
+        false,
+    );
     if home_resp.clicked() {
         events.home_clicked = true;
     }
 
     // 9. 左下角 XYZ 三轴坐标指示器（对齐 GHPV V2.1 & View）
     if vp_state.show_origin_axis {
-        draw_origin_triad(&painter, pos2(rect.left() + 42.0, rect.bottom() - 40.0), vp_state, 26.0);
+        draw_origin_triad(
+            &painter,
+            pos2(rect.left() + 42.0, rect.bottom() - 40.0),
+            vp_state,
+            26.0,
+        );
     }
 
     // 10. GHPV View 模式底部居中轻量化浮动工具胶囊（对齐高惠 View 数字化交付浏览体验）
@@ -760,24 +832,42 @@ pub fn show_cad_viewport(
         if dock_ui.selectable_label(tri_active, "剖切").clicked() {
             events.open_tri_clip = true;
         }
-        if dock_ui.selectable_label(vp_state.measure_mode, "测距").clicked() {
+        if dock_ui
+            .selectable_label(vp_state.measure_mode, "测距")
+            .clicked()
+        {
             vp_state.measure_mode = !vp_state.measure_mode;
             vp_state.pending_measure_start = None;
         }
-        if dock_ui.selectable_label(vp_state.show_overall_dims, "尺寸").clicked() {
+        if dock_ui
+            .selectable_label(vp_state.show_overall_dims, "尺寸")
+            .clicked()
+        {
             vp_state.show_overall_dims = !vp_state.show_overall_dims;
         }
-        if dock_ui.selectable_label(vp_state.show_cg_marker, "重心").clicked() {
+        if dock_ui
+            .selectable_label(vp_state.show_cg_marker, "重心")
+            .clicked()
+        {
             vp_state.show_cg_marker = !vp_state.show_cg_marker;
         }
         if !scene.clash_alerts.is_empty()
             && dock_ui
-                .selectable_label(vp_state.highlight_clashes, format!("警示({})", scene.clash_alerts.len()))
+                .selectable_label(
+                    vp_state.highlight_clashes,
+                    format!("警示({})", scene.clash_alerts.len()),
+                )
                 .clicked()
         {
             vp_state.highlight_clashes = !vp_state.highlight_clashes;
         }
-        if dock_ui.selectable_label(vp_state.show_nozzle_labels && vp_state.nozzle_label_pill, "管口标牌").clicked() {
+        if dock_ui
+            .selectable_label(
+                vp_state.show_nozzle_labels && vp_state.nozzle_label_pill,
+                "管口标牌",
+            )
+            .clicked()
+        {
             if vp_state.show_nozzle_labels && vp_state.nozzle_label_pill {
                 vp_state.show_nozzle_labels = false;
             } else {
@@ -811,25 +901,47 @@ fn draw_world_axes_overlay(
     };
 
     let axes = [
-        (Vec3::X, Color32::from_rgb(218, 52, 52), Color32::from_rgba_unmultiplied(218, 52, 52, 110)),
-        (Vec3::Y, Color32::from_rgb(38, 168, 72), Color32::from_rgba_unmultiplied(38, 168, 72, 110)),
-        (Vec3::Z, Color32::from_rgb(36, 118, 224), Color32::from_rgba_unmultiplied(36, 118, 224, 110)),
+        (
+            Vec3::X,
+            Color32::from_rgb(218, 52, 52),
+            Color32::from_rgba_unmultiplied(218, 52, 52, 110),
+        ),
+        (
+            Vec3::Y,
+            Color32::from_rgb(38, 168, 72),
+            Color32::from_rgba_unmultiplied(38, 168, 72, 110),
+        ),
+        (
+            Vec3::Z,
+            Color32::from_rgb(36, 118, 224),
+            Color32::from_rgba_unmultiplied(36, 118, 224, 110),
+        ),
     ];
 
     for (dir, pos_col, neg_col) in axes {
-        if let Some((p0, p1)) =
-            project_clipped_segment_3d(-dir * extent, Vec3::ZERO, &vp_state.camera, vp_origin, vp_size)
-        {
+        if let Some((p0, p1)) = project_clipped_segment_3d(
+            -dir * extent,
+            Vec3::ZERO,
+            &vp_state.camera,
+            vp_origin,
+            vp_size,
+        ) {
             painter.line_segment([p0, p1], Stroke::new(1.0, neg_col));
         }
-        if let Some((p0, p1)) =
-            project_clipped_segment_3d(Vec3::ZERO, dir * extent, &vp_state.camera, vp_origin, vp_size)
-        {
+        if let Some((p0, p1)) = project_clipped_segment_3d(
+            Vec3::ZERO,
+            dir * extent,
+            &vp_state.camera,
+            vp_origin,
+            vp_size,
+        ) {
             painter.line_segment([p0, p1], Stroke::new(1.4, pos_col));
         }
     }
 
-    if let Some([ox, oy]) = vp_state.camera.project_to_screen(Vec3::ZERO, vp_origin, vp_size)
+    if let Some([ox, oy]) = vp_state
+        .camera
+        .project_to_screen(Vec3::ZERO, vp_origin, vp_size)
         && clip_rect.contains(pos2(ox, oy))
     {
         let op = pos2(ox, oy);
@@ -864,9 +976,21 @@ fn draw_clip_planes_overlay(
     let max = Vec3::from(aabb.max) + Vec3::splat(pad);
 
     let styles = [
-        ("X", Color32::from_rgb(218, 52, 52), Color32::from_rgba_unmultiplied(218, 52, 52, 28)),
-        ("Y", Color32::from_rgb(32, 162, 68), Color32::from_rgba_unmultiplied(32, 162, 68, 28)),
-        ("Z", Color32::from_rgb(32, 114, 218), Color32::from_rgba_unmultiplied(32, 114, 218, 28)),
+        (
+            "X",
+            Color32::from_rgb(218, 52, 52),
+            Color32::from_rgba_unmultiplied(218, 52, 52, 28),
+        ),
+        (
+            "Y",
+            Color32::from_rgb(32, 162, 68),
+            Color32::from_rgba_unmultiplied(32, 162, 68, 28),
+        ),
+        (
+            "Z",
+            Color32::from_rgb(32, 114, 218),
+            Color32::from_rgba_unmultiplied(32, 114, 218, 28),
+        ),
     ];
 
     for (axis, plane) in planes.iter().enumerate() {
@@ -911,7 +1035,11 @@ fn draw_clip_planes_overlay(
                 if area2 < 0.0 {
                     proj_pts.reverse();
                 }
-                painter.add(egui::Shape::convex_polygon(proj_pts, fill_col, Stroke::NONE));
+                painter.add(egui::Shape::convex_polygon(
+                    proj_pts,
+                    fill_col,
+                    Stroke::NONE,
+                ));
             }
         }
 
@@ -919,20 +1047,25 @@ fn draw_clip_planes_overlay(
         for i in 0..4 {
             let a = corners[i];
             let b = corners[(i + 1) % 4];
-            if let Some((p0, p1)) = project_clipped_segment_3d(a, b, &vp_state.camera, vp_origin, vp_size) {
+            if let Some((p0, p1)) =
+                project_clipped_segment_3d(a, b, &vp_state.camera, vp_origin, vp_size)
+            {
                 painter.line_segment([p0, p1], Stroke::new(1.5, border_col));
             }
         }
 
         // 在剖切面顶边中点标注剖切轴向与毫米位置
         let label_world = (corners[2] + corners[3]) * 0.5;
-        if let Some([lx, ly]) = vp_state.camera.project_to_screen(label_world, vp_origin, vp_size)
+        if let Some([lx, ly]) = vp_state
+            .camera
+            .project_to_screen(label_world, vp_origin, vp_size)
             && clip_rect.contains(pos2(lx, ly))
         {
             let dir_txt = if invert { "反向" } else { "正向" };
             let txt = format!("{axis_lbl} 剖切: {cut_val:.0} mm ({dir_txt})");
             let galley = painter.layout_no_wrap(txt, FontId::proportional(10.5), border_col);
-            let tag_r = Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
+            let tag_r =
+                Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
             painter.rect(
                 tag_r,
                 CornerRadius::same(4),
@@ -940,7 +1073,11 @@ fn draw_clip_planes_overlay(
                 Stroke::new(1.0, border_col),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(pos2(tag_r.left() + 5.0, tag_r.top() + 2.0), galley, Color32::BLACK);
+            painter.galley(
+                pos2(tag_r.left() + 5.0, tag_r.top() + 2.0),
+                galley,
+                Color32::BLACK,
+            );
         }
     }
 
@@ -977,7 +1114,11 @@ fn draw_clip_planes_overlay(
             .collect::<Option<Vec<_>>>()
             && proj_pts.iter().any(|p| clip_rect.contains(*p))
         {
-            painter.add(egui::Shape::convex_polygon(proj_pts, custom_fill, Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(
+                proj_pts,
+                custom_fill,
+                Stroke::NONE,
+            ));
         }
         for i in 0..4 {
             if let Some((p0, p1)) = project_clipped_segment_3d(
@@ -991,12 +1132,15 @@ fn draw_clip_planes_overlay(
             }
         }
         let label_world = (corners[2] + corners[3]) * 0.5;
-        if let Some([lx, ly]) = vp_state.camera.project_to_screen(label_world, vp_origin, vp_size)
+        if let Some([lx, ly]) = vp_state
+            .camera
+            .project_to_screen(label_world, vp_origin, vp_size)
             && clip_rect.contains(pos2(lx, ly))
         {
             let txt = format!("斜剖: {}", cp.name);
             let galley = painter.layout_no_wrap(txt, FontId::proportional(10.5), custom_border);
-            let tag_r = Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
+            let tag_r =
+                Rect::from_center_size(pos2(lx, ly - 10.0), galley.size() + Vec2::new(10.0, 4.0));
             painter.rect(
                 tag_r,
                 CornerRadius::same(4),
@@ -1004,7 +1148,11 @@ fn draw_clip_planes_overlay(
                 Stroke::new(1.0, custom_border),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(pos2(tag_r.left() + 5.0, tag_r.top() + 2.0), galley, Color32::BLACK);
+            painter.galley(
+                pos2(tag_r.left() + 5.0, tag_r.top() + 2.0),
+                galley,
+                Color32::BLACK,
+            );
         }
     }
 }
@@ -1057,21 +1205,29 @@ fn draw_overall_dims_overlay(
     let ext_col = Color32::from_rgba_unmultiplied(64, 82, 106, 150);
     for (label, a_base, b_base, a_dim, b_dim, col) in dims {
         // 两侧引出线
-        if let Some((p0, p1)) = project_clipped_segment_3d(a_base, a_dim, &vp_state.camera, vp_origin, vp_size) {
+        if let Some((p0, p1)) =
+            project_clipped_segment_3d(a_base, a_dim, &vp_state.camera, vp_origin, vp_size)
+        {
             painter.line_segment([p0, p1], Stroke::new(1.0, ext_col));
         }
-        if let Some((p0, p1)) = project_clipped_segment_3d(b_base, b_dim, &vp_state.camera, vp_origin, vp_size) {
+        if let Some((p0, p1)) =
+            project_clipped_segment_3d(b_base, b_dim, &vp_state.camera, vp_origin, vp_size)
+        {
             painter.line_segment([p0, p1], Stroke::new(1.0, ext_col));
         }
         // 尺寸主线与端点圆点
-        if let Some((p0, p1)) = project_clipped_segment_3d(a_dim, b_dim, &vp_state.camera, vp_origin, vp_size) {
+        if let Some((p0, p1)) =
+            project_clipped_segment_3d(a_dim, b_dim, &vp_state.camera, vp_origin, vp_size)
+        {
             painter.line_segment([p0, p1], Stroke::new(1.6, col));
             painter.circle_filled(p0, 3.0, col);
             painter.circle_filled(p1, 3.0, col);
         }
         // 中点尺寸读数胶囊
         let mid_world = (a_dim + b_dim) * 0.5;
-        if let Some([mx, my]) = vp_state.camera.project_to_screen(mid_world, vp_origin, vp_size)
+        if let Some([mx, my]) = vp_state
+            .camera
+            .project_to_screen(mid_world, vp_origin, vp_size)
             && clip_rect.contains(pos2(mx, my))
         {
             let galley = painter.layout_no_wrap(label, FontId::proportional(10.5), col);
@@ -1170,12 +1326,48 @@ fn draw_interactive_view_cube(
         );
         let rot_dir = |v: Vec3| view.transform_vector3(v);
         let mut handles: Vec<(f32, Pos2, f32, Color32, bool, &str, StandardView)> = [
-            (Vec3::X, Color32::from_rgb(225, 62, 62), true, "X", StandardView::Right),
-            (-Vec3::X, Color32::from_rgb(225, 62, 62), false, "-X", StandardView::Left),
-            (Vec3::Y, Color32::from_rgb(46, 174, 82), true, "Y", StandardView::Back),
-            (-Vec3::Y, Color32::from_rgb(46, 174, 82), false, "-Y", StandardView::Front),
-            (Vec3::Z, Color32::from_rgb(42, 122, 232), true, "Z", StandardView::Top),
-            (-Vec3::Z, Color32::from_rgb(42, 122, 232), false, "-Z", StandardView::Bottom),
+            (
+                Vec3::X,
+                Color32::from_rgb(225, 62, 62),
+                true,
+                "X",
+                StandardView::Right,
+            ),
+            (
+                -Vec3::X,
+                Color32::from_rgb(225, 62, 62),
+                false,
+                "-X",
+                StandardView::Left,
+            ),
+            (
+                Vec3::Y,
+                Color32::from_rgb(46, 174, 82),
+                true,
+                "Y",
+                StandardView::Back,
+            ),
+            (
+                -Vec3::Y,
+                Color32::from_rgb(46, 174, 82),
+                false,
+                "-Y",
+                StandardView::Front,
+            ),
+            (
+                Vec3::Z,
+                Color32::from_rgb(42, 122, 232),
+                true,
+                "Z",
+                StandardView::Top,
+            ),
+            (
+                -Vec3::Z,
+                Color32::from_rgb(42, 122, 232),
+                false,
+                "-Z",
+                StandardView::Bottom,
+            ),
         ]
         .into_iter()
         .map(|(dir, col, is_pos, lbl, sv)| {
@@ -1243,10 +1435,17 @@ fn draw_interactive_view_cube(
         for i in 0..12 {
             let a = (i as f32) * (std::f32::consts::TAU / 12.0) - yaw;
             let dir = Vec2::new(a.cos(), -a.sin());
-            let inner = if i % 3 == 0 { ring_r - 7.0 } else { ring_r - 4.0 };
+            let inner = if i % 3 == 0 {
+                ring_r - 7.0
+            } else {
+                ring_r - 4.0
+            };
             painter.line_segment(
                 [center + dir * inner, center + dir * (ring_r - 1.0)],
-                Stroke::new(if i % 3 == 0 { 1.2 } else { 0.7 }, Color32::from_rgb(110, 134, 160)),
+                Stroke::new(
+                    if i % 3 == 0 { 1.2 } else { 0.7 },
+                    Color32::from_rgb(110, 134, 160),
+                ),
             );
         }
         for (deg, lbl, sv) in [
@@ -1485,7 +1684,11 @@ fn draw_interactive_view_cube(
             *fc,
             Align2::CENTER_CENTER,
             *label,
-            FontId::proportional(if style == ViewCubeStyle::VesselCompass { 10.8 } else { 12.2 }),
+            FontId::proportional(if style == ViewCubeStyle::VesselCompass {
+                10.8
+            } else {
+                12.2
+            }),
             text_col,
         );
         if is_hover && resp.clicked() {
@@ -1534,7 +1737,11 @@ fn draw_interactive_view_cube(
         Vec2::new(54.0, 16.0),
     );
     let iso_resp = ui
-        .interact(iso_pill_rect, ui.scope_id().with("vc_iso_btn"), Sense::click())
+        .interact(
+            iso_pill_rect,
+            ui.scope_id().with("vc_iso_btn"),
+            Sense::click(),
+        )
         .on_hover_text("快速切换到标准西南等轴测视角（双击立方体亦可）");
     let iso_fill = if iso_resp.hovered() {
         Color32::from_rgb(180, 220, 254)
@@ -1603,7 +1810,10 @@ fn draw_origin_triad(painter: &egui::Painter, origin: Pos2, vp_state: &ViewportS
     for (dir, col, label) in axes {
         let d = view.transform_vector3(dir);
         let tip = pos2(origin.x + d.x * len, origin.y - d.y * len);
-        painter.line_segment([origin, tip], Stroke::new(if len < 22.0 { 1.6 } else { 2.0 }, col));
+        painter.line_segment(
+            [origin, tip],
+            Stroke::new(if len < 22.0 { 1.6 } else { 2.0 }, col),
+        );
         painter.text(
             pos2(tip.x + d.x * 7.0, tip.y - d.y * 7.0),
             Align2::CENTER_CENTER,
@@ -1643,7 +1853,14 @@ fn layout_design_hud_chips(
     scene: &EvaluatedScene,
     vp_state: &ViewportState,
 ) -> Vec<DesignHudChip> {
-    let mut specs: Vec<(ViewportHudAction, String, &'static str, Color32, Color32, Color32)> = Vec::new();
+    let mut specs: Vec<(
+        ViewportHudAction,
+        String,
+        &'static str,
+        Color32,
+        Color32,
+        Color32,
+    )> = Vec::new();
 
     // 1. 投影模式（常驻轻量胶囊，单击切换正交/透视）
     if vp_state.camera.orthographic {

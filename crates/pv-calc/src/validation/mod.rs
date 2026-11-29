@@ -72,8 +72,9 @@ impl DocumentValidator {
                     severity: IssueSeverity::Error,
                     component_tag: doc.meta.equipment_tag.clone(),
                     title: "玻璃鳞片胶泥严禁开设通气孔".to_string(),
-                    message: "玻璃鳞片胶泥为原位整体抹涂体系，严禁在承压壳体开设通气排气孔 (Vent Hole)"
-                        .to_string(),
+                    message:
+                        "玻璃鳞片胶泥为原位整体抹涂体系，严禁在承压壳体开设通气排气孔 (Vent Hole)"
+                            .to_string(),
                 });
             }
         }
@@ -90,8 +91,12 @@ impl DocumentValidator {
                 if let MainComponentKind::Cylinder { length_mm, .. } = mc.kind {
                     total_cyl_len_mm += length_mm.max(0.0);
                     for att in &mc.attachments {
-                        if let AttachmentKind::Saddle { axial_offset_mm, .. } = att.kind {
-                            saddle_positions_mm.push((att.name.clone(), running_z_mm + axial_offset_mm));
+                        if let AttachmentKind::Saddle {
+                            axial_offset_mm, ..
+                        } = att.kind
+                        {
+                            saddle_positions_mm
+                                .push((att.name.clone(), running_z_mm + axial_offset_mm));
                         }
                     }
                 }
@@ -140,8 +145,14 @@ impl DocumentValidator {
                                 ),
                             });
                         }
-                        let is_ss = mc.material.contains("304") || mc.material.contains("316") || mc.material.contains("321");
-                        let c2 = if is_ss { 0.0 } else { doc.meta.corr_allow_a_mm.max(0.0) };
+                        let is_ss = mc.material.contains("304")
+                            || mc.material.contains("316")
+                            || mc.material.contains("321");
+                        let c2 = if is_ss {
+                            0.0
+                        } else {
+                            doc.meta.corr_allow_a_mm.max(0.0)
+                        };
                         if *thickness_mm > 0.0 && c2 >= *thickness_mm {
                             issues.push(ValidationIssue {
                                 node_id: None,
@@ -200,7 +211,9 @@ impl DocumentValidator {
                             } = att.kind
                             {
                                 // SEC-25: 接管极值非法输入拦截
-                                if dn_mm <= 0.0 || (*inner_diameter_mm > 0.0 && dn_mm >= *inner_diameter_mm) {
+                                if dn_mm <= 0.0
+                                    || (*inner_diameter_mm > 0.0 && dn_mm >= *inner_diameter_mm)
+                                {
                                     issues.push(ValidationIssue {
                                         node_id: Some(att.id),
                                         severity: IssueSeverity::Error,
@@ -217,10 +230,14 @@ impl DocumentValidator {
                                         severity: IssueSeverity::Error,
                                         component_tag: format!("管口 {}", att.name),
                                         title: "[SEC-25] 接管外伸长度为负".to_string(),
-                                        message: format!("接管外伸高度 {projection_mm:.1}mm 不允许为负值"),
+                                        message: format!(
+                                            "接管外伸高度 {projection_mm:.1}mm 不允许为负值"
+                                        ),
                                     });
                                 }
-                                if *length_mm > 0.0 && (axial_offset_mm < 0.0 || axial_offset_mm > *length_mm) {
+                                if *length_mm > 0.0
+                                    && (axial_offset_mm < 0.0 || axial_offset_mm > *length_mm)
+                                {
                                     issues.push(ValidationIssue {
                                         node_id: Some(att.id),
                                         severity: IssueSeverity::Error,
@@ -285,7 +302,8 @@ impl DocumentValidator {
                                     let pad_to_end = (length_mm - axial_offset_mm) - repad_r;
                                     let min_pad = pad_to_start.min(pad_to_end);
                                     if min_pad < hole_edge_clear {
-                                        let gates = nozzle_drc::ReinforcementPadWeldCoverage::default();
+                                        let gates =
+                                            nozzle_drc::ReinforcementPadWeldCoverage::default();
                                         issues.push(ValidationIssue {
                                             node_id: Some(att.id),
                                             severity: IssueSeverity::Warning,
@@ -309,7 +327,10 @@ impl DocumentValidator {
                                         ..
                                     } = other.kind
                                     {
-                                        let is_coil = matches!(jacket_kind, pv_model::JacketKind::HalfPipeCoil);
+                                        let is_coil = matches!(
+                                            jacket_kind,
+                                            pv_model::JacketKind::HalfPipeCoil
+                                        );
                                         if let Some(conf) = nozzle_drc::check_coil_nozzle_avoidance(
                                             &att.name,
                                             axial_offset_mm,
@@ -325,7 +346,10 @@ impl DocumentValidator {
                                             25.0,
                                         ) {
                                             let turn_desc = if conf.turn_index > 0 {
-                                                format!("第 {} 圈盘管 (L={:.0}mm)", conf.turn_index, conf.coil_center_mm)
+                                                format!(
+                                                    "第 {} 圈盘管 (L={:.0}mm)",
+                                                    conf.turn_index, conf.coil_center_mm
+                                                )
                                             } else {
                                                 "夹套覆罩区间".to_string()
                                             };
@@ -393,7 +417,14 @@ impl DocumentValidator {
                                     }
                                 }
 
-                                cyl_nozzles.push((att.name.clone(), axial_offset_mm, ang_norm, hole_dia, repad_r, has_repad));
+                                cyl_nozzles.push((
+                                    att.name.clone(),
+                                    axial_offset_mm,
+                                    ang_norm,
+                                    hole_dia,
+                                    repad_r,
+                                    has_repad,
+                                ));
                             }
                         }
 
@@ -505,14 +536,20 @@ impl DocumentValidator {
                             }
                             if doc.meta.design_pressure_a_mpa > 0.0 {
                                 let calc = match head_kind {
-                                    SphericalHeadKind::Hemispherical => HeadThicknessCalc::Hemispherical,
-                                    SphericalHeadKind::Torispherical => HeadThicknessCalc::Torispherical {
-                                        crown_radius_mm: *crown_radius_mm,
-                                        knuckle_radius_mm: *knuckle_radius_mm,
-                                    },
-                                    SphericalHeadKind::SphericalCap => HeadThicknessCalc::SphericalCap {
-                                        crown_radius_mm: *crown_radius_mm,
-                                    },
+                                    SphericalHeadKind::Hemispherical => {
+                                        HeadThicknessCalc::Hemispherical
+                                    }
+                                    SphericalHeadKind::Torispherical => {
+                                        HeadThicknessCalc::Torispherical {
+                                            crown_radius_mm: *crown_radius_mm,
+                                            knuckle_radius_mm: *knuckle_radius_mm,
+                                        }
+                                    }
+                                    SphericalHeadKind::SphericalCap => {
+                                        HeadThicknessCalc::SphericalCap {
+                                            crown_radius_mm: *crown_radius_mm,
+                                        }
+                                    }
                                 };
                                 check_head_effective_thickness(
                                     &mut issues,
@@ -550,8 +587,9 @@ impl DocumentValidator {
                                 ),
                             });
                         } else {
-                            let alpha_deg =
-                                (((d1_mm - d2_mm).abs() * 0.5) / length_mm).atan().to_degrees();
+                            let alpha_deg = (((d1_mm - d2_mm).abs() * 0.5) / length_mm)
+                                .atan()
+                                .to_degrees();
                             if alpha_deg > 60.0 {
                                 issues.push(ValidationIssue {
                                     node_id: None,
@@ -607,14 +645,13 @@ impl DocumentValidator {
                     MainComponentKind::FlatCover {
                         outer_diameter_mm,
                         thickness_mm,
-                    }
-                        if doc.meta.design_pressure_a_mpa > 0.0 => {
-                            // GB/T 150.3 第 7 章保守估算（按螺栓盲板 K=0.30，默认许用应力 150 MPa 提示）
-                            let est_min = outer_diameter_mm
-                                * ((0.30 * doc.meta.design_pressure_a_mpa) / 150.0).sqrt()
-                                + doc.meta.corr_allow_a_mm;
-                            if *thickness_mm < est_min {
-                                issues.push(ValidationIssue {
+                    } if doc.meta.design_pressure_a_mpa > 0.0 => {
+                        // GB/T 150.3 第 7 章保守估算（按螺栓盲板 K=0.30，默认许用应力 150 MPa 提示）
+                        let est_min = outer_diameter_mm
+                            * ((0.30 * doc.meta.design_pressure_a_mpa) / 150.0).sqrt()
+                            + doc.meta.corr_allow_a_mm;
+                        if *thickness_mm < est_min {
+                            issues.push(ValidationIssue {
                                     node_id: None,
                                     severity: IssueSeverity::Warning,
                                     component_tag: mc.name.clone(),
@@ -623,8 +660,8 @@ impl DocumentValidator {
                                         "平盖名义厚度 {thickness_mm:.1}mm 小于按 GB/T 150.3 初步估算值 {est_min:.1}mm，请结合实际材料许用应力复核"
                                     ),
                                 });
-                            }
                         }
+                    }
                     _ => {}
                 }
 
@@ -849,7 +886,8 @@ fn push_nozzle_drc3_if_needed(
     shell_surface_ref: f64,
 ) {
     if pn_mpa > 0.0 && shell_surface_ref > 0.0 && dn_mm > 0.0 {
-        let dem = nozzle_drc::nozzle_clearance_demand(dn_mm, pn_mpa, projection_mm, shell_surface_ref);
+        let dem =
+            nozzle_drc::nozzle_clearance_demand(dn_mm, pn_mpa, projection_mm, shell_surface_ref);
         if !dem.is_satisfied() {
             let l_safe = dem.recommended_projection_mm(shell_surface_ref);
             issues.push(ValidationIssue {
@@ -1129,13 +1167,17 @@ fn validate_custom_part(
             message: format!("自定义部件覆盖净重 {w:.2}kg 必须为非负有限数"),
         });
     }
-    if override_weight_kg.is_none() && (!att.density_kg_m3.is_finite() || att.density_kg_m3 <= 0.0) {
+    if override_weight_kg.is_none() && (!att.density_kg_m3.is_finite() || att.density_kg_m3 <= 0.0)
+    {
         issues.push(ValidationIssue {
             node_id: None,
             severity: IssueSeverity::Error,
             component_tag: att.name.clone(),
             title: "[SEC-25] 自定义部件材料密度非法 (≤0)".to_string(),
-            message: format!("自定义部件未手填覆盖净重时，材料密度 {:.1} kg/m³ 必须大于 0", att.density_kg_m3),
+            message: format!(
+                "自定义部件未手填覆盖净重时，材料密度 {:.1} kg/m³ 必须大于 0",
+                att.density_kg_m3
+            ),
         });
     }
     match shape {
@@ -1210,7 +1252,9 @@ fn validate_custom_part(
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
                     title: "[SEC-25] 自定义外部网格路径或缩放比例非法".to_string(),
-                    message: format!("外部 STL/OBJ 网格路径不能为空且缩放比例 {scale:.3} 必须大于 0"),
+                    message: format!(
+                        "外部 STL/OBJ 网格路径不能为空且缩放比例 {scale:.3} 必须大于 0"
+                    ),
                 });
             }
         }

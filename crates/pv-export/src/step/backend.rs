@@ -2,8 +2,8 @@
 
 use crate::dto::{ExportStats, ExportTechSummary};
 use crate::error::ExportError;
-use crate::step::assembly::build_step_assembly;
 use crate::step::StepExportOptions;
+use crate::step::assembly::build_step_assembly;
 use pv_kernel::EvaluatedScene;
 use pv_model::PvDocument;
 

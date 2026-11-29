@@ -215,7 +215,10 @@ impl NdtPwhtEngine {
             let min_furnace = profile.pwht_min_furnace_cny.unwrap_or(0.0).max(0.0);
             let cost = by_ton.max(min_furnace);
             if profile.pwht_cny_per_ton.is_none() && profile.pwht_min_furnace_cny.is_none() {
-                warnings.push("已触发 PWHT 但单价表未配置 pwht_cny_per_ton / pwht_min_furnace_cny (TBD)".to_string());
+                warnings.push(
+                    "已触发 PWHT 但单价表未配置 pwht_cny_per_ton / pwht_min_furnace_cny (TBD)"
+                        .to_string(),
+                );
             }
             cost
         } else {

@@ -158,9 +158,7 @@ pub struct PvStudioApp {
 
 impl PvStudioApp {
     /// 带 `(tab_uid, scene_revision)` 缓存的 DRC 门禁列表与错误数 `(err_count, Arc<Vec<ValidationIssue>>)`
-    pub(crate) fn cached_drc_issues(
-        &mut self,
-    ) -> (usize, Arc<Vec<pv_engine::ValidationIssue>>) {
+    pub(crate) fn cached_drc_issues(&mut self) -> (usize, Arc<Vec<pv_engine::ValidationIssue>>) {
         let Some(tab) = self.engine.current() else {
             return (0, Arc::new(Vec::new()));
         };
@@ -257,7 +255,8 @@ impl PvStudioApp {
                 }
             },
         };
-        let workspace_root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let workspace_root =
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
 
         let mut app = Self {
             engine: PvEngine::new(),
@@ -381,9 +380,19 @@ impl PvStudioApp {
             .meta
             .equipment_tag
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
-        let safe_tag = if tag.is_empty() { "vessel".to_string() } else { tag };
+        let safe_tag = if tag.is_empty() {
+            "vessel".to_string()
+        } else {
+            tag
+        };
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -440,7 +449,8 @@ impl PvStudioApp {
                 dlg.hydrate_from_doc(&tab.doc);
                 self.active_dialog = Some(dlg);
             } else {
-                self.engine.status_message = "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
+                self.engine.status_message =
+                    "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
             }
         }
     }
@@ -455,7 +465,8 @@ impl PvStudioApp {
             if dlg.requires_parent_main() && !has_main {
                 self.active_ribbon = RibbonTab::MainParts;
                 self.engine.status_message =
-                    "当前设备尚无主构件，已切至「主构件」页签，请先添加筒体或封头后再挂载附属件".to_string();
+                    "当前设备尚无主构件，已切至「主构件」页签，请先添加筒体或封头后再挂载附属件"
+                        .to_string();
                 return;
             }
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
@@ -613,9 +624,11 @@ impl PvStudioApp {
         {
             let _ = std::fs::create_dir_all(parent);
         }
-        let outcome = self.engine.dispatch_with_outcome(EngineCommand::SaveDocument {
-            path: target_path.clone(),
-        });
+        let outcome = self
+            .engine
+            .dispatch_with_outcome(EngineCommand::SaveDocument {
+                path: target_path.clone(),
+            });
         if outcome.ok {
             project_dialogs::record_recent_file(&mut self.recent_files, &target_path);
         }
@@ -669,8 +682,10 @@ impl PvStudioApp {
             self.engine.status_message = "系统文件选择框已打开，请先完成或取消当前选择".to_string();
             return;
         }
-        self.native_picker
-            .start(project_dialogs::NativePickTarget::ReferenceMesh, ctx.clone());
+        self.native_picker.start(
+            project_dialogs::NativePickTarget::ReferenceMesh,
+            ctx.clone(),
+        );
     }
 
     /// 直接呼出系统原生保存框另存为 `.pvdoc`
@@ -784,14 +799,14 @@ impl PvStudioApp {
                     self.engine.status_message =
                         format!("导入底模失败：仅支持 .stl / .obj 格式（{chosen}）");
                 } else {
-                    let scale = if let Some(ProjectDialog::ProjectFileIo {
-                        ref_mesh_scale, ..
-                    }) = &self.project_dialog
-                    {
-                        *ref_mesh_scale
-                    } else {
-                        1.0
-                    };
+                    let scale =
+                        if let Some(ProjectDialog::ProjectFileIo { ref_mesh_scale, .. }) =
+                            &self.project_dialog
+                        {
+                            *ref_mesh_scale
+                        } else {
+                            1.0
+                        };
                     let outcome =
                         self.engine
                             .dispatch_with_outcome(EngineCommand::LoadReferenceMesh {
@@ -877,8 +892,14 @@ impl PvStudioApp {
                             .join(format!("{tag}_工程交付包"))
                             .to_string_lossy()
                             .into_owned();
-                        *dxf_path = base.join(format!("{tag}.dxf")).to_string_lossy().into_owned();
-                        *step_path = base.join(format!("{tag}.stp")).to_string_lossy().into_owned();
+                        *dxf_path = base
+                            .join(format!("{tag}.dxf"))
+                            .to_string_lossy()
+                            .into_owned();
+                        *step_path = base
+                            .join(format!("{tag}.stp"))
+                            .to_string_lossy()
+                            .into_owned();
                     }
                     self.engine.status_message = format!("已更新默认导出目录：{dir}");
                 }
@@ -910,10 +931,8 @@ impl PvStudioApp {
 
     /// 处理从系统文件管理器拖入窗口的 `.pvdoc`/`.ghpv` 模型、`.stl`/`.obj` 参考底模或文件夹
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let (dropped, hovering) = ctx.input(|i| (
-            i.raw.dropped_files.clone(),
-            !i.raw.hovered_files.is_empty(),
-        ));
+        let (dropped, hovering) =
+            ctx.input(|i| (i.raw.dropped_files.clone(), !i.raw.hovered_files.is_empty()));
 
         if hovering {
             let rect = ctx.content_rect();
@@ -992,7 +1011,9 @@ impl PvStudioApp {
                 return;
             }
             self.engine.status_message = if skipped_other > 0 {
-                format!("拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc/.ghpv/.sc 模型、.stl/.obj 底模与 .xlsx/.docx/.csv/.json/.dxf/.txt 条件文件）")
+                format!(
+                    "拖入的 {skipped_other} 个文件暂不支持导入（支持 .pvdoc/.ghpv/.sc 模型、.stl/.obj 底模与 .xlsx/.docx/.csv/.json/.dxf/.txt 条件文件）"
+                )
             } else {
                 "拖入的文件夹中未找到支持的模型、底模或工艺条件文件".to_string()
             };
@@ -1190,8 +1211,9 @@ impl PvStudioApp {
         if let Some(action) = confirm {
             self.pending_delete_action = Some(action);
         } else {
-            self.engine
-                .dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: index });
+            self.engine.dispatch(EngineCommand::DeleteAssemblyPoint {
+                assembly_index: index,
+            });
         }
     }
 
@@ -1203,7 +1225,10 @@ impl PvStudioApp {
         if self.engine.tabs.get(idx).is_some_and(|t| t.doc.dirty) {
             self.pending_close_action = Some(PendingCloseAction::CloseTab(idx));
         } else {
-            if matches!(self.active_dialog, Some(ActiveDialog::ViewportConfig { .. })) {
+            if matches!(
+                self.active_dialog,
+                Some(ActiveDialog::ViewportConfig { .. })
+            ) {
                 dialogs::rollback_mesh_precision(self);
             }
             self.engine.close_tab(idx);
@@ -1262,8 +1287,9 @@ impl PvStudioApp {
                 ));
             }
             if self.engine.status_message.contains("已导出") && self.last_export_dir.is_none() {
-                self.last_export_dir =
-                    Some(std::path::PathBuf::from(self.export_prefs.output_dir.trim()));
+                self.last_export_dir = Some(std::path::PathBuf::from(
+                    self.export_prefs.output_dir.trim(),
+                ));
             }
         }
     }
@@ -1309,9 +1335,8 @@ impl PvStudioApp {
                         out.exported_files.join(", ")
                     );
                 } else {
-                    self.engine.status_message = format!(
-                        "插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）"
-                    );
+                    self.engine.status_message =
+                        format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
                 }
             }
             Err(err) => {
@@ -1368,8 +1393,8 @@ impl PvStudioApp {
         }
 
         if let Some((parent_id, _, _)) = &self.selected_sub_part {
-            let parent_exists =
-                tab.doc.find_main(*parent_id).is_some() || tab.doc.find_attachment(*parent_id).is_some();
+            let parent_exists = tab.doc.find_main(*parent_id).is_some()
+                || tab.doc.find_attachment(*parent_id).is_some();
             if !parent_exists || sel_node != Some(*parent_id) {
                 self.selected_sub_part = None;
             }
@@ -1516,7 +1541,10 @@ impl eframe::App for PvStudioApp {
                                 )
                             }
                         } else {
-                            format!("参考估价(仅估算): ¥{:.1}万", s.estimated_quote_cny / 10_000.0)
+                            format!(
+                                "参考估价(仅估算): ¥{:.1}万",
+                                s.estimated_quote_cny / 10_000.0
+                            )
                         };
                         if drc_cnt == 0 {
                             if ui
@@ -1546,7 +1574,9 @@ impl eframe::App for PvStudioApp {
                                         .strong()
                                         .color(drc_col),
                                 )
-                                .on_hover_text("点击展开右侧属性面板查看并一键定位/修复 DRC 门禁告警")
+                                .on_hover_text(
+                                    "点击展开右侧属性面板查看并一键定位/修复 DRC 门禁告警",
+                                )
                                 .clicked()
                             {
                                 open_drc_inspector = true;
@@ -1704,25 +1734,26 @@ impl eframe::App for PvStudioApp {
         }
 
         if self.show_tree_panel {
-            ui.painter().rect_filled(tree_rect, 0.0, theme::SURFACE_WHITE);
+            ui.painter()
+                .rect_filled(tree_rect, 0.0, theme::SURFACE_WHITE);
             ui.painter().line_segment(
                 [tree_rect.right_top(), tree_rect.right_bottom()],
                 egui::Stroke::new(1.0, theme::BORDER_LIGHT),
             );
-            let mut tree_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("ghpv_tree_manual")
-                    .max_rect(egui::Rect::from_min_max(
+            let mut tree_ui =
+                ui.new_child(egui::UiBuilder::new().id_salt("ghpv_tree_manual").max_rect(
+                    egui::Rect::from_min_max(
                         tree_rect.left_top(),
                         egui::pos2(tree_rect.right() - 1.0, tree_rect.bottom()),
-                    )),
-            );
+                    ),
+                ));
             tree_ui.set_clip_rect(tree_rect);
             show_tree_panel(self, &mut tree_ui);
         }
 
         if self.show_inspector_panel {
-            ui.painter().rect_filled(insp_rect, 0.0, theme::SURFACE_WHITE);
+            ui.painter()
+                .rect_filled(insp_rect, 0.0, theme::SURFACE_WHITE);
             ui.painter().line_segment(
                 [insp_rect.left_top(), insp_rect.left_bottom()],
                 egui::Stroke::new(1.0, theme::BORDER_LIGHT),
@@ -1740,7 +1771,8 @@ impl eframe::App for PvStudioApp {
         }
 
         // 5. 中央主区：多文档标签栏 + 原生 wgpu 3D 视口
-        ui.painter().rect_filled(central_rect, 0.0, theme::SURFACE_TOP);
+        ui.painter()
+            .rect_filled(central_rect, 0.0, theme::SURFACE_TOP);
         let mut central_child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("ghpv_central_manual")
@@ -2284,7 +2316,9 @@ fn main() -> eframe::Result<()> {
     let version = env!("CARGO_PKG_VERSION");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(format!("PVStudio v{version} — 压力容器三维参数化与数字化交付桌面端"))
+            .with_title(format!(
+                "PVStudio v{version} — 压力容器三维参数化与数字化交付桌面端"
+            ))
             .with_inner_size([1480.0, 920.0])
             .with_min_inner_size([1080.0, 680.0]),
         renderer: eframe::Renderer::Wgpu,

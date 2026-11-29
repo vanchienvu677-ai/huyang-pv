@@ -64,7 +64,6 @@ fn try_acquire_connection(state: &Arc<ServerState>) -> Option<ConnectionGuard> {
     None
 }
 
-
 #[must_use]
 fn is_loopback_bind(addr: &str) -> bool {
     let host = addr
@@ -73,7 +72,6 @@ fn is_loopback_bind(addr: &str) -> bool {
         .unwrap_or(addr);
     matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
-
 
 fn serve_connection(mut stream: TcpStream, state: &ServerState) {
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));

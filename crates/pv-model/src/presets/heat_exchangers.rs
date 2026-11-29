@@ -1,22 +1,9 @@
 //! 换热器典型工程预置模板（釜式、U形管）
 
 use crate::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    LiningSpec,
-    MainComponent,
-    MainComponentKind,
-    MfgStage,
-    MfgStatus,
-    Orientation,
-    PartVisual,
-    ProjectMeta,
-    PvDocument,
-    ReviewNote,
-    TubeBundleKind,
-    TubeLayoutPattern,
-    WorkMode,
+    AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+    MfgStage, MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, ReviewNote,
+    TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
 
 pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
@@ -30,7 +17,8 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
             equipment_name: "卧式釜式固定管板换热器".to_string(),
             client: "中国寰球工程有限公司北京分公司".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+                .to_string(),
             design_life_years: 20,
             equipment_type: "GB卧式换热器".to_string(),
             design_pressure_a_mpa: 0.2,
@@ -253,7 +241,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
-                                    spec: Default::default(),
+                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(138, 184, 52),
                 mfg: MfgStatus {
@@ -539,7 +527,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
-                                    spec: Default::default(),
+                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(46, 178, 92),
                 mfg: MfgStatus {
@@ -722,7 +710,8 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
             equipment_name: "卧式 U 形管管壳式换热器".to_string(),
             client: "化工工艺装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string(),
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+                .to_string(),
             design_life_years: 20,
             equipment_type: "GB U形管换热器".to_string(),
             design_pressure_a_mpa: 1.6,
@@ -744,7 +733,8 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
             id: 1,
             target_node: None,
             author: "换热器设计组".to_string(),
-            content: "U 形管束最小弯曲半径 R≥2do (50mm)，支持整束抽芯清洗与热膨胀自由补偿".to_string(),
+            content: "U 形管束最小弯曲半径 R≥2do (50mm)，支持整束抽芯清洗与热膨胀自由补偿"
+                .to_string(),
             resolved: false,
         }],
         checkpoints: Vec::new(),
@@ -961,7 +951,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
                     center_height_mm: 920.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 240.0,
-                                    spec: Default::default(),
+                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(138, 184, 52),
                 mfg: MfgStatus::default(),
@@ -976,7 +966,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
                     center_height_mm: 920.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 240.0,
-                                    spec: Default::default(),
+                    spec: Default::default(),
                 },
                 visual: PartVisual::rgb(46, 178, 92),
                 mfg: MfgStatus::default(),

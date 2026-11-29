@@ -1,6 +1,8 @@
 //! 修正样本与参考底模（产品侧最小切片）契约。
 use pv_storage::correction_store::{append_correction, load_corrections};
-use pv_storage::template_store::{load_templates, save_template_from_doc, seed_from_presets_if_empty};
+use pv_storage::template_store::{
+    load_templates, save_template_from_doc, seed_from_presets_if_empty,
+};
 
 /// 修正样本：追加写本地 jsonl，可回读；id 自增
 #[test]
@@ -28,9 +30,21 @@ fn template_store_seeds_and_saves() -> Result<(), String> {
     let _ = std::fs::remove_file(&p);
     seed_from_presets_if_empty(&dir)?;
     let seeded = load_templates(&dir)?;
-    assert!(seeded.len() >= 5, "9 台预置至少 5 台可规格化（球罐/料仓跳过）: {}", seeded.len());
-    assert!(seeded.iter().any(|t| t.kind == pv_model::spec::EquipmentKind::VerticalVessel));
-    assert!(seeded.iter().any(|t| matches!(t.kind, pv_model::spec::EquipmentKind::FixedHeatExchanger | pv_model::spec::EquipmentKind::UTubeHeatExchanger)));
+    assert!(
+        seeded.len() >= 5,
+        "9 台预置至少 5 台可规格化（球罐/料仓跳过）: {}",
+        seeded.len()
+    );
+    assert!(
+        seeded
+            .iter()
+            .any(|t| t.kind == pv_model::spec::EquipmentKind::VerticalVessel)
+    );
+    assert!(seeded.iter().any(|t| matches!(
+        t.kind,
+        pv_model::spec::EquipmentKind::FixedHeatExchanger
+            | pv_model::spec::EquipmentKind::UTubeHeatExchanger
+    )));
 
     let doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
     save_template_from_doc(&dir, "我的立式罐底模", &doc)?;

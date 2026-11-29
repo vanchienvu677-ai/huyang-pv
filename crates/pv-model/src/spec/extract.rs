@@ -6,7 +6,7 @@
 
 use crate::spec::{
     DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadKind, HeadSpec, NozzleSpec,
-    Provenance, ShellSpec, SpecDiffItem, Sourced, SupportKind, SupportsSpec,
+    Provenance, ShellSpec, Sourced, SpecDiffItem, SupportKind, SupportsSpec,
 };
 use crate::{AttachmentKind, MainComponentKind, Orientation, PvDocument};
 use std::collections::BTreeMap;
@@ -91,7 +91,9 @@ pub fn extract_spec(
                 MainComponentKind::SphericalDishedHead { thickness_mm, .. } => {
                     (HeadKind::SphericalDished, *thickness_mm)
                 }
-                MainComponentKind::FlatCover { thickness_mm, .. } => (HeadKind::Flat, *thickness_mm),
+                MainComponentKind::FlatCover { thickness_mm, .. } => {
+                    (HeadKind::Flat, *thickness_mm)
+                }
                 _ => return None,
             };
             Some(HeadSpec {
@@ -296,7 +298,10 @@ fn walk_tbd(v: &serde_json::Value, path: String, out: &mut Vec<String>) {
     match v {
         serde_json::Value::Object(map) => {
             if map.contains_key("value")
-                && map.get("provenance").and_then(|p| p.get("kind")).and_then(|k| k.as_str())
+                && map
+                    .get("provenance")
+                    .and_then(|p| p.get("kind"))
+                    .and_then(|k| k.as_str())
                     == Some("Tbd")
             {
                 out.push(path);
@@ -377,15 +382,17 @@ fn normalize_for_diff(mut s: DesignSpec) -> DesignSpec {
     s.identity.design_code = None;
     s.nozzles.sort_by(|a, b| a.name.cmp(&b.name));
     s.heads.sort_by(|a, b| {
-        format!("{:?}", a.kind)
-            .cmp(&format!("{:?}", b.kind))
-            .then(a.thickness_mm.value.partial_cmp(&b.thickness_mm.value).unwrap_or(std::cmp::Ordering::Equal))
+        format!("{:?}", a.kind).cmp(&format!("{:?}", b.kind)).then(
+            a.thickness_mm
+                .value
+                .partial_cmp(&b.thickness_mm.value)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     // 来源标注不参与差异比对（剥离到统一占位）
     strip_provenance(&mut s);
     s
 }
-
 
 fn strip_provenance(s: &mut DesignSpec) {
     let uniform = from_document();
@@ -477,9 +484,8 @@ fn walk(v: &serde_json::Value, path: String, out: &mut BTreeMap<String, serde_js
         }
         serde_json::Value::Array(arr) => {
             // 管口数组按位号键控（nozzles.N1.dn_mm），避免顺序/数量差异淹没字段差异
-            let is_nozzle_array = path == "nozzles"
-                || path.ends_with(".nozzles")
-                || path.ends_with(".nozzles.value");
+            let is_nozzle_array =
+                path == "nozzles" || path.ends_with(".nozzles") || path.ends_with(".nozzles.value");
             if is_nozzle_array
                 && arr.iter().all(|it| {
                     it.get("name")

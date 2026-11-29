@@ -1,8 +1,8 @@
-use crate::*;
 #[allow(unused_imports)]
 use crate::main_parts::*;
 #[allow(unused_imports)]
 use crate::mesh_builders::*;
+use crate::*;
 use pv_model::presets::preset_3e_128_kettle_exchanger;
 use pv_model::{AssemblyPoint, Attachment, MainComponent};
 
@@ -111,11 +111,17 @@ fn sphere_shell_cuts_real_polar_and_radial_openings() {
         let v = Vec3::from_array(p) - center;
         if v.z > 800.0 {
             let r_xy = v.x.hypot(v.y);
-            assert!(r_xy >= 198.5, "球壳北极开孔内部出现残留顶点：r_xy={r_xy:.2}");
+            assert!(
+                r_xy >= 198.5,
+                "球壳北极开孔内部出现残留顶点：r_xy={r_xy:.2}"
+            );
         }
         if v.x > 800.0 {
             let r_yz = v.y.hypot(v.z);
-            assert!(r_yz >= 178.5, "球壳赤道开孔内部出现残留顶点：r_yz={r_yz:.2}");
+            assert!(
+                r_yz >= 178.5,
+                "球壳赤道开孔内部出现残留顶点：r_yz={r_yz:.2}"
+            );
         }
     }
 }
@@ -150,13 +156,19 @@ fn elliptical_head_cuts_radial_off_axis_opening() {
         let p = vert.position;
         if p[0] > 200.0 {
             let dist = p[1].hypot(p[2] - 140.0);
-            assert!(dist >= 88.5, "椭圆封头非极点径向开孔内部出现残留顶点：dist={dist:.2}");
+            assert!(
+                dist >= 88.5,
+                "椭圆封头非极点径向开孔内部出现残留顶点：dist={dist:.2}"
+            );
             if (dist - 90.0).abs() < 4.0 {
                 rim_verts += 1;
             }
         }
     }
-    assert!(rim_verts >= 24, "椭圆封头非极点径向开孔缺少壁厚孔壁顶点：实际 {rim_verts} 个");
+    assert!(
+        rim_verts >= 24,
+        "椭圆封头非极点径向开孔缺少壁厚孔壁顶点：实际 {rim_verts} 个"
+    );
 }
 
 #[test]
@@ -589,9 +601,16 @@ fn eccentric_head_nozzles_separate_cleanly_along_axial_direction() {
     if let (Some(a), Some(b), Some(c)) = (p0, p180, p90) {
         assert!(a.aabb.center().x > 400.0, "0° E=500 应位于 +X≈500");
         assert!(b.aabb.center().x < -400.0, "180° E=500 应位于 -X≈-500");
-        assert!(c.aabb.center().y > 400.0 && c.aabb.max[2] > 500.0, "90° E=500 应沿 +Z 伸出且在 +Y≈500");
+        assert!(
+            c.aabb.center().y > 400.0 && c.aabb.max[2] > 500.0,
+            "90° E=500 应沿 +Z 伸出且在 +Y≈500"
+        );
     }
-    assert!(scene.clash_alerts.is_empty(), "三只封头偏心管口不应碰撞：{:?}", scene.clash_alerts);
+    assert!(
+        scene.clash_alerts.is_empty(),
+        "三只封头偏心管口不应碰撞：{:?}",
+        scene.clash_alerts
+    );
 }
 
 #[test]
@@ -670,7 +689,11 @@ fn stacked_top_and_bottom_saddles_have_zero_clash() {
         assert!(b.aabb.min[2] < -150.0, "180° 鞍座应在卧式容器底部(-Z)");
         assert!(t.aabb.max[2] > 150.0, "0° 鞍座应在卧式容器顶部(+Z)");
     }
-    assert!(scene.clash_alerts.is_empty(), "上下双层鞍座不应互碰：{:?}", scene.clash_alerts);
+    assert!(
+        scene.clash_alerts.is_empty(),
+        "上下双层鞍座不应互碰：{:?}",
+        scene.clash_alerts
+    );
 }
 
 #[test]
@@ -762,7 +785,11 @@ fn horizontal_vessel_top_platform_clears_top_nozzle_and_bottom_saddle() {
     let plat = scene.parts.iter().find(|p| p.name == "卧式平台");
     assert!(plat.is_some());
     if let Some(p) = plat {
-        assert!(p.aabb.min[2] > 350.0, "卧式平台应位于筒体上方，实测 min.z={}", p.aabb.min[2]);
+        assert!(
+            p.aabb.min[2] > 350.0,
+            "卧式平台应位于筒体上方，实测 min.z={}",
+            p.aabb.min[2]
+        );
     }
     assert!(
         scene.clash_alerts.is_empty(),

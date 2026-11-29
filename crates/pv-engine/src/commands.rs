@@ -13,8 +13,8 @@ use pv_export::{
 use pv_fab_quote::PricingProfile;
 use pv_model::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
-    MainComponentKind, MainPartExtraMeta, MaterialPreset, MfgStage, MfgStatus, NodeId,
-    Orientation, PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
+    MainComponentKind, MainPartExtraMeta, MaterialPreset, MfgStage, MfgStatus, NodeId, Orientation,
+    PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -539,4 +539,3 @@ pub enum EngineCommand {
     /// 重做
     Redo,
 }
-

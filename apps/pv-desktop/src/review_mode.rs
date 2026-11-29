@@ -145,12 +145,10 @@ impl PvStudioApp {
             return;
         };
         if let Some(nid) = trial.note_id {
-            let need_resolve = self.engine.current().is_some_and(|t| {
-                t.doc
-                    .notes
-                    .iter()
-                    .any(|n| n.id == nid && !n.resolved)
-            });
+            let need_resolve = self
+                .engine
+                .current()
+                .is_some_and(|t| t.doc.notes.iter().any(|n| n.id == nid && !n.resolved));
             if need_resolve {
                 self.engine
                     .dispatch(EngineCommand::ToggleNoteResolved { note_id: nid });

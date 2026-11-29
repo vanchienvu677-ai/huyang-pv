@@ -1,8 +1,6 @@
 //! 标准参数化回转/实体/法兰/封头/球壳/膨胀节网格原语生成器
 
-use super::{
-    ShellOpening, SphereOpening, build_revolved_shell_with_openings, push_quad,
-};
+use super::{ShellOpening, SphereOpening, build_revolved_shell_with_openings, push_quad};
 use crate::{
     bolt_hole_angle_deg, mesh_precision, scale_hole_refine, scale_meridional_segs,
     scale_radial_segs,
@@ -55,15 +53,21 @@ pub(crate) fn make_hollow_frustum(
 
         // 起始端环面
         let n_start = -Vec3::Z;
-        push_quad(&mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start);
+        push_quad(
+            &mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start,
+        );
 
         // 终止端环面
         let n_end = Vec3::Z;
         push_quad(&mut mesh, o10, o11, i11, i10, n_end, n_end, n_end, n_end);
 
         if with_edges {
-            mesh.edge_positions
-                .extend_from_slice(&[o00.to_array(), o01.to_array(), o10.to_array(), o11.to_array()]);
+            mesh.edge_positions.extend_from_slice(&[
+                o00.to_array(),
+                o01.to_array(),
+                o10.to_array(),
+                o11.to_array(),
+            ]);
             // 4 条轴向母线增加工业轮廓清晰度
             if i % (segs / 4).max(1) == 0 {
                 mesh.edge_positions
@@ -117,13 +121,19 @@ pub(crate) fn make_eccentric_hollow_frustum(
         push_quad(&mut mesh, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
 
         let n_start = -Vec3::Z;
-        push_quad(&mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start);
+        push_quad(
+            &mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start,
+        );
         let n_end = Vec3::Z;
         push_quad(&mut mesh, o10, o11, i11, i10, n_end, n_end, n_end, n_end);
 
         if with_edges {
-            mesh.edge_positions
-                .extend_from_slice(&[o00.to_array(), o01.to_array(), o10.to_array(), o11.to_array()]);
+            mesh.edge_positions.extend_from_slice(&[
+                o00.to_array(),
+                o01.to_array(),
+                o10.to_array(),
+                o11.to_array(),
+            ]);
             if i % (segs / 4).max(1) == 0 {
                 mesh.edge_positions
                     .extend_from_slice(&[o00.to_array(), o10.to_array()]);
@@ -157,7 +167,9 @@ pub(crate) fn make_helical_tube_mesh(
     let phis: Vec<f32> = if half_pipe_outer {
         // 半圆外半管弧从 -90° 至 +90° 外凸，再封闭内侧贴壳底平面
         (0..=ring_segs)
-            .map(|j| -std::f32::consts::FRAC_PI_2 + (j as f32 / ring_segs as f32) * std::f32::consts::PI)
+            .map(|j| {
+                -std::f32::consts::FRAC_PI_2 + (j as f32 / ring_segs as f32) * std::f32::consts::PI
+            })
             .collect()
     } else {
         (0..=ring_segs)
@@ -306,13 +318,16 @@ pub(crate) fn make_hollow_elbow_90(
 
             if with_edges {
                 if i == 0 {
-                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o01.to_array()]);
+                    mesh.edge_positions
+                        .extend_from_slice(&[o00.to_array(), o01.to_array()]);
                 }
                 if i == arc_segs - 1 {
-                    mesh.edge_positions.extend_from_slice(&[o10.to_array(), o11.to_array()]);
+                    mesh.edge_positions
+                        .extend_from_slice(&[o10.to_array(), o11.to_array()]);
                 }
                 if j % (ring_segs / 4).max(1) == 0 {
-                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o10.to_array()]);
+                    mesh.edge_positions
+                        .extend_from_slice(&[o00.to_array(), o10.to_array()]);
                 }
             }
         }
@@ -448,8 +463,12 @@ pub(crate) fn make_perforated_flange_ring(
             let q1_hi = Vec3::new(q1.x, q1.y, z_hi);
 
             // 上端面 (+Z) 与下端面 (-Z)
-            push_quad(&mut mesh, h0_hi, q0_hi, q1_hi, h1_hi, n_top, n_top, n_top, n_top);
-            push_quad(&mut mesh, h0_lo, h1_lo, q1_lo, q0_lo, n_bot, n_bot, n_bot, n_bot);
+            push_quad(
+                &mut mesh, h0_hi, q0_hi, q1_hi, h1_hi, n_top, n_top, n_top, n_top,
+            );
+            push_quad(
+                &mut mesh, h0_lo, h1_lo, q1_lo, q0_lo, n_bot, n_bot, n_bot, n_bot,
+            );
 
             // 螺栓孔圆柱内壁（法向指向孔心）
             let nh0 = Vec3::new(-d0.x, -d0.y, 0.0);
@@ -505,8 +524,18 @@ pub(crate) fn make_perforated_flange_ring(
         if has_bridge {
             let side_segs = ((side_span / side_step).ceil() as usize).clamp(2, 16);
             for (a_start, a_end, d_start, d_end) in [
-                (hole_ang - half_sector, hole_ang - beta, dir_seam_lo, dir_beta_lo),
-                (hole_ang + beta, hole_ang + half_sector, dir_beta_hi, dir_seam_hi),
+                (
+                    hole_ang - half_sector,
+                    hole_ang - beta,
+                    dir_seam_lo,
+                    dir_beta_lo,
+                ),
+                (
+                    hole_ang + beta,
+                    hole_ang + half_sector,
+                    dir_beta_hi,
+                    dir_seam_hi,
+                ),
             ] {
                 let mut bridge_dirs = Vec::with_capacity(side_segs + 1);
                 bridge_dirs.push(d_start);
@@ -543,13 +572,17 @@ pub(crate) fn make_perforated_flange_ring(
                         let b_lo = Vec3::new(ra * d1.x, ra * d1.y, z_lo);
                         let c_lo = Vec3::new(rb * d1.x, rb * d1.y, z_lo);
                         let d_lo = Vec3::new(rb * d0.x, rb * d0.y, z_lo);
-                        push_quad(&mut mesh, a_lo, b_lo, c_lo, d_lo, n_bot, n_bot, n_bot, n_bot);
+                        push_quad(
+                            &mut mesh, a_lo, b_lo, c_lo, d_lo, n_bot, n_bot, n_bot, n_bot,
+                        );
 
                         let a_hi = Vec3::new(ra * d0.x, ra * d0.y, z_hi);
                         let b_hi = Vec3::new(ra * d1.x, ra * d1.y, z_hi);
                         let c_hi = Vec3::new(rb * d1.x, rb * d1.y, z_hi);
                         let d_hi = Vec3::new(rb * d0.x, rb * d0.y, z_hi);
-                        push_quad(&mut mesh, d_hi, c_hi, b_hi, a_hi, n_top, n_top, n_top, n_top);
+                        push_quad(
+                            &mut mesh, d_hi, c_hi, b_hi, a_hi, n_top, n_top, n_top, n_top,
+                        );
                     }
 
                     if with_edges {
@@ -591,14 +624,7 @@ pub(crate) fn make_perforated_blind_flange(
         return m;
     }
     let mut mesh = make_perforated_flange_ring(
-        r_core,
-        r_out,
-        z_lo,
-        z_hi,
-        bcd_r,
-        hole_r,
-        n_bolts,
-        with_edges,
+        r_core, r_out, z_lo, z_hi, bcd_r, hole_r, n_bolts, with_edges,
     );
     let core = make_solid_cylinder(r_core, z_hi - z_lo, 20);
     mesh.append_transformed(&core, Mat4::from_translation(Vec3::new(0.0, 0.0, z_lo)));
@@ -657,8 +683,12 @@ pub(crate) fn make_solid_cylinder(radius: f32, height: f32, segs: usize) -> CadM
             .extend_from_slice(&[base_t, base_t + 1, base_t + 2]);
 
         if segs >= 24 {
-            mesh.edge_positions
-                .extend_from_slice(&[b0.to_array(), b1.to_array(), t0.to_array(), t1.to_array()]);
+            mesh.edge_positions.extend_from_slice(&[
+                b0.to_array(),
+                b1.to_array(),
+                t0.to_array(),
+                t1.to_array(),
+            ]);
         }
     }
     mesh
@@ -682,7 +712,11 @@ pub(crate) fn make_elliptical_head(
     let dome_h_in = r_inner * 0.5;
     let total_h = dome_h_out + straight_h;
     let has_hole = polar_hole_r > 2.0;
-    let hr = if has_hole { polar_hole_r.min(r_inner * 0.82) } else { 0.0 };
+    let hr = if has_hole {
+        polar_hole_r.min(r_inner * 0.82)
+    } else {
+        0.0
+    };
 
     let phi_max_out = if has_hole {
         (hr / r_out).clamp(0.0, 0.98).acos()
@@ -789,7 +823,11 @@ pub(crate) fn make_uv_sphere_with_openings(
         vals.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(vals.len());
         for v in vals {
-            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+            if out
+                .last()
+                .map(|&prev| (v - prev).abs() > eps)
+                .unwrap_or(true)
+            {
                 out.push(v);
             }
         }
@@ -964,8 +1002,24 @@ pub(crate) fn make_uv_sphere_with_openings(
                 for m in 1..(poly.len() - 1) {
                     let da = unit_dir(poly[m].0, poly[m].1);
                     let db = unit_dir(poly[m + 1].0, poly[m + 1].1);
-                    push_tri(&mut mesh, o0, center + da * r_out, center + db * r_out, d0, da, db);
-                    push_tri(&mut mesh, i0, center + db * r_inner, center + da * r_inner, -d0, -db, -da);
+                    push_tri(
+                        &mut mesh,
+                        o0,
+                        center + da * r_out,
+                        center + db * r_out,
+                        d0,
+                        da,
+                        db,
+                    );
+                    push_tri(
+                        &mut mesh,
+                        i0,
+                        center + db * r_inner,
+                        center + da * r_inner,
+                        -d0,
+                        -db,
+                        -da,
+                    );
                 }
             }
             for p_idx in 0..exits.len().min(entries.len()) {
@@ -978,7 +1032,9 @@ pub(crate) fn make_uv_sphere_with_openings(
                 let a_in = center + da * r_inner;
                 let b_in = center + db * r_inner;
                 let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
-                push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                push_quad(
+                    &mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore,
+                );
                 mesh.edge_positions.extend_from_slice(&[
                     a_out.to_array(),
                     b_out.to_array(),
@@ -1060,7 +1116,11 @@ pub(crate) fn make_spherical_dished_head(
     let h = dome_h.max(r_out * 0.14);
     let total_h = h + straight_h;
     let has_hole = polar_hole_r > 2.0;
-    let hr = if has_hole { polar_hole_r.min(r_inner * 0.82) } else { 0.0 };
+    let hr = if has_hole {
+        polar_hole_r.min(r_inner * 0.82)
+    } else {
+        0.0
+    };
 
     let build_profile = |rad: f32, h_dome: f32, min_r: f32| -> Vec<(f32, f32)> {
         let mut prof: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 4);
@@ -1199,4 +1259,3 @@ pub(crate) fn make_expansion_joint_mesh(
     }
     mesh
 }
-

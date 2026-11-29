@@ -155,7 +155,9 @@ pub(crate) fn export_step_with_solidcore(
                                 options.use_workshop_colors,
                             ),
                         }),
-                        Err(e) => warnings.push(format!("主构件 {} 转换 B-Rep 记录失败: {e}", mc.name)),
+                        Err(e) => {
+                            warnings.push(format!("主构件 {} 转换 B-Rep 记录失败: {e}", mc.name))
+                        }
                     }
                 }
                 Err(e) => warnings.push(format!("主构件 {} 构建 SolidCore 实体失败: {e}", mc.name)),
@@ -194,11 +196,8 @@ pub(crate) fn export_step_with_solidcore(
                     AttachmentKind::Nozzle { .. } => {
                         let nbodies = build_nozzle_bodies(mc, att, &mut warnings);
                         let mut att_pending_bodies = Vec::new();
-                        let col = resolve_colour(
-                            att.visual,
-                            att.mfg.stage,
-                            options.use_workshop_colors,
-                        );
+                        let col =
+                            resolve_colour(att.visual, att.mfg.stage, options.use_workshop_colors);
                         for (bname, _role, b) in nbodies {
                             if let Ok((record, _)) = b.to_record() {
                                 att_pending_bodies.push(PendingBody {

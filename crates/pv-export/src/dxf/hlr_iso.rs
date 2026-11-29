@@ -7,9 +7,9 @@
 
 use crate::dto::{ExportReport, ExportStats};
 use crate::dxf::r12_writer::write_r12_dxf;
+use crate::dxf::sheet::DrawingSheet;
 #[cfg(feature = "solidcore-brep")]
 use crate::dxf::sheet::TextAlign;
-use crate::dxf::sheet::DrawingSheet;
 use crate::dxf::{DxfTextEncoding, PaperSize};
 use crate::error::ExportError;
 use pv_model::PvDocument;
@@ -403,7 +403,9 @@ fn build_hlr_projection_sheet_impl(
     let avail_w = (pw - 50.0).max(100.0);
     let avail_h = (ph - 45.0).max(100.0);
     let need_scale = (span_w / avail_w).max(span_h / avail_h);
-    let standard_scales = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
+    let standard_scales = [
+        1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0,
+    ];
     let scale = standard_scales
         .iter()
         .copied()
@@ -437,7 +439,8 @@ fn build_hlr_projection_sheet_impl(
                 sheet.add_arc(layer, x + dx, y + dy, r, a0, a1);
             }
             RawPrim::Poly(layer, pts) => {
-                let shifted: Vec<(f64, f64)> = pts.into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
+                let shifted: Vec<(f64, f64)> =
+                    pts.into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
                 sheet.add_polyline(layer, shifted, false);
             }
         }
@@ -512,7 +515,8 @@ mod tests {
     use pv_model::presets::preset_v1101_vertical_ptfe_tank;
 
     #[test]
-    fn hlr_isometric_projection_generates_valid_dxf_entities() -> Result<(), Box<dyn std::error::Error>> {
+    fn hlr_isometric_projection_generates_valid_dxf_entities()
+    -> Result<(), Box<dyn std::error::Error>> {
         let doc = preset_v1101_vertical_ptfe_tank();
         let (dxf, rep) = export_hlr_projection_dxf_to_string(&doc, &HlrDxfOptions::default())?;
         assert!(rep.stats.entity_count > 10);

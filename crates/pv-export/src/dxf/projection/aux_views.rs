@@ -27,7 +27,11 @@ pub fn project_nozzle_orientation_view(
         let dx = rad.sin();
         let dy = rad.cos();
         let is_major = deg_i % 30 == 0;
-        let tick_len = if is_major { text_h * 0.65 } else { text_h * 0.35 };
+        let tick_len = if is_major {
+            text_h * 0.65
+        } else {
+            text_h * 0.35
+        };
         sheet.add_line(
             "PV_CENTER",
             cx + dx * r_dial,
@@ -53,10 +57,42 @@ pub fn project_nozzle_orientation_view(
     let ext = r + text_h * 3.0;
     sheet.add_line("PV_CENTER", cx - ext, cy, cx + ext, cy);
     sheet.add_line("PV_CENTER", cx, cy - ext, cx, cy + ext);
-    sheet.add_text("PV_TEXT", cx, cy + ext + text_h * 0.8, text_h * 0.9, 0.0, TextAlign::Center, "0°");
-    sheet.add_text("PV_TEXT", cx + ext + text_h * 1.4, cy, text_h * 0.9, 0.0, TextAlign::Left, "90°");
-    sheet.add_text("PV_TEXT", cx, cy - ext - text_h * 1.4, text_h * 0.9, 0.0, TextAlign::Center, "180°");
-    sheet.add_text("PV_TEXT", cx - ext - text_h * 1.4, cy, text_h * 0.9, 0.0, TextAlign::Right, "270°");
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy + ext + text_h * 0.8,
+        text_h * 0.9,
+        0.0,
+        TextAlign::Center,
+        "0°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx + ext + text_h * 1.4,
+        cy,
+        text_h * 0.9,
+        0.0,
+        TextAlign::Left,
+        "90°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - ext - text_h * 1.4,
+        text_h * 0.9,
+        0.0,
+        TextAlign::Center,
+        "180°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx - ext - text_h * 1.4,
+        cy,
+        text_h * 0.9,
+        0.0,
+        TextAlign::Right,
+        "270°",
+    );
 
     // 收集全部径向接管/仪表口，按方位角 2° 容差分组合并，同方位沿射线依次错位堆叠防重叠
     let mut items: Vec<(f64, f64, String)> = Vec::new();
@@ -64,15 +100,27 @@ pub fn project_nozzle_orientation_view(
         for mc in &ap.main_chain {
             for att in &mc.attachments {
                 let radial_item = match att.kind {
-                    AttachmentKind::Nozzle { angle_deg, dn_mm, .. }
-                    | AttachmentKind::SightGlass { angle_deg, dn_mm, .. }
-                    | AttachmentKind::Handhole { angle_deg, dn_mm, .. }
-                    | AttachmentKind::LevelGauge { angle_deg, dn_mm, .. }
-                    | AttachmentKind::SafetyReliefDevice { angle_deg, dn_mm, .. }
-                    | AttachmentKind::BreatherAndArrestor { angle_deg, dn_mm, .. }
-                    | AttachmentKind::DrainAndVentSet { angle_deg, dn_mm, .. } => {
-                        Some((angle_deg.rem_euclid(360.0), dn_mm))
+                    AttachmentKind::Nozzle {
+                        angle_deg, dn_mm, ..
                     }
+                    | AttachmentKind::SightGlass {
+                        angle_deg, dn_mm, ..
+                    }
+                    | AttachmentKind::Handhole {
+                        angle_deg, dn_mm, ..
+                    }
+                    | AttachmentKind::LevelGauge {
+                        angle_deg, dn_mm, ..
+                    }
+                    | AttachmentKind::SafetyReliefDevice {
+                        angle_deg, dn_mm, ..
+                    }
+                    | AttachmentKind::BreatherAndArrestor {
+                        angle_deg, dn_mm, ..
+                    }
+                    | AttachmentKind::DrainAndVentSet {
+                        angle_deg, dn_mm, ..
+                    } => Some((angle_deg.rem_euclid(360.0), dn_mm)),
                     _ => None,
                 };
                 if let Some((angle_deg, dn_mm)) = radial_item {
@@ -207,10 +255,42 @@ pub fn project_anchor_bolt_template_view(
     let ext = r_br_out + text_h * 3.0;
     sheet.add_line("PV_CENTER", cx - ext, cy, cx + ext, cy);
     sheet.add_line("PV_CENTER", cx, cy - ext, cx, cy + ext);
-    sheet.add_text("PV_TEXT", cx, cy + ext + text_h * 0.7, text_h * 0.85, 0.0, TextAlign::Center, "0°");
-    sheet.add_text("PV_TEXT", cx + ext + text_h * 1.2, cy, text_h * 0.85, 0.0, TextAlign::Left, "90°");
-    sheet.add_text("PV_TEXT", cx, cy - ext - text_h * 1.2, text_h * 0.85, 0.0, TextAlign::Center, "180°");
-    sheet.add_text("PV_TEXT", cx - ext - text_h * 1.2, cy, text_h * 0.85, 0.0, TextAlign::Right, "270°");
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy + ext + text_h * 0.7,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Center,
+        "0°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx + ext + text_h * 1.2,
+        cy,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Left,
+        "90°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - ext - text_h * 1.2,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Center,
+        "180°",
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx - ext - text_h * 1.2,
+        cy,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Right,
+        "270°",
+    );
 
     let n = spec.bolt_count.clamp(4, 64);
     let hole_r = (text_h * 0.45).clamp(16.0, 40.0);
@@ -225,7 +305,11 @@ pub fn project_anchor_bolt_template_view(
         sheet.add_line("PV_CENTER", bx, by - hole_r * 1.5, bx, by + hole_r * 1.5);
     }
 
-    let size_lbl = if spec.bolt_size.is_empty() { "M36" } else { spec.bolt_size };
+    let size_lbl = if spec.bolt_size.is_empty() {
+        "M36"
+    } else {
+        spec.bolt_size
+    };
     sheet.add_text(
         "PV_TEXT",
         cx,
@@ -276,7 +360,13 @@ pub fn project_unfold_plate_layout(
                         .unwrap_or(PI * (inner_diameter_mm + thickness_mm));
                     sheet.add_rect("PV_OUTLINE", cursor_x, origin_y, unfold_len, *length_mm);
                     // A 类纵缝边线标记
-                    sheet.add_line("PV_WELD", cursor_x, origin_y, cursor_x, origin_y + length_mm);
+                    sheet.add_line(
+                        "PV_WELD",
+                        cursor_x,
+                        origin_y,
+                        cursor_x,
+                        origin_y + length_mm,
+                    );
                     sheet.add_line(
                         "PV_WELD",
                         cursor_x + unfold_len,
@@ -367,7 +457,13 @@ pub fn project_unfold_plate_layout(
                 } => {
                     let unfold_len = PI * (bottom_diameter_mm + thickness_mm);
                     sheet.add_rect("PV_OUTLINE", cursor_x, origin_y, unfold_len, *height_mm);
-                    sheet.add_line("PV_WELD", cursor_x, origin_y, cursor_x, origin_y + height_mm);
+                    sheet.add_line(
+                        "PV_WELD",
+                        cursor_x,
+                        origin_y,
+                        cursor_x,
+                        origin_y + height_mm,
+                    );
                     sheet.add_line(
                         "PV_WELD",
                         cursor_x + unfold_len,
@@ -391,4 +487,3 @@ pub fn project_unfold_plate_layout(
         }
     }
 }
-

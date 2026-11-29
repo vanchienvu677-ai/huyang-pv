@@ -140,44 +140,196 @@ impl ActiveDialog {
 
         // 新建态自动按高惠 PV 风格生成唯一递增名称（如 筒体1/筒体2、SG1/SG2、鞍座1/鞍座2）
         let target_name: Option<&mut String> = match self {
-            Self::EllipticalHead { edit_id: None, name, .. }
-            | Self::Cylinder { edit_id: None, name, .. }
-            | Self::Cone { edit_id: None, name, .. }
-            | Self::EquipmentFlange { edit_id: None, name, .. }
-            | Self::SphericalDishedHead { edit_id: None, name, .. }
-            | Self::ExpansionJoint { edit_id: None, name, .. }
-            | Self::Gasket { edit_id: None, name, .. }
-            | Self::Tubesheet { edit_id: None, name, .. }
-            | Self::FlatCover { edit_id: None, name, .. }
-            | Self::Skirt { edit_id: None, name, .. }
-            | Self::Saddle { edit_id: None, name, .. }
-            | Self::SupportLug { edit_id: None, name, .. }
-            | Self::SupportLeg { edit_id: None, name, .. }
-            | Self::BracketSupport { edit_id: None, name, .. }
-            | Self::StiffeningRing { edit_id: None, name, .. }
-            | Self::LiftingLug { edit_id: None, name, .. }
-            | Self::SightGlass { edit_id: None, name, .. }
-            | Self::TowerInternal { edit_id: None, name, .. }
-            | Self::NameplateAndGround { edit_id: None, name, .. }
-            | Self::LevelGauge { edit_id: None, name, .. }
-            | Self::Handhole { edit_id: None, name, .. }
-            | Self::InsulationSupportRing { edit_id: None, name, .. }
-            | Self::InternalBaffleOrPipe { edit_id: None, name, .. }
-            | Self::SafetyReliefDevice { edit_id: None, name, .. }
-            | Self::ExternalJacketOrCoil { edit_id: None, name, .. }
-            | Self::AgitatorAssembly { edit_id: None, name, .. }
-            | Self::BreatherAndArrestor { edit_id: None, name, .. }
-            | Self::CathodicAnode { edit_id: None, name, .. }
-            | Self::DrainAndVentSet { edit_id: None, name, .. }
-            | Self::CustomPart { edit_id: None, name, .. }
-            | Self::Platform { edit_id: None, name, .. }
-            | Self::Ladder { edit_id: None, name, .. }
-            | Self::SphereShell { edit_id: None, name, .. }
-            | Self::TankBottom { edit_id: None, name, .. }
-            | Self::TankRoof { edit_id: None, name, .. }
-            | Self::SphereColumns { edit_id: None, name, .. }
-            | Self::PreWeldClip { edit_id: None, name, .. }
-            | Self::HelicalStrake { edit_id: None, name, .. } => Some(name),
+            Self::EllipticalHead {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Cylinder {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Cone {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::EquipmentFlange {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SphericalDishedHead {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::ExpansionJoint {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Gasket {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Tubesheet {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::FlatCover {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Skirt {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Saddle {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SupportLug {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SupportLeg {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::BracketSupport {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::StiffeningRing {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::LiftingLug {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SightGlass {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::TowerInternal {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::NameplateAndGround {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::LevelGauge {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Handhole {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::InsulationSupportRing {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::InternalBaffleOrPipe {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SafetyReliefDevice {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::ExternalJacketOrCoil {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::AgitatorAssembly {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::BreatherAndArrestor {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::CathodicAnode {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::DrainAndVentSet {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::CustomPart {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Platform {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::Ladder {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SphereShell {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::TankBottom {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::TankRoof {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::SphereColumns {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::PreWeldClip {
+                edit_id: None,
+                name,
+                ..
+            }
+            | Self::HelicalStrake {
+                edit_id: None,
+                name,
+                ..
+            } => Some(name),
             _ => None,
         };
 
@@ -245,23 +397,38 @@ impl ActiveDialog {
         let pn_mpa = 1.6_f64;
         let pn_bar = (pn_mpa * 10.0).round() as u32;
         let dn_u32 = di_mm.round() as u32;
-        let (flange_type, do_mm, height_mm, bolt_count, bolt_dia_mm) = StandardsCatalog::find_vessel_flange(
-            VesselFlangeType::LongWeldNeck,
-            pn_bar,
-            dn_u32,
-        )
-        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_bar, dn_u32))
-        .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_bar, dn_u32))
-        .map(|vf| {
-            (
-                vf.flange_type,
-                vf.flange_od,
-                vf.total_height_h,
-                vf.bolt_count,
-                vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia),
-            )
-        })
-        .unwrap_or((VesselFlangeType::LongWeldNeck, di_mm + 200.0, 130.0, 32, 24.0));
+        let (flange_type, do_mm, height_mm, bolt_count, bolt_dia_mm) =
+            StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, pn_bar, dn_u32)
+                .or_else(|| {
+                    StandardsCatalog::find_vessel_flange(
+                        VesselFlangeType::TypeBFlatWeld,
+                        pn_bar,
+                        dn_u32,
+                    )
+                })
+                .or_else(|| {
+                    StandardsCatalog::find_vessel_flange(
+                        VesselFlangeType::TypeAFlatWeld,
+                        pn_bar,
+                        dn_u32,
+                    )
+                })
+                .map(|vf| {
+                    (
+                        vf.flange_type,
+                        vf.flange_od,
+                        vf.total_height_h,
+                        vf.bolt_count,
+                        vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia),
+                    )
+                })
+                .unwrap_or((
+                    VesselFlangeType::LongWeldNeck,
+                    di_mm + 200.0,
+                    130.0,
+                    32,
+                    24.0,
+                ));
         Self::EquipmentFlange {
             edit_id: None,
             name: "设备法兰".to_string(),
@@ -606,7 +773,8 @@ impl ActiveDialog {
             profile_text: "60,0
 110,40
 90,140
-60,180".to_string(),
+60,180"
+                .to_string(),
             mesh_path: String::new(),
             mesh_scale: 1.0,
             axial_offset_mm: 800.0,
@@ -625,7 +793,11 @@ impl ActiveDialog {
     pub fn new_nozzle(is_manhole: bool) -> Self {
         Self::Nozzle {
             edit_id: None,
-            name: if is_manhole { "M1".to_string() } else { "N4".to_string() },
+            name: if is_manhole {
+                "M1".to_string()
+            } else {
+                "N4".to_string()
+            },
             material: "Q345R".to_string(),
             dn_mm: if is_manhole { 450.0 } else { 150.0 },
             projection_mm: 1100.0,
@@ -649,12 +821,21 @@ impl ActiveDialog {
             has_mating_fasteners: false,
             has_elbow: false,
             service_purpose: String::new(),
-            reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
+            reinforce_type: if is_manhole {
+                "补强圈".to_string()
+            } else {
+                String::new()
+            },
             tilt_angle_deg: 90.0,
             elbow_radius_kind: "LR".to_string(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: "垂直左开".to_string(),
-            manhole_standard: if is_manhole { "HG/T 21517-2014".to_string() } else { String::new() },
+            manhole_open_angle_deg: 0.0,
+            manhole_standard: if is_manhole {
+                "HG/T 21517-2014".to_string()
+            } else {
+                String::new()
+            },
             manhole_facing: "RF".to_string(),
             generate_part_drawing: is_manhole,
         }
@@ -685,7 +866,12 @@ impl ActiveDialog {
             flange_type: FlangeType::WeldNeck,
             class_rating: 150,
             facing: "RF".to_string(),
-            flange_material: app.engine.current().map(|t| t.doc.meta.material_preset.flange_forging.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "16MnIII".to_string()),
+            flange_material: app
+                .engine
+                .current()
+                .map(|t| t.doc.meta.material_preset.flange_forging.clone())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "16MnIII".to_string()),
             repad_material: primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string()),
             internal_projection_mm: 0.0,
             eccentricity_mm: 0.0,
@@ -693,12 +879,21 @@ impl ActiveDialog {
             has_mating_fasteners: false,
             has_elbow: false,
             service_purpose: String::new(),
-            reinforce_type: if is_manhole { "补强圈".to_string() } else { String::new() },
+            reinforce_type: if is_manhole {
+                "补强圈".to_string()
+            } else {
+                String::new()
+            },
             tilt_angle_deg: 90.0,
             elbow_radius_kind: "LR".to_string(),
             elbow_orient_deg: 0.0,
             manhole_open_dir: "垂直左开".to_string(),
-            manhole_standard: if is_manhole { "HG/T 21517-2014".to_string() } else { String::new() },
+            manhole_open_angle_deg: 0.0,
+            manhole_standard: if is_manhole {
+                "HG/T 21517-2014".to_string()
+            } else {
+                String::new()
+            },
             manhole_facing: "RF".to_string(),
             generate_part_drawing: is_manhole,
         }
@@ -990,20 +1185,76 @@ impl ActiveDialog {
     /// 按文档「设备主材预设」自动初始化新建弹窗默认材料（借鉴 VCAD `mainmt`，编辑已有构件时不覆盖）
     pub fn apply_material_preset(&mut self, preset: &pv_model::MaterialPreset) {
         match self {
-            Self::EllipticalHead { edit_id: None, material, .. }
-            | Self::Cylinder { edit_id: None, material, .. }
-            | Self::Cone { edit_id: None, material, .. }
-            | Self::SphericalDishedHead { edit_id: None, material, .. }
-            | Self::Skirt { edit_id: None, material, .. }
-            | Self::FlatCover { edit_id: None, material, .. }
-            | Self::SphereShell { edit_id: None, material, .. }
-            | Self::TankBottom { edit_id: None, material, .. }
-            | Self::TankRoof { edit_id: None, material, .. }
-            | Self::PreWeldClip { edit_id: None, material, .. }
-            | Self::StiffeningRing { edit_id: None, material, .. }
-            | Self::LiftingLug { edit_id: None, material, .. }
-            | Self::Handhole { edit_id: None, material, .. }
-            | Self::ExternalJacketOrCoil { edit_id: None, material, .. } => {
+            Self::EllipticalHead {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Cylinder {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Cone {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SphericalDishedHead {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Skirt {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::FlatCover {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SphereShell {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::TankBottom {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::TankRoof {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::PreWeldClip {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::StiffeningRing {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::LiftingLug {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Handhole {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::ExternalJacketOrCoil {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.shell_plate.trim().is_empty() {
                     *material = preset.shell_plate.clone();
                 }
@@ -1025,54 +1276,144 @@ impl ActiveDialog {
                     *repad_material = preset.shell_plate.clone();
                 }
             }
-            Self::CustomPart { edit_id: None, material, .. } => {
+            Self::CustomPart {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 *material = preset.support_steel.clone();
             }
-            Self::DrainAndVentSet { edit_id: None, material, .. } => {
+            Self::DrainAndVentSet {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.nozzle_pipe.trim().is_empty() {
                     *material = preset.nozzle_pipe.clone();
                 }
             }
-            Self::EquipmentFlange { edit_id: None, material, .. }
-            | Self::Tubesheet { edit_id: None, material, .. } => {
+            Self::EquipmentFlange {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Tubesheet {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.flange_forging.trim().is_empty() {
                     *material = preset.flange_forging.clone();
                 }
             }
-            Self::Gasket { edit_id: None, material, .. } => {
+            Self::Gasket {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.gasket.trim().is_empty() {
                     *material = preset.gasket.clone();
                 }
             }
-            Self::Saddle { edit_id: None, material, .. }
-            | Self::SupportLug { edit_id: None, material, .. }
-            | Self::SupportLeg { edit_id: None, material, .. }
-            | Self::BracketSupport { edit_id: None, material, .. }
-            | Self::Platform { edit_id: None, material, .. }
-            | Self::Ladder { edit_id: None, material, .. }
-            | Self::SphereColumns { edit_id: None, material, .. }
-            | Self::HelicalStrake { edit_id: None, material, .. }
-            | Self::InsulationSupportRing { edit_id: None, material, .. } => {
+            Self::Saddle {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SupportLug {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SupportLeg {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::BracketSupport {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Platform {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::Ladder {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SphereColumns {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::HelicalStrake {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::InsulationSupportRing {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.support_steel.trim().is_empty() {
                     *material = preset.support_steel.clone();
                 }
             }
-            Self::ExpansionJoint { edit_id: None, material, .. }
-            | Self::SightGlass { edit_id: None, material, .. }
-            | Self::TowerInternal { edit_id: None, material, .. }
-            | Self::NameplateAndGround { edit_id: None, material, .. }
-            | Self::LevelGauge { edit_id: None, material, .. }
-            | Self::InternalBaffleOrPipe { edit_id: None, material, .. }
-            | Self::SafetyReliefDevice { edit_id: None, material, .. }
-            | Self::AgitatorAssembly { edit_id: None, material, .. }
-            | Self::BreatherAndArrestor { edit_id: None, material, .. } => {
+            Self::ExpansionJoint {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SightGlass {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::TowerInternal {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::NameplateAndGround {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::LevelGauge {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::InternalBaffleOrPipe {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::SafetyReliefDevice {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::AgitatorAssembly {
+                edit_id: None,
+                material,
+                ..
+            }
+            | Self::BreatherAndArrestor {
+                edit_id: None,
+                material,
+                ..
+            } => {
                 if !preset.internal_part.trim().is_empty() {
                     *material = preset.internal_part.clone();
                 }
             }
-            Self::BatchNozzles { rows, .. }
-                if !preset.nozzle_pipe.trim().is_empty() =>
-            {
+            Self::BatchNozzles { rows, .. } if !preset.nozzle_pipe.trim().is_empty() => {
                 for r in rows.iter_mut() {
                     r.material = preset.nozzle_pipe.clone();
                 }

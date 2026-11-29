@@ -310,7 +310,7 @@ impl Default for BackgroundConfig {
     fn default() -> Self {
         Self {
             gradient: true,
-            top_rgb: [248, 252, 254],    // #F8FCFE（对标 GHPV V2.1 柔和浅青白顶色）
+            top_rgb: [248, 252, 254], // #F8FCFE（对标 GHPV V2.1 柔和浅青白顶色）
             bottom_rgb: [194, 238, 242], // #C2EEF2（对标 GHPV V2.1 清透浅青底色）
         }
     }
@@ -595,7 +595,9 @@ impl NavigationPreset {
     pub const fn hint(self) -> &'static str {
         match self {
             Self::Classic => "左键旋转 | 右键上下拖缩放 | 中键/Shift+左键平移 | 滚轮缩放",
-            Self::SolidWorks => "中键旋转 | Ctrl+中键/Shift+左键平移 | Shift+中键/滚轮缩放 | Alt+左键旋转",
+            Self::SolidWorks => {
+                "中键旋转 | Ctrl+中键/Shift+左键平移 | Shift+中键/滚轮缩放 | Alt+左键旋转"
+            }
             Self::AutoCad => "中键平移 | Shift+中键/Alt+左键旋转 | 滚轮缩放",
         }
     }
@@ -825,7 +827,11 @@ pub fn part_assembly_stage(type_label: &str, is_shell: bool) -> u8 {
         || type_label.contains("球壳")
     {
         2
-    } else if is_shell || type_label.contains("鞍座") || type_label.contains("筒体") || type_label.contains("裙座") {
+    } else if is_shell
+        || type_label.contains("鞍座")
+        || type_label.contains("筒体")
+        || type_label.contains("裙座")
+    {
         0
     } else {
         4

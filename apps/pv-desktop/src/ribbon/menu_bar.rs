@@ -158,11 +158,7 @@ pub(crate) fn render_shared_attachment_submenu(
 
 /// 渲染顶部 7 项一级菜单（文件 / 编辑 / 视图 / 元件 / 校核与工具 / 设置 / 帮助）
 pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
-    let has_sel = app
-        .engine
-        .current()
-        .and_then(|t| t.selected_node)
-        .is_some();
+    let has_sel = app.engine.current().and_then(|t| t.selected_node).is_some();
     let has_main = app
         .engine
         .current()
@@ -247,7 +243,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_native_import_reference_mesh(ui.ctx());
             ui.close();
         }
-        if ui.button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...").clicked() {
+        if ui
+            .button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...")
+            .clicked()
+        {
             app.show_inspector_panel = true;
             app.inspector_tab = InspectorTab::AiModeling;
             app.ai_modeling.show_attach_bar = true;
@@ -264,7 +263,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.checkbox(&mut app.auto_backup_enabled, "自动定时备份 (每 5 分钟)");
         ui.separator();
         if ui
-            .add_enabled(app.engine.tabs.len() > 1, egui::Button::new("关闭当前标签 (Ctrl+W)"))
+            .add_enabled(
+                app.engine.tabs.len() > 1,
+                egui::Button::new("关闭当前标签 (Ctrl+W)"),
+            )
             .clicked()
         {
             app.request_close_tab(app.engine.active_tab);
@@ -316,7 +318,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine.dispatch(EngineCommand::DuplicateNode { node_id: id });
+                app.engine
+                    .dispatch(EngineCommand::DuplicateNode { node_id: id });
             }
             ui.close();
         }
@@ -332,8 +335,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.separator();
         if ui.button("立式 / 卧式姿态转换").clicked() {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-            app.engine
-                .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
+            app.engine.dispatch(EngineCommand::ToggleOrientation {
+                assembly_index: ap_idx,
+            });
             ui.close();
         }
         if ui.button("批量换材...").clicked() {
@@ -431,7 +435,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+                app.engine
+                    .dispatch(EngineCommand::IsolatePart { node_id: id });
             }
             ui.close();
         }
@@ -450,11 +455,16 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.checkbox(&mut tab.viewport.show_fasteners_gaskets, "显示螺栓与垫片");
                 ui.checkbox(&mut tab.viewport.show_review_notes, "显示审图批注气泡");
                 ui.separator();
-                ui.checkbox(&mut tab.viewport.highlight_clashes, "高亮干涉与安全净距告警构件");
+                ui.checkbox(
+                    &mut tab.viewport.highlight_clashes,
+                    "高亮干涉与安全净距告警构件",
+                );
                 let mut brep_on = pv_engine::brep_viewport_mode();
                 if ui
                     .checkbox(&mut brep_on, "SolidCore 真布尔 B-Rep 实体视图")
-                    .on_hover_text("全局启用 SolidCore B-Rep 布尔开孔裁剪、真马鞍形补强圈与实体精确重量校准")
+                    .on_hover_text(
+                        "全局启用 SolidCore B-Rep 布尔开孔裁剪、真马鞍形补强圈与实体精确重量校准",
+                    )
                     .changed()
                 {
                     pv_engine::set_brep_viewport_mode(brep_on);

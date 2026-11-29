@@ -1511,6 +1511,7 @@ fn perforated_shells_and_flanges_are_watertight_closed_solids() {
     let doc = preset_3e_128_kettle_exchanger();
     let scene = evaluate_document(&doc);
     for part in &scene.parts {
+        eprintln!("{} closed={}", part.name, part.mesh.is_closed_solid());
         assert!(
             part.mesh.is_closed_solid(),
             "3E-128 实体部件「{}」网格必须保持严格水密闭合，否则 GPU 剖切会漏封口",
@@ -1552,9 +1553,7 @@ fn perforated_shells_and_flanges_are_watertight_closed_solids() {
     );
 
     // 验证大孔距比触发桥接带 (beta < half_sector) 与临界小数半径盲盖均水密闭合
-    let bridged_flange = make_perforated_flange_ring(
-        520.0, 620.0, 0.0, 45.0, 575.0, 14.0, 8, true,
-    );
+    let bridged_flange = make_perforated_flange_ring(520.0, 620.0, 0.0, 45.0, 575.0, 14.0, 8, true);
     assert!(
         bridged_flange.is_watertight_closed(),
         "带扇区桥接带的少螺栓打孔法兰环必须保持水密闭合"
@@ -1593,8 +1592,8 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
     let hdavit_id = doc.alloc_id();
     let quick_id = doc.alloc_id();
 
-    let mk_mh = |id, name: &str, axial: f64, pn: f64, std: &str, face: &str, dir: &str| {
-        Attachment {
+    let mk_mh =
+        |id, name: &str, axial: f64, pn: f64, std: &str, face: &str, dir: &str| Attachment {
             id,
             name: name.to_string(),
             material: "Q345R".to_string(),
@@ -1617,8 +1616,7 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
             },
             visual: PartVisual::default(),
             mfg: MfgStatus::default(),
-        }
-    };
+        };
 
     let shell = MainComponent {
         id: shell_id,
@@ -1634,11 +1632,51 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         mfg: MfgStatus::default(),
         attachments: vec![
             mk_mh(atm_id, "M1常压", 600.0, 0.0, "HG/T 21515-2014", "FF", ""),
-            mk_mh(left_id, "M2左开", 1300.0, 1.6, "HG/T 21517-2014", "RF", "垂直左开"),
-            mk_mh(right_id, "M3右开", 2000.0, 1.6, "HG/T 21517-2014", "RF", "垂直右开"),
-            mk_mh(vdavit_id, "M4垂吊", 3300.0, 1.6, "HG/T 21520-2014", "RF", "垂直右开"),
-            mk_mh(hdavit_id, "M5平吊", 2650.0, 1.6, "HG/T 21524-2014", "RF", "水平转臂"),
-            mk_mh(quick_id, "M6快开", 950.0, 0.0, "HG/T 21525-2014", "FF", "垂直右开"),
+            mk_mh(
+                left_id,
+                "M2左开",
+                1300.0,
+                1.6,
+                "HG/T 21517-2014",
+                "RF",
+                "垂直左开",
+            ),
+            mk_mh(
+                right_id,
+                "M3右开",
+                2000.0,
+                1.6,
+                "HG/T 21517-2014",
+                "RF",
+                "垂直右开",
+            ),
+            mk_mh(
+                vdavit_id,
+                "M4垂吊",
+                3300.0,
+                1.6,
+                "HG/T 21520-2014",
+                "RF",
+                "垂直右开",
+            ),
+            mk_mh(
+                hdavit_id,
+                "M5平吊",
+                2650.0,
+                1.6,
+                "HG/T 21524-2014",
+                "RF",
+                "水平转臂",
+            ),
+            mk_mh(
+                quick_id,
+                "M6快开",
+                950.0,
+                0.0,
+                "HG/T 21525-2014",
+                "FF",
+                "垂直右开",
+            ),
         ],
     };
     let ap_id = doc.alloc_id();
@@ -1664,7 +1702,10 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         );
     }
     assert!(
-        scene.instanced_fasteners.iter().any(|b| b.node_id == atm_id),
+        scene
+            .instanced_fasteners
+            .iter()
+            .any(|b| b.node_id == atm_id),
         "常压人孔 M1 应生成成套螺柱/螺母组"
     );
 
@@ -1723,4 +1764,275 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         qk_mech.is_some_and(|p| p.spec.contains("快开") && !p.mesh.indices.is_empty()),
         "常压快开手轮人孔应生成非空水密手轮启闭机构"
     );
+}
+
+#[test]
+fn oblong_manhole_21526_builds_watertight_racetrack_and_perimeter_bolts() {
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+        MfgStatus, NozzleFlangeSpec, Orientation, PartVisual, ProjectMeta, PvDocument, WorkMode,
+    };
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "OBLONG-21526-TEST".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta::default(),
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 1,
+    };
+    let shell_id = doc.alloc_id();
+    let mh_450_id = doc.alloc_id();
+    let mh_500_id = doc.alloc_id();
+
+    let mk_oblong = |id, name: &str, dn: f64, axial: f64| Attachment {
+        id,
+        name: name.to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::Nozzle {
+            dn_mm: dn,
+            projection_mm: 1050.0,
+            wall_thickness_mm: 10.0,
+            axial_offset_mm: axial,
+            angle_deg: 0.0,
+            has_repad: true,
+            pn_mpa: 0.6,
+            is_manhole: true,
+            flange_spec: NozzleFlangeSpec {
+                manhole_standard: "HG/T 21526-2014".to_string(),
+                manhole_facing: "GF".to_string(),
+                manhole_open_dir: "垂直右开".to_string(),
+                ..NozzleFlangeSpec::default()
+            },
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+    };
+
+    let shell = MainComponent {
+        id: shell_id,
+        name: "筒体1".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1600.0,
+            thickness_mm: 12.0,
+            length_mm: 3200.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            mk_oblong(mh_450_id, "M1长圆450", 450.0, 900.0),
+            mk_oblong(mh_500_id, "M2长圆500", 500.0, 2200.0),
+        ],
+    };
+    let ap_id = doc.alloc_id();
+    doc.assemblies = vec![AssemblyPoint {
+        id: ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![shell],
+    }];
+
+    let scene = evaluate_document(&doc);
+
+    // 1. 全部长圆形人孔子件（含跑道型筒节、补强圈、法兰、垫片、盲盖、启闭机构）必须严格水密闭合
+    for part in &scene.parts {
+        assert!(
+            part.mesh.is_closed_solid(),
+            "长圆形人孔部件「{}」网格必须保持严格水密闭合",
+            part.name
+        );
+    }
+
+    // 2. 在立式容器 angle=0° 处，局部 Y(跑道长轴) 对应世界 Z，局部 X(短轴) 对应世界 Y：法兰与盲盖 Z 跨度应比 Y 跨度大约 100mm
+    for (nid, expected_bolts) in [(mh_450_id, 16usize), (mh_500_id, 20usize)] {
+        let flg = scene
+            .parts
+            .iter()
+            .find(|p| p.node_id == nid && p.sub_part_key.as_deref() == Some("管法兰"));
+        assert!(flg.is_some());
+        if let Some(f) = flg {
+            let span_y = f.aabb.max[1] - f.aabb.min[1];
+            let span_z = f.aabb.max[2] - f.aabb.min[2];
+            assert!(
+                span_z - span_y > 85.0 && span_z - span_y < 115.0,
+                "长圆形法兰应呈跑道型(Z长轴比Y短轴大~100mm): span_y={span_y:.1}, span_z={span_z:.1}"
+            );
+        }
+        let batch = scene.instanced_fasteners.iter().find(|b| b.node_id == nid);
+        assert_eq!(
+            batch.map(|b| b.instances.len()),
+            Some(expected_bolts),
+            "HG/T 21526 长圆形人孔螺柱数应匹配标准表"
+        );
+    }
+}
+
+#[test]
+fn manhole_open_angle_kinematics_rotates_cover_and_stays_watertight() {
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
+        MfgStatus, NozzleFlangeSpec, Orientation, PartVisual, ProjectMeta, PvDocument, WorkMode,
+    };
+
+    let build_scene = |open_deg: f64| {
+        let mut doc = PvDocument {
+            schema_version: 1,
+            title: "MH-OPEN-KIN".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: ProjectMeta::default(),
+            lining: LiningSpec::default(),
+            assemblies: Vec::new(),
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 1,
+        };
+        let shell_id = doc.alloc_id();
+        let swing_id = doc.alloc_id();
+        let vdavit_id = doc.alloc_id();
+        let hdavit_id = doc.alloc_id();
+        let atm_id = doc.alloc_id();
+
+        let mk =
+            |id, name: &str, axial: f64, pn: f64, std: &str, face: &str, dir: &str| Attachment {
+                id,
+                name: name.to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 450.0,
+                    projection_mm: 1050.0,
+                    wall_thickness_mm: 10.0,
+                    axial_offset_mm: axial,
+                    angle_deg: 0.0,
+                    has_repad: false,
+                    pn_mpa: pn,
+                    is_manhole: true,
+                    flange_spec: NozzleFlangeSpec {
+                        manhole_standard: std.to_string(),
+                        manhole_facing: face.to_string(),
+                        manhole_open_dir: dir.to_string(),
+                        manhole_open_angle_deg: open_deg,
+                        ..NozzleFlangeSpec::default()
+                    },
+                },
+                visual: PartVisual::default(),
+                mfg: MfgStatus::default(),
+            };
+
+        let shell = MainComponent {
+            id: shell_id,
+            name: "筒体1".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 1600.0,
+                thickness_mm: 12.0,
+                length_mm: 4000.0,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+            attachments: vec![
+                mk(
+                    swing_id,
+                    "M1回转",
+                    700.0,
+                    1.6,
+                    "HG/T 21517-2014",
+                    "RF",
+                    "垂直右开",
+                ),
+                mk(
+                    vdavit_id,
+                    "M2垂吊",
+                    1600.0,
+                    1.6,
+                    "HG/T 21520-2014",
+                    "RF",
+                    "垂直右开",
+                ),
+                mk(
+                    hdavit_id,
+                    "M3平吊",
+                    2500.0,
+                    1.6,
+                    "HG/T 21524-2014",
+                    "RF",
+                    "水平转臂",
+                ),
+                mk(atm_id, "M4常压", 3400.0, 0.0, "HG/T 21515-2014", "FF", ""),
+            ],
+        };
+        let ap_id = doc.alloc_id();
+        doc.assemblies = vec![AssemblyPoint {
+            id: ap_id,
+            name: "主装配点".to_string(),
+            origin_mm: [0.0; 3],
+            orientation: Orientation::Vertical,
+            custom_frame: None,
+            main_chain: vec![shell],
+        }];
+        (
+            evaluate_document(&doc),
+            [swing_id, vdavit_id, hdavit_id, atm_id],
+        )
+    };
+
+    let (closed_scene, ids_closed) = build_scene(0.0);
+    let (open_scene, ids_open) = build_scene(90.0);
+
+    // 1. 开盖 90° 后全部网格依然严格水密闭合
+    for part in &open_scene.parts {
+        assert!(
+            part.mesh.is_closed_solid(),
+            "开盖 90° 后部件「{}」必须保持严格水密闭合",
+            part.name
+        );
+    }
+
+    // 2. 回转盖/垂吊盖/常压盲盖在 angle=0° 径向(+X)开盖 90° 后，盲盖外伸包络(+X)应明显前移
+    for idx in [0usize, 1, 3] {
+        let b0 = closed_scene.parts.iter().find(|p| {
+            p.node_id == ids_closed[idx] && p.sub_part_key.as_deref() == Some("法兰盖(BL)")
+        });
+        let b1 = open_scene.parts.iter().find(|p| {
+            p.node_id == ids_open[idx] && p.sub_part_key.as_deref() == Some("法兰盖(BL)")
+        });
+        assert!(b0.is_some() && b1.is_some());
+        if let (Some(p0), Some(p1)) = (b0, b1) {
+            assert!(
+                p1.aabb.max[0] > p0.aabb.max[0] + 120.0,
+                "人孔 idx={idx} 开盖 90° 后盲盖应向外摆开/抽出: closed_max_x={:.1}, open_max_x={:.1}",
+                p0.aabb.max[0],
+                p1.aabb.max[0]
+            );
+        }
+    }
+
+    // 3. 水平吊盖绕 +Z 回转 90° 后，盲盖中心应沿切向/轴向明显偏离原位
+    let h0 = closed_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == ids_closed[2] && p.sub_part_key.as_deref() == Some("法兰盖(BL)"));
+    let h1 = open_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == ids_open[2] && p.sub_part_key.as_deref() == Some("法兰盖(BL)"));
+    assert!(h0.is_some() && h1.is_some());
+    if let (Some(p0), Some(p1)) = (h0, h1) {
+        let shift = (p1.aabb.center() - p0.aabb.center()).length();
+        assert!(
+            shift > 200.0,
+            "水平吊盖开盖 90° 后盲盖中心应绕套筒回转偏移 >200mm，实际 {shift:.1}"
+        );
+    }
 }

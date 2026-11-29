@@ -94,9 +94,7 @@ fn drag_f64_row(
             if r.dragged() || r.has_focus() {
                 *ctx.editing = true;
             }
-            if r.drag_stopped()
-                || r.lost_focus()
-                || (r.changed() && !r.dragged() && !r.has_focus())
+            if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus())
             {
                 *ctx.commit = true;
             }
@@ -261,7 +259,15 @@ pub(super) fn render_inline_node_editors(
 
         if commit {
             match (&st.target, &live_main, &live_att) {
-                (InlineTargetDraft::Main { name, material, kind }, Some(mc), _) => {
+                (
+                    InlineTargetDraft::Main {
+                        name,
+                        material,
+                        kind,
+                    },
+                    Some(mc),
+                    _,
+                ) => {
                     let norm_name = if name.trim().is_empty() {
                         mc.name.clone()
                     } else {
@@ -286,7 +292,15 @@ pub(super) fn render_inline_node_editors(
                         ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
                     }
                 }
-                (InlineTargetDraft::Att { name, material, kind }, _, Some(att)) => {
+                (
+                    InlineTargetDraft::Att {
+                        name,
+                        material,
+                        kind,
+                    },
+                    _,
+                    Some(att),
+                ) => {
                     let norm_name = if name.trim().is_empty() {
                         att.name.clone()
                     } else {
@@ -331,16 +345,38 @@ pub(super) fn render_inline_node_editors(
     }
 }
 
-fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mut FieldEditCtx<'_>) {
+fn render_main_inline_fields(
+    ui: &mut Ui,
+    kind: &mut MainComponentKind,
+    ctx: &mut FieldEditCtx<'_>,
+) {
     match kind {
         MainComponentKind::Cylinder {
             inner_diameter_mm,
             thickness_mm,
             length_mm,
         } => {
-            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "筒长 L(mm)", length_mm, DragRange::new(50.0, 80_000.0, 20.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "内径 Di(mm)",
+                inner_diameter_mm,
+                DragRange::new(100.0, 15_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "壁厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(2.0, 300.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "筒长 L(mm)",
+                length_mm,
+                DragRange::new(50.0, 80_000.0, 20.0, 1),
+                ctx,
+            );
         }
         MainComponentKind::EllipticalHead {
             inner_diameter_mm,
@@ -349,9 +385,27 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             flipped,
             ..
         } => {
-            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "直边 h(mm)", straight_flange_mm, DragRange::new(0.0, 500.0, 2.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "内径 Di(mm)",
+                inner_diameter_mm,
+                DragRange::new(100.0, 15_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "壁厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(2.0, 300.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "直边 h(mm)",
+                straight_flange_mm,
+                DragRange::new(0.0, 500.0, 2.0, 1),
+                ctx,
+            );
             bool_toggle_row(ui, "封头朝向", flipped, ("反向(左/下)", "正向(右/上)"), ctx);
         }
         MainComponentKind::SphericalDishedHead {
@@ -363,11 +417,41 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             flipped,
             ..
         } => {
-            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 15_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "球面 Ri(mm)", crown_radius_mm, DragRange::new(100.0, 25_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "转角 r(mm)", knuckle_radius_mm, DragRange::new(20.0, 5_000.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "直边 h(mm)", straight_flange_mm, DragRange::new(0.0, 500.0, 2.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "内径 Di(mm)",
+                inner_diameter_mm,
+                DragRange::new(100.0, 15_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "壁厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(2.0, 300.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "球面 Ri(mm)",
+                crown_radius_mm,
+                DragRange::new(100.0, 25_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "转角 r(mm)",
+                knuckle_radius_mm,
+                DragRange::new(20.0, 5_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "直边 h(mm)",
+                straight_flange_mm,
+                DragRange::new(0.0, 500.0, 2.0, 1),
+                ctx,
+            );
             bool_toggle_row(ui, "封头朝向", flipped, ("反向(左/下)", "正向(右/上)"), ctx);
         }
         MainComponentKind::Cone {
@@ -376,10 +460,34 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             thickness_mm,
             length_mm,
         } => {
-            drag_f64_row(ui, "起端 D1(mm)", d1_mm, DragRange::new(50.0, 15_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "终端 D2(mm)", d2_mm, DragRange::new(50.0, 15_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(2.0, 300.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "轴长 L(mm)", length_mm, DragRange::new(50.0, 20_000.0, 10.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "起端 D1(mm)",
+                d1_mm,
+                DragRange::new(50.0, 15_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "终端 D2(mm)",
+                d2_mm,
+                DragRange::new(50.0, 15_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "壁厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(2.0, 300.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴长 L(mm)",
+                length_mm,
+                DragRange::new(50.0, 20_000.0, 10.0, 1),
+                ctx,
+            );
         }
         MainComponentKind::EquipmentFlange {
             inner_diameter_mm,
@@ -389,10 +497,34 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             flipped,
             ..
         } => {
-            drag_f64_row(ui, "法兰内径(mm)", inner_diameter_mm, DragRange::new(100.0, 10_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "法兰外径(mm)", outer_diameter_mm, DragRange::new(150.0, 12_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "法兰总高(mm)", height_mm, DragRange::new(20.0, 600.0, 2.0, 1), ctx);
-            drag_f64_row(ui, "公称压力(MPa)", pn_mpa, DragRange::new(0.25, 40.0, 0.1, 2), ctx);
+            drag_f64_row(
+                ui,
+                "法兰内径(mm)",
+                inner_diameter_mm,
+                DragRange::new(100.0, 10_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "法兰外径(mm)",
+                outer_diameter_mm,
+                DragRange::new(150.0, 12_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "法兰总高(mm)",
+                height_mm,
+                DragRange::new(20.0, 600.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "公称压力(MPa)",
+                pn_mpa,
+                DragRange::new(0.25, 40.0, 0.1, 2),
+                ctx,
+            );
             bool_toggle_row(ui, "法兰朝向", flipped, ("反向", "正向"), ctx);
         }
         MainComponentKind::Gasket {
@@ -400,9 +532,27 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             outer_diameter_mm,
             thickness_mm,
         } => {
-            drag_f64_row(ui, "垫片内径(mm)", inner_diameter_mm, DragRange::new(50.0, 10_000.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "垫片外径(mm)", outer_diameter_mm, DragRange::new(60.0, 11_000.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "垫片厚 δ(mm)", thickness_mm, DragRange::new(1.0, 30.0, 0.5, 1), ctx);
+            drag_f64_row(
+                ui,
+                "垫片内径(mm)",
+                inner_diameter_mm,
+                DragRange::new(50.0, 10_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "垫片外径(mm)",
+                outer_diameter_mm,
+                DragRange::new(60.0, 11_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "垫片厚 δ(mm)",
+                thickness_mm,
+                DragRange::new(1.0, 30.0, 0.5, 1),
+                ctx,
+            );
         }
         MainComponentKind::Tubesheet {
             outer_diameter_mm,
@@ -411,25 +561,73 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             tube_pitch_mm,
             ..
         } => {
-            drag_f64_row(ui, "管板外径(mm)", outer_diameter_mm, DragRange::new(150.0, 6_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "管板厚度(mm)", thickness_mm, DragRange::new(10.0, 500.0, 2.0, 1), ctx);
-            drag_f64_row(ui, "管外径(mm)", tube_od_mm, DragRange::new(10.0, 100.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "管心距 P(mm)", tube_pitch_mm, DragRange::new(14.0, 150.0, 0.5, 1), ctx);
+            drag_f64_row(
+                ui,
+                "管板外径(mm)",
+                outer_diameter_mm,
+                DragRange::new(150.0, 6_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管板厚度(mm)",
+                thickness_mm,
+                DragRange::new(10.0, 500.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管外径(mm)",
+                tube_od_mm,
+                DragRange::new(10.0, 100.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管心距 P(mm)",
+                tube_pitch_mm,
+                DragRange::new(14.0, 150.0, 0.5, 1),
+                ctx,
+            );
         }
         MainComponentKind::FlatCover {
             outer_diameter_mm,
             thickness_mm,
         } => {
-            drag_f64_row(ui, "平盖外径(mm)", outer_diameter_mm, DragRange::new(100.0, 10_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "平盖厚 δ(mm)", thickness_mm, DragRange::new(6.0, 400.0, 1.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "平盖外径(mm)",
+                outer_diameter_mm,
+                DragRange::new(100.0, 10_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "平盖厚 δ(mm)",
+                thickness_mm,
+                DragRange::new(6.0, 400.0, 1.0, 1),
+                ctx,
+            );
         }
         MainComponentKind::SphereShell {
             inner_diameter_mm,
             thickness_mm,
             ..
         } => {
-            drag_f64_row(ui, "球壳内径(mm)", inner_diameter_mm, DragRange::new(1000.0, 30_000.0, 50.0, 1), ctx);
-            drag_f64_row(ui, "球壳厚 δn(mm)", thickness_mm, DragRange::new(6.0, 200.0, 1.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "球壳内径(mm)",
+                inner_diameter_mm,
+                DragRange::new(1000.0, 30_000.0, 50.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "球壳厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(6.0, 200.0, 1.0, 1),
+                ctx,
+            );
         }
         MainComponentKind::Skirt {
             top_diameter_mm,
@@ -438,10 +636,34 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             height_mm,
             ..
         } => {
-            drag_f64_row(ui, "顶内径(mm)", top_diameter_mm, DragRange::new(200.0, 12_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "底内径(mm)", bottom_diameter_mm, DragRange::new(200.0, 12_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "裙座壁厚(mm)", thickness_mm, DragRange::new(4.0, 80.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "裙座高 H(mm)", height_mm, DragRange::new(200.0, 15_000.0, 20.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "顶内径(mm)",
+                top_diameter_mm,
+                DragRange::new(200.0, 12_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "底内径(mm)",
+                bottom_diameter_mm,
+                DragRange::new(200.0, 12_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "裙座壁厚(mm)",
+                thickness_mm,
+                DragRange::new(4.0, 80.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "裙座高 H(mm)",
+                height_mm,
+                DragRange::new(200.0, 15_000.0, 20.0, 1),
+                ctx,
+            );
         }
         MainComponentKind::ExpansionJoint {
             inner_diameter_mm,
@@ -449,9 +671,27 @@ fn render_main_inline_fields(ui: &mut Ui, kind: &mut MainComponentKind, ctx: &mu
             length_mm,
             ..
         } => {
-            drag_f64_row(ui, "内径 Di(mm)", inner_diameter_mm, DragRange::new(100.0, 8_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "壁厚 δn(mm)", thickness_mm, DragRange::new(1.0, 60.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "总长 L(mm)", length_mm, DragRange::new(80.0, 5_000.0, 10.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "内径 Di(mm)",
+                inner_diameter_mm,
+                DragRange::new(100.0, 8_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "壁厚 δn(mm)",
+                thickness_mm,
+                DragRange::new(1.0, 60.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "总长 L(mm)",
+                length_mm,
+                DragRange::new(80.0, 5_000.0, 10.0, 1),
+                ctx,
+            );
         }
         _ => {}
     }
@@ -469,15 +709,69 @@ fn render_att_inline_fields(ui: &mut Ui, kind: &mut AttachmentKind, ctx: &mut Fi
             flange_spec,
             ..
         } => {
-            drag_f64_row(ui, "公称通径 DN", dn_mm, DragRange::new(15.0, 3_000.0, 5.0, 0), ctx);
-            drag_f64_row(ui, "管壁厚 δn(mm)", wall_thickness_mm, DragRange::new(2.0, 120.0, 0.5, 1), ctx);
-            drag_f64_row(ui, "外伸长度 L1", projection_mm, DragRange::new(80.0, 5_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "内伸长度 L2", &mut flange_spec.internal_projection_mm, DragRange::new(0.0, 1_500.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 15.0, 1), ctx);
-            drag_f64_row(ui, "方位角 θ(°)", angle_deg, DragRange::new(0.0, 360.0, 2.0, 1), ctx);
-            drag_f64_row(ui, "偏心距 E(mm)", &mut flange_spec.eccentricity_mm, DragRange::new(-3_000.0, 3_000.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "斜接夹角 α(°)", &mut flange_spec.tilt_angle_deg, DragRange::new(30.0, 150.0, 1.0, 1), ctx);
-            bool_toggle_row(ui, "补强圈开关", has_repad, ("配置马鞍补强圈", "无补强圈"), ctx);
+            drag_f64_row(
+                ui,
+                "公称通径 DN",
+                dn_mm,
+                DragRange::new(15.0, 3_000.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管壁厚 δn(mm)",
+                wall_thickness_mm,
+                DragRange::new(2.0, 120.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸长度 L1",
+                projection_mm,
+                DragRange::new(80.0, 5_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "内伸长度 L2",
+                &mut flange_spec.internal_projection_mm,
+                DragRange::new(0.0, 1_500.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-50_000.0, 50_000.0, 15.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角 θ(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "偏心距 E(mm)",
+                &mut flange_spec.eccentricity_mm,
+                DragRange::new(-3_000.0, 3_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "斜接夹角 α(°)",
+                &mut flange_spec.tilt_angle_deg,
+                DragRange::new(30.0, 150.0, 1.0, 1),
+                ctx,
+            );
+            bool_toggle_row(
+                ui,
+                "补强圈开关",
+                has_repad,
+                ("配置马鞍补强圈", "无补强圈"),
+                ctx,
+            );
         }
         AttachmentKind::Saddle {
             axial_offset_mm,
@@ -486,10 +780,34 @@ fn render_att_inline_fields(ui: &mut Ui, kind: &mut AttachmentKind, ctx: &mut Fi
             spec,
             ..
         } => {
-            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 20.0, 1), ctx);
-            drag_f64_row(ui, "中心高(mm)", center_height_mm, DragRange::new(200.0, 8_000.0, 10.0, 1), ctx);
-            drag_f64_row(ui, "底板宽度(mm)", width_mm, DragRange::new(80.0, 2_000.0, 5.0, 1), ctx);
-            drag_f64_row(ui, "方位角(°)", &mut spec.angle_deg, DragRange::new(0.0, 360.0, 2.0, 1), ctx);
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-50_000.0, 50_000.0, 20.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "中心高(mm)",
+                center_height_mm,
+                DragRange::new(200.0, 8_000.0, 10.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "底板宽度(mm)",
+                width_mm,
+                DragRange::new(80.0, 2_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角(°)",
+                &mut spec.angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
         }
         AttachmentKind::StiffeningRing {
             axial_offset_mm,
@@ -497,9 +815,27 @@ fn render_att_inline_fields(ui: &mut Ui, kind: &mut AttachmentKind, ctx: &mut Fi
             thickness_mm,
             ..
         } => {
-            drag_f64_row(ui, "轴向偏移(mm)", axial_offset_mm, DragRange::new(-50_000.0, 50_000.0, 20.0, 1), ctx);
-            drag_f64_row(ui, "加强圈高(mm)", height_mm, DragRange::new(20.0, 500.0, 2.0, 1), ctx);
-            drag_f64_row(ui, "厚度 δ(mm)", thickness_mm, DragRange::new(4.0, 80.0, 0.5, 1), ctx);
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-50_000.0, 50_000.0, 20.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "加强圈高(mm)",
+                height_mm,
+                DragRange::new(20.0, 500.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "厚度 δ(mm)",
+                thickness_mm,
+                DragRange::new(4.0, 80.0, 0.5, 1),
+                ctx,
+            );
         }
         _ => {}
     }
@@ -668,16 +1004,76 @@ fn render_design_cond_section(
                                 }
                             },
                         );
-                        drag_f64_row(ui, "设计内压(MPa)", &mut dstate.cond.design_internal_p_mpa, DragRange::new(-0.1, 40.0, 0.05, 3), ctx);
-                        drag_f64_row(ui, "设计外压(MPa)", &mut dstate.cond.design_external_p_mpa, DragRange::new(0.0, 10.0, 0.02, 3), ctx);
-                        drag_f64_row(ui, "内压温度(℃)", &mut dstate.cond.design_internal_t_c, DragRange::new(-196.0, 650.0, 2.0, 1), ctx);
-                        drag_f64_row(ui, "外压温度(℃)", &mut dstate.cond.design_external_t_c, DragRange::new(-196.0, 650.0, 2.0, 1), ctx);
-                        drag_f64_row(ui, "液柱静压(MPa)", &mut dstate.cond.liquid_head_mpa, DragRange::new(0.0, 5.0, 0.01, 4), ctx);
-                        drag_f64_row(ui, "钢板负偏差 C1", &mut dstate.cond.mill_tolerance_mm, DragRange::new(0.0, 2.0, 0.05, 2), ctx);
-                        drag_f64_row(ui, "纵缝系数 φL", &mut dstate.cond.long_weld_phi, DragRange::new(0.6, 1.0, 0.05, 2), ctx);
-                        drag_f64_row(ui, "环缝系数 φC", &mut dstate.cond.circ_weld_phi, DragRange::new(0.6, 1.0, 0.05, 2), ctx);
-                        drag_f64_row(ui, "内腐蚀裕量 C2", &mut dstate.cond.inner_corr_mm, DragRange::new(0.0, 12.0, 0.5, 2), ctx);
-                        drag_f64_row(ui, "外腐蚀裕量(mm)", &mut dstate.cond.outer_corr_mm, DragRange::new(0.0, 6.0, 0.25, 2), ctx);
+                        drag_f64_row(
+                            ui,
+                            "设计内压(MPa)",
+                            &mut dstate.cond.design_internal_p_mpa,
+                            DragRange::new(-0.1, 40.0, 0.05, 3),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "设计外压(MPa)",
+                            &mut dstate.cond.design_external_p_mpa,
+                            DragRange::new(0.0, 10.0, 0.02, 3),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "内压温度(℃)",
+                            &mut dstate.cond.design_internal_t_c,
+                            DragRange::new(-196.0, 650.0, 2.0, 1),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "外压温度(℃)",
+                            &mut dstate.cond.design_external_t_c,
+                            DragRange::new(-196.0, 650.0, 2.0, 1),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "液柱静压(MPa)",
+                            &mut dstate.cond.liquid_head_mpa,
+                            DragRange::new(0.0, 5.0, 0.01, 4),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "钢板负偏差 C1",
+                            &mut dstate.cond.mill_tolerance_mm,
+                            DragRange::new(0.0, 2.0, 0.05, 2),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "纵缝系数 φL",
+                            &mut dstate.cond.long_weld_phi,
+                            DragRange::new(0.6, 1.0, 0.05, 2),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "环缝系数 φC",
+                            &mut dstate.cond.circ_weld_phi,
+                            DragRange::new(0.6, 1.0, 0.05, 2),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "内腐蚀裕量 C2",
+                            &mut dstate.cond.inner_corr_mm,
+                            DragRange::new(0.0, 12.0, 0.5, 2),
+                            ctx,
+                        );
+                        drag_f64_row(
+                            ui,
+                            "外腐蚀裕量(mm)",
+                            &mut dstate.cond.outer_corr_mm,
+                            DragRange::new(0.0, 6.0, 0.25, 2),
+                            ctx,
+                        );
                     }
                 });
             });
@@ -685,11 +1081,12 @@ fn render_design_cond_section(
 
     if *ctx.commit && dstate.cond != live_cond {
         if app.can_mutate_geometry("修改单构件设计条件") {
-            app.engine.dispatch(EngineCommand::SetNodeCladAndDesignCond {
-                node_id: mc.id,
-                clad: dstate.clad.clone(),
-                design_cond: dstate.cond,
-            });
+            app.engine
+                .dispatch(EngineCommand::SetNodeCladAndDesignCond {
+                    node_id: mc.id,
+                    clad: dstate.clad.clone(),
+                    design_cond: dstate.cond,
+                });
             ui.ctx().data_mut(|d| d.remove::<DesignCondDraft>(dc_id));
         }
     } else {

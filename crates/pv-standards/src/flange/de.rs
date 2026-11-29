@@ -23,7 +23,9 @@ where
                     .map(Some)
                     .map_err(serde::de::Error::custom)
             } else {
-                Err(serde::de::Error::custom(format!("invalid float literal: {trimmed}")))
+                Err(serde::de::Error::custom(format!(
+                    "invalid float literal: {trimmed}"
+                )))
             }
         }
         _ => Ok(None),

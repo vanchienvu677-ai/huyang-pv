@@ -2,10 +2,10 @@
 
 mod nozzle_and_notes;
 
+use nozzle_and_notes::draw_tech_notes;
 pub use nozzle_and_notes::{
     NozzleTableRow, build_equipment_tech_notes, draw_nozzle_table, format_pipe_spec,
 };
-use nozzle_and_notes::draw_tech_notes;
 
 use crate::dto::{ExportBomTable, ExportTechSummary};
 use crate::dxf::details::draw_standard_welding_details;
@@ -60,20 +60,24 @@ pub fn build_engineering_sheet(
     let tb_x = ix1 - tb_w;
     let tb_y = iy0;
     let lang = options.language;
-    draw_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang, options);
+    draw_title_block(
+        &mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang, options,
+    );
 
     // 3. 设计数据表 / 技术特性表（右上角向下生长，自动区分单腔/双腔换热器）
-    let tech_bot_y = draw_design_data_table(&mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h, lang);
+    let tech_bot_y = draw_design_data_table(
+        &mut sheet, doc, scene, tech, tb_x, iy1, tb_w, scale, text_h, lang,
+    );
 
     // 4. 管口表（紧贴设计数据表下方）
     let noz_top_y = tech_bot_y - 6.0 * scale;
     let noz_bot_y = draw_nozzle_table(&mut sheet, doc, tb_x, noz_top_y, tb_w, scale, text_h, lang);
 
     // 5. 零部件明细表（BOM 表，避让标题栏上方 SEC-28 存证校验行后由下向上生长；支持主体/管口明细表分离或自动续表）
-    let signer_for_layout = options.sei_gate.as_ref().map_or_else(
-        crate::sei_gate::SeiComplianceGate::unsigned,
-        Clone::clone,
-    );
+    let signer_for_layout = options
+        .sei_gate
+        .as_ref()
+        .map_or_else(crate::sei_gate::SeiComplianceGate::unsigned, Clone::clone);
     let trace_h_reserve =
         (signer_for_layout.traceability_lines(lang).len() as f64 + 1.0) * (text_h * 0.62);
     let bom_base_y = tb_y + tb_h + trace_h_reserve;
@@ -318,10 +322,10 @@ fn draw_title_block(
     sheet.add_line("PV_TABLE", split_x, y, split_x, y + h);
 
     // SEC-28：填入实际责任签署人（设计/校核/审核/审定），未签角色留空并标注（待签）
-    let signer = options.sei_gate.as_ref().map_or_else(
-        crate::sei_gate::SeiComplianceGate::unsigned,
-        Clone::clone,
-    );
+    let signer = options
+        .sei_gate
+        .as_ref()
+        .map_or_else(crate::sei_gate::SeiComplianceGate::unsigned, Clone::clone);
     crate::dxf::sei::draw_signature_column(
         &mut *sheet,
         &signer,
@@ -609,26 +613,64 @@ fn draw_bom_column(
     let headers: [&str; 9] = if is_nozzle_table {
         match lang {
             DrawingLanguage::Chinese => [
-                "管口", "件号", "标准号", "名称", "规格", "材料", "数量", "单重", "总重",
+                "管口",
+                "件号",
+                "标准号",
+                "名称",
+                "规格",
+                "材料",
+                "数量",
+                "单重",
+                "总重",
             ],
             DrawingLanguage::English => [
                 "Mark", "No.", "Std.", "Part", "Spec.", "Mat.", "Qty", "Unit", "Total",
             ],
             DrawingLanguage::Bilingual => [
-                "管口/Mk", "号/No", "标准/Std", "名称/Nm", "规格/Sp", "材/Mat", "数/Q", "单/Ut",
+                "管口/Mk",
+                "号/No",
+                "标准/Std",
+                "名称/Nm",
+                "规格/Sp",
+                "材/Mat",
+                "数/Q",
+                "单/Ut",
                 "总/Tot",
             ],
         }
     } else {
         match lang {
             DrawingLanguage::Chinese => [
-                "件号", "图号/标准号", "名称", "规格", "材料", "数量", "单重", "总重", "备注",
+                "件号",
+                "图号/标准号",
+                "名称",
+                "规格",
+                "材料",
+                "数量",
+                "单重",
+                "总重",
+                "备注",
             ],
             DrawingLanguage::English => [
-                "No.", "Dwg./Std.", "Part", "Spec.", "Mat.", "Qty", "Unit", "Total", "Remark",
+                "No.",
+                "Dwg./Std.",
+                "Part",
+                "Spec.",
+                "Mat.",
+                "Qty",
+                "Unit",
+                "Total",
+                "Remark",
             ],
             DrawingLanguage::Bilingual => [
-                "号/No", "图号/Std", "名称/Nm", "规格/Sp", "材/Mat", "数/Q", "单/Ut", "总/Tot",
+                "号/No",
+                "图号/Std",
+                "名称/Nm",
+                "规格/Sp",
+                "材/Mat",
+                "数/Q",
+                "单/Ut",
+                "总/Tot",
                 "备注/Rm",
             ],
         }
@@ -767,12 +809,18 @@ fn draw_design_data_table(
     rows.push((
         lang.pick("设计温度 (℃)", "Design Temp. (C)"),
         if is_dual {
-            format!("{:.0} / {:.0}", doc.meta.design_temp_a_c, doc.meta.design_temp_b_c)
+            format!(
+                "{:.0} / {:.0}",
+                doc.meta.design_temp_a_c, doc.meta.design_temp_b_c
+            )
         } else {
             format!("{:.0}", doc.meta.design_temp_a_c)
         },
     ));
-    rows.push((lang.pick("设计规范", "Design Code"), doc.meta.design_code.clone()));
+    rows.push((
+        lang.pick("设计规范", "Design Code"),
+        doc.meta.design_code.clone(),
+    ));
     rows.push((
         lang.pick("设计使用年限", "Design Life"),
         format!("{} {}", doc.meta.design_life_years, lang.pick("年", "yr")),
@@ -793,7 +841,10 @@ fn draw_design_data_table(
     }
     rows.push((
         lang.pick("焊接接头系数 / 腐蚀裕量", "Joint Eff. / Corr. Allow."),
-        format!("{:.2} / {:.1}mm", doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm),
+        format!(
+            "{:.2} / {:.1}mm",
+            doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm
+        ),
     ));
     let mut shell_mats: Vec<String> = Vec::new();
     for ap in &doc.assemblies {
@@ -806,7 +857,11 @@ fn draw_design_data_table(
     if !shell_mats.is_empty() {
         rows.push((
             lang.pick("主要受压元件材质", "Main Shell Materials"),
-            shell_mats.into_iter().take(3).collect::<Vec<_>>().join(" / "),
+            shell_mats
+                .into_iter()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" / "),
         ));
     }
     rows.push((
@@ -848,7 +903,10 @@ fn draw_design_data_table(
     } else if let Some(t) = tech
         && !t.pressure_test_desc.is_empty()
     {
-        rows.push((lang.pick("耐压试验", "Pressure Test"), t.pressure_test_desc.clone()));
+        rows.push((
+            lang.pick("耐压试验", "Pressure Test"),
+            t.pressure_test_desc.clone(),
+        ));
     }
     // ---- 对标 VCAD 18 项 / 高惠 .ghpv contrast 表补齐的缺失项 ----
     // 这些字段高惠 .ghpv 的 contrast 表中全部具备（已核实真实文件 223 键），
@@ -930,7 +988,11 @@ fn draw_design_data_table(
         ));
     }
 
-    let row_h = if rows.len() > 12 { 5.8 * scale } else { 6.8 * scale };
+    let row_h = if rows.len() > 12 {
+        5.8 * scale
+    } else {
+        6.8 * scale
+    };
     let total_h = row_h * (rows.len() as f64);
     let bot_y = top_y - total_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
@@ -940,10 +1002,25 @@ fn draw_design_data_table(
     for (i, (k, v)) in rows.iter().enumerate() {
         let ry = top_y - row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
-        sheet.add_text("PV_TEXT", x + 2.5 * scale, ry + row_h * 0.28, text_h * 0.74, 0.0, TextAlign::Left, k);
-        sheet.add_text("PV_TEXT", mid_x + 2.5 * scale, ry + row_h * 0.28, text_h * 0.74, 0.0, TextAlign::Left, v);
+        sheet.add_text(
+            "PV_TEXT",
+            x + 2.5 * scale,
+            ry + row_h * 0.28,
+            text_h * 0.74,
+            0.0,
+            TextAlign::Left,
+            k,
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            mid_x + 2.5 * scale,
+            ry + row_h * 0.28,
+            text_h * 0.74,
+            0.0,
+            TextAlign::Left,
+            v,
+        );
     }
 
     bot_y
 }
-

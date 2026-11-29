@@ -127,7 +127,9 @@ pub fn analyze_shell_weld_seams(
         .adjacent_stagger_mm
         .iter()
         .copied()
-        .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.min(v))));
+        .fold(None, |acc: Option<f64>, v| {
+            Some(acc.map_or(v, |a| a.min(v)))
+        });
 
     let mut entries = Vec::new();
     let mut a_seq = 0_usize;
@@ -173,11 +175,7 @@ pub fn analyze_shell_weld_seams(
 
         let code_min_stagger = stagger.max(3.0 * course.thickness_mm).max(100.0);
         // 本筒节的首条纵缝基准角：取跨筒节排版推荐值（GB/T 150.4）
-        let base_angle_deg = seam_plan
-            .angles_deg
-            .get(course_idx)
-            .copied()
-            .unwrap_or(0.0);
+        let base_angle_deg = seam_plan.angles_deg.get(course_idx).copied().unwrap_or(0.0);
         let base_offset = (base_angle_deg / 360.0) * w;
         let mut prev_seam: Option<f64> = None;
         for b in 0..bands {
@@ -186,7 +184,10 @@ pub fn analyze_shell_weld_seams(
             let z_hi = band_edges[b + 1];
             let band_h = (z_hi - z_lo).max(0.0);
             let (seam_offset, hit) = if bands == 1 {
-                (0.0, long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w))
+                (
+                    0.0,
+                    long_seam_conflicts_opening(&course.openings, z_lo, z_hi, 0.0, w),
+                )
             } else {
                 let preferred = if b % 2 == 0 {
                     base_offset
@@ -212,7 +213,11 @@ pub fn analyze_shell_weld_seams(
                 near_opening_count += 1;
             }
             total_a_mm += band_h;
-            let ang = if w > 1e-3 { (seam_offset / w) * 360.0 } else { 0.0 };
+            let ang = if w > 1e-3 {
+                (seam_offset / w) * 360.0
+            } else {
+                0.0
+            };
             entries.push(ShellWeldSeamEntry {
                 seam_code: format!("A{a_seq}"),
                 seam_class: "A类纵缝".to_string(),
@@ -467,7 +472,11 @@ pub fn build_fabrication_sheet(
     let req_draw_w = row0_w.max(row1_w).max(blanks_w).max(4000.0) + 1800.0;
     let req_draw_h = row0_h
         + (if row1_h > 0.0 { row1_h + gap_y } else { 0.0 })
-        + (if blanks_h > 0.0 { blanks_h + gap_y } else { 0.0 })
+        + (if blanks_h > 0.0 {
+            blanks_h + gap_y
+        } else {
+            0.0
+        })
         + 2600.0;
 
     let (paper, scale) = select_fab_paper_and_scale(req_draw_w, req_draw_h, options)?;
@@ -492,18 +501,13 @@ pub fn build_fabrication_sheet(
     let tb_h = 56.0 * scale;
     let tb_x = ix1 - tb_w;
     let tb_y = iy0;
-    draw_fab_title_block(&mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h);
+    draw_fab_title_block(
+        &mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h,
+    );
 
     // 3. 右上角开孔展开坐标表（向下生长）
-    let tbl_bot_y = draw_opening_coord_table(
-        &mut sheet,
-        &all_openings,
-        tb_x,
-        iy1,
-        tb_w,
-        scale,
-        text_h,
-    );
+    let tbl_bot_y =
+        draw_opening_coord_table(&mut sheet, &all_openings, tb_x, iy1, tb_w, scale, text_h);
 
     // 4. 制造与焊接工艺要求（位于开孔表与标题栏之间）
     // GB/T 150.4 相邻筒节纵缝错开：此处重算排版推荐（纯函数，开销可忽略），
@@ -616,7 +620,12 @@ pub fn build_fabrication_sheet(
             for i in 0..n {
                 // SEC-17：螺栓孔跨正交轴均布（n = 4p+2 时须避开 90°/270°）
                 let ang = bolt_hole_angle_deg(n, i).to_radians();
-                sheet.add_circle("PV_OUTLINE", cx + r_bcd * ang.cos(), cy + r_bcd * ang.sin(), hole_r);
+                sheet.add_circle(
+                    "PV_OUTLINE",
+                    cx + r_bcd * ang.cos(),
+                    cy + r_bcd * ang.sin(),
+                    hole_r,
+                );
             }
         }
         sheet.add_line("PV_CENTER", cx - ro - 80.0, cy, cx + ro + 80.0, cy);
@@ -632,8 +641,8 @@ pub fn build_fabrication_sheet(
         );
         if let Some(weld) = rb.intermittent_weld {
             let r_weld = if weld.on_inside { ro } else { ri };
-            let seg_deg = ((weld.segment_arc_mm / weld.circumference_mm.max(1.0)) * 360.0)
-                .clamp(2.0, 45.0);
+            let seg_deg =
+                ((weld.segment_arc_mm / weld.circumference_mm.max(1.0)) * 360.0).clamp(2.0, 45.0);
             // 最多绘 48 段示意弧，保证大图元密度可控
             let draw_n = weld.segment_count.min(48);
             let draw_step = 360.0 / f64::from(draw_n.max(1));
@@ -690,7 +699,6 @@ pub fn build_fabrication_sheet(
 
     Ok(sheet)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -757,20 +765,14 @@ mod tests {
     fn cross_course_stagger_note_reaches_the_drawing() -> Result<(), String> {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
         let scene = pv_kernel::evaluate_document(&doc);
-        let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
-            &doc,
-            &scene,
-            &utf8_fab_options(),
-        )
-        .map_err(|e| format!("应能导出制造图：{e}"))?;
+        let (dxf, _) =
+            crate::dxf::export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())
+                .map_err(|e| format!("应能导出制造图：{e}"))?;
         assert!(
             dxf.contains("相邻筒节纵缝错开校核"),
             "制造图工艺要求应含跨筒节错开校核行"
         );
-        assert!(
-            dxf.contains("GB/T 150.4"),
-            "应注明规范依据"
-        );
+        assert!(dxf.contains("GB/T 150.4"), "应注明规范依据");
         // 合规时措辞应为"已满足"，不得出现"严禁下料"
         assert!(
             !dxf.contains("存在不合规项，严禁下料"),
@@ -793,12 +795,9 @@ mod tests {
 
         let doc = pv_model::presets::preset_y101_spray_tower();
         let scene = pv_kernel::evaluate_document(&doc);
-        let (dxf, _) = crate::dxf::export_fabrication_dxf_to_string(
-            &doc,
-            &scene,
-            &utf8_fab_options(),
-        )
-        .map_err(|e| format!("应能导出制造图：{e}"))?;
+        let (dxf, _) =
+            crate::dxf::export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())
+                .map_err(|e| format!("应能导出制造图：{e}"))?;
         if dxf.contains("抗风圈") || dxf.contains("加强圈") {
             assert!(dxf.contains("间断焊:"));
         }

@@ -440,11 +440,9 @@ pub fn build_main_component_body(mc: &MainComponent) -> Result<Body, String> {
             outer_diameter_mm,
             height_mm,
             ..
-        } => make_hollow_cylinder_body(
-            inner_diameter_mm * 0.5,
-            outer_diameter_mm * 0.5,
-            *height_mm,
-        ),
+        } => {
+            make_hollow_cylinder_body(inner_diameter_mm * 0.5, outer_diameter_mm * 0.5, *height_mm)
+        }
         MainComponentKind::Gasket {
             inner_diameter_mm,
             outer_diameter_mm,
@@ -475,8 +473,10 @@ pub fn build_main_component_body(mc: &MainComponent) -> Result<Body, String> {
         } => {
             let ri = (inner_diameter_mm * 0.5).max(1.0);
             let ro = ri + thickness_mm.max(1.0);
-            let outer = make_sphere([0.0, 0.0, ro], ro).map_err(|e| format!("建外球壳失败: {e}"))?;
-            let inner = make_sphere([0.0, 0.0, ro], ri).map_err(|e| format!("建内球腔失败: {e}"))?;
+            let outer =
+                make_sphere([0.0, 0.0, ro], ro).map_err(|e| format!("建外球壳失败: {e}"))?;
+            let inner =
+                make_sphere([0.0, 0.0, ro], ri).map_err(|e| format!("建内球腔失败: {e}"))?;
             boolean(outer, inner, BooleanOp::Subtract)
                 .map_err(|e| format!("球壳挖内腔失败: {e}"))?
                 .ok_or_else(|| "球壳布尔为空".to_string())

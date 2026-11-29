@@ -52,7 +52,13 @@ pub fn ribbon_large_btn(
         };
 
         let painter = ui.painter();
-        painter.rect(rect, CornerRadius::same(4), bg, border, egui::StrokeKind::Inside);
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            bg,
+            border,
+            egui::StrokeKind::Inside,
+        );
 
         // 图标区（26×26 SVG 纹理居中靠上）
         let icon_rect = egui::Rect::from_center_size(
@@ -68,7 +74,11 @@ pub fn ribbon_large_btn(
                 egui::pos2(rect.right() - 20.0, rect.top() + 2.0),
                 Vec2::new(18.0, 12.0),
             );
-            painter.rect_filled(badge_rect, CornerRadius::same(3), Color32::from_rgb(235, 240, 246));
+            painter.rect_filled(
+                badge_rect,
+                CornerRadius::same(3),
+                Color32::from_rgb(235, 240, 246),
+            );
             painter.text(
                 badge_rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -99,12 +109,7 @@ pub fn ribbon_large_btn(
 }
 
 /// 在视口工具条或快速访问栏渲染紧凑 25×25 SVG 图标按钮
-pub fn toolbar_icon_btn(
-    ui: &mut Ui,
-    icon: CadIcon,
-    tooltip: &str,
-    active: bool,
-) -> Response {
+pub fn toolbar_icon_btn(ui: &mut Ui, icon: CadIcon, tooltip: &str, active: bool) -> Response {
     toolbar_icon_btn_enabled(ui, icon, tooltip, active, true)
 }
 
@@ -117,7 +122,11 @@ pub fn toolbar_icon_btn_enabled(
     enabled: bool,
 ) -> Response {
     let desired = Vec2::splat(25.0);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(desired, sense);
 
     if ui.is_rect_visible(rect) {
@@ -141,7 +150,13 @@ pub fn toolbar_icon_btn_enabled(
             Stroke::NONE
         };
         let painter = ui.painter();
-        painter.rect(rect, CornerRadius::same(3), bg, border, egui::StrokeKind::Inside);
+        painter.rect(
+            rect,
+            CornerRadius::same(3),
+            bg,
+            border,
+            egui::StrokeKind::Inside,
+        );
         icons::paint_icon(painter, rect.shrink(3.0), icon, !enabled);
     }
 
@@ -204,7 +219,18 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
 
 /// 在右侧属性栏渲染一行高惠风格双列 `Property | Value` 只读条目（支持长值自动换行防裁切）
 pub fn prop_row(ui: &mut Ui, key: &str, value: &str) {
-    ui.label(egui::RichText::new(key).size(12.0).color(theme::TEXT_SECONDARY));
-    ui.add(egui::Label::new(egui::RichText::new(value).size(12.0).color(theme::TEXT_PRIMARY)).wrap());
+    ui.label(
+        egui::RichText::new(key)
+            .size(12.0)
+            .color(theme::TEXT_SECONDARY),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(value)
+                .size(12.0)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .wrap(),
+    );
     ui.end_row();
 }

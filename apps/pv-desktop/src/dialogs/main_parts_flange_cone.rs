@@ -39,10 +39,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
             h2_mm,
         } => {
             let cone_ui_id = egui::Id::NULL.with("pv_cone_gh_ui");
-            let mut cone_tab = ctx.data_mut(|d| d.get_temp::<usize>(cone_ui_id)).unwrap_or(0);
+            let mut cone_tab = ctx
+                .data_mut(|d| d.get_temp::<usize>(cone_ui_id))
+                .unwrap_or(0);
             let cone_mode_id = egui::Id::NULL.with("pv_cone_calc_mode_ui");
             // 0 = 已知总长 H 求半顶角 α；1 = 已知半顶角 α 求总长 H
-            let mut cone_calc_mode = ctx.data_mut(|d| d.get_temp::<u8>(cone_mode_id)).unwrap_or(0);
+            let mut cone_calc_mode = ctx
+                .data_mut(|d| d.get_temp::<u8>(cone_mode_id))
+                .unwrap_or(0);
             let cone_alpha_id = egui::Id::NULL.with("pv_cone_locked_alpha_ui");
             let mut locked_alpha_deg = ctx
                 .data_mut(|d| d.get_temp::<f64>(cone_alpha_id))
@@ -241,7 +245,10 @@ pub(super) fn try_show_cone_or_flange_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::Cone {
                     d1_mm: *d1_mm,
                     d2_mm: *d2_mm,
@@ -659,7 +666,10 @@ pub(super) fn try_show_cone_or_flange_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let dn_u32 = di_mm.round() as u32;
                 let pn_bar = (*pn_mpa * 10.0).round() as u32;
                 let exact_vf = StandardsCatalog::find_vessel_flange(*flange_type, pn_bar, dn_u32);
@@ -736,7 +746,9 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     VesselFlangeType::TypeBFlatWeld => "NB/T 47022-2012",
                     VesselFlangeType::LongWeldNeck => "NB/T 47023-2012",
                 };
-                let flange_bcd = exact_vf.map(|vf| vf.bolt_circle).unwrap_or((*di_mm + *do_mm) * 0.5);
+                let flange_bcd = exact_vf
+                    .map(|vf| vf.bolt_circle)
+                    .unwrap_or((*di_mm + *do_mm) * 0.5);
                 extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
                     node_id: edit_id.unwrap_or(0),
                     meta: pv_model::MainPartExtraMeta {

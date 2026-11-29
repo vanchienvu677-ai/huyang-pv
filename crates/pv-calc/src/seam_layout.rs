@@ -98,7 +98,9 @@ impl SeamLayoutRecommendation {
         self.adjacent_stagger_mm
             .iter()
             .copied()
-            .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.min(v))))
+            .fold(None, |acc: Option<f64>, v| {
+                Some(acc.map_or(v, |a| a.min(v)))
+            })
     }
 }
 
@@ -125,7 +127,9 @@ pub fn arc_length_mm(angle_gap_deg: f64, mid_radius_mm: f64) -> f64 {
 ///
 /// 空输入返回空结果；单筒节返回 `[0.0]`（无相邻对，无需错开）。
 #[must_use]
-pub fn recommend_longitudinal_seam_layout(courses: &[ShellCourseSeamInput]) -> SeamLayoutRecommendation {
+pub fn recommend_longitudinal_seam_layout(
+    courses: &[ShellCourseSeamInput],
+) -> SeamLayoutRecommendation {
     let n = courses.len();
     if n == 0 {
         return SeamLayoutRecommendation {
@@ -152,13 +156,19 @@ pub fn recommend_longitudinal_seam_layout(courses: &[ShellCourseSeamInput]) -> S
     let even_ok = even_gaps
         .iter()
         .zip(courses.windows(2))
-        .all(|(&gap, pair)| gap >= pair[1].required_stagger_mm().max(pair[0].required_stagger_mm()));
+        .all(|(&gap, pair)| {
+            gap >= pair[1]
+                .required_stagger_mm()
+                .max(pair[0].required_stagger_mm())
+        });
 
     let (angles_deg, strategy) = if even_ok {
         (even, SeamLayoutStrategy::EvenDistribution)
     } else {
         // 策略二：交替 180°
-        let alt: Vec<f64> = (0..n).map(|i| (i as f64 * 180.0).rem_euclid(360.0)).collect();
+        let alt: Vec<f64> = (0..n)
+            .map(|i| (i as f64 * 180.0).rem_euclid(360.0))
+            .collect();
         (alt, SeamLayoutStrategy::Alternating180)
     };
 
@@ -167,7 +177,9 @@ pub fn recommend_longitudinal_seam_layout(courses: &[ShellCourseSeamInput]) -> S
         .iter()
         .zip(courses.windows(2))
         .all(|(&gap, pair)| {
-            let req = pair[0].required_stagger_mm().max(pair[1].required_stagger_mm());
+            let req = pair[0]
+                .required_stagger_mm()
+                .max(pair[1].required_stagger_mm());
             gap >= req
         });
 
@@ -208,7 +220,9 @@ pub fn check_seam_stagger(
         return violations;
     }
     for (i, pair) in courses.windows(2).enumerate() {
-        let req = pair[0].required_stagger_mm().max(pair[1].required_stagger_mm());
+        let req = pair[0]
+            .required_stagger_mm()
+            .max(pair[1].required_stagger_mm());
         let gap = minimal_angle_gap_deg(angles_deg[i], angles_deg[i + 1]);
         let r_mid = (pair[0].mid_radius_mm() + pair[1].mid_radius_mm()) * 0.5;
         let arc = arc_length_mm(gap, r_mid);
@@ -290,8 +304,16 @@ mod tests {
                 .collect();
             let rec = recommend_longitudinal_seam_layout(&courses);
             assert_eq!(rec.angles_deg.len(), n);
-            assert!(rec.all_compliant, "n={n} 应合规：{:?}", rec.adjacent_stagger_mm);
-            assert_eq!(rec.strategy, SeamLayoutStrategy::EvenDistribution, "n={n} 应走均匀分布");
+            assert!(
+                rec.all_compliant,
+                "n={n} 应合规：{:?}",
+                rec.adjacent_stagger_mm
+            );
+            assert_eq!(
+                rec.strategy,
+                SeamLayoutStrategy::EvenDistribution,
+                "n={n} 应走均匀分布"
+            );
             assert_eq!(rec.adjacent_stagger_mm.len(), n - 1);
             // 每个相邻对都必须满足 max(3δ, 100) = 100mm
             for &gap in &rec.adjacent_stagger_mm {
@@ -308,7 +330,11 @@ mod tests {
             .map(|i| course(&format!("筒体{}", i + 1), 1200.0, 12.0))
             .collect();
         let rec = recommend_longitudinal_seam_layout(&courses);
-        assert_eq!(rec.strategy, SeamLayoutStrategy::Alternating180, "60 筒节应退化");
+        assert_eq!(
+            rec.strategy,
+            SeamLayoutStrategy::Alternating180,
+            "60 筒节应退化"
+        );
         assert!(rec.all_compliant, "退化后仍须合规");
         for &gap in &rec.adjacent_stagger_mm {
             assert!(gap >= 100.0, "退化后弧长 {gap} 应 ≥100mm");
@@ -347,7 +373,10 @@ mod tests {
             .collect();
         let rec = recommend_longitudinal_seam_layout(&courses);
         let violations = check_seam_stagger(&courses, &rec.angles_deg);
-        assert!(violations.is_empty(), "推荐排版应通过自校验：{violations:?}");
+        assert!(
+            violations.is_empty(),
+            "推荐排版应通过自校验：{violations:?}"
+        );
     }
 
     /// 角距与弧长换算的正确性。

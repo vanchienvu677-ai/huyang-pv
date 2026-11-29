@@ -156,8 +156,8 @@ impl WeldExtractor {
                         thickness_mm,
                         length_mm,
                     } => {
-                        let courses = ((*length_mm / config.plate_effective_width_mm).ceil() as u32)
-                            .max(1);
+                        let courses =
+                            ((*length_mm / config.plate_effective_width_mm).ceil() as u32).max(1);
                         let unfold_len = PI * (*inner_diameter_mm + *thickness_mm);
                         let long_seams_per_course =
                             ((unfold_len / config.plate_max_length_mm).ceil() as u32).max(1);
@@ -165,7 +165,10 @@ impl WeldExtractor {
 
                         seams.push(make_butt_seam(
                             &mut seq,
-                            format!("{} A类纵缝({}节×{}纵)", mc.name, courses, long_seams_per_course),
+                            format!(
+                                "{} A类纵缝({}节×{}纵)",
+                                mc.name, courses, long_seams_per_course
+                            ),
                             WeldClass::ClassA,
                             &mat_cls.normalized_grade,
                             mat_cls.group.clone(),
@@ -262,12 +265,16 @@ impl WeldExtractor {
                         let unfold_len = PI * (mid_dia + *thickness_mm);
                         let long_seams_per_course =
                             ((unfold_len / config.plate_max_length_mm).ceil() as u32).max(1);
-                        let slant = height_mm.hypot((*bottom_diameter_mm - *top_diameter_mm).abs() * 0.5);
+                        let slant =
+                            height_mm.hypot((*bottom_diameter_mm - *top_diameter_mm).abs() * 0.5);
                         let total_long_len = slant * f64::from(long_seams_per_course);
 
                         seams.push(make_butt_seam(
                             &mut seq,
-                            format!("{} 裙座A类纵缝({}节×{}纵)", mc.name, courses, long_seams_per_course),
+                            format!(
+                                "{} 裙座A类纵缝({}节×{}纵)",
+                                mc.name, courses, long_seams_per_course
+                            ),
                             WeldClass::ClassA,
                             &mat_cls.normalized_grade,
                             mat_cls.group.clone(),
@@ -512,8 +519,7 @@ impl WeldExtractor {
                             ..
                         } => {
                             // 垫板周圈 + 腹板筋板角焊缝估算
-                            let arc_len =
-                                (parent_di * 0.5) * wrap_angle_deg.to_radians();
+                            let arc_len = (parent_di * 0.5) * wrap_angle_deg.to_radians();
                             let weld_len = 2.0 * (arc_len + *width_mm) + arc_len * 2.0;
                             seams.push(WeldSeamRecord {
                                 id: format!("W-{seq:03}"),
@@ -625,7 +631,9 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
-                        AttachmentKind::Platform { sweep_angle_deg, .. } => {
+                        AttachmentKind::Platform {
+                            sweep_angle_deg, ..
+                        } => {
                             // 平台支耳与壳体连接 E 类角焊缝（按每 30° 一对支耳估算）
                             let brackets = ((sweep_angle_deg / 30.0).ceil() as u32).max(2);
                             let weld_len = f64::from(brackets) * 400.0;
@@ -673,7 +681,8 @@ impl WeldExtractor {
                             clip_height_mm,
                             ..
                         } => {
-                            let weld_len = f64::from(*count) * 2.0 * (*clip_width_mm + *clip_height_mm);
+                            let weld_len =
+                                f64::from(*count) * 2.0 * (*clip_width_mm + *clip_height_mm);
                             seams.push(WeldSeamRecord {
                                 id: format!("W-{seq:03}"),
                                 name: format!("{} 预焊件E类角焊缝", att.name),
@@ -836,7 +845,8 @@ impl WeldExtractor {
                             ..
                         } => {
                             // 保温支承圈间断角焊缝（约 40% 周长）
-                            let weld_len = f64::from(*ring_count) * PI * (parent_di + 2.0 * parent_thk) * 0.4;
+                            let weld_len =
+                                f64::from(*ring_count) * PI * (parent_di + 2.0 * parent_thk) * 0.4;
                             seams.push(WeldSeamRecord {
                                 id: format!("W-{seq:03}"),
                                 name: format!("{} E类间断角焊缝", att.name),
@@ -951,7 +961,9 @@ impl WeldExtractor {
                             coil_pitch_mm,
                             ..
                         } => {
-                            let turns = (jacket_length_mm / coil_pitch_mm.max(120.0)).ceil().max(2.0);
+                            let turns = (jacket_length_mm / coil_pitch_mm.max(120.0))
+                                .ceil()
+                                .max(2.0);
                             let weld_len = turns * 2.0 * PI * (parent_di + 2.0 * parent_thk);
                             seams.push(WeldSeamRecord {
                                 id: format!("W-{seq:03}"),
@@ -968,7 +980,9 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
-                        AttachmentKind::AgitatorAssembly { shaft_diameter_mm, .. } => {
+                        AttachmentKind::AgitatorAssembly {
+                            shaft_diameter_mm, ..
+                        } => {
                             // 顶置搅拌安装法兰与封头连接 D 类焊缝
                             let weld_len = PI * (*shaft_diameter_mm * 3.6);
                             seams.push(WeldSeamRecord {
@@ -986,7 +1000,11 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
-                        AttachmentKind::CustomPart { shape, is_purchased, .. } => {
+                        AttachmentKind::CustomPart {
+                            shape,
+                            is_purchased,
+                            ..
+                        } => {
                             if !*is_purchased {
                                 let ext = shape.bounding_extents_mm();
                                 let weld_len = (ext[0] + ext[1]).clamp(120.0, 2400.0);
@@ -1053,13 +1071,13 @@ fn make_butt_seam(
     } else {
         GrooveType::DoubleU
     };
-    let is_ss_or_clad =
-        material_group == MaterialGroup::StainlessSteel || material_group.is_clad();
-    let primary_process = if thickness_mm >= 10.0 && matches!(weld_class, WeldClass::ClassA | WeldClass::ClassB) {
-        WeldProcess::Saw
-    } else {
-        WeldProcess::Smaw
-    };
+    let is_ss_or_clad = material_group == MaterialGroup::StainlessSteel || material_group.is_clad();
+    let primary_process =
+        if thickness_mm >= 10.0 && matches!(weld_class, WeldClass::ClassA | WeldClass::ClassB) {
+            WeldProcess::Saw
+        } else {
+            WeldProcess::Smaw
+        };
     let requires_back_purge = material_group == MaterialGroup::StainlessSteel;
     WeldSeamRecord {
         id,
@@ -1092,7 +1110,9 @@ fn main_wall_thickness_mm(kind: &MainComponentKind) -> f64 {
         MainComponentKind::TankBottom {
             plate_thickness_mm, ..
         } => *plate_thickness_mm,
-        MainComponentKind::EquipmentFlange { height_mm, .. } => (*height_mm * 0.25).clamp(12.0, 40.0),
+        MainComponentKind::EquipmentFlange { height_mm, .. } => {
+            (*height_mm * 0.25).clamp(12.0, 40.0)
+        }
     }
 }
 
@@ -1219,14 +1239,30 @@ mod tests {
 
         let scene = pv_kernel::evaluate_document(&doc);
         let seams = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
-        assert!(seams.iter().all(|s| s.length_mm > 0.0 && s.length_mm.is_finite()));
+        assert!(
+            seams
+                .iter()
+                .all(|s| s.length_mm > 0.0 && s.length_mm.is_finite())
+        );
         assert!(seams.iter().any(|s| s.name.contains("裙座A类纵缝")));
         assert!(seams.iter().any(|s| s.name.contains("裙座分段B类环缝")));
         assert!(seams.iter().any(|s| s.name.contains("基础环E类双面角焊缝")));
         assert!(seams.iter().any(|s| s.name.contains("碟形底1 A类拼板焊缝")));
-        assert!(seams.iter().any(|s| s.name.contains("膨胀节1 短接管A类纵缝")));
-        assert!(seams.iter().any(|s| s.name.contains("常压罐底1 罐底板拼接及大角焊缝")));
-        assert!(seams.iter().any(|s| s.name.contains("常压罐顶1 罐顶瓜瓣及包边角焊缝")));
+        assert!(
+            seams
+                .iter()
+                .any(|s| s.name.contains("膨胀节1 短接管A类纵缝"))
+        );
+        assert!(
+            seams
+                .iter()
+                .any(|s| s.name.contains("常压罐底1 罐底板拼接及大角焊缝"))
+        );
+        assert!(
+            seams
+                .iter()
+                .any(|s| s.name.contains("常压罐顶1 罐顶瓜瓣及包边角焊缝"))
+        );
         Ok(())
     }
 }

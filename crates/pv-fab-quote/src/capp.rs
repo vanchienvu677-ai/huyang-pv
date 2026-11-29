@@ -103,10 +103,9 @@ impl CappEngine {
             profile,
         );
 
-        let has_stainless = welds
-            .seams
-            .iter()
-            .any(|s| s.material_group == MaterialGroup::StainlessSteel || s.material_group.is_clad());
+        let has_stainless = welds.seams.iter().any(|s| {
+            s.material_group == MaterialGroup::StainlessSteel || s.material_group.is_clad()
+        });
         let has_tubesheet = doc.assemblies.iter().any(|ap| {
             ap.main_chain
                 .iter()
@@ -117,17 +116,18 @@ impl CappEngine {
 
         let mut steps = Vec::with_capacity(14);
         let mut seq = 10_u32;
-        let mut push_step = |name: &str, workshop: &str, qc: QcPointLevel, std_ref: &str, req: String| {
-            steps.push(CappOperationStep {
-                step_no: seq,
-                operation_name: name.to_string(),
-                workshop: workshop.to_string(),
-                qc_point: qc,
-                standard_ref: std_ref.to_string(),
-                key_requirements: req,
-            });
-            seq += 10;
-        };
+        let mut push_step =
+            |name: &str, workshop: &str, qc: QcPointLevel, std_ref: &str, req: String| {
+                steps.push(CappOperationStep {
+                    step_no: seq,
+                    operation_name: name.to_string(),
+                    workshop: workshop.to_string(),
+                    qc_point: qc,
+                    standard_ref: std_ref.to_string(),
+                    key_requirements: req,
+                });
+                seq += 10;
+            };
 
         push_step(
             "材料入厂复验与标识移植",
@@ -146,7 +146,8 @@ impl CappEngine {
             QcPointLevel::ReviewPoint,
             "GB/T 985.1-2008 《气焊、焊条电弧焊、气体保护焊和高能束焊的推荐坡口》 / NB/T 47015-2023 《压力容器焊接规程》",
             if has_stainless {
-                "不锈钢件严禁碳弧气刨与铁离子污染，采用等离子/激光切割并打磨坡口至金属光泽".to_string()
+                "不锈钢件严禁碳弧气刨与铁离子污染，采用等离子/激光切割并打磨坡口至金属光泽"
+                    .to_string()
             } else {
                 "按排版展开尺寸数控切割，坡口角度与钝边公差符合焊接工艺规程(WPS)要求".to_string()
             },
@@ -157,7 +158,8 @@ impl CappEngine {
             "成型车间",
             QcPointLevel::WitnessPoint,
             "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 / GB/T 25198-2023 《压力容器封头》",
-            "三辊卷板机冷卷成型，校核棱角度 E≤0.1δ+2mm 且 ≤5mm；外协封头复验最小成形厚度与椭圆度".to_string(),
+            "三辊卷板机冷卷成型，校核棱角度 E≤0.1δ+2mm 且 ≤5mm；外协封头复验最小成形厚度与椭圆度"
+                .to_string(),
         );
 
         if has_tubesheet {
@@ -213,7 +215,10 @@ impl CappEngine {
                 "热处理车间",
                 QcPointLevel::HoldPoint,
                 "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 / NB/T 47015-2023 《压力容器焊接规程》",
-                format!("{reason}（炉重约 {:.0} kg），严格记录升温/保温/降温曲线并存档", scene.summary.dry_weight_kg),
+                format!(
+                    "{reason}（炉重约 {:.0} kg），严格记录升温/保温/降温曲线并存档",
+                    scene.summary.dry_weight_kg
+                ),
             );
         }
 
@@ -313,8 +318,16 @@ impl CappEngine {
             "- 设计规范：{} | 焊缝总长：{:.2} m | PWHT：{} | 特种内衬：{}\n",
             card.design_code,
             card.total_weld_length_m,
-            if card.requires_pwht { "需要" } else { "免除" },
-            if card.has_special_lining { "有" } else { "无" }
+            if card.requires_pwht {
+                "需要"
+            } else {
+                "免除"
+            },
+            if card.has_special_lining {
+                "有"
+            } else {
+                "无"
+            }
         );
         out.push_str("| 序号 | 工序名称 | 承制车间 | 质控点 | 依据标准 | 工艺要点 |\n");
         out.push_str("|---|---|---|---|---|---|\n");
@@ -415,8 +428,16 @@ impl CappEngine {
             "<div class=\"summary-strip\">\n  <span><b>工序总数：</b>{} 道</span>\n  <span><b>整机焊缝总长：</b>{:.2} m</span>\n  <span><b>焊后热处理 (PWHT)：</b>{}</span>\n  <span><b>特种防腐内衬：</b>{}</span>\n  <span><b>质控点统计：</b><span class=\"qc-badge qc-h\">H</span> {} 项 &nbsp;<span class=\"qc-badge qc-w\">W</span> {} 项 &nbsp;<span class=\"qc-badge qc-r\">R</span> {} 项</span>\n</div>",
             card.steps.len(),
             card.total_weld_length_m,
-            if card.requires_pwht { "需要（整机炉内消应力）" } else { "免除" },
-            if card.has_special_lining { "有（执行特种防腐内衬规范）" } else { "无" },
+            if card.requires_pwht {
+                "需要（整机炉内消应力）"
+            } else {
+                "免除"
+            },
+            if card.has_special_lining {
+                "有（执行特种防腐内衬规范）"
+            } else {
+                "无"
+            },
             hold_count,
             witness_count,
             review_count,
@@ -498,7 +519,11 @@ mod tests {
         let doc = presets::preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
         let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
-        assert!(card.steps.iter().any(|s| s.operation_name.contains("管板数控钻孔")));
+        assert!(
+            card.steps
+                .iter()
+                .any(|s| s.operation_name.contains("管板数控钻孔"))
+        );
         for step in &card.steps {
             assert!(
                 step.standard_ref.contains('《') && step.standard_ref.contains('》'),

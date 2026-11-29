@@ -56,7 +56,11 @@ impl SkirtChairSteel {
 
 /// 钳位到 `[lo, hi]`；输入为 NaN 时取下限（`f64::clamp` 遇 NaN 会 panic，损坏文档不应拖垮建模）
 fn clamp_finite(value: f64, lo: f64, hi: f64) -> f64 {
-    if value.is_nan() { lo } else { value.clamp(lo, hi) }
+    if value.is_nan() {
+        lo
+    } else {
+        value.clamp(lo, hi)
+    }
 }
 
 /// 解析地脚螺栓座的派生尺寸并计算钢材量。
@@ -113,7 +117,11 @@ pub fn skirt_chair_steel(
         (0.0, 0.0, 0.0)
     } else if is_ring_cap {
         let ring_area_m2 = PI * ((base_ring_r / 1000.0).powi(2) - (skirt_r / 1000.0).powi(2));
-        (0.0, ring_area_m2 * (cap_thickness_mm / 1000.0), ring_area_m2 * 2.0)
+        (
+            0.0,
+            ring_area_m2 * (cap_thickness_mm / 1000.0),
+            ring_area_m2 * 2.0,
+        )
     } else {
         let cap_width_mm = rib_half_span_mm * 2.0 + rib_thickness_mm;
         let blocks_area_m2 = n * rib_width_mm * cap_width_mm / 1.0e6;
@@ -162,7 +170,15 @@ mod tests {
         // 筋板径向宽 (2300-2024)/2=138；弦距 2π×1075/12=562.9，×0.36=202.6 → 钳位 95
         // 双筋板体积 12×2×138×300×16 = 15 897 600 mm³；盖板宽 2×95+16=206，
         // 12×138×206×20 = 6 822 720 mm³
-        let s = skirt_chair_steel(CASE.0, CASE.1, CASE.2, CASE.3, CASE.4, CASE.5, &chair("加筋座"));
+        let s = skirt_chair_steel(
+            CASE.0,
+            CASE.1,
+            CASE.2,
+            CASE.3,
+            CASE.4,
+            CASE.5,
+            &chair("加筋座"),
+        );
         assert!(s.is_some());
         if let Some(s) = s {
             assert_eq!(s.bolt_count, 12);
@@ -180,7 +196,15 @@ mod tests {
 
     #[test]
     fn ring_chair_cap_is_a_full_ring() {
-        let s = skirt_chair_steel(CASE.0, CASE.1, CASE.2, CASE.3, CASE.4, CASE.5, &chair("圈座"));
+        let s = skirt_chair_steel(
+            CASE.0,
+            CASE.1,
+            CASE.2,
+            CASE.3,
+            CASE.4,
+            CASE.5,
+            &chair("圈座"),
+        );
         assert!(s.is_some());
         if let Some(s) = s {
             assert!(s.is_ring_cap);
@@ -193,7 +217,15 @@ mod tests {
 
     #[test]
     fn single_ring_plate_has_no_chair_steel_but_keeps_bolt_geometry() {
-        let s = skirt_chair_steel(CASE.0, CASE.1, CASE.2, CASE.3, CASE.4, CASE.5, &chair("单环板"));
+        let s = skirt_chair_steel(
+            CASE.0,
+            CASE.1,
+            CASE.2,
+            CASE.3,
+            CASE.4,
+            CASE.5,
+            &chair("单环板"),
+        );
         assert!(s.is_some());
         if let Some(s) = s {
             assert_eq!(s.total_volume_m3(), 0.0);
@@ -205,10 +237,24 @@ mod tests {
 
     #[test]
     fn invalid_input_returns_none_and_derived_dims_are_clamped() {
-        assert!(skirt_chair_steel(CASE.0, CASE.1, CASE.2, CASE.3, 0, CASE.5, &chair("圈座")).is_none());
-        assert!(skirt_chair_steel(CASE.0, CASE.1, 2024.0, CASE.3, CASE.4, CASE.5, &chair("圈座")).is_none());
         assert!(
-            skirt_chair_steel(CASE.0, CASE.1, CASE.2, 0.0, CASE.4, CASE.5, &chair("圈座")).is_none(),
+            skirt_chair_steel(CASE.0, CASE.1, CASE.2, CASE.3, 0, CASE.5, &chair("圈座")).is_none()
+        );
+        assert!(
+            skirt_chair_steel(
+                CASE.0,
+                CASE.1,
+                2024.0,
+                CASE.3,
+                CASE.4,
+                CASE.5,
+                &chair("圈座")
+            )
+            .is_none()
+        );
+        assert!(
+            skirt_chair_steel(CASE.0, CASE.1, CASE.2, 0.0, CASE.4, CASE.5, &chair("圈座"))
+                .is_none(),
             "基础环厚度为 0 时内核不建螺栓座"
         );
         let mut odd = chair("加筋座");
@@ -219,7 +265,10 @@ mod tests {
         assert!(s.is_some());
         if let Some(s) = s {
             assert_eq!(s.bolt_count, 4, "螺栓数下限 4");
-            assert_eq!(s.rib_width_mm, 55.0, "基础环外伸仅 5 mm 时筋板宽度取下限 55");
+            assert_eq!(
+                s.rib_width_mm, 55.0,
+                "基础环外伸仅 5 mm 时筋板宽度取下限 55"
+            );
             assert_eq!(s.rib_height_mm, 600.0);
             assert_eq!(s.rib_thickness_mm, 8.0);
             assert_eq!(s.cap_thickness_mm, 60.0);

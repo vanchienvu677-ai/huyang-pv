@@ -202,9 +202,9 @@ impl LiningSystem {
     pub fn max_temperature_c(&self) -> f64 {
         match self {
             Self::None => 450.0,
-            Self::PfaMolded { .. } | Self::PtfeSheetBonded { .. } | Self::PtfeMoldedTight { .. } => {
-                260.0
-            }
+            Self::PfaMolded { .. }
+            | Self::PtfeSheetBonded { .. }
+            | Self::PtfeMoldedTight { .. } => 260.0,
             Self::FepLined { .. } => 200.0,
             Self::RotomoldedPolyolefin {
                 grade: PolyolefinGrade::Po,

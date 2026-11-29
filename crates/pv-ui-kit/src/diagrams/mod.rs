@@ -9,8 +9,8 @@ mod primitives;
 mod special_parts;
 
 pub use attachments::{
-    draw_lifting_lug_diagram, draw_nozzle_diagram, draw_saddle_diagram,
-    draw_sight_glass_diagram, draw_support_leg_diagram, draw_tower_internal_diagram,
+    draw_lifting_lug_diagram, draw_nozzle_diagram, draw_saddle_diagram, draw_sight_glass_diagram,
+    draw_support_leg_diagram, draw_tower_internal_diagram,
 };
 pub use auxiliary_parts::{
     draw_agitator_diagram, draw_bracket_support_diagram, draw_breather_arrestor_diagram,
@@ -31,9 +31,7 @@ pub use nozzle_manhole::{
     ManholeDiagramInput, NozzleDetailInput, draw_manhole_handhole_detail,
     draw_manhole_handhole_diagram, draw_nozzle_detail_diagram,
 };
-pub use primitives::{
-    DiagramPalette, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode,
-};
+pub use primitives::{DiagramPalette, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode};
 pub use special_parts::{
     draw_flat_cover_diagram, draw_gasket_diagram, draw_lug_support_diagram, draw_skirt_diagram,
     draw_sphere_shell_diagram, draw_stiffener_ring_diagram, draw_tank_bottom_diagram,
@@ -86,7 +84,6 @@ fn draw_dim_v(painter: &Painter, x: f32, y0: f32, y1: f32) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,12 +99,24 @@ mod tests {
         draw_tank_bottom_diagram(&painter, rect, 12000.0, 8.0, 10.0, 0.015);
         draw_tank_roof_diagram(&painter, rect, 12000.0, 6.0, false, 1500.0);
         draw_tank_roof_diagram(&painter, rect, 12000.0, 6.0, true, 1200.0);
-        draw_skirt_diagram(&painter, rect, 1600.0, 1800.0, 14.0, 3200.0, 1920.0, 16, "M30");
+        draw_skirt_diagram(
+            &painter, rect, 1600.0, 1800.0, 14.0, 3200.0, 1920.0, 16, "M30",
+        );
         draw_gasket_diagram(&painter, rect, 800.0, 860.0, 4.5, "PTFE包覆垫片");
         draw_tubesheet_diagram(&painter, rect, 1040.0, 65.0, 25.0, 32.0, 420);
         draw_flat_cover_diagram(&painter, rect, 820.0, 48.0, 34.5);
         draw_lug_support_diagram(&painter, rect, 4, 45.0, true, "AN-3", 80.0);
-        draw_stiffener_ring_diagram(&painter, rect, "等边角钢", "∠100×10", 100.0, 10.0, 1400.0, false, 177.0);
+        draw_stiffener_ring_diagram(
+            &painter,
+            rect,
+            "等边角钢",
+            "∠100×10",
+            100.0,
+            10.0,
+            1400.0,
+            false,
+            177.0,
+        );
         // 边界零值输入防呆
         draw_sphere_shell_diagram(&painter, rect, 0.0, 0.0, 0);
         draw_skirt_diagram(&painter, rect, 0.0, 0.0, 0.0, 0.0, 0.0, 0, "M20");
@@ -146,8 +155,12 @@ mod tests {
                     );
                 }
             }
-            draw_vessel_flange_detail_diagram(&painter, rect, "A", "RF", 1000.0, 1230.0, 1160.0, 62.0, 80.0, 28, "M33", 170.0);
-            draw_vessel_flange_detail_diagram(&painter, rect, "B", "TG", 1000.0, 1250.0, 1180.0, 76.0, 110.0, 28, "M33", 210.0);
+            draw_vessel_flange_detail_diagram(
+                &painter, rect, "A", "RF", 1000.0, 1230.0, 1160.0, 62.0, 80.0, 28, "M33", 170.0,
+            );
+            draw_vessel_flange_detail_diagram(
+                &painter, rect, "B", "TG", 1000.0, 1250.0, 1180.0, 76.0, 110.0, 28, "M33", 210.0,
+            );
             draw_nozzle_detail_diagram(
                 &painter,
                 rect,
@@ -167,10 +180,42 @@ mod tests {
                     facing: "TG",
                 },
             );
-            draw_manhole_handhole_diagram(&painter, rect, false, "HG/T 21517-2014", "TG", 450.0, 1.6, 300.0, 640.0, "垂直右开", true);
-            draw_manhole_handhole_diagram(&painter, rect, true, "HG/T 21528-2014", "RF", 200.0, 1.6, 205.0, 340.0, "回转开盖", true);
+            draw_manhole_handhole_diagram(
+                &painter,
+                rect,
+                false,
+                "HG/T 21517-2014",
+                "TG",
+                450.0,
+                1.6,
+                300.0,
+                640.0,
+                "垂直右开",
+                true,
+            );
+            draw_manhole_handhole_diagram(
+                &painter,
+                rect,
+                true,
+                "HG/T 21528-2014",
+                "RF",
+                200.0,
+                1.6,
+                205.0,
+                340.0,
+                "回转开盖",
+                true,
+            );
             draw_equatorial_columns_diagram(&painter, rect, 9200.0, 8, 530.0, 5600.0);
-            draw_preweld_clip_diagram(&painter, rect, 4, 15.0, 180.0, 120.0, &[0.0, 90.0, 180.0, 270.0]);
+            draw_preweld_clip_diagram(
+                &painter,
+                rect,
+                4,
+                15.0,
+                180.0,
+                120.0,
+                &[0.0, 90.0, 180.0, 270.0],
+            );
             draw_helical_strake_diagram(&painter, rect, 3, 8000.0, 4500.0, 160.0);
             draw_ladder_diagram(&painter, rect, false, 0.0, 6500.0, 450.0, true);
             draw_ladder_diagram(&painter, rect, true, 0.0, 6500.0, 750.0, false);

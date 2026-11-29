@@ -270,7 +270,9 @@ impl DrawingSheet {
     ) {
         let (xa, xb) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
         let span = (xb - xa).abs();
-        let arrow_l = (text_height * 0.95).min(span * 0.28).max(text_height * 0.35);
+        let arrow_l = (text_height * 0.95)
+            .min(span * 0.28)
+            .max(text_height * 0.35);
         let arrow_w = arrow_l * 0.22;
         let ext_over = text_height * 0.6;
         let dir = if dim_y >= ref_y { 1.0 } else { -1.0 };
@@ -323,7 +325,9 @@ impl DrawingSheet {
     ) {
         let (ya, yb) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
         let span = (yb - ya).abs();
-        let arrow_l = (text_height * 0.95).min(span * 0.28).max(text_height * 0.35);
+        let arrow_l = (text_height * 0.95)
+            .min(span * 0.28)
+            .max(text_height * 0.35);
         let arrow_w = arrow_l * 0.22;
         let ext_over = text_height * 0.6;
         let dir = if dim_x >= ref_x { 1.0 } else { -1.0 };
@@ -411,12 +415,23 @@ impl DrawingSheet {
         let mut issues = Vec::new();
         for (idx, entity) in self.entities.iter().enumerate() {
             match entity {
-                Entity2D::Line { layer, x1, y1, x2, y2 } => {
+                Entity2D::Line {
+                    layer,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                } => {
                     if ![x1, y1, x2, y2].into_iter().all(|v| v.is_finite()) {
                         issues.push(format!("图元 #{idx} ({layer} LINE) 包含非有限坐标"));
                     }
                 }
-                Entity2D::Circle { layer, cx, cy, radius } => {
+                Entity2D::Circle {
+                    layer,
+                    cx,
+                    cy,
+                    radius,
+                } => {
                     if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || *radius <= 0.0 {
                         issues.push(format!("图元 #{idx} ({layer} CIRCLE) 存在非法圆心或半径"));
                     }
@@ -441,7 +456,9 @@ impl DrawingSheet {
                     if points.len() < 2
                         || !points.iter().all(|(x, y)| x.is_finite() && y.is_finite())
                     {
-                        issues.push(format!("图元 #{idx} ({layer} POLYLINE) 顶点不足或含非有限坐标"));
+                        issues.push(format!(
+                            "图元 #{idx} ({layer} POLYLINE) 顶点不足或含非有限坐标"
+                        ));
                     }
                 }
                 Entity2D::Text {
@@ -452,7 +469,9 @@ impl DrawingSheet {
                     rotation_deg,
                     ..
                 } => {
-                    if ![x, y, height, rotation_deg].into_iter().all(|v| v.is_finite())
+                    if ![x, y, height, rotation_deg]
+                        .into_iter()
+                        .all(|v| v.is_finite())
                         || *height <= 0.0
                     {
                         issues.push(format!("图元 #{idx} ({layer} TEXT) 存在非法定位或字高"));

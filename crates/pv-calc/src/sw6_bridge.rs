@@ -55,12 +55,36 @@ pub struct FieldTolerance {
 
 /// SEC-27：六大核心力学参数的比对容差表（单一事实来源，便于审计）。
 pub const FIELD_TOLERANCES: &[FieldTolerance] = &[
-    FieldTolerance { field: "calculated_thickness_mm", unit: "mm", tolerance: 0.01 },
-    FieldTolerance { field: "design_thickness_mm", unit: "mm", tolerance: 0.01 },
-    FieldTolerance { field: "effective_thickness_mm", unit: "mm", tolerance: 0.01 },
-    FieldTolerance { field: "nominal_thickness_mm", unit: "mm", tolerance: 0.01 },
-    FieldTolerance { field: "mawp_mpa", unit: "MPa", tolerance: 0.001 },
-    FieldTolerance { field: "hydro_test_mpa", unit: "MPa", tolerance: 0.001 },
+    FieldTolerance {
+        field: "calculated_thickness_mm",
+        unit: "mm",
+        tolerance: 0.01,
+    },
+    FieldTolerance {
+        field: "design_thickness_mm",
+        unit: "mm",
+        tolerance: 0.01,
+    },
+    FieldTolerance {
+        field: "effective_thickness_mm",
+        unit: "mm",
+        tolerance: 0.01,
+    },
+    FieldTolerance {
+        field: "nominal_thickness_mm",
+        unit: "mm",
+        tolerance: 0.01,
+    },
+    FieldTolerance {
+        field: "mawp_mpa",
+        unit: "MPa",
+        tolerance: 0.001,
+    },
+    FieldTolerance {
+        field: "hydro_test_mpa",
+        unit: "MPa",
+        tolerance: 0.001,
+    },
 ];
 
 /// 取某字段的容差；未登记字段退化为 1e-6（等价于要求精确相等）。
@@ -409,10 +433,18 @@ impl CrossCheckSheet {
             );
         }
         if !self.missing_in_cad.is_empty() {
-            let _ = writeln!(s, "\nSW6 有而 CAD 缺失的构件：{}", self.missing_in_cad.join("、"));
+            let _ = writeln!(
+                s,
+                "\nSW6 有而 CAD 缺失的构件：{}",
+                self.missing_in_cad.join("、")
+            );
         }
         if !self.missing_in_sw6.is_empty() {
-            let _ = writeln!(s, "CAD 有而 SW6 缺失的构件：{}", self.missing_in_sw6.join("、"));
+            let _ = writeln!(
+                s,
+                "CAD 有而 SW6 缺失的构件：{}",
+                self.missing_in_sw6.join("、")
+            );
         }
         s
     }
@@ -449,10 +481,26 @@ pub fn build_cross_check_sheet(
             continue;
         };
         let pairs: [(&'static str, f64, f64); 6] = [
-            ("calculated_thickness_mm", cad.calculated_thickness_mm, sw.calculated_thickness_mm),
-            ("design_thickness_mm", cad.design_thickness_mm, sw.design_thickness_mm),
-            ("effective_thickness_mm", cad.effective_thickness_mm, sw.effective_thickness_mm),
-            ("nominal_thickness_mm", cad.nominal_thickness_mm, sw.nominal_thickness_mm),
+            (
+                "calculated_thickness_mm",
+                cad.calculated_thickness_mm,
+                sw.calculated_thickness_mm,
+            ),
+            (
+                "design_thickness_mm",
+                cad.design_thickness_mm,
+                sw.design_thickness_mm,
+            ),
+            (
+                "effective_thickness_mm",
+                cad.effective_thickness_mm,
+                sw.effective_thickness_mm,
+            ),
+            (
+                "nominal_thickness_mm",
+                cad.nominal_thickness_mm,
+                sw.nominal_thickness_mm,
+            ),
             ("mawp_mpa", cad.mawp_mpa, sw.mawp_mpa),
             ("hydro_test_mpa", hydro_bottom, sw.hydro_test_mpa),
         ];
@@ -476,7 +524,11 @@ pub fn build_cross_check_sheet(
     }
 
     for sw in &sw6.components {
-        if !report.components.iter().any(|c| c.name.trim().eq_ignore_ascii_case(sw.name.trim())) {
+        if !report
+            .components
+            .iter()
+            .any(|c| c.name.trim().eq_ignore_ascii_case(sw.name.trim()))
+        {
             missing_in_cad.push(sw.name.clone());
         }
     }
@@ -525,8 +577,8 @@ pub fn mirror_as_sw6(c: &ComponentStrengthCheck, hydro_test_mpa: f64) -> Sw6Comp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::strength_report::StrengthReportEngine;
     use crate::compliance::MediumHazardGroup;
+    use crate::strength_report::StrengthReportEngine;
     use pv_model::presets;
 
     fn sample_report() -> StrengthCalcReport {
@@ -607,7 +659,11 @@ mod tests {
         };
         let sheet = build_cross_check_sheet(&report, &sw6);
         assert!(sheet.all_aligned, "同值镜像应全部对齐：{}", sheet.to_text());
-        assert_eq!(sheet.rows.len(), report.components.len() * 6, "每构件 6 个字段");
+        assert_eq!(
+            sheet.rows.len(),
+            report.components.len() * 6,
+            "每构件 6 个字段"
+        );
         assert!(sheet.missing_in_cad.is_empty() && sheet.missing_in_sw6.is_empty());
         assert!(sheet.to_text().contains("全部对齐"));
     }
@@ -739,7 +795,10 @@ mod tests {
         ];
         for f in fields {
             let tol = tolerance_for(f);
-            assert!(tol > 0.0 && tol.is_finite(), "字段 {f} 容差应正有限，实际 {tol}");
+            assert!(
+                tol > 0.0 && tol.is_finite(),
+                "字段 {f} 容差应正有限，实际 {tol}"
+            );
         }
         // 厚度容差应大于压力容差（SW6 输出位宽不同）
         assert!(tolerance_for("nominal_thickness_mm") > tolerance_for("mawp_mpa"));
@@ -773,7 +832,10 @@ mod tests {
         let doc = presets::preset_y101_spray_tower();
         let report = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
         let transfer = export_sw6_transfer(&doc, &report);
-        assert!(transfer.tower_wind.is_some(), "Y-101 应携带风震与裙座基础环数据");
+        assert!(
+            transfer.tower_wind.is_some(),
+            "Y-101 应携带风震与裙座基础环数据"
+        );
         if let Some(tw) = &transfer.tower_wind {
             assert!(tw.skirt_top_moment_knm > 0.0);
             assert!(tw.foundation_bearing_stress_mpa > 0.0);
@@ -796,10 +858,21 @@ mod tests {
                     assert_eq!(t_tw.standard, p_tw.standard);
                     assert_eq!(t_tw.governing_case, p_tw.governing_case);
                     assert!((t_tw.governing_moment_knm - p_tw.governing_moment_knm).abs() < 1e-4);
-                    assert!((t_tw.skirt_compressive_stress_mpa - p_tw.skirt_compressive_stress_mpa).abs() < 1e-4);
+                    assert!(
+                        (t_tw.skirt_compressive_stress_mpa - p_tw.skirt_compressive_stress_mpa)
+                            .abs()
+                            < 1e-4
+                    );
                     assert!((t_tw.skirt_top_moment_knm - p_tw.skirt_top_moment_knm).abs() < 1e-4);
-                    assert!((t_tw.foundation_bearing_stress_mpa - p_tw.foundation_bearing_stress_mpa).abs() < 1e-4);
-                    assert!((t_tw.base_ring_min_thickness_mm - p_tw.base_ring_min_thickness_mm).abs() < 1e-4);
+                    assert!(
+                        (t_tw.foundation_bearing_stress_mpa - p_tw.foundation_bearing_stress_mpa)
+                            .abs()
+                            < 1e-4
+                    );
+                    assert!(
+                        (t_tw.base_ring_min_thickness_mm - p_tw.base_ring_min_thickness_mm).abs()
+                            < 1e-4
+                    );
                     assert_eq!(t_tw.passed, p_tw.passed);
                     assert_eq!(t_tw.note, p_tw.note);
                 }

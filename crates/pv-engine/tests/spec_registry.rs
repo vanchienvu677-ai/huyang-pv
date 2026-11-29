@@ -90,14 +90,17 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
 #[test]
 fn every_variant_has_registry_entry() -> Result<(), String> {
     let registry = PvEngine::registered_commands();
-    let known: std::collections::BTreeSet<&str> =
-        registry.iter().map(|c| c.id).collect();
+    let known: std::collections::BTreeSet<&str> = registry.iter().map(|c| c.id).collect();
     // 用变体名单逐一核验：构造映射全集（exhaustive match 已在编译期保证覆盖）
     let probe_ids: Vec<&'static str> = vec![
         command_registry_id(&EngineCommand::NewEmptyDocument),
         command_registry_id(&EngineCommand::OpenPreset { key: String::new() }),
-        command_registry_id(&EngineCommand::LoadDocument { path: String::new() }),
-        command_registry_id(&EngineCommand::SaveDocument { path: String::new() }),
+        command_registry_id(&EngineCommand::LoadDocument {
+            path: String::new(),
+        }),
+        command_registry_id(&EngineCommand::SaveDocument {
+            path: String::new(),
+        }),
         command_registry_id(&EngineCommand::AddAssemblyPoint {
             origin_mm: [0.0; 3],
             orientation: pv_model::Orientation::Vertical,
@@ -114,7 +117,9 @@ fn every_variant_has_registry_entry() -> Result<(), String> {
     // 这里核验注册表包含映射点名的全部 id——用静态清单（与 match 同源生成）
     for id in ALL_MAPPED_IDS {
         if !known.contains(id) {
-            return Err(format!("命令 {id} 未入 registered_commands()——新变体必须同步注册表"));
+            return Err(format!(
+                "命令 {id} 未入 registered_commands()——新变体必须同步注册表"
+            ));
         }
     }
     Ok(())
@@ -135,41 +140,128 @@ fn registry_ids_unique() -> Result<(), String> {
 
 /// 与 exhaustive match 同源的 id 全集（新增变体时 match 编译失败会强制更新这里）
 const ALL_MAPPED_IDS: &[&str] = &[
-    "file.new", "file.open_preset", "file.open", "file.save", "assembly.add", "assembly.update",
-    "assembly.delete", "assembly.duplicate", "assembly.toggle_orientation", "model.append_main",
-    "model.insert_main", "model.move_main", "model.update_main", "model.flip_head",
-    "edit.delete_node", "edit.duplicate_node", "attach.attach_to_main", "attach.update",
-    "attach.batch_nozzles", "attach.nozzle_schedule", "attach.batch_platforms",
-    "attach.platform_detail", "model.insert_reusable", "model.apply_material_node",
-    "model.apply_material_all", "model.set_clad_cond", "model.set_main_extra_meta", "model.wizard", "project.edit_meta",
-    "project.material_preset", "project.enterprise_profile", "lining.configure",
-    "mode.toggle_workshop", "view.set_visual", "view.show_all", "view.isolate_part",
-    "view.toggle_subpart", "view.isolate_subpart", "model.set_standard",
-    "view.auto_colors", "hx.stress_20k_tubes", "reference.load_mesh", "reference.toggle_visible",
-    "reference.clear", "review.add_note", "review.toggle_resolved", "edit.checkpoint",
-    "edit.restore_checkpoint", "edit.undo", "edit.redo", "quote.compute", "quote.update_profile",
-    "quote.inspect_welds", "storage.calc", "sphere.calc", "silo.calc", "hx.wound_calc",
-    "export.step", "export.dxf", "export.dwg", "export.part_drawings", "export.fabrication_dxf",
-    "export.dxf_preview", "fea.export_inp",
-    "pdms.export_mac", "export.nozzle_csv", "export.html_delivery", "export.delivery_bundle",
-    "export.compatible_package", "export.sw6", "calc.sw6_crosscheck", "capp.generate", "mfg.set_stage",
-    "mfg.update_status", "edit.batch_transaction",
+    "file.new",
+    "file.open_preset",
+    "file.open",
+    "file.save",
+    "assembly.add",
+    "assembly.update",
+    "assembly.delete",
+    "assembly.duplicate",
+    "assembly.toggle_orientation",
+    "model.append_main",
+    "model.insert_main",
+    "model.move_main",
+    "model.update_main",
+    "model.flip_head",
+    "edit.delete_node",
+    "edit.duplicate_node",
+    "attach.attach_to_main",
+    "attach.update",
+    "attach.batch_nozzles",
+    "attach.nozzle_schedule",
+    "attach.batch_platforms",
+    "attach.platform_detail",
+    "model.insert_reusable",
+    "model.apply_material_node",
+    "model.apply_material_all",
+    "model.set_clad_cond",
+    "model.set_main_extra_meta",
+    "model.wizard",
+    "project.edit_meta",
+    "project.material_preset",
+    "project.enterprise_profile",
+    "lining.configure",
+    "mode.toggle_workshop",
+    "view.set_visual",
+    "view.show_all",
+    "view.isolate_part",
+    "view.toggle_subpart",
+    "view.isolate_subpart",
+    "model.set_standard",
+    "view.auto_colors",
+    "hx.stress_20k_tubes",
+    "reference.load_mesh",
+    "reference.toggle_visible",
+    "reference.clear",
+    "review.add_note",
+    "review.toggle_resolved",
+    "edit.checkpoint",
+    "edit.restore_checkpoint",
+    "edit.undo",
+    "edit.redo",
+    "quote.compute",
+    "quote.update_profile",
+    "quote.inspect_welds",
+    "storage.calc",
+    "sphere.calc",
+    "silo.calc",
+    "hx.wound_calc",
+    "export.step",
+    "export.dxf",
+    "export.dwg",
+    "export.part_drawings",
+    "export.fabrication_dxf",
+    "export.dxf_preview",
+    "fea.export_inp",
+    "pdms.export_mac",
+    "export.nozzle_csv",
+    "export.html_delivery",
+    "export.delivery_bundle",
+    "export.compatible_package",
+    "export.sw6",
+    "calc.sw6_crosscheck",
+    "capp.generate",
+    "mfg.set_stage",
+    "mfg.update_status",
+    "edit.batch_transaction",
 ];
 
 /// 仅供 API/MCP 消费的引擎级命令（桌面面板未接线）。新增变体入册时若面板无动作，必须归入此集合并标
 /// `palette_visible: false`——否则面板会出现点了没反应的死条目（UI 风格锁定）。
 const API_ONLY_IDS: &[&str] = &[
-    "file.open_preset", "assembly.add", "assembly.update", "assembly.delete",
-    "assembly.toggle_orientation", "model.append_main", "model.insert_main", "model.move_main",
-    "model.update_main", "model.flip_head", "model.insert_reusable", "model.apply_material_node",
-    "model.apply_material_all", "model.set_clad_cond", "model.set_main_extra_meta", "edit.delete_node", "edit.duplicate_node",
-    "edit.restore_checkpoint", "attach.attach_to_main", "attach.update", "attach.batch_platforms",
-    "attach.platform_detail", "view.set_visual", "view.show_all", "view.isolate_part",
-    "view.toggle_subpart", "view.isolate_subpart", "model.set_standard",
-    "view.auto_colors", "reference.load_mesh", "reference.toggle_visible", "reference.clear",
-    "review.add_note", "review.toggle_resolved", "storage.calc", "calc.sw6_crosscheck",
-    "export.nozzle_csv", "export.compatible_package", "export.sw6", "mfg.set_stage",
-    "mfg.update_status", "edit.batch_transaction",
+    "file.open_preset",
+    "assembly.add",
+    "assembly.update",
+    "assembly.delete",
+    "assembly.toggle_orientation",
+    "model.append_main",
+    "model.insert_main",
+    "model.move_main",
+    "model.update_main",
+    "model.flip_head",
+    "model.insert_reusable",
+    "model.apply_material_node",
+    "model.apply_material_all",
+    "model.set_clad_cond",
+    "model.set_main_extra_meta",
+    "edit.delete_node",
+    "edit.duplicate_node",
+    "edit.restore_checkpoint",
+    "attach.attach_to_main",
+    "attach.update",
+    "attach.batch_platforms",
+    "attach.platform_detail",
+    "view.set_visual",
+    "view.show_all",
+    "view.isolate_part",
+    "view.toggle_subpart",
+    "view.isolate_subpart",
+    "model.set_standard",
+    "view.auto_colors",
+    "reference.load_mesh",
+    "reference.toggle_visible",
+    "reference.clear",
+    "review.add_note",
+    "review.toggle_resolved",
+    "storage.calc",
+    "calc.sw6_crosscheck",
+    "export.nozzle_csv",
+    "export.compatible_package",
+    "export.sw6",
+    "mfg.set_stage",
+    "mfg.update_status",
+    "edit.batch_transaction",
 ];
 
 /// 面板动作与 API-only 二分：API-only 不得出现在面板，其余保持可见（面板内容与补注册前一致）
@@ -202,7 +294,11 @@ fn registry_text_has_no_vendor_or_company_names() {
             "pricingprofile",
             "mainmt",
         ] {
-            assert!(!text.contains(banned), "注册表条目 {} 含禁用或非规范名称 {banned}", c.id);
+            assert!(
+                !text.contains(banned),
+                "注册表条目 {} 含禁用或非规范名称 {banned}",
+                c.id
+            );
         }
     }
 }

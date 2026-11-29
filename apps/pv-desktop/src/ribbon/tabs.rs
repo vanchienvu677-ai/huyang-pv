@@ -159,12 +159,14 @@ pub(super) fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::Lining, "特种防腐内衬", false, None).clicked() {
             app.show_inspector_panel = true;
             app.inspector_tab = InspectorTab::LiningQuote;
-            app.engine.status_message = "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
+            app.engine.status_message =
+                "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
         if ribbon_large_btn(ui, CadIcon::OrientationFlip, "立/卧转换", false, None).clicked() {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-            app.engine
-                .dispatch(EngineCommand::ToggleOrientation { assembly_index: ap_idx });
+            app.engine.dispatch(EngineCommand::ToggleOrientation {
+                assembly_index: ap_idx,
+            });
         }
     });
 }
@@ -340,13 +342,16 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                             .iter()
                             .flat_map(|a| a.main_chain.iter())
                             .flat_map(|m| m.attachments.iter())
-                            .find(|att| matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. }))
+                            .find(|att| {
+                                matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. })
+                            })
                     })
                     .and_then(ActiveDialog::from_attachment)
             });
-            app.active_dialog = Some(existing.unwrap_or_else(|| {
-                ActiveDialog::new_tube_layout(app.suggested_diameter_mm())
-            }));
+            app.active_dialog = Some(
+                existing
+                    .unwrap_or_else(|| ActiveDialog::new_tube_layout(app.suggested_diameter_mm())),
+            );
         }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "3E-128 示例", false, None).clicked() {
             app.engine.dispatch(EngineCommand::OpenPreset {
@@ -372,7 +377,8 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                 key: "e205".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头/填料函", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头/填料函", false, None).clicked()
+        {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             });
@@ -430,7 +436,13 @@ pub(super) fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "料仓仓壁", false, None).clicked() {
             let mut dlg = ActiveDialog::new_cylinder(di);
-            if let ActiveDialog::Cylinder { name, length_mm, thickness_mm, .. } = &mut dlg {
+            if let ActiveDialog::Cylinder {
+                name,
+                length_mm,
+                thickness_mm,
+                ..
+            } = &mut dlg
+            {
                 *name = "料仓仓壁".to_string();
                 *length_mm = 6000.0;
                 *thickness_mm = 8.0;
@@ -439,7 +451,15 @@ pub(super) fn render_tab_silo(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cone, "锥斗卸料", false, None).clicked() {
             let mut dlg = ActiveDialog::new_cone(di);
-            if let ActiveDialog::Cone { name, d1_mm, d2_mm, thickness_mm, length_mm, .. } = &mut dlg {
+            if let ActiveDialog::Cone {
+                name,
+                d1_mm,
+                d2_mm,
+                thickness_mm,
+                length_mm,
+                ..
+            } = &mut dlg
+            {
                 *name = "卸料锥斗".to_string();
                 *d1_mm = 500.0;
                 *d2_mm = di;
@@ -476,7 +496,14 @@ pub(super) fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::Cylinder, "罐壁圈板", false, None).clicked() {
             let mut dlg = ActiveDialog::new_cylinder(di);
-            if let ActiveDialog::Cylinder { name, material, length_mm, thickness_mm, .. } = &mut dlg {
+            if let ActiveDialog::Cylinder {
+                name,
+                material,
+                length_mm,
+                thickness_mm,
+                ..
+            } = &mut dlg
+            {
                 *name = "罐壁圈板".to_string();
                 *material = "Q235B".to_string();
                 *length_mm = 2000.0;
@@ -485,7 +512,10 @@ pub(super) fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(dlg);
         }
         if ribbon_large_btn(ui, CadIcon::TankRoof, "自支撑拱顶", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_tank_roof(di, pv_model::TankRoofKind::Dome));
+            app.open_new_dialog(ActiveDialog::new_tank_roof(
+                di,
+                pv_model::TankRoofKind::Dome,
+            ));
         }
         if ribbon_large_btn(ui, CadIcon::StrengthCalc, "GB 50341 计算", false, None).clicked() {
             app.engine.dispatch(EngineCommand::RunStorageTankCalc {
@@ -595,7 +625,9 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::ExportDxf, "原生DWG", false, None)
-            .on_hover_text("直接导出原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图（零外部转换器依赖）")
+            .on_hover_text(
+                "直接导出原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图（零外部转换器依赖）",
+            )
             .clicked()
         {
             app.trigger_registered_command(ui.ctx(), "export.dwg");
@@ -680,7 +712,8 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}_sw6_transfer.json"));
-            app.engine.dispatch(EngineCommand::ExportSw6Transfer { path });
+            app.engine
+                .dispatch(EngineCommand::ExportSw6Transfer { path });
         }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "SW6 核对单", false, None).clicked() {
             let tag = app
@@ -742,4 +775,3 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     });
 }
-

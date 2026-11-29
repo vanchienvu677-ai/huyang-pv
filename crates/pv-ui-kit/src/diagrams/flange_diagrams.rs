@@ -1,9 +1,8 @@
 //! VCAD 风格管法兰与容器设备法兰实时动态剖面工程图（随型式 + 密封面切换轮廓并同步标注工程代号）
 
 use super::primitives::{
-    DiagramPalette, draw_axis_centerline, draw_cad_canvas, draw_dim_h_labeled,
-    draw_dim_v_labeled, draw_leader_note, draw_section_hatch_polygon, draw_section_hatch_rect,
-    draw_weld_fillet,
+    DiagramPalette, draw_axis_centerline, draw_cad_canvas, draw_dim_h_labeled, draw_dim_v_labeled,
+    draw_leader_note, draw_section_hatch_polygon, draw_section_hatch_rect, draw_weld_fillet,
 };
 use egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2};
 
@@ -77,14 +76,34 @@ pub fn draw_pipe_flange_detail_diagram(
     // 绘制左右对称法兰实体剖面（依据型式切换 BL / PL / SO / SW / WN / LWN）
     if ft == "BL" {
         // 盲板法兰盖：实体整板，仅在螺栓孔带挖通孔
-        let left_outer = Rect::from_min_max(pos2(cx - r_d, face_base_y), pos2(cx - r_k - r_hole, ring_bot_y));
-        let mid_body = Rect::from_min_max(pos2(cx - r_k + r_hole, face_base_y), pos2(cx + r_k - r_hole, ring_bot_y));
-        let right_outer = Rect::from_min_max(pos2(cx + r_k + r_hole, face_base_y), pos2(cx + r_d, ring_bot_y));
+        let left_outer = Rect::from_min_max(
+            pos2(cx - r_d, face_base_y),
+            pos2(cx - r_k - r_hole, ring_bot_y),
+        );
+        let mid_body = Rect::from_min_max(
+            pos2(cx - r_k + r_hole, face_base_y),
+            pos2(cx + r_k - r_hole, ring_bot_y),
+        );
+        let right_outer = Rect::from_min_max(
+            pos2(cx + r_k + r_hole, face_base_y),
+            pos2(cx + r_d, ring_bot_y),
+        );
         for r in [left_outer, mid_body, right_outer] {
             draw_section_hatch_rect(painter, r, 6.0, false, &pal);
             painter.rect_stroke(r, 0.0, outline_st, egui::StrokeKind::Inside);
         }
-        draw_facing_top_cap(painter, cx, face_y, face_base_y, r_rf, r_bore, true, &face, &pal, outline_st);
+        draw_facing_top_cap(
+            painter,
+            cx,
+            face_y,
+            face_base_y,
+            r_rf,
+            r_bore,
+            true,
+            &face,
+            &pal,
+            outline_st,
+        );
     } else {
         for side in [-1.0_f32, 1.0_f32] {
             let x_out = cx + side * r_d;
@@ -105,7 +124,12 @@ pub fn draw_pipe_flange_detail_diagram(
             let bx = cx + side * r_k;
             painter.line_segment([pos2(x_hi, face_base_y), pos2(x_ho, face_base_y)], hole_st);
             painter.line_segment([pos2(x_hi, ring_bot_y), pos2(x_ho, ring_bot_y)], hole_st);
-            draw_axis_centerline(painter, pos2(bx, face_base_y - 8.0), pos2(bx, ring_bot_y + 10.0), pal.centerline);
+            draw_axis_centerline(
+                painter,
+                pos2(bx, face_base_y - 8.0),
+                pos2(bx, ring_bot_y + 10.0),
+                pal.centerline,
+            );
 
             // 内侧环体与法兰颈部几何切换
             let poly: Vec<Pos2> = match ft.as_str() {
@@ -157,15 +181,40 @@ pub fn draw_pipe_flange_detail_diagram(
             }
         }
         // 绘制顶部密封面台阶（RF / MFM / TG / RJ）
-        draw_facing_top_cap(painter, cx, face_y, face_base_y, r_rf, r_bore, false, &face, &pal, outline_st);
+        draw_facing_top_cap(
+            painter,
+            cx,
+            face_y,
+            face_base_y,
+            r_rf,
+            r_bore,
+            false,
+            &face,
+            &pal,
+            outline_st,
+        );
 
         // 内通孔上下水平边界线（剖切后台透视）
-        painter.line_segment([pos2(cx - r_bore, face_base_y), pos2(cx + r_bore, face_base_y)], hole_st);
-        painter.line_segment([pos2(cx - r_bore, neck_bot_y), pos2(cx + r_bore, neck_bot_y)], hole_st);
+        painter.line_segment(
+            [
+                pos2(cx - r_bore, face_base_y),
+                pos2(cx + r_bore, face_base_y),
+            ],
+            hole_st,
+        );
+        painter.line_segment(
+            [pos2(cx - r_bore, neck_bot_y), pos2(cx + r_bore, neck_bot_y)],
+            hole_st,
+        );
     }
 
     // 中心轴线
-    draw_axis_centerline(painter, pos2(cx, face_y - 14.0), pos2(cx, neck_bot_y + 20.0), pal.centerline);
+    draw_axis_centerline(
+        painter,
+        pos2(cx, face_y - 14.0),
+        pos2(cx, neck_bot_y + 20.0),
+        pal.centerline,
+    );
 
     // VCAD 风格工程代号标注：D / K / d(或X/W) / f1(或f2) / C / H / n×L
     draw_dim_h_labeled(
@@ -191,15 +240,18 @@ pub fn draw_pipe_flange_detail_diagram(
         &pal,
     );
     let face_lbl = match face.as_str() {
-        "TG" => inp
-            .w_mm
-            .map_or_else(|| "TG".to_string(), |w| format!("W={w:.0} X={:.0}", inp.x_mm.unwrap_or(0.0))),
-        "MFM" => inp
-            .y_mm
-            .map_or_else(|| "MFM".to_string(), |y| format!("X={:.0} Y={y:.0}", inp.x_mm.unwrap_or(0.0))),
-        "RJ" => inp
-            .rj_ring_no
-            .map_or_else(|| "RJ".to_string(), |r| format!("{r} P={:.1}", inp.rj_p_mm.unwrap_or(0.0))),
+        "TG" => inp.w_mm.map_or_else(
+            || "TG".to_string(),
+            |w| format!("W={w:.0} X={:.0}", inp.x_mm.unwrap_or(0.0)),
+        ),
+        "MFM" => inp.y_mm.map_or_else(
+            || "MFM".to_string(),
+            |y| format!("X={:.0} Y={y:.0}", inp.x_mm.unwrap_or(0.0)),
+        ),
+        "RJ" => inp.rj_ring_no.map_or_else(
+            || "RJ".to_string(),
+            |r| format!("{r} P={:.1}", inp.rj_p_mm.unwrap_or(0.0)),
+        ),
         "FF" => "FF 全平面".to_string(),
         _ => format!("d={:.0}", inp.rf_dia_d_mm),
     };
@@ -303,13 +355,29 @@ fn draw_facing_top_cap(
         match face {
             "TG" => {
                 // 绘制榫台或凹槽几何标志
-                let groove = Rect::from_center_size(pos2(mid_x, face_y + 2.0), egui::vec2((span * 0.36).max(4.0), 4.0));
+                let groove = Rect::from_center_size(
+                    pos2(mid_x, face_y + 2.0),
+                    egui::vec2((span * 0.36).max(4.0), 4.0),
+                );
                 painter.rect_filled(groove, 0.0, pal.bg);
-                painter.rect_stroke(groove, 0.0, Stroke::new(1.1, pal.highlight_line), egui::StrokeKind::Inside);
+                painter.rect_stroke(
+                    groove,
+                    0.0,
+                    Stroke::new(1.1, pal.highlight_line),
+                    egui::StrokeKind::Inside,
+                );
             }
             "MFM" => {
-                let step = Rect::from_min_max(pos2(x0 + span * 0.25, face_y), pos2(x1 - span * 0.15, face_y + 3.0));
-                painter.rect_stroke(step, 0.0, Stroke::new(1.1, pal.secondary_line), egui::StrokeKind::Inside);
+                let step = Rect::from_min_max(
+                    pos2(x0 + span * 0.25, face_y),
+                    pos2(x1 - span * 0.15, face_y + 3.0),
+                );
+                painter.rect_stroke(
+                    step,
+                    0.0,
+                    Stroke::new(1.1, pal.secondary_line),
+                    egui::StrokeKind::Inside,
+                );
             }
             "RJ" => {
                 // 八角梯形环槽
@@ -366,7 +434,8 @@ pub fn draw_vessel_flange_detail_diagram(
     let k_lo = (ratio + 0.08).min(0.86);
     let half_k = ((bcd_mm / do_mm.max(1.0)) as f32).clamp(k_lo, 0.90) * half_do;
     let r_hole = 4.2_f32;
-    let neck_outer = (half_di + (half_k - r_hole - half_di).max(4.0) * 0.45).clamp(half_di + 4.0, (half_k - r_hole).max(half_di + 4.0));
+    let neck_outer = (half_di + (half_k - r_hole - half_di).max(4.0) * 0.45)
+        .clamp(half_di + 4.0, (half_k - r_hole).max(half_di + 4.0));
     let rf_outer = (half_k - r_hole - 2.0).max(half_di + 6.0);
 
     let flg_st = Stroke::new(1.7, pal.primary_line);
@@ -392,7 +461,13 @@ pub fn draw_vessel_flange_detail_diagram(
                 );
                 draw_section_hatch_rect(painter, sh, 5.0, true, &pal);
                 painter.rect_stroke(sh, 0.0, flg_st, egui::StrokeKind::Inside);
-                draw_weld_fillet(painter, pos2(sx(half_di + shell_w), ring_top_y), side * 5.0, -5.0, &pal);
+                draw_weld_fillet(
+                    painter,
+                    pos2(sx(half_di + shell_w), ring_top_y),
+                    side * 5.0,
+                    -5.0,
+                    &pal,
+                );
                 vec![
                     pos2(sx(half_di + shell_w), ring_top_y),
                     pos2(sx(half_k - r_hole), ring_top_y),
@@ -409,7 +484,13 @@ pub fn draw_vessel_flange_detail_diagram(
                 );
                 draw_section_hatch_rect(painter, sh, 5.0, true, &pal);
                 painter.rect_stroke(sh, 0.0, flg_st, egui::StrokeKind::Inside);
-                draw_weld_fillet(painter, pos2(sx(neck_outer), ring_top_y), side * 5.5, -5.5, &pal);
+                draw_weld_fillet(
+                    painter,
+                    pos2(sx(neck_outer), ring_top_y),
+                    side * 5.5,
+                    -5.5,
+                    &pal,
+                );
                 vec![
                     pos2(sx(half_di + shell_w), ring_top_y - 16.0),
                     pos2(sx(neck_outer), ring_top_y - 16.0),
@@ -451,17 +532,52 @@ pub fn draw_vessel_flange_detail_diagram(
 
         // 穿孔双头螺柱 + 螺母剖面示意图
         let bx = sx(half_k);
-        painter.line_segment([pos2(sx(half_k - r_hole), ring_top_y), pos2(sx(half_k + r_hole), ring_top_y)], hole_st);
-        painter.line_segment([pos2(sx(half_k - r_hole), base_y - rf_h), pos2(sx(half_k + r_hole), base_y - rf_h)], hole_st);
-        draw_axis_centerline(painter, pos2(bx, ring_top_y - 14.0), pos2(bx, base_y + 10.0), pal.centerline);
-        let stud_r = Rect::from_min_max(pos2(bx - 2.2, ring_top_y - 11.0), pos2(bx + 2.2, base_y + 7.0));
-        painter.rect_stroke(stud_r, 0.5, Stroke::new(1.0, pal.highlight_line), egui::StrokeKind::Inside);
+        painter.line_segment(
+            [
+                pos2(sx(half_k - r_hole), ring_top_y),
+                pos2(sx(half_k + r_hole), ring_top_y),
+            ],
+            hole_st,
+        );
+        painter.line_segment(
+            [
+                pos2(sx(half_k - r_hole), base_y - rf_h),
+                pos2(sx(half_k + r_hole), base_y - rf_h),
+            ],
+            hole_st,
+        );
+        draw_axis_centerline(
+            painter,
+            pos2(bx, ring_top_y - 14.0),
+            pos2(bx, base_y + 10.0),
+            pal.centerline,
+        );
+        let stud_r = Rect::from_min_max(
+            pos2(bx - 2.2, ring_top_y - 11.0),
+            pos2(bx + 2.2, base_y + 7.0),
+        );
+        painter.rect_stroke(
+            stud_r,
+            0.5,
+            Stroke::new(1.0, pal.highlight_line),
+            egui::StrokeKind::Inside,
+        );
         let nut_top = Rect::from_center_size(pos2(bx, ring_top_y - 4.0), egui::vec2(8.0, 5.0));
         painter.rect_filled(nut_top, 0.5, pal.bg);
-        painter.rect_stroke(nut_top, 0.5, Stroke::new(1.1, pal.highlight_line), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            nut_top,
+            0.5,
+            Stroke::new(1.1, pal.highlight_line),
+            egui::StrokeKind::Inside,
+        );
     }
 
-    draw_axis_centerline(painter, pos2(cx, top_y - 12.0), pos2(cx, base_y + 16.0), pal.centerline);
+    draw_axis_centerline(
+        painter,
+        pos2(cx, top_y - 12.0),
+        pos2(cx, base_y + 16.0),
+        pal.centerline,
+    );
 
     // 代号尺寸标尺：DN / D / D1(BCD) / δ / H / n×d
     draw_dim_h_labeled(

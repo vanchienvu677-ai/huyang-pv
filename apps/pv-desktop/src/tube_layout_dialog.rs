@@ -15,9 +15,7 @@ use pv_engine::EngineCommand;
 use pv_kernel::heat_exchanger::{
     TubeBundleSpec, TubeLayoutResult, baffle_cut_y_mm, baffle_outer_radius_mm, solve_tube_layout,
 };
-use pv_model::{
-    Attachment, AttachmentKind, NodeId, PartVisual, TubeBundleKind, TubeLayoutPattern,
-};
+use pv_model::{Attachment, AttachmentKind, NodeId, PartVisual, TubeBundleKind, TubeLayoutPattern};
 use pv_ui_kit::theme;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -221,7 +219,11 @@ impl TubeLayoutDialogState {
             u_bend_min_radius_mm: *u_bend_min_radius_mm,
             axial_start_mm: *axial_start_mm,
             exclude_center_circle: excl_on,
-            center_exclude_dia_mm: if excl_on { *center_exclude_dia_mm } else { 120.0 },
+            center_exclude_dia_mm: if excl_on {
+                *center_exclude_dia_mm
+            } else {
+                120.0
+            },
             edit_tool: TubeEditTool::Select,
             show_row_counts: true,
             show_baffle_cut_line: true,
@@ -336,8 +338,12 @@ pub fn show_tube_layout_window(
                 active_bend_area_m2 += std::f64::consts::PI
                     * od_m
                     * (std::f64::consts::PI * f64::from(bend.bend_radius_mm) / 1000.0);
-                *row_counts.entry((ta.y_mm * 2.0).round() as i32).or_insert(0) += 1;
-                *row_counts.entry((tb.y_mm * 2.0).round() as i32).or_insert(0) += 1;
+                *row_counts
+                    .entry((ta.y_mm * 2.0).round() as i32)
+                    .or_insert(0) += 1;
+                *row_counts
+                    .entry((tb.y_mm * 2.0).round() as i32)
+                    .or_insert(0) += 1;
             }
         }
         TubeBundleKind::FixedTubesheet => {
@@ -1247,7 +1253,8 @@ pub fn show_tube_layout_window(
                     }
                 });
             });
-        });
+        },
+    );
 
     (keep_open && !close_clicked, submit_cmd)
 }
@@ -1316,10 +1323,7 @@ fn tube_layout_from_csv(
     let mut res = TubeCsvImport::default();
     let mut data_rows = 0usize;
     for (line_no, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let cells: Vec<&str> = raw
-            .split([',', '\t', ';'])
-            .map(str::trim)
-            .collect();
+        let cells: Vec<&str> = raw.split([',', '\t', ';']).map(str::trim).collect();
         if cells.iter().all(|c| c.is_empty()) {
             continue;
         }
@@ -1340,7 +1344,12 @@ fn tube_layout_from_csv(
             "" | "管" => false,
             "拉杆" => true,
             "已删" | "禁布" => continue,
-            other => return Err(format!("第 {} 行类型「{other}」无法识别（应为 管/拉杆/已删/禁布）", line_no + 1)),
+            other => {
+                return Err(format!(
+                    "第 {} 行类型「{other}」无法识别（应为 管/拉杆/已删/禁布）",
+                    line_no + 1
+                ));
+            }
         };
         data_rows += 1;
         let nearest = tubes
@@ -1376,9 +1385,18 @@ mod csv_tests {
 
     fn grid() -> Vec<TubeCenter> {
         vec![
-            TubeCenter { x_mm: 0.0, y_mm: 0.0 },
-            TubeCenter { x_mm: 32.0, y_mm: 0.0 },
-            TubeCenter { x_mm: 16.0, y_mm: 27.71 },
+            TubeCenter {
+                x_mm: 0.0,
+                y_mm: 0.0,
+            },
+            TubeCenter {
+                x_mm: 32.0,
+                y_mm: 0.0,
+            },
+            TubeCenter {
+                x_mm: 16.0,
+                y_mm: 27.71,
+            },
         ]
     }
 
@@ -1401,7 +1419,10 @@ mod csv_tests {
         let back = tube_layout_from_csv("X,Y\n0.3,-0.2\n500,500\n", &tubes, 32.0)?;
         assert_eq!(back.tube_count, 1);
         assert_eq!(back.unmatched_rows, 1);
-        assert_eq!(back.disabled_indices, [1, 2].into_iter().collect::<BTreeSet<usize>>());
+        assert_eq!(
+            back.disabled_indices,
+            [1, 2].into_iter().collect::<BTreeSet<usize>>()
+        );
         assert!(tube_layout_from_csv("X,Y\n1,abc\n", &tubes, 32.0).is_err());
         assert!(tube_layout_from_csv("1,2,3,4,未知\n", &tubes, 32.0).is_err());
         Ok(())
